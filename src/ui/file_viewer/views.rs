@@ -7,6 +7,7 @@
 //! it, in [`View`].
 
 use gasho_gpui::file_text::base_name;
+use gasho_gpui::i18n;
 use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
@@ -15,7 +16,7 @@ use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
 use super::diagram::{Reading, Saved, read_apart};
 use super::diagram_pane::DiagramPane;
-use super::formats::{Contents, Format};
+use super::formats::{Contents, Format, Why};
 use super::json::{Document, Tree};
 use super::json_pane::{JsonPane, Place};
 use super::mermaid;
@@ -101,7 +102,7 @@ pub(super) fn only_text(why: &SharedString) -> Div {
 pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
-    read: Option<Result<View, SharedString>>,
+    read: Option<Result<View, Why>>,
     /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
     tree: Option<Entity<JsonPane>>,
     /// The diagram of that file drawn last, as the tree.
@@ -172,7 +173,7 @@ impl PanelView {
                     self.tree = Some(pane);
                     Some(Ok(view))
                 }
-                Contents::OnlyText { why, .. } => Some(Err(why.into())),
+                Contents::OnlyText { why, .. } => Some(Err(why)),
                 _ => None,
             };
         }
@@ -224,7 +225,10 @@ impl PanelView {
     /// What the text is drawn as, in a box at most `height` high, which it scrolls in.
     pub(in crate::ui) fn render(&self, height: f32) -> Option<AnyElement> {
         if self.is_read_first() {
-            let said = div().tw_text_sm().text_color(MUTED_FG()).child("図にしています…");
+            let said = div()
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(SharedString::from(i18n::text("viewer-diagram-reading")));
             return Some(said.into_any_element());
         }
         let view = self.view()?;
@@ -247,7 +251,7 @@ impl PanelView {
     /// Why it is shown only as a text.
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
         let why = self.read.as_ref()?.as_ref().err()?;
-        Some(only_text(why).into_any_element())
+        Some(only_text(&why.said().into()).into_any_element())
     }
 
     /// What came of saving a diagram, under the file at `path`.

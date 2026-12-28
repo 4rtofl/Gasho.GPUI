@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{
     Point, Size, View, WHEEL_LINE, changed, fit_scale, fit_view, movable, move_view, wheel_factor,
 };
@@ -298,7 +299,7 @@ impl DiagramPane {
             .geometry()
             .map(|(_, view)| format!("{}%", (view.scale * 100.).round()));
         let on_viewer = self.place.within.is_none();
-        let tip = |label: &'static str| tooltip::said(label.into(), on_viewer);
+        let tip = |label: &'static str| tooltip::said(i18n::text(label).into(), on_viewer);
         // One waiting for where to save does nothing more and keeps the keys, as the file's 「保存」 does.
         let button = |id: &'static str,
                       (mark, label): (&'static str, &'static str),
@@ -309,7 +310,7 @@ impl DiagramPane {
                 .debug_selector(move || id.into())
                 .tooltip(tip(says))
                 .child(icon(mark, 14., MUTED_FG()))
-                .child(label);
+                .child(SharedString::from(i18n::text(label)));
             let press = cx.listener(move |this, _: &(), _, cx| press(this, cx));
             self.stop(id, cx)
                 .button(
@@ -343,29 +344,29 @@ impl DiagramPane {
                         div()
                             .id("diagram-scale")
                             .debug_selector(move || selector)
-                            .tooltip(tip("倍率"))
+                            .tooltip(tip("viewer-diagram-scale"))
                             .child(scale)
                     }))
                     .child(button(
                         "diagram-fit",
-                        ("maximize", "全体を表示"),
-                        "図の全体が収まる大きさに戻す",
+                        ("maximize", "viewer-diagram-fit"),
+                        "viewer-diagram-fit-tip",
                         true,
                         Self::fit,
                     ))
                     .when(!on_viewer, |b| {
                         b.child(button(
                             "diagram-large",
-                            ("maximize", "大きく見る"),
-                            "ウィンドウ全体で見る",
+                            ("maximize", "viewer-diagram-large"),
+                            "viewer-diagram-large-tip",
                             true,
                             Self::open_large,
                         ))
                     })
                     .child(button(
                         "diagram-save",
-                        ("download", "画像で保存"),
-                        "図を PNG の画像で、この端末に保存する",
+                        ("download", "viewer-diagram-save"),
+                        "viewer-diagram-save-tip",
                         !self.saving,
                         Self::save,
                     )),
@@ -452,7 +453,7 @@ impl DiagramPane {
                     .tw_text_sm()
                     // On the diagram's ground, which is dark in every theme.
                     .text_color(dim())
-                    .child("図を描けませんでした。")
+                    .child(SharedString::from(i18n::text("viewer-diagram-not-painted")))
             })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);

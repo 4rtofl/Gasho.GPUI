@@ -11,6 +11,8 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 const GIB: &str = "1073741824";
 
 fn read(args: &[&str], bytes: &[u8]) -> Output {
@@ -56,7 +58,7 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
         (
             "json",
             "[1",
-            r#"{"onlyText":{"text":"[1","why":"JSON の文法が間違っています（1 行目）。テキストで表示しています。"}}"#,
+            r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
         ),
     ] {
         let read = read(&[format, GIB], text.as_bytes());
@@ -186,32 +188,29 @@ fn answers_why_a_text_is_no_picture() {
     let picture =
         format!("flowchart TD\n  A@{{ img: \"data:image/png;base64,{picture}\", label: \"a\", w: 60, h: 60 }}\n");
     for (text, why) in [
-        (&*edges, "大きすぎるので、図にできません。テキストで表示しています。"),
-        (&*picture, "大きすぎるので、図にできません。テキストで表示しています。"),
+        (&*edges, json!("diagramTooLarge")),
+        (&*picture, json!("diagramTooLarge")),
         (
             "erDiagram\n  A ||--o{ B : has\n",
-            "図にできるのは、フローチャートとシーケンス図です。この図（erDiagram）は、テキストで表示しています。",
+            json!({"otherDiagram": {"kind": "erDiagram"}}),
         ),
         (
             "---\ntitle: 流れ\n---\n%%{init: {\n  \"theme\": \"dark\"\n}}%%\n%% 状態\nstateDiagram-v2\n  a --> b\n",
-            "図にできるのは、フローチャートとシーケンス図です。この図（stateDiagram-v2）は、テキストで表示しています。",
+            json!({"otherDiagram": {"kind": "stateDiagram-v2"}}),
         ),
         (
             "pie\n  \"a\" : 1\n  \"b\" : 2\n",
-            "図にできるのは、フローチャートとシーケンス図です。この図（pie）は、テキストで表示しています。",
+            json!({"otherDiagram": {"kind": "pie"}}),
         ),
         (
             "flowchart TD\n  A --> B\n  B --> --> C\n  C --> D\n",
-            "Mermaid の文法が間違っています（3 行目）。テキストで表示しています。",
+            json!({"brokenMermaid": {"line": 3}}),
         ),
         (
             "sequenceDiagram\n  A->>B: 送る\n  loop 毎分\n    B->>A: 返す\n",
-            "Mermaid の文法が間違っています（3 行目）。テキストで表示しています。",
+            json!({"brokenMermaid": {"line": 3}}),
         ),
-        (
-            "買い物の一覧\n- 卵\n",
-            "先頭に図の種類（flowchart など）が無いので、図にできません。テキストで表示しています。",
-        ),
+        ("買い物の一覧\n- 卵\n", json!("noDiagramKind")),
     ] {
         assert_eq!(mermaid(text)["onlyText"]["why"], why, "{text}");
     }
@@ -254,10 +253,7 @@ fn a_very_large_diagram_is_answered_in_time() {
         }
         let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
         if let Some(why) = answer["onlyText"]["why"].as_str() {
-            assert!(
-                why.starts_with("大きすぎる") || why.starts_with("図にするのに時間がかかりすぎる"),
-                "{kind}: {why}"
-            );
+            assert!(matches!(why, "diagramTooLarge" | "diagramTooLong"), "{kind}: {why}");
         } else {
             assert!(answer["mermaid"]["svg"].is_string(), "{kind}");
         }

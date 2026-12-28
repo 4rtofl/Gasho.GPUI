@@ -25,7 +25,7 @@ use serde_json::json;
 use ttf_parser::Face;
 
 use super::super::fonts::{GEN_INTERFACE_JP, GEN_INTERFACE_JP_FILES};
-use super::formats::{self, Contents};
+use super::formats::{self, Contents, Why};
 
 /// The [`Format`](formats::Format) of a Mermaid.
 pub(super) const FORMAT: &str = "mermaid";
@@ -83,12 +83,6 @@ const MAX_DEPTH: usize = 64;
 /// of it to paint it.
 const MAX_PIXELS: f32 = 16e6;
 
-const NO_KIND: &str = "先頭に図の種類（flowchart など）が無いので、図にできません。テキストで表示しています。";
-const NOT_YET: &str = "まだ対応していない書き方があるので、図にできません。テキストで表示しています。";
-const TOO_LARGE: &str = "大きすぎるので、図にできません。テキストで表示しています。";
-pub(super) const TOO_LONG: &str = "図にするのに時間がかかりすぎるので、止めました。テキストで表示しています。";
-pub(super) const FAILED: &str = "図にできませんでした。テキストで表示しています。";
-
 /// A diagram, as large as it is laid out, and the text it was written as.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Diagram {
@@ -110,9 +104,9 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
         .spawn(move || made.send(draw(&source)));
     let drawn = match started.map(|_| making.recv_timeout(WITHIN)) {
         Ok(Ok(drawn)) => drawn,
-        Ok(Err(RecvTimeoutError::Timeout)) => Err(TOO_LONG.into()),
+        Ok(Err(RecvTimeoutError::Timeout)) => Err(Why::DiagramTooLong),
         // It panicked, or there is no thread to make it on.
-        Ok(Err(RecvTimeoutError::Disconnected)) | Err(_) => Err(FAILED.into()),
+        Ok(Err(RecvTimeoutError::Disconnected)) | Err(_) => Err(Why::DiagramFailed),
     };
     match drawn {
         Ok((svg, size)) => Contents::Mermaid(Diagram {
@@ -131,14 +125,14 @@ fn without_mark(text: &str) -> &str {
 }
 
 /// The SVG `text` says and its size, or why there is none.
-fn draw(text: &str) -> Result<(String, usvg::Size), String> {
-    let renderer = renderer().ok_or(FAILED)?;
+fn draw(text: &str) -> Result<(String, usvg::Size), Why> {
+    let renderer = renderer().ok_or(Why::DiagramFailed)?;
     let svg = renderer.render_svg(text).map_err(|error| why(text, &error))?;
     let svg = named(&readable(svg.svg()));
-    let mut tree = shaped(&svg).ok_or(FAILED)?;
+    let mut tree = shaped(&svg).ok_or(Why::DiagramFailed)?;
     let over_light = over_light(&tree);
     if !over_light.is_empty() {
-        tree = shaped(&darkened(&svg, &over_light)).ok_or(FAILED)?;
+        tree = shaped(&darkened(&svg, &over_light)).ok_or(Why::DiagramFailed)?;
     }
     let svg = tree.to_string(&usvg::WriteOptions {
         // Enough for 32 times as large, the most it is magnified.
@@ -151,7 +145,7 @@ fn draw(text: &str) -> Result<(String, usvg::Size), String> {
         ..usvg::WriteOptions::default()
     });
     if svg.len() > MAX_SVG || depth(tree.root()) > MAX_DEPTH || pixels(tree.root()) > MAX_PIXELS {
-        return Err(TOO_LARGE.into());
+        return Err(Why::DiagramTooLarge);
     }
     Ok((svg, tree.size()))
 }
@@ -195,32 +189,32 @@ fn renderer() -> Option<Renderer> {
 }
 
 /// Why `text` is no picture, for the person who reads it.
-fn why(text: &str, error: &RenderError) -> String {
+fn why(text: &str, error: &RenderError) -> Why {
     use merman::svg::RenderError as Drawing;
-    let not_drawn = || {
-        let kind = kind(text);
-        format!("図にできるのは、フローチャートとシーケンス図です。この図（{kind}）は、テキストで表示しています。")
+    let not_drawn = || Why::OtherDiagram {
+        kind: kind(text).to_owned(),
     };
     match error {
-        RenderError::NoDiagram => NO_KIND.into(),
-        RenderError::ResourceLimitExceeded(_) => TOO_LARGE.into(),
-        RenderError::Parse(diagnostic) if diagnostic.is_resource_limit() => TOO_LARGE.into(),
+        RenderError::NoDiagram => Why::NoDiagramKind,
+        RenderError::ResourceLimitExceeded(_) => Why::DiagramTooLarge,
+        RenderError::Parse(diagnostic) if diagnostic.is_resource_limit() => Why::DiagramTooLarge,
         // It has a code of its own for no such limit: this one is a mistake as any other.
         RenderError::Parse(diagnostic) if diagnostic.terminal_safe_message().contains("edge limit exceeded") => {
-            TOO_LARGE.into()
+            Why::DiagramTooLarge
         }
         RenderError::Parse(diagnostic) => {
             let details = diagnostic.terminal_diagnostic_details();
             match details.code.as_str() {
-                "merman.parse.no_diagram_detected" => NO_KIND.into(),
+                "merman.parse.no_diagram_detected" => Why::NoDiagramKind,
                 "merman.parse.unsupported_diagram" => not_drawn(),
-                "merman.parse.unsupported_capability" => NOT_YET.into(),
-                "merman.internal.failure" => FAILED.into(),
+                "merman.parse.unsupported_capability" => Why::DiagramNotYet,
+                "merman.internal.failure" => Why::DiagramFailed,
                 _ => {
                     // Of a group never closed, where it is opened, rather than the end of the text.
                     let at = details.related.first().map(|related| related.span).or(details.span);
-                    let line = at.map_or_else(String::new, |at| format!("（{} 行目）", line_of(text, at.start)));
-                    format!("Mermaid の文法が間違っています{line}。テキストで表示しています。")
+                    Why::BrokenMermaid {
+                        line: at.map(|at| line_of(text, at.start)),
+                    }
                 }
             }
         }
@@ -229,8 +223,8 @@ fn why(text: &str, error: &RenderError) -> String {
             Drawing::MissingCapability { .. }
             | Drawing::UnsupportedLayoutBackend { .. }
             | Drawing::UnsupportedLayoutConstruct { .. },
-        ) => NOT_YET.into(),
-        _ => FAILED.into(),
+        ) => Why::DiagramNotYet,
+        _ => Why::DiagramFailed,
     }
 }
 

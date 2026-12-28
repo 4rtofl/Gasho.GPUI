@@ -9,15 +9,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{Point, Size};
 use gpui::{App, Context, RenderImage, SharedString, Task};
 use resvg::tiny_skia::{Color, Pixmap, Transform};
 use resvg::usvg;
 
 use super::super::{Root, default_download_dir};
-use super::formats::{Contents, Format};
+use super::formats::{Contents, Format, Why};
 use super::local::local_name;
-use super::mermaid::{self, Diagram, FAILED, GROUND, STACK, TOO_LONG};
+use super::mermaid::{self, Diagram, GROUND, STACK};
 use super::reader::{self, Failure};
 
 /// How many times as large as it is laid out a diagram is saved, and the most pixels of a side.
@@ -101,25 +102,33 @@ pub(super) fn save(drawing: Arc<Drawing>, name: &str, cx: &App) -> Task<Option<S
         let to = match picked.await {
             Ok(Ok(Some(to))) => to,
             Ok(Ok(None)) | Err(_) => return None,
-            Ok(Err(e)) => return Some(Err(format!("保存先ダイアログを開けませんでした: {e}").into())),
+            Ok(Err(e)) => {
+                let error = [("error", e.to_string().into())];
+                return Some(Err(i18n::text_with("viewer-diagram-no-dialog", error).into()));
+            }
         };
         let path = to.clone();
         let written = cx.background_executor().spawn(async move {
-            let png = drawing.png().ok_or("画像にできませんでした")?;
+            let png = drawing
+                .png()
+                .ok_or_else(|| i18n::text("viewer-diagram-no-picture").into_owned())?;
             std::fs::write(path, png).map_err(|e| e.to_string())
         });
         Some(match written.await {
-            Ok(()) => Ok(format!("保存しました: {}", to.display()).into()),
-            Err(e) => Err(format!("保存できませんでした: {e}").into()),
+            Ok(()) => {
+                let file = [("file", to.display().to_string().into())];
+                Ok(i18n::text_with("viewer-diagram-saved", file).into())
+            }
+            Err(e) => Err(i18n::text_with("viewer-diagram-not-saved", [("error", e.into())]).into()),
         })
     })
 }
 
 /// Why a Mermaid whose reading `failure` ended is shown as a text alone.
-pub(super) fn not_drawn(failure: &Failure) -> &'static str {
+pub(super) fn not_drawn(failure: &Failure) -> Why {
     match failure {
-        Failure::TimedOut => TOO_LONG,
-        Failure::Crashed | Failure::Stopped => FAILED,
+        Failure::TimedOut => Why::DiagramTooLong,
+        Failure::Crashed | Failure::Stopped => Why::DiagramFailed,
     }
 }
 
@@ -139,7 +148,7 @@ impl Drop for Reading {
 pub(super) fn read_apart(
     text: SharedString,
     cx: &Context<Root>,
-    then: impl FnOnce(&mut Root, Result<Arc<Drawing>, SharedString>, &mut Context<Root>) + 'static,
+    then: impl FnOnce(&mut Root, Result<Arc<Drawing>, Why>, &mut Context<Root>) + 'static,
 ) -> Reading {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
@@ -151,9 +160,9 @@ pub(super) fn read_apart(
         let bytes = text.as_bytes().to_vec();
         match command.map(|command| reader::read(command, bytes, reader::WITHIN, &stopped)) {
             Some(Ok(Contents::Mermaid(diagram))) => Ok(Drawing::new(diagram)),
-            Some(Ok(Contents::OnlyText { why, .. })) => Err(why.into()),
-            Some(Err(failure)) => Err(not_drawn(&failure).into()),
-            _ => Err(FAILED.into()),
+            Some(Ok(Contents::OnlyText { why, .. })) => Err(why),
+            Some(Err(failure)) => Err(not_drawn(&failure)),
+            _ => Err(Why::DiagramFailed),
         }
     });
     let task = cx.spawn(async move |this, cx| {

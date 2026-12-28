@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{Point, Size, fit_scale};
 use gasho_gpui::markdown::{Block, is_mermaid};
 use gpui::{
@@ -36,11 +37,12 @@ use super::super::theme::{FOREGROUND, HIGHLIGHT, RADIUS_XL, TwText, rgb};
 use super::super::tooltip;
 use super::super::{Detail, Root, SidePanel};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
+use super::formats::Why;
 use super::mermaid::GROUND;
 use super::views::{only_text, outcome};
 
-/// What a diagram that is no file is called.
-const NAME: &str = "Mermaid の図";
+/// The id of what a diagram that is no file is called ([`i18n::text`]).
+const NAME: &str = "viewer-diagram-name";
 /// The most room one takes in a text.
 const ROOM: Size = Size {
     width: 800.,
@@ -57,7 +59,7 @@ const IN_PANEL: &str = "dock-file";
 #[derive(Default)]
 pub(super) struct Fences {
     /// What those read say, by their text, or why one is shown as its text alone.
-    read: HashMap<SharedString, Result<Arc<Drawing>, SharedString>>,
+    read: HashMap<SharedString, Result<Arc<Drawing>, Why>>,
     reading: Vec<(SharedString, Reading)>,
     /// Those shown as their text.
     sources: RefCell<HashSet<Fence>>,
@@ -445,7 +447,10 @@ pub(in crate::ui) fn render(
     let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(before.as_ref()?));
     let (shown, block) = match read {
         None => (Shown::Asked, div().min_w_0().child(text())),
-        Some((_, Err(why))) => (Shown::Failed, column().child(only_text(why)).child(text())),
+        Some((_, Err(why))) => (
+            Shown::Failed,
+            column().child(only_text(&why.said().into())).child(text()),
+        ),
         Some((_, Ok(drawing))) => {
             let source = fences.sources.borrow().contains(&fence);
             let (body, tools) = drawn(session, &fence, source, drawing, text, md, path);
@@ -775,22 +780,22 @@ fn tools(
         panel_button(SharedString::from(format!("{name}-{key}")), enabled)
             .debug_selector(move || name.into())
             .border_color(line())
-            .tooltip(tooltip::said(tip.into(), on_viewer))
+            .tooltip(tooltip::said(i18n::text(tip).into(), on_viewer))
             .child(icon(mark, 14., quiet()))
-            .child(label)
+            .child(SharedString::from(i18n::text(label)))
     };
     let large = button(
         "diagram-large",
-        "ウィンドウ全体で見る",
+        "viewer-diagram-large-tip",
         "maximize",
-        "大きく見る",
+        "viewer-diagram-large",
         can_open,
     );
     let save = button(
         "diagram-save",
-        "図を PNG の画像で、この端末に保存する",
+        "viewer-diagram-save-tip",
         "download",
-        "画像で保存",
+        "viewer-diagram-save",
         can_save,
     );
     let (opened, saved, of) = (drawing.clone(), drawing.clone(), fence.clone());
@@ -807,7 +812,7 @@ fn tools(
         .child(
             pressed(large, format!("diagram-large-{key}"), md, cx, move |root, cx| {
                 if can_open {
-                    root.open_diagram(opened.clone(), NAME.into(), cx);
+                    root.open_diagram(opened.clone(), i18n::text(NAME).into(), cx);
                 }
             })
             .button_outline(),
@@ -851,7 +856,7 @@ impl Root {
         fences.reading.push((code, reading));
     }
 
-    fn fence_read(&mut self, code: SharedString, read: Result<Arc<Drawing>, SharedString>, cx: &mut Context<Self>) {
+    fn fence_read(&mut self, code: SharedString, read: Result<Arc<Drawing>, Why>, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -886,7 +891,7 @@ impl Root {
         let in_panel = fence.is_in_panel();
         self.saving_diagram(in_panel, cx);
         self.fences_changed(cx);
-        let saving = diagram::save(drawing, NAME, cx);
+        let saving = diagram::save(drawing, &i18n::text(NAME), cx);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             this.update(cx, |this, cx| {
