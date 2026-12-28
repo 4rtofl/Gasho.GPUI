@@ -290,8 +290,8 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
     // Logs are often larger than a text shown.
     assert!(format_for("a.jsonl", 10 * 1024 * 1024).is_ok());
-    let why = format_for("a.json", 10 * 1024 * 1024 + 1).err();
-    assert!(why.is_some_and(|why| why.contains("10MB まで")), "{why:?}");
+    let why = format_for("a.json", 10 * 1024 * 1024 + 1).err().map(i18n::text);
+    assert!(why.as_ref().is_some_and(|why| why.contains("10MB まで")), "{why:?}");
 }
 
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.

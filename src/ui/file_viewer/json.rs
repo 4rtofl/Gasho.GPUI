@@ -121,13 +121,13 @@ fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
             if text.len() <= MAX_TEXT {
                 Contents::OnlyText {
                     text,
-                    why: Why::JsonBroken { line },
+                    why: Why::BrokenJson { line },
                 }
             } else {
-                Contents::Refused(Why::JsonBrokenLarge { line })
+                Contents::Refused(Why::BrokenLargeJson { line })
             }
         }
-        Err(Halt::TooMany) => Contents::Refused(Why::JsonTooMany),
+        Err(Halt::TooMany) => Contents::Refused(Why::TooManyValues),
     }
 }
 

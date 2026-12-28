@@ -37,23 +37,20 @@ pub(super) enum Contents {
 #[serde(rename_all = "camelCase")]
 pub(super) enum Why {
     /// It breaks the grammar of JSON at this line, and is shown as a text.
-    JsonBroken {
-        line: usize,
-    },
-    /// As [`Why::JsonBroken`], and too large to be shown as a text.
-    JsonBrokenLarge {
-        line: usize,
-    },
-    JsonTooMany,
+    BrokenJson { line: usize },
+    /// As [`Why::BrokenJson`], and too large to be shown as a text.
+    BrokenLargeJson { line: usize },
+    /// More values than a tree is drawn of.
+    TooManyValues,
 }
 
 impl Why {
     pub(super) fn said(self) -> String {
         let at = |id: &str, line: usize| i18n::text_with(id, [("line", i18n::plain(line))]);
         match self {
-            Why::JsonBroken { line } => at("viewer-json-broken", line),
-            Why::JsonBrokenLarge { line } => at("viewer-json-broken-large", line),
-            Why::JsonTooMany => i18n::text("viewer-json-too-many").into_owned(),
+            Why::BrokenJson { line } => at("viewer-json-broken", line),
+            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", line),
+            Why::TooManyValues => i18n::text("viewer-json-too-many").into_owned(),
         }
     }
 }
