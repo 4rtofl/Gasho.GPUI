@@ -13,6 +13,8 @@ use egpui::{IOSSearchBar, IOSSearchBarColors};
 use gpui::{App, Context, ElementId, Entity, Focusable, Window, div, prelude::*, relative, transparent_black};
 
 use super::input::TextInput;
+#[cfg(feature = "canary")]
+use super::theme::RADIUS_LG;
 use super::theme::{FOREGROUND, MUTED_FG, SURFACE, SURFACE_RAISED, border, border_hover};
 
 /// The box's shape: its height, its corners and the room inside its ends, which a screen may set (`className`).
@@ -35,6 +37,13 @@ impl BarShape {
     /// The plugins screen's grid of cards: `h-10`, round.
     pub(super) const PLUGINS: Self = Self {
         height: 40.,
+        ..Self::ROUND
+    };
+
+    /// Over the languages in 設定 › 表示: with the corners of their rows.
+    #[cfg(feature = "canary")]
+    pub(super) const LANGUAGES: Self = Self {
+        radius: Some(RADIUS_LG),
         ..Self::ROUND
     };
 }

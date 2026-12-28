@@ -9,6 +9,7 @@ use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow,
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
@@ -53,6 +54,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
+use super::trial::{OpenFile, opens_file};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -1476,9 +1478,14 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
+    let under_viewer = super::trial::viewing_file(detail);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
+            if under_viewer {
+                return;
+            }
             let viewport = transcript.bounds();
             let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
@@ -2553,7 +2560,8 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 }
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
-/// while the working server is connected (`online`); the other files do nothing.
+/// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
+/// ([`super::trial::opens_file`]).
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
@@ -2562,17 +2570,23 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let image = online && is_attached_image(name);
-    let open = open_attachment(path, name);
-    // A `<button>` while it opens the image: the keys come to it.
+    let open: Option<OpenFile> = if !online {
+        None
+    } else if is_attached_image(name) {
+        Some(Box::new(open_attachment(path, name)))
+    } else {
+        opens_file(path, name)
+    };
+    let opens = open.is_some();
+    // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
-        .when(image, |b| {
+        .when_some(open, |b, open| {
             stop.presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if image {
+        .tooltip(tooltip::text(if opens {
             format!("{path}（押すと表示）")
         } else {
             path.to_owned()
@@ -2589,8 +2603,8 @@ fn attachment_chip(
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(overlay(0x1a)) } else { b })
-        .focus_ring(image.then_some(&stop.focus))
+        .hover_now(move |b| if opens { b.bg(overlay(0x1a)) } else { b })
+        .focus_ring(opens.then_some(&stop.focus))
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
@@ -2905,8 +2919,17 @@ pub(super) fn pretty(input: &str) -> String {
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
 pub(super) fn result_label(content: &str, is_error: bool) -> String {
-    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
-    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+    let count = [("count", content.encode_utf16().count().into())];
+    if is_error {
+        i18n::text_with("conversation-tool-error", count)
+    } else {
+        i18n::text_with("conversation-tool-result", count)
+    }
+}
+
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -3010,7 +3033,7 @@ impl<'a> CallShown<'a> {
                     error: false,
                 },
                 None => FoldPart {
-                    label: "入力".into(),
+                    label: i18n::text("conversation-tool-input").into_owned(),
                     text: pretty(self.input).into(),
                     error: false,
                 },
@@ -3162,7 +3185,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(format!("ツール {} 回", calls.len())),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -3523,19 +3546,45 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, None, cx)
+}
+
+/// As [`markdown_body`], in the Viewer, where `within` scrolls it.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+}
+
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    on_viewer: Option<&ScrollHandle>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
         &Md {
             scale,
             look: Look::Text,
-            stops: &detail.stops,
+            stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             reply: None,
             pictures: None,
             layer: None,
             picks,
+            on_viewer,
             plugin: None,
             cx,
         },
@@ -3583,6 +3632,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            on_viewer: None,
             plugin: None,
             cx,
         },
@@ -3695,11 +3745,14 @@ pub(super) fn render_sent(
                         let press = match file.kind {
                             _ if !online => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(ChipPress::Save {
-                                saving: detail
-                                    .saving_file
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                Some(open) => ChipPress::File(open),
+                                None => ChipPress::Save {
+                                    saving: detail
+                                        .saving_file
+                                        .as_ref()
+                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                },
                             }),
                         };
                         let id = format!("{key}-file-{i}");
@@ -3736,10 +3789,11 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
-/// file, unless one is being saved already (`saving`: whether it is this one).
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), open the file
+/// where a trial feature does, or save the file, unless one is being saved already (`saving`: whether it is this one).
 enum ChipPress {
     Open((Vec<String>, usize)),
+    File(OpenFile),
     Save { saving: Option<bool> },
 }
 
@@ -3757,10 +3811,14 @@ fn file_chip(
         SentFileKind::File => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
-    let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+    let pressed = matches!(
+        press,
+        Some(ChipPress::Open(_) | ChipPress::File(_) | ChipPress::Save { saving: None })
+    );
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "sent-file-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -3780,6 +3838,10 @@ fn file_chip(
                     BUTTON_KEYS,
                     act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                 )
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .cursor_pointer(),
+            Some(ChipPress::File(open)) => stop
+                .presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { saving: None }) => stop
@@ -4858,7 +4920,8 @@ pub(super) mod layer_tests {
     }
 
     // 4rtofl/Gasho.Epic#486: a file the person sent that is not an image opens nothing as its chip is pressed, while the
-    // working server is connected too; an image sent, opened as it is pressed, closes with Esc.
+    // working server is connected too (Gasho Canary's Viewer opens it: `file_viewer/tests.rs`); an image sent, opened as
+    // it is pressed, closes with Esc.
     #[test]
     fn a_chip_of_a_file_that_is_no_image_opens_nothing_and_esc_closes_an_image_sent() {
         let mut cx = TestAppContext::single();
@@ -4889,11 +4952,14 @@ pub(super) mod layer_tests {
             cx.debug_bounds("attachment-thumbnail").is_none(),
             "no picture of a text"
         );
-        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
-        cx.simulate_click(chip.center(), Modifiers::none());
-        redraw(&root, cx);
-        assert!(!attached(&root, cx), "a text opens nothing");
-        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        #[cfg(not(feature = "canary"))]
+        {
+            let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+            cx.simulate_click(chip.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert!(!attached(&root, cx), "a text opens nothing");
+            assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        }
 
         root.update(cx, |root, _| said(root, "shot.png"));
         redraw(&root, cx);
@@ -4904,6 +4970,10 @@ pub(super) mod layer_tests {
         cx.simulate_click(image.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(attached(&root, cx), "the image opens");
+        let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
+        let before = collapsed(cx);
+        cx.simulate_keystrokes("ctrl-b");
+        assert_ne!(collapsed(cx), before, "the screen's keys go on as they did");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!attached(&root, cx), "Esc closes it");
@@ -5304,9 +5374,10 @@ pub(super) mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
+    /// The test platform's text system, which writes down each line it is asked to lay out, and in which size: what the
+    /// window draws.
     #[derive(Default)]
-    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<(String, Pixels)>>);
 
     impl Written {
         /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
@@ -5314,19 +5385,29 @@ pub(super) mod layer_tests {
             let lines = self.0.lock().expect("not poisoned");
             lines
                 .iter()
-                .filter_map(|line| line.strip_suffix('…'))
+                .filter_map(|(line, _)| line.strip_suffix('…'))
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
-            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line == text)
+        }
+
+        /// The sizes the line `text` was drawn in, in px.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn sizes(&self, text: &str) -> Vec<f32> {
+            let lines = self.0.lock().expect("not poisoned");
+            let drawn = lines.iter().filter(|(line, _)| line == text);
+            let mut sizes: Vec<f32> = drawn.map(|(_, size)| f32::from(*size)).collect();
+            sizes.dedup();
+            sizes
         }
 
         /// Whether a line with `part` in it was drawn.
         #[cfg(feature = "canary")]
         pub(in crate::ui) fn says(&self, part: &str) -> bool {
-            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
@@ -5377,7 +5458,7 @@ pub(super) mod layer_tests {
         }
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
-            self.0.lock().expect("not poisoned").push(text.to_owned());
+            (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
             gpui::NoopTextSystem.layout_line(text, font_size, runs)
         }
 
@@ -5411,12 +5492,12 @@ pub(super) mod layer_tests {
                 "the chart is drawn"
             );
             let lines = written.0.lock().expect("not poisoned").clone();
-            assert!(lines.iter().any(|line| line == "XMPL"), "the symbol: {lines:?}");
+            assert!(lines.iter().any(|(line, _)| line == "XMPL"), "the symbol: {lines:?}");
             for name in shown {
-                assert!(lines.iter().any(|line| line == name), "{name}: {lines:?}");
+                assert!(lines.iter().any(|(line, _)| line == name), "{name}: {lines:?}");
             }
             for name in ["NVIDIA Corporation", "NASDAQ"] {
-                assert!(!lines.iter().any(|line| line.contains(name)), "{name}: {lines:?}");
+                assert!(!lines.iter().any(|(line, _)| line.contains(name)), "{name}: {lines:?}");
             }
         }
     }
@@ -6009,6 +6090,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(

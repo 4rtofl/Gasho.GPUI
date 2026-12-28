@@ -97,8 +97,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let url = hub::download_url(&file.server, &file.machine, &file.session_id, &file.path);
             let cookie = hub::cookie(&file.device);
-            let name = attachment::remote_file_name(&file.path);
-            let shared = web_host::share_file(&url, &[("cookie", cookie.as_str())], name).await;
+            let shared = web_host::share_file(&url, &[("cookie", cookie.as_str())], &file.suggested).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&file.machine, &file.session_id)

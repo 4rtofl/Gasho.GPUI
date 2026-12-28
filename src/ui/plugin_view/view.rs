@@ -31,6 +31,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::super::anim;
+use super::super::detail::chat_scale;
 use super::super::dialogs::{PluginAsks, PluginButtonAsk};
 use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
@@ -1888,15 +1889,18 @@ impl PluginView {
         });
     }
 
-    /// Whether the field or the terminal kept by `key` is there to be typed in: drawn, and not behind the dialog of a
-    /// view.
+    /// Whether the field or the terminal kept by `key` is there to be typed in: drawn, and behind neither the dialog of a
+    /// view nor an image or a file open over the window.
     pub(super) fn may_focus(&self, key: &str, cx: &App) -> bool {
         let Some((tree, id)) = (self.tree.as_ref()).and_then(|tree| Some((tree, tree.node_of(key)?))) else {
             return false;
         };
-        let dialog = (self.root.upgrade()).and_then(|root| root.read(cx).plugin_dialog());
+        let (dialog, under_viewer) = (self.root.upgrade()).map_or((None, false), |root| {
+            let root = root.read(cx);
+            (root.plugin_dialog(), root.viewer_shown())
+        });
         self.kept.shows(tree, &self.state, id, None)
-            && dialog.is_none_or(|dialog| {
+            && dialog.map_or(!under_viewer, |dialog| {
                 dialog.instance == self.instance && tree.holding(id).any(|at| tree.state_key(at) == dialog.key)
             })
     }
@@ -2017,6 +2021,9 @@ impl PluginView {
         let columns = boards
             .filter_map(|(id, _)| Some((id, self.columns_of(tree, id)?)))
             .collect();
+        let root = self.root.upgrade();
+        let scale = (root.as_ref()).map_or(1., |root| chat_scale(root.read(cx).chat_text_size));
+        self.kept.read_at(scale);
         Some(Rc::new(Drawing {
             tree: tree.clone(),
             state: self.state.clone(),
@@ -2024,7 +2031,8 @@ impl PluginView {
             key: format!("plugin-view-{}", self.instance).into(),
             plugin: self.key.plugin.clone(),
             in_detail: self.detail().is_some(),
-            root: self.root.upgrade(),
+            scale,
+            root,
             act: Rc::new(move |act, cx: &mut App| {
                 view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
             }),

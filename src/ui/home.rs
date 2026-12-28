@@ -58,7 +58,7 @@ use super::theme::{
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
-use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
+use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher, window_controls};
 
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: Shade = CHART_AMBER;
@@ -415,7 +415,7 @@ pub fn render_home(
     let buttons = &root.home_tiles.buttons;
     buttons.borrow_mut().redraw();
 
-    let header = div()
+    let header = window_controls::vacant()
         .debug_selector(|| "home-header".into())
         .flex()
         .flex_wrap()
@@ -834,7 +834,7 @@ pub fn render_home(
         .scroll_down()
         .track_scroll(&root.home_scroll)
         .child(
-            div()
+            window_controls::page()
                 .debug_selector(|| "home-content".into())
                 .w_full()
                 .max_w(px(MAX_WIDTH))
@@ -3301,6 +3301,7 @@ pub(super) mod tile_sort_tests {
             session_header_hidden: false,
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
+            language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
             plugin_views: Default::default(),

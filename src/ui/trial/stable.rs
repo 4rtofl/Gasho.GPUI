@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -16,7 +17,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    Stateful, StatefulInteractiveElement, Window,
+    SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
@@ -112,6 +113,10 @@ pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
 
 pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
 
+pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarState, _: &FocusHandle) -> bool {
+    false
+}
+
 pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
     None
 }
@@ -166,7 +171,9 @@ pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "";
+pub(in crate::ui) fn theme_words() -> String {
+    String::new()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
 pub(in crate::ui) fn plugin_status(
@@ -176,6 +183,24 @@ pub(in crate::ui) fn plugin_status(
 ) -> Vec<(String, Tone)> {
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: there are no views of the plugins (no wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description").into()
+}
+
+/// 設定 › 表示 has no languages to pick from (no display-language).
+pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
 }
 
 /// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…

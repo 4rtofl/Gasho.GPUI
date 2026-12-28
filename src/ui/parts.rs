@@ -417,6 +417,7 @@ impl Render for Shell {
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .map(|shell| super::trial::watch_keys(shell, &self.root, window))
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
             .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
@@ -519,6 +520,7 @@ impl Shell {
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
+            .children(super::trial::watch_buttons(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -544,6 +546,8 @@ impl Shell {
                 } else {
                     window_controls::HEIGHT
                 };
+                // An image or a file is open over the window on black, in every theme.
+                let over_dark = root.viewer_shown();
                 // With no sidebar, the window is dragged by its top, left of the buttons.
                 b.when(!connected, |b| {
                     b.child(window_controls::drags(
@@ -556,15 +560,14 @@ impl Shell {
                         "window-drag-top",
                     ))
                 })
+                .child(window_controls::tell())
                 // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
                 .child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .child(window_controls::render(window.is_maximized(), height)),
-                    )
+                    deferred(div().absolute().top_0().right_0().child(window_controls::render(
+                        window.is_maximized(),
+                        height,
+                        over_dark,
+                    )))
                     .with_priority(window_controls::PRIORITY),
                 )
             })
@@ -682,6 +685,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// An image or a file is open over the window: the button of the messages sent is not drawn.
+    viewing: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -732,6 +737,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            viewing: detail.viewing(),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -855,6 +861,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     };
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = super::touch::room(window);
+    let mut file_viewer_drawn = false;
     let viewer = live
         .detail
         .as_ref()
@@ -865,8 +872,15 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
-            (None, None) => None,
+            (None, None) => {
+                let file = super::trial::file_viewer(root, viewer_online, window_size, cx);
+                file_viewer_drawn = file.is_some();
+                file
+            }
         });
+    // The palette and the dialog of a plugin's view come over the Viewer, and what is in them says its tooltips.
+    let under_none = root.palette.is_none() && !super::trial::plugin_dialog_open(root);
+    super::tooltip::cover(file_viewer_drawn && under_none, cx);
     div()
         .relative()
         .size_full()
@@ -920,7 +934,7 @@ pub(super) fn window_for_test(
     (root, cx)
 }
 
-/// The pointer the window shows once the mouse is moved to `at`.
+/// The pointer the window shows once the mouse is moved to `at`: the arrow where nothing asks for another.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) -> gpui::CursorStyle {
     cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
@@ -932,8 +946,9 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .as_array()
         .and_then(|windows| windows.iter().find(|w| w["id"] == id))
         .unwrap_or_else(|| panic!("window {id} in {state}"));
-    serde_json::from_value(window["cursor_style"].clone())
-        .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
+    serde_json::from_value::<Option<gpui::CursorStyle>>(window["cursor_style"].clone())
+        .unwrap_or_else(|e| panic!("the pointer over {at:?}: {e}, in {window}"))
+        .unwrap_or_default()
 }
 
 /// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its

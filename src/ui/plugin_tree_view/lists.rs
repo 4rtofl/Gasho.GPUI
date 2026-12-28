@@ -32,11 +32,13 @@ fn wide(text: &str, size: f32) -> f32 {
     text.split('\n').map(line).fold(0., f32::max) * size
 }
 
-/// How wide the node `id` of a table is about, to share the table's room among its columns by.
-fn extent(tree: &Tree, id: NodeId) -> f32 {
-    let all = |ids: &[NodeId]| ids.iter().map(|&id| extent(tree, id)).collect::<Vec<_>>();
+/// How wide the node `id` of a table is about, its text `scale` times the standard size ([`Drawing::scale`]), to share the
+/// table's room among its columns by.
+fn extent(tree: &Tree, id: NodeId, scale: f32) -> f32 {
+    let all = |ids: &[NodeId]| ids.iter().map(|&id| extent(tree, id, scale)).collect::<Vec<_>>();
+    let read = |text: &str, size: f32| wide(text, size * scale);
     match &tree.nodes[id].part {
-        Part::Text { text, style, .. } => wide(
+        Part::Text { text, style, .. } => read(
             text,
             match style {
                 TextStyle::Small => 12.,
@@ -44,13 +46,13 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
                 _ => 14.,
             },
         ),
-        Part::Markdown { text, .. } | Part::Code { text, .. } => wide(text, 14.),
-        Part::Badge { label, icon, .. } => wide(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
+        Part::Markdown { text, .. } | Part::Code { text, .. } => read(text, 14.),
+        Part::Badge { label, icon, .. } => read(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
         Part::Button { label, icon, .. } => wide(label, 14.) + 22. + if icon.is_some() { 20. } else { 0. },
         Part::Menu { label, .. } => wide(label, 14.) + 42.,
-        Part::Link { label, .. } => wide(label, 14.),
+        Part::Link { label, .. } => read(label, 14.),
         Part::Checkbox { label, .. } => wide(label, 14.) + 44.,
-        Part::Time { .. } => 72.,
+        Part::Time { .. } => 72. * scale,
         Part::Icon(_) => 16.,
         Part::Image { max_width, .. } => max_width.map_or(WIDEST, |width| width as f32),
         Part::Stack {
@@ -60,13 +62,15 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
     }
 }
 
-/// How wide the columns of a table are at least: as their widest cell, within limits. What is over is shared among
-/// them.
-fn widths(tree: &Tree, columns: &[Column], rows: &[Vec<NodeId>]) -> Vec<f32> {
-    let mut widest: Vec<f32> = columns.iter().map(|column| wide(&column.label, 12.)).collect();
+/// How wide the columns of a table are at least, its text `scale` times the standard size: as their widest cell, within
+/// limits. What is over is shared among them.
+fn widths(tree: &Tree, columns: &[Column], rows: &[Vec<NodeId>], scale: f32) -> Vec<f32> {
+    let mut widest: Vec<f32> = (columns.iter())
+        .map(|column| wide(&column.label, 12. * scale))
+        .collect();
     for row in rows {
         for (width, &cell) in widest.iter_mut().zip(row) {
-            *width = width.max(extent(tree, cell));
+            *width = width.max(extent(tree, cell, scale));
         }
     }
     (widest.into_iter())
@@ -134,7 +138,7 @@ impl Drawing {
                     .px(px(8.))
                     .py(px(4.))
                     .cursor_pointer()
-                    .tw_text_xs()
+                    .tw_text_xs_by(self.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .hover_now(|s| s.text_color(FOREGROUND()))
@@ -207,9 +211,10 @@ impl Drawing {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(line(div().tw_text_sm().text_color(FOREGROUND())).child(title.clone()))
+            .child(line(div().tw_text_sm_by(self.scale).text_color(FOREGROUND())).child(title.clone()))
             .children(
-                (subtitle.clone()).map(|subtitle| line(div().tw_text_xs().text_color(MUTED_ON_GRAY())).child(subtitle)),
+                (subtitle.clone())
+                    .map(|subtitle| line(div().tw_text_xs_by(self.scale).text_color(MUTED_ON_GRAY())).child(subtitle)),
             )
             .when_some(says.clone(), |words, says| words.tooltip(tooltip::text(says)));
         let in_line = || div().min_w_0().flex().items_center().gap(px(8.));
@@ -266,7 +271,9 @@ impl Drawing {
 
     fn table(self: &Rc<Self>, id: NodeId, columns: &[Column], rows: &[Vec<NodeId>], cx: &App) -> AnyElement {
         let key = self.tree.state_key(id);
-        let widths = self.kept.widths_of(key, || widths(&self.tree, columns, rows));
+        let widths = self
+            .kept
+            .widths_of(key, || widths(&self.tree, columns, rows, self.scale));
         let scroll = self.kept.scroll_of(key, 0);
         let heads = (columns.iter().zip(widths.iter()))
             .map(|(column, &width)| cell(width, column.numeric).child(column.label.clone()));
@@ -275,14 +282,14 @@ impl Drawing {
             .w_full()
             .flex()
             .flex_col()
-            .tw_text_sm()
+            .tw_text_sm_by(self.scale)
             .child(
                 div()
                     .w_full()
                     .flex()
                     .border_b_1()
                     .border_color(border())
-                    .tw_text_xs()
+                    .tw_text_xs_by(self.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .children(heads),
@@ -338,9 +345,11 @@ mod tests {
         let Part::Table { columns, rows } = &tree.nodes[3].part else {
             panic!("a table");
         };
-        assert_eq!(
-            widths(&tree, columns, rows),
-            [NARROWEST, 4. * 14. + 2. * CELL_X, WIDEST]
-        );
+        for (scale, name) in [(1., 14.), (20. / 14., 20.)] {
+            assert_eq!(
+                widths(&tree, columns, rows, scale),
+                [NARROWEST, 4. * name + 2. * CELL_X, WIDEST]
+            );
+        }
     }
 }

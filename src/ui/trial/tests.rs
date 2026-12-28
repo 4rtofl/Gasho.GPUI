@@ -8,6 +8,9 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::ENGLISH;
+use gasho_gpui::i18n::JAPANESE;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -23,7 +26,7 @@ use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
-use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
+use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, language_at_start, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
 /// Reactions, and switches the model, the effort, Ultracode and Fast; s2 is pinned.
@@ -116,6 +119,49 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     }))
     .expect("the settings");
     assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
+/// 設定 › 表示 has no languages to pick from (display-language).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
+    let saved: gasho_gpui::config::Config =
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    for os in [Some("en-US"), Some("ja-JP"), None] {
+        for saved in [Some(&saved), None] {
+            assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
+        }
+    }
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-language"));
+}
+
+/// Gasho Canary: the screens open in the language picked, or else in the OS's, or else in English.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
+    let picked = |language: Option<&str>| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    };
+    for (saved, os, language) in [
+        (Some("en"), Some("ja-JP"), &ENGLISH),
+        (Some("ja"), Some("en-US"), &JAPANESE),
+        (None, Some("ja-JP"), &JAPANESE),
+        (None, Some("en-GB"), &ENGLISH),
+        (None, Some("fr-FR"), &ENGLISH),
+    ] {
+        assert_eq!(
+            language_at_start(Some(&picked(saved)), os),
+            language,
+            "{saved:?} on {os:?}"
+        );
+    }
+    assert_eq!(language_at_start(None, Some("ja-JP")), &JAPANESE);
 }
 
 /// Gasho: Light picked in Gasho Canary's settings does nothing (theme-setting), and a theme plugin of light colors
@@ -268,6 +314,77 @@ fn gasho_canary_has_the_trial_features() {
     );
     assert!(!drawn(cx, "tab-close-s2"));
     assert!(drawn(cx, "reactions-heading"), "reactions");
+}
+
+/// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
+/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
+/// tried in `file_viewer/tests.rs`.)
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_opens_no_viewer_of_a_file() {
+    use super::super::test_hub::{Server, not_found};
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let hub = Server::start(|_| not_found());
+    let url = hub.url.clone();
+    let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    };
+    let viewing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().expect("the session is open").viewing())
+    };
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.connected.server = url;
+        let detail = live.detail.as_mut().expect("the session is open");
+        detail.transcript.entries = [
+            json!({"uuid": "u", "role": "user", "blocks": [
+                {"type": "text", "text": "見て\n@/home/me/gasho/attachments/s1/20261222T123456-1-a.zip"}
+            ]}),
+            json!({"uuid": "a", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "SendUserFile",
+                 "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
+            ]}),
+        ]
+        .map(|entry| serde_json::from_value(entry).expect("an entry"))
+        .to_vec();
+        detail.transcript.revision += 1;
+    });
+    redraw(&root, cx);
+
+    let chip = cx.debug_bounds("attachment-chip").expect("the person's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(!cx.did_prompt_for_new_path());
+
+    let chip = cx.debug_bounds("sent-file-chip").expect("Claude's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    cx.simulate_new_path_selection(|_| None);
+
+    root.update(cx, |root, cx| {
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+    assert_eq!(hub.routes(), Vec::<String>::new());
 }
 
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
