@@ -9,7 +9,8 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::font::{self, Font};
-use super::{MAX_BYTES, TOO_LARGE};
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, excel};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,8 +18,13 @@ use super::{MAX_BYTES, TOO_LARGE};
 pub(super) enum Contents {
     Text(String),
     Font(Box<Font>),
-    /// The id of why the file cannot be read ([`i18n::text`]): it is broken, or is of a kind that is not shown. The
-    /// process that reads it does not know the language the window is in.
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
+    /// The id of why the file cannot be read ([`i18n::text`]): it has a password, is broken, or is of a kind that is not
+    /// shown. The process that reads it does not know the language the window is in.
     Refused(String),
     /// The bytes are not of the format.
     Unknown,
@@ -32,8 +38,8 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes. The number says what is asked for of a file that is not shown at once: of a font, how many of the
-    /// last bytes are the text typed for its specimen.
+    /// Reads the bytes. The number says what is asked for of a file that is not shown at once: of a workbook, the sheet of
+    /// this number, from 0; of a font, how many of the last bytes are the text typed for its specimen.
     pub(super) read: fn(Vec<u8>, usize) -> Contents,
 }
 
@@ -45,6 +51,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         read: font::read,
+    },
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: excel::read,
     },
     Format {
         id: "text",
@@ -86,7 +99,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }

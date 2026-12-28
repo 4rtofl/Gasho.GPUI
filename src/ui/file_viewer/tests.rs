@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; and those of 4rtofl/Gasho.GPUI#725, on a font.
+//! (Linux), and on the parts under it; and those of 4rtofl/Gasho.GPUI#725, on a font, and 4rtofl/Gasho.GPUI#709, on a
+//! workbook.
 
 use std::path::Path;
 
@@ -320,13 +321,17 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
 }
 
 #[test]
-fn a_font_is_read_as_one_whatever_the_case_of_its_name() {
+fn a_font_or_a_workbook_is_read_as_one_whatever_the_case_of_its_name() {
     for (name, id) in [
         ("a.ttf", "font"),
         ("見本.OTF", "font"),
         ("a.woff2", "font"),
         ("a.ttf.txt", "text"),
         ("ttf", "text"),
+        ("a.xlsx", "excel"),
+        ("売上.XLS", "excel"),
+        ("a.xlsx.txt", "text"),
+        ("xlsx", "text"),
     ] {
         assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
     }
@@ -506,7 +511,7 @@ mod window {
     use serde_json::json;
 
     use super::super::super::detail::layer_tests::Written;
-    use super::super::super::focus_ring::focus_visible;
+    use super::super::super::focus_ring::{self, focus_visible};
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
@@ -1670,6 +1675,499 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A process that reads a workbook of two sheets, as `excel.rs` answers one: a cell starts with DEL, or with
+    /// U+0080 when it has a number.
+    fn two_sheets() -> Command {
+        sh(r#"cat > /dev/null
+            names='"names":["売上","内訳"]'
+            if [ "$PART" = 0 ]; then
+                printf '{"sheet":{%s,"table":{"rows":["\177題","\177日付\302\200¥1,980"],"widths":[194,362],' "$names"
+                printf '"merged":[{"top":0,"left":0,"bottom":0,"right":1}],"cut":false}}}'
+            else
+                printf '{"sheet":{%s,"table":{"rows":["\177second"],"widths":[330,0],"merged":[],"cut":true}}}' "$names"
+            fi"#)
+    }
+
+    fn opened<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/book.xlsx");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    fn click_tab(root: &Entity<Root>, cx: &mut VisualTestContext, first: bool) {
+        let tabs = cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+        let x = if first {
+            tabs.left() + px(15.)
+        } else {
+            tabs.right() - px(15.)
+        };
+        cx.simulate_click(point(x, tabs.center().y), Modifiers::none());
+        redraw(root, cx);
+    }
+
+    // Conditions 1 and 5 of #709. What is read of an xlsx and an xls is tried in `excel/tests.rs`.
+    #[test]
+    fn a_workbook_shows_its_first_sheet_and_the_one_whose_tab_is_pressed() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        let first = [
+            "file-viewer-cell A1 題",
+            "file-viewer-cell A2 日付",
+            "file-viewer-cell B2 ¥1,980",
+        ];
+        for cell in first {
+            assert!(drawn(cx, cell), "{cell}");
+        }
+        assert!(drawn(cx, "file-viewer-column B") && drawn(cx, "file-viewer-row 2"));
+        let title = cx.debug_bounds(first[0]).unwrap();
+        let columns = ["file-viewer-column A", "file-viewer-column B"].map(|name| cx.debug_bounds(name).unwrap());
+        assert_eq!(
+            (title.left(), title.right()),
+            (columns[0].left(), columns[1].right()),
+            "one cell over both columns"
+        );
+
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, "file-viewer-cell A1 second"));
+        assert!(!drawn(cx, first[1]));
+        assert!(drawn(cx, "file-viewer-cut 大きいので、1 行めまで表示しています。"));
+
+        click_tab(&root, cx, true);
+        assert!(drawn(cx, first[1]));
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+    }
+
+    // Condition 6 of #709.
+    #[test]
+    fn only_the_rows_near_those_in_view_are_drawn_and_the_headings_stay() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":["
+                    for (i = 1; i <= 100000; i++) printf "%s\"\177r%d\"", (i > 1 ? "," : ""), i
+                    printf "],\"widths\":[300],\"merged\":[],\"cut\":false}}}"
+                }'"#)
+        });
+        assert!(drawn(cx, "file-viewer-cell A1 r1"));
+        assert!(!drawn(cx, "file-viewer-cell A100 r100"));
+        let heading = cx.debug_bounds("file-viewer-column A").unwrap();
+
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        let scroll = |cx: &mut VisualTestContext, by: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: table.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+        };
+        scroll(cx, -24. * 50_000.);
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A50001 r50001"));
+        assert!(drawn(cx, "file-viewer-row 50001"));
+        assert!(!drawn(cx, "file-viewer-cell A1 r1"));
+        assert!(!drawn(cx, "file-viewer-cell A50100 r50100"));
+        assert_eq!(cx.debug_bounds("file-viewer-column A").unwrap(), heading);
+
+        // So far down, f32 has no smaller step than 0.125: a slow scroll moves the table all the same.
+        let down = |cx: &mut VisualTestContext| -cx.debug_bounds("file-viewer-cell A50001 r50001").unwrap().top();
+        let before = down(cx);
+        for _ in 0..40 {
+            scroll(cx, -0.05);
+        }
+        assert_eq!(down(cx) - before, px(2.), "it is drawn there by itself");
+
+        // The keys go on from the cell picked, and the table scrolls to the one they come to.
+        cx.simulate_keystrokes("pagedown pagedown down");
+        redraw(&root, cx);
+        let row = 1 + root.update(cx, |root, _| {
+            root.viewed_table().expect("the table is read").place().0.0
+        });
+        assert!((20..200).contains(&row), "two pages down: {row}");
+        for shown in ["cell", "picked"] {
+            assert!(
+                drawn(cx, format!("file-viewer-{shown} A{row} r{row}").leak()),
+                "{shown} {row}"
+            );
+        }
+
+        // With the palette over it, it stays where it is.
+        scroll(cx, -24. * 50_000.);
+        root.update(cx, |root, _| root.palette = Some(0));
+        redraw(&root, cx);
+        let place = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.viewed_table().unwrap().place().1);
+        let before = place(cx);
+        assert!(before.y < px(-24. * 50_000.), "{before:?}");
+        for _ in 0..40 {
+            scroll(cx, -0.05);
+        }
+        assert_eq!(place(cx), before);
+    }
+
+    // Condition 7 of #709.
+    #[test]
+    fn the_cell_pressed_is_copied() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        click(&root, cx, "file-viewer-cell B2 ¥1,980");
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+        assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
+
+        // Pressed at its end, over a column it has no text in, a merged cell is the one it starts in.
+        let title = cx.debug_bounds("file-viewer-cell A1 題").unwrap();
+        cx.simulate_click(point(title.right() - px(5.), title.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked A1 題"));
+        assert_eq!(copied(cx).as_deref(), Some("題"));
+    }
+
+    // The tab of the sheet shown takes the focus from a press itself, of any button: ← and → then went to other sheets.
+    #[test]
+    fn the_keys_go_from_cell_to_cell_after_the_tab_of_the_sheet_shown_is_pressed() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        for button in [MouseButton::Left, MouseButton::Right] {
+            click(&root, cx, "file-viewer-cell A2 日付");
+            let tabs = cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+            let first = point(tabs.left() + px(15.), tabs.center().y);
+            cx.simulate_mouse_down(first, button, Modifiers::none());
+            cx.simulate_mouse_up(first, button, Modifiers::none());
+            redraw(&root, cx);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"), "{button:?}");
+        }
+    }
+
+    // Condition 7 of #709: Ctrl+C copies the cell picked with the focus on any part of the Viewer.
+    #[test]
+    fn the_keys_alone_go_from_cell_to_cell_and_from_sheet_to_sheet() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's", "as the mouse opened it");
+        assert_eq!(copied(cx).as_deref(), Some("題"));
+        for control in [
+            "viewer:close",
+            "viewer:table",
+            "viewer:picked",
+            "viewer:sheets",
+            "viewer:open-elsewhere",
+            "viewer:save",
+            "viewer:close",
+            "viewer:table",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked A2 日付"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.), px(0.)],
+            "within the round corners of the box, which gpui does not cut it to"
+        );
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
+
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "up");
+        assert_eq!(at(&root, cx), "viewer:table", "a text all in view scrolls for no key");
+        assert!(drawn(cx, "file-viewer-picked A1 題"));
+        press_and_let_go(&root, cx, "down");
+
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "right");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 second"));
+        assert_eq!(at(&root, cx), "viewer:sheets", "it keeps the keys");
+        assert_eq!(copied(cx).as_deref(), Some("second"));
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked B1 "));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        cx.simulate_keystrokes("ctrl-c");
+        let kept = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(kept.as_deref(), Some("before"), "an empty cell copies nothing");
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "left");
+        assert!(
+            drawn(cx, "file-viewer-picked B2 ¥1,980"),
+            "the first sheet is as it was left"
+        );
+    }
+
+    #[test]
+    fn the_tab_of_the_sheet_shown_stays_in_view_as_the_window_is_made_narrower() {
+        fn forty_one_sheets() -> Command {
+            sh(r#"cat > /dev/null
+                names=$(printf '"2026年の%s月",' $(seq 40))
+                printf '{"sheet":{"names":[%s"計"],"table":{"rows":["\177題"],"widths":[194],' "$names"
+                printf '"merged":[],"cut":false}}}'"#)
+        }
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, forty_one_sheets);
+        tab_until(&root, cx, |at| at == "viewer:sheets");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        for width in [1400., 800.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let [stage, tabs] = ["file-viewer-stage", "file-viewer-sheets"].map(|name| cx.debug_bounds(name).unwrap());
+            assert!(tabs.left() < stage.left(), "there is no room for them all: {width}");
+            assert!(tabs.right() <= stage.right(), "the last is in view: {width}");
+        }
+    }
+
+    // 「保存」 gives up the focus as the working server goes offline: the window has the keys then.
+    #[test]
+    fn the_keys_go_from_cell_to_cell_once_the_button_they_were_on_is_disabled() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        cx.update(|window, _| window.activate_window());
+        click(&root, cx, "file-viewer-cell A2 日付");
+        tab_until(&root, cx, |at| at == "viewer:save");
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(false)].into();
+            cx.notify();
+        });
+        settle(&root, cx);
+        assert!(!at(&root, cx).starts_with("viewer:"), "{}", at(&root, cx));
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+        assert_eq!(at(&root, cx), "viewer:table");
+    }
+
+    // Excel has at most 32,767 characters in a cell. Another program may write more.
+    #[test]
+    fn the_start_of_a_text_longer_than_excel_has_is_shown_and_all_of_it_copied() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (_root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":[\"\177"
+                    for (i = 1; i <= 40000; i++) printf "a"
+                    printf "\"],\"widths\":[4000],\"merged\":[],\"cut\":false}}}"
+                }'"#)
+        });
+        let shown = format!("file-viewer-picked A1 {}…", "a".repeat(32_767));
+        assert!(drawn(cx, shown.leak()));
+        assert_eq!(copied(cx).map(|text| text.len()), Some(40_000));
+    }
+
+    #[test]
+    fn the_keys_scroll_the_text_of_a_cell_with_more_lines_than_there_is_room_for() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"sheet":{"names":["a"],"table":{"rows":["\1771\\n2\\n3\\n4\\n5\\n6","\177\177next"],'
+                printf '"widths":[300,300],"merged":[{"top":0,"left":0,"bottom":0,"right":1}],"cut":false}}}'"#)
+        });
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        let text = cx.debug_bounds("file-viewer-picked-text").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: text.origin + point(px(5.), px(5.)),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(top(cx), first, "a move across does not scroll it down");
+        tab_until(&root, cx, |at| at == "viewer:picked");
+        // Six lines of 20px, two of them in view.
+        for (key, scrolled) in [
+            ("down", 20.),
+            ("pagedown", 60.),
+            ("pagedown", 80.),
+            ("up", 60.),
+            ("home", 0.),
+            ("end", 80.),
+        ] {
+            press_and_let_go(&root, cx, key);
+            assert_eq!((first - top(cx)).round(), scrolled, "{key}");
+        }
+        assert_eq!(at(&root, cx), "viewer:picked");
+
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(
+            (first - top(cx)).round(),
+            80.,
+            "still in the cell merged over both columns"
+        );
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked B2 next"));
+        assert_eq!(top(cx), first, "another cell is read from its first line");
+    }
+
+    // A file opened by a key leaves what was picked of the conversation picked, under the Viewer.
+    #[test]
+    fn a_cell_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_sheets);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: word,
+            modifiers: Modifiers::none(),
+            click_count: 3,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        let before = root.read_with(cx, |root, cx| root.picked_text(cx));
+        assert_eq!(before.as_deref(), Some("前の段落。"));
+
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/book.xlsx".into(), "book.xlsx".into(), None, cx)
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked A1 題"));
+        assert_eq!(copied(cx).as_deref(), Some("題"));
+    }
+
+    // Condition 8 of #709.
+    #[test]
+    fn a_workbook_that_is_refused_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-excel-locked"}'"#)
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said パスワードなどで保護されているので、開けません。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+    }
+
+    #[test]
+    fn a_sheet_that_cannot_be_read_leaves_the_others_as_they_were() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click_tab(&root, cx, false);
+        // The file is open: it is this sheet alone that is not.
+        assert!(drawn(
+            cx,
+            "file-viewer-sheet-said このシートは読めませんでした。「別のアプリで開く」で開いてください。"
+        ));
+        click_tab(&root, cx, true);
+        assert!(drawn(cx, "file-viewer-cell A1 題"));
+        // Its tab reads it again, also pressed while it is the one shown.
+        click_tab(&root, cx, false);
+        assert!(!drawn(cx, "file-viewer-cell A1 second"));
+        READER.set(Some(two_sheets));
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, "file-viewer-cell A1 second"));
+    }
+
+    // The sheets read are let go of once they are large together.
+    #[test]
+    fn a_sheet_let_go_of_is_read_again_and_is_as_it_was_left() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        click(&root, cx, "file-viewer-cell B2 ¥1,980");
+        click_tab(&root, cx, false);
+        root.update(cx, |root, _| root.viewed_sheets().unwrap().let_go(0));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 second"), "not the one shown");
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click_tab(&root, cx, true);
+        assert!(!drawn(cx, "file-viewer-table"), "it is read again");
+        READER.set(Some(two_sheets));
+        click_tab(&root, cx, true);
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+    }
+
+    #[test]
+    fn another_tab_pressed_stops_what_reads_the_sheet() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        root.update(cx, |root, cx| {
+            root.show_viewed_sheet(1, cx);
+            let stop = root.viewed_sheets().unwrap().reading().expect("it is read");
+            assert!(!stop.load(Ordering::Relaxed));
+            root.show_viewed_sheet(0, cx);
+            assert!(stop.load(Ordering::Relaxed));
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 題"));
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, "file-viewer-cell A1 second"), "it can be read again");
+    }
+
+    #[test]
+    fn the_tab_the_keys_come_to_is_in_view_where_there_are_many() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"sheet":{"names":["a"'
+                for sheet in $(seq 2 40); do printf ',"%s 枚めのシート"' "$sheet"; done
+                printf '],"table":{"rows":["\177%s"],"widths":[300],"merged":[],"cut":false}}}' "$PART""#)
+        });
+        cx.update(|window, _| window.activate_window());
+        let tabs = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+        assert!(tabs(cx).right() > px(1400.), "past the window");
+        tab_until(&root, cx, |at| at == "viewer:sheets");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 39"));
+        assert!(tabs(cx).right() <= px(1400.), "{:?}", tabs(cx));
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        assert!(tabs(cx).left() >= px(0.), "{:?}", tabs(cx));
+    }
+
+    #[test]
+    fn a_sheet_without_a_cell_says_so_and_is_read_once() {
+        const EMPTY: &str = "file-viewer-sheet-said このシートには、表示できるセルがありません。";
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        READER.set(Some(|| {
+            sh(
+                r#"cat > /dev/null; printf '{"sheet":{"names":[],"table":{"rows":[],"widths":[],"merged":[],"cut":false}}}'"#,
+            )
+        }));
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, EMPTY));
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click_tab(&root, cx, true);
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, EMPTY));
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

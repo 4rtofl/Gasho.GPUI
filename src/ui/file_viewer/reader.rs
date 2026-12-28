@@ -56,7 +56,7 @@ impl Failure {
 
 #[cfg(test)]
 thread_local! {
-    /// What reads the files of a test in place of the app, which a test is not. It is given the part of the file alone.
+    /// What reads the files of a test in place of the app, which a test is not. `$PART` tells it the part of the file.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
@@ -65,7 +65,7 @@ pub(super) fn command(format: &Format, part: usize) -> Command {
     #[cfg(test)]
     if let Some(reader) = READER.get() {
         let mut reader = reader();
-        reader.arg(part.to_string());
+        reader.env("PART", part.to_string());
         return reader;
     }
     // On Linux, the file the app runs from, also after an update put another in its place.

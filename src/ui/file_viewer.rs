@@ -10,12 +10,16 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 
+mod excel;
 mod font;
 mod font_pane;
 mod formats;
+mod grid;
 mod local;
 mod memory;
 mod reader;
+mod sheets;
+mod table;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -38,6 +42,8 @@ use gpui::{
 
 use self::font_pane::FontPane;
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::grid::TablePane;
+use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -57,6 +63,10 @@ const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
 /// The font among the parts of the Viewer the keys come to, called as the links of a Markdown are: Space presses none.
 const FONT: &str = "file-viewer-font";
+/// The id of the table shown among the stops of the Viewer.
+const TABLE: &str = "table";
+/// The text of the cell picked in it.
+const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -151,6 +161,7 @@ enum Stage {
     Text(Box<TextPane>),
     /// A font, and the field of the text it is shown with.
     Font(Entity<FontPane>, Entity<TextInput>),
+    Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -274,11 +285,13 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     }
 }
 
-/// What is picked of the text of the file open in the Viewer.
+/// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
     match &viewer.stage {
         Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        // An empty cell leaves what was copied before.
+        Stage::Sheets(pane) => Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty()),
         _ => None,
     }
 }
@@ -434,6 +447,9 @@ impl Root {
                 let pane = cx.new(|cx| FontPane::new(format, bytes, *font, field.clone(), stop.clone(), cx));
                 Stage::Font(pane, field)
             }
+            Ok((Contents::Sheet { names, table }, bytes)) => {
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+            }
             Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
@@ -458,6 +474,18 @@ impl Root {
             Stage::Font(pane, _) => Some(pane.read(cx).scroll.clone()),
             _ => None,
         }
+    }
+
+    fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sheets(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// The table shown, whatever file it is of.
+    fn viewed_table(&mut self) -> Option<&mut TablePane> {
+        self.viewed_sheets()?.table_mut()
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -833,6 +861,7 @@ fn render_stage(
             let pressed = detail.viewer_stops.get(FONT, cx).tab_stop(false);
             return stage.bg(SURFACE()).track_focus(&pressed).child(pane.clone());
         }
+        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => i18n::text("viewer-loading").into(),
     };
