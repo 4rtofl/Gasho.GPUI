@@ -32,6 +32,9 @@ fn paired() -> Config {
         session_header_hidden: false,
         ctrl_enter_send: false,
         sent_cards: Vec::new(),
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),

@@ -915,6 +915,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             profile: None,
             tables: false,
             g2rusl: false,
+            orchestration: false,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),
@@ -979,6 +980,7 @@ fn sends_the_session_commands_and_reads_their_results() {
         },
         Launch {
             account: None,
+            orchestration: None,
             machine: "m1".into(),
             cwd: "/a".into(),
             name: None,
@@ -1057,6 +1059,7 @@ fn a_launch_is_sent_again_with_trust_only_once_agreed() {
     until(&events, |e| (*e == Event::Connected).then_some(()));
     let launch = Launch {
         account: None,
+        orchestration: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: None,
@@ -1099,6 +1102,7 @@ fn a_launch_declined_to_trust_is_not_sent_again() {
     let mut flow = LaunchFlow::default();
     let launch = Launch {
         account: None,
+        orchestration: None,
         machine: "m1".into(),
         cwd: "/new".into(),
         name: Some("x".into()),

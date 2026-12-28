@@ -7,8 +7,8 @@
 //! used (the last 24 hours, by kind, and a year of days as a heatmap), then the latest operations, the working servers
 //! and their memory. As many columns as the home's width holds, from two to five.
 
-use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_50, NEUTRAL_100, NEUTRAL_700, Tint};
+use crate::ui::theme::{RED_400, Shade, overlay, rgb, shadow};
 use crate::ui::touch::ScrollsDown as _;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -34,8 +34,8 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, SharedString, Window, div, prelude::*, px, relative, rgba,
+    AnyElement, App, Context, CursorStyle, FocusHandle, FontWeight, Keystroke, MouseButton, MouseDownEvent, Pixels,
+    Point, Rgba, SharedString, Window, div, prelude::*, px, relative,
 };
 use web_time::{SystemTime, UNIX_EPOCH};
 
@@ -49,19 +49,20 @@ use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
-use super::stat_card::{self, CHART_BLUE, CardTrend, StatCard, stat_card, tile_surface};
+use super::stat_card::{self, CHART_AMBER, CHART_BLUE, CHART_RED, CardTrend, StatCard, stat_card, tile_surface};
 use super::tab_stops;
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, NEUTRAL_400, PRIMARY, PRIMARY_FG,
-    RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha, with_ring,
+    AMBER, AMBER_300, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, PRIMARY,
+    PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwShadow, TwText, VIOLET, VIOLET_200, alpha,
+    with_ring,
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher};
 
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
-const METER_AMBER: u32 = 0xf59e0b;
-const METER_EMERALD: u32 = 0x10b981;
+const METER_AMBER: Shade = CHART_AMBER;
+const METER_EMERALD: Shade = Shade::new(0x10b981, 0x059669);
 /// A meter's fill as its share changes (`transition-[width] duration-500`, `stat-card.tsx`, `memory-meters.tsx`).
 const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
@@ -387,10 +388,6 @@ fn collapse_spaces(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn white(alpha: u8) -> Rgba {
-    rgba(0xffffff00 | alpha as u32)
-}
-
 pub fn render_home(
     live: &Live,
     root: &Root,
@@ -503,7 +500,7 @@ pub fn render_home(
 
     let wide = super::touch::room(window).width >= px(stat_card::NARROW);
     let reduced = anim::motion_reduced(cx);
-    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: u32| {
+    let stat = |label: &'static str, name: &'static str, count: &dashboard::StateCount, color: Shade| {
         stat_card(
             StatCard {
                 label,
@@ -763,16 +760,12 @@ pub fn render_home(
                 // `dark:hover:bg-white/[0.06] dark:hover:text-neutral-200`, over `transition-[color,background-color]`.
                 .hover_along(|grip, along| {
                     let color = mix_oklab(NEUTRAL_500().into(), NEUTRAL_200().into(), along);
-                    grip.bg(mix_oklab(
-                        alpha(0xffffff, 0).into(),
-                        alpha(0xffffff, 0x0f).into(),
-                        along,
-                    ))
-                    .child(icon("grip-horizontal", 16., color))
+                    grip.bg(mix_oklab(overlay(0).into(), overlay(0x0f).into(), along))
+                        .child(icon("grip-horizontal", 16., color))
                 })
                 // `dark:focus-visible:ring-white/40`.
                 .focus_ring(Some(&focus.handle))
-                .ring_color(alpha(0xffffff, 0x66));
+                .ring_color(overlay(0x66));
             // gasho-web's BentoItem: the tile, which moves while dragged, with its handle at the middle of its top
             // edge, shown while the pointer is over the tile (`group-hover/tile:opacity-100`) and while it is dragged.
             let body = div()
@@ -787,9 +780,9 @@ pub fn render_home(
                 // `shadow-2xl ring-1 shadow-black/50 dark:ring-white/20`.
                 .when(lifted, |b| {
                     b.shadow(with_ring(
-                        TwShadow::Xl2.colored(alpha(0x000000, 0x80)),
+                        TwShadow::Xl2.colored(shadow(alpha(0x000000, 0x80))),
                         1.,
-                        alpha(0xffffff, 0x33),
+                        overlay(0x33),
                     ))
                 })
                 .hover_along(move |body, along| {
@@ -829,7 +822,7 @@ pub fn render_home(
                             .rounded(px(RADIUS_2XL))
                             .border_1()
                             .border_dashed()
-                            .border_color(alpha(0xffffff, 0x33)),
+                            .border_color(overlay(0x33)),
                     )
                 })
                 .child(sort.item((), id, generation, body))
@@ -989,7 +982,7 @@ fn render_sessions<'a>(
             .rounded(px(RADIUS_XL))
             .border_1()
             .border_dashed()
-            .border_color(white(0x1a))
+            .border_color(overlay(0x1a))
             .child(nothing(
                 live,
                 "sessions",
@@ -1009,10 +1002,10 @@ fn render_sessions<'a>(
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
                     .border_1()
-                    .border_color(white(0x1a))
+                    .border_color(overlay(0x1a))
                     .tw_text_sm()
                     .cursor_pointer()
-                    .hover_now(|b| b.border_color(white(0x38)))
+                    .hover_now(|b| b.border_color(overlay(0x38)))
                     .child(icon("rocket", 16., FOREGROUND()))
                     .child("セッションを起動する"),
                 &buttons.borrow_mut().button("sessions", "launch-empty".into(), cx),
@@ -1112,15 +1105,15 @@ fn session_card(
         .join(" · ");
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
-    let muted = MUTED_FG();
+    let muted = MUTED_ON_GRAY();
     // `rounded-xl ring-1`, the same whatever the state, which its badge alone says (4rtofl/Gasho.Epic#1753): of the
     // card, or of the box round it and its strip.
     let face = |b: gpui::Stateful<gpui::Div>| {
         b.rounded(px(RADIUS_XL))
             .border_1()
-            .bg(white(0x08))
-            .border_color(white(0x0f))
-            .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
+            .bg(overlay(0x08))
+            .border_color(overlay(0x0f))
+            .hover_now(|b| b.bg(overlay(0x0d)).border_color(overlay(0x1f)))
     };
     let selector = s.session_id.clone();
     let card = div()
@@ -1192,13 +1185,13 @@ fn session_card(
                                 .id("card-model")
                                 .flex_none()
                                 .tooltip(tooltip::text(cvp_tip(cvp)))
-                                .child(chip(cvp_model_label(model, Some(cvp)), white(0x0f), MUTED_FG())),
+                                .child(chip(cvp_model_label(model, Some(cvp)), overlay(0x0f), MUTED_ON_GRAY())),
                         ),
-                        None => b.child(chip(model, white(0x0f), MUTED_FG())),
+                        None => b.child(chip(model, overlay(0x0f), MUTED_ON_GRAY())),
                     }
                 })
                 .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
-                    b.child(chip(effort, white(0x0f), MUTED_FG()))
+                    b.child(chip(effort, overlay(0x0f), MUTED_ON_GRAY()))
                 })
                 .when(s.ultracode, |b| {
                     b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
@@ -1657,7 +1650,8 @@ fn render_notifications(
             m.title_ellipsis = true;
             m.title_fills = false;
             m.focus_as_border = true;
-            m.actions_gap = 12.;
+            // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
+            m.actions_gap = 2.;
             m.toggle_from = 2;
         })
         .colors(|c| {
@@ -1667,9 +1661,9 @@ fn render_notifications(
             c.title = FOREGROUND().into();
             c.time = NEUTRAL_500().into();
             c.description = NEUTRAL_400().into();
-            c.success_icon = gpui::rgb(0xffffff).into();
+            c.success_icon = overlay(0xff).into();
             c.info_icon = NEUTRAL_200().into();
-            c.warning_icon = gpui::rgb(AMBER_400).into();
+            c.warning_icon = rgb(AMBER_400).into();
             c.dismiss = NEUTRAL_600().into();
             c.dismiss_hover = NEUTRAL_50().into();
             c.heading = NEUTRAL_400().into();
@@ -1686,7 +1680,7 @@ fn render_notifications(
             s.read_all = Some("notifications-read-all".into());
             s.toggle = Some("notifications-toggle".into());
         });
-    div()
+    focus_ring::watch_pointer(div())
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
@@ -1789,7 +1783,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                     ),
             )
             .child(
-                div().h(px(8.)).rounded_r(px(4.)).bg(white(0x0a)).child(
+                div().h(px(8.)).rounded_r(px(4.)).bg(overlay(0x0a)).child(
                     div()
                         .h_full()
                         .w(gpui::relative(fill))
@@ -1896,14 +1890,14 @@ fn render_operations(
                             .text_color(FOREGROUND())
                             .child(text),
                     )
-                    .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(under)),
+                    .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
     let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<(String, String)>| match opens {
         Some((machine_id, session_id)) => {
             let focus = buttons.borrow_mut().button("operations", key, cx);
             focusable_button(
-                row.cursor_pointer().hover_now(|b| b.bg(white(0x0a))),
+                row.cursor_pointer().hover_now(|b| b.bg(overlay(0x0a))),
                 &focus,
                 move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
                 cx,
@@ -1934,7 +1928,7 @@ fn render_operations(
                 line(format!("operation-{i}").into(), row.icon(), row.text(), under, false)
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
-                    .hover_now(|b| b.bg(white(0x0a)))
+                    .hover_now(|b| b.bg(overlay(0x0a)))
                     .child(div().mt(px(2.)).child(anim::chevron(
                         SharedString::from(format!("screen-chevron-{key}")),
                         anim::Turn::Quarter,
@@ -1968,7 +1962,7 @@ fn render_operations(
                             .ml_6()
                             .pl_1()
                             .border_l_1()
-                            .border_color(white(0x0f))
+                            .border_color(overlay(0x0f))
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -2087,10 +2081,10 @@ fn render_memory(live: &Live) -> AnyElement {
                     );
             };
             let meter = memory_meter(memory);
-            let (color, text): (u32, Hsla) = match meter.level {
-                MemoryLevel::Normal => (CHART_BLUE, FOREGROUND().into()),
-                MemoryLevel::Caution => (0xf59e0b, rgb(AMBER_400).into()),
-                MemoryLevel::Warning => (0xef4444, rgb(0xff6467).into()),
+            let (color, text) = match meter.level {
+                MemoryLevel::Normal => (rgb(CHART_BLUE), FOREGROUND()),
+                MemoryLevel::Caution => (rgb(CHART_AMBER), rgb(AMBER_400)),
+                MemoryLevel::Warning => (rgb(CHART_RED), rgb(RED_400)),
             };
             div()
                 .flex()
@@ -2122,7 +2116,7 @@ fn render_memory(live: &Live) -> AnyElement {
                         .h(px(6.))
                         .rounded_full()
                         .overflow_hidden()
-                        .bg(white(0x0f))
+                        .bg(overlay(0x0f))
                         .child(meter_fill(
                             SharedString::from(format!("memory-{}", m.id)),
                             meter.percent as f32 / 100.,
@@ -2676,6 +2670,23 @@ mod home_window_tests {
         assert!(cx.debug_bounds("home-titled-トークンの使用量").is_some());
     }
 
+    // 4rtofl/Gasho.Epic#1820: the card pressed took the focus, and is not drawn on the session's screen.
+    #[test]
+    fn the_window_takes_its_keys_right_after_a_card_is_pressed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        cx.simulate_resize(size(px(1280.), px(3000.)));
+        card_height(&root, cx, "idle");
+        let at = card(cx, "home-card-s1").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert!(root.read_with(
+            cx,
+            |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
+        ));
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+    }
+
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
     #[test]
     fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
@@ -3029,6 +3040,86 @@ mod home_window_tests {
         cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
     }
 
+    /// The left and the right of `words`, written in 11px in the middle of the box `id`.
+    fn words_in(cx: &mut VisualTestContext, id: &'static str, words: &'static str) -> [Pixels; 2] {
+        let middle = card(cx, id).center().x;
+        let width = cx.update(|window, _| {
+            let run = window.text_style().to_run(words.len());
+            window
+                .text_system()
+                .shape_line(words.into(), px(11.), &[run], None)
+                .width()
+        });
+        [middle - width / 2., middle + width / 2.]
+    }
+
+    // 4rtofl/Gasho.Epic#1818: gasho-web's `gap-3`, between buttons with neither a padding nor a border.
+    #[test]
+    fn the_words_of_the_buttons_over_the_notifications_are_12px_apart_and_clear_of_each_other_s_ring() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ring = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            let boxes = painted_boxes(cx);
+            let ring = boxes
+                .iter()
+                .find(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+                .expect("the ring of the button a key gave the focus");
+            (ring.bounds.left(), ring.bounds.right())
+        };
+        for label in ["すべて表示", "重ねる"] {
+            let read_all = words_in(cx, "notifications-read-all", "すべて既読");
+            let toggle = words_in(cx, "notifications-toggle", label);
+            // gpui rounds the width of a text up to a whole pixel.
+            let apart = toggle[0] - read_all[1];
+            assert!((apart - px(12.)).abs() <= px(1.), "{apart:?}, beside 「{label}」");
+
+            root.update_in(cx, |root, window, cx| {
+                assert!(root.notifications.stops.focus_first(window, cx));
+            });
+            let (left, right) = ring(cx);
+            assert!(left < read_all[0] && read_all[1] < right, "around 「すべて既読」");
+            assert!(right <= toggle[0], "{right:?}, over 「{label}」 at {toggle:?}");
+            cx.simulate_keystrokes("tab");
+            let (left, right) = ring(cx);
+            assert!(left < toggle[0] && toggle[1] < right, "around 「{label}」");
+            assert!(read_all[1] <= left, "{left:?}, over 「すべて既読」 at {read_all:?}");
+
+            // 「すべて表示」 pressed, it reads 「重ねる」.
+            let toggle = card(cx, "notifications-toggle").center();
+            cx.simulate_click(toggle, gpui::Modifiers::none());
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the notifications let nothing under them hear the pointer, the element the window draws
+    // first either. egpui keeps which button the keys came to last, so that it was ringed again by a press.
+    #[test]
+    fn a_button_over_the_notifications_the_keys_left_has_no_ring_as_the_pointer_presses_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ringed = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            (painted_boxes(cx).iter()).any(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+        };
+        root.update_in(cx, |root, window, cx| {
+            assert!(root.notifications.stops.focus_first(window, cx));
+        });
+        assert!(ringed(cx), "a key came to 「すべて既読」");
+        cx.simulate_keystrokes("tab");
+        assert!(ringed(cx), "Tab came to 「すべて表示」");
+
+        let toggle = card(cx, "notifications-toggle").center();
+        let heading = gpui::point(card(cx, "home-notifications").left() + px(24.), toggle.y);
+        cx.simulate_click(heading, gpui::Modifiers::none());
+        assert!(!ringed(cx), "the focus left it");
+        cx.simulate_click(toggle, gpui::Modifiers::none());
+        assert!(!ringed(cx), "pressed with the pointer");
+
+        cx.simulate_keystrokes("shift-tab");
+        assert!(ringed(cx), "Shift+Tab came to 「すべて既読」");
+    }
+
     /// The left of the card of a notification titled `title` 5 minutes ago, then its title, its time and its 「×」.
     fn notification_line(title: &str) -> (Pixels, [gpui::Bounds<Pixels>; 3]) {
         let mut app = TestAppContext::single();
@@ -3210,6 +3301,9 @@ pub(super) mod tile_sort_tests {
             session_header_hidden: false,
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path

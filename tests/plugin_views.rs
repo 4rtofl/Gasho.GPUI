@@ -11,9 +11,11 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
+use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, AppTries, DrawnOn, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey,
-    ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
+    AnswerPick, AppTries, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction,
+    Source, Told, Tone, Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on,
+    latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -230,6 +232,66 @@ fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
     assert_eq!(why(&nowhere, &machines(), None), NO_PART);
 }
 
+/// 4rtofl/Gasho.Epic#1677：描く部分がまだ動いていない view は、起動しているあいだは「起動しています…」、失敗したときは
+/// そのわけを言う（Gasho.Web と同じ順）。
+#[test]
+fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
+    let why = |extra: Value, parts: Value, machine: Option<&str>| {
+        let i = info(extra);
+        let mut c = contributed(std::slice::from_ref(&i), "answerSelection", true).remove(0);
+        c.contribution.parts = serde_json::from_value(parts).unwrap();
+        no_part(&i, &c.contribution, PartKind::Hub, &machines(), machine)
+    };
+    let hub = |state: Value| json!({"hub": state, "daemon": {}});
+    assert_eq!(why(hub(json!({"state": "stopped"})), json!(["hub"]), None), STARTING);
+    assert_eq!(
+        why(
+            hub(json!({"state": "failed", "error": "落ちました"})),
+            json!(["hub"]),
+            Some("m1")
+        ),
+        "落ちました"
+    );
+    assert_eq!(
+        why(hub(json!({"state": "failed"})), json!(["hub"]), None),
+        "プラグインを動かせませんでした。"
+    );
+    assert_eq!(why(hub(json!({"state": "off"})), json!(["hub"]), None), NO_PART);
+    // The hub part's place is its own, whatever the daemon part does.
+    let both = json!({"hub": {"state": "failed", "error": "落ちました"}, "daemon": {"m1": {"state": "stopped"}}});
+    assert_eq!(why(both.clone(), json!(["hub"]), None), "落ちました");
+    assert_eq!(
+        why(both, json!(["hub", "daemon"]), None),
+        STARTING,
+        "another part may draw it soon"
+    );
+
+    // The daemon part, of no working server's: as it stands on any of them.
+    let daemon =
+        |m1: &str, m2: &str| json!({"daemon": {"m1": {"state": m1}, "m2": {"state": m2, "error": "m2 で落ちました"}}});
+    assert_eq!(why(daemon("stopped", "failed"), json!(["daemon"]), None), STARTING);
+    assert_eq!(why(daemon("old", "failed"), json!(["daemon"]), None), "m2 で落ちました");
+    assert_eq!(why(daemon("offline", "old"), json!(["daemon"]), None), OLD_DAEMON);
+    assert_eq!(why(daemon("old", "running"), json!(["daemon"]), Some("m1")), OLD_DAEMON);
+    assert_eq!(
+        why(daemon("offline", "offline"), json!(["daemon"]), None),
+        "working server がオフラインです。"
+    );
+    // For a working server: as it stands there alone, with its name.
+    assert_eq!(
+        why(daemon("stopped", "failed"), json!(["daemon"]), Some("m1")),
+        STARTING
+    );
+    assert_eq!(
+        why(daemon("stopped", "failed"), json!(["daemon"]), Some("m2")),
+        "m2 で 言葉の意味 を使えないので、この画面を出せません（m2 で落ちました）。"
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#853 (6): what a view's place says where the gasho-daemon is too old for its plugin.
+const OLD_DAEMON: &str =
+    "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+
 /// 4rtofl/Gasho.GPUI#846 の完了の条件 6：描き直しを待つあいだに何度頼まれても、頼み直しは 1 回だけ。
 #[test]
 fn a_view_told_to_be_drawn_again_while_it_is_being_is_asked_once_more() {
@@ -251,33 +313,73 @@ fn a_view_told_to_be_drawn_again_while_it_is_being_is_asked_once_more() {
     assert_eq!(renders.answered(4), Some(false));
 }
 
-/// 4rtofl/Gasho.GPUI#846 の完了の条件 9：1 回めの答えが来るまで、次の押しは届かない。打った字は、順に届く。
+/// 4rtofl/Gasho.GPUI#861 (16): the next render to be asked for is told apart from the one on its way.
 #[test]
-fn a_press_is_none_until_the_one_before_it_is_answered_and_what_changed_waits_its_turn() {
+fn the_render_to_come_is_not_the_one_on_its_way() {
+    let mut renders = Renders::default();
+    assert_eq!(renders.to_come(), 1);
+    assert_eq!(renders.ask(), Some(1));
+    assert_eq!(renders.to_come(), 2);
+    assert_eq!(renders.ask(), None);
+    assert_eq!(renders.to_come(), 2);
+    renders.lost();
+    assert_eq!(renders.to_come(), 2);
+    assert_eq!(renders.ask(), Some(2));
+}
+
+/// 4rtofl/Gasho.GPUI#846 の完了の条件 9・4rtofl/Gasho.GPUI#851 の完了の条件 12：同じ部品の 1 回めの答えが来るまで、次の
+/// 押しは届かない。別の部品の押しと打った字は、順に届く。
+#[test]
+fn a_part_pressed_again_is_none_until_it_is_answered_and_the_others_wait_their_turn() {
     let press = |key: &str| json!({"action": "press", "key": key});
     let typed = |text: &str| json!({"action": "typed", "key": "f", "value": {"tag": "text", "val": text}});
+    let told = |of: &str, press: bool| Some(Told { of: of.into(), press });
     let mut events = Events::default();
-    assert!(events.press(press("a")));
-    assert!(!events.press(press("a")), "not sent yet, and pressed again");
+    assert!(events.press("a", press("a")));
+    assert!(!events.press("a", press("a")), "not sent yet, and pressed again");
     assert_eq!(events.next_to_send(), Some((1, press("a"))));
-    assert!(events.pressing());
-    assert!(!events.press(press("a")) && !events.press(press("b")));
+    assert!(events.pressing() && events.waits("a") && !events.waits("b"));
+    assert!(!events.press("a", press("a")));
+    // Another part's is taken, and goes after it.
+    assert!(events.press("b", press("b")) && !events.press("b", press("b")));
+    assert_eq!(events.pressed(), ["a", "b"].map(str::to_owned).into());
     // What is typed meanwhile is kept, the newest of the field's alone.
-    events.change(typed("あ"));
-    events.change(typed("ああ"));
+    events.change("f", typed("あ"));
+    events.change("f", typed("ああ"));
     assert_eq!(events.next_to_send(), None, "one at a time");
-    assert!(!events.answered(9));
-    assert!(events.answered(1));
-    assert!(!events.pressing());
-    assert_eq!(events.next_to_send(), Some((2, typed("ああ"))));
+    assert_eq!(events.answered(9), None);
+    assert_eq!(events.answered(1), told("a", true));
+    assert!(!events.waits("a") && events.waits("b"));
+    assert_eq!(events.next_to_send(), Some((2, press("b"))));
+    assert_eq!(events.answered(2), told("b", true));
+    assert_eq!(events.next_to_send(), Some((3, typed("ああ"))));
     // A field left by pressing a button says its text first, and the press goes after it.
     assert!(!events.pressing(), "what changed holds no button up");
-    assert!(events.press(press("b")));
+    assert!(events.press("b", press("b")));
     assert_eq!(events.next_to_send(), None);
-    assert!(events.answered(2));
-    assert_eq!(events.next_to_send(), Some((3, press("b"))));
+    assert_eq!(events.answered(3), told("f", false));
+    assert_eq!(events.next_to_send(), Some((4, press("b"))));
     events.lost();
     assert!(!events.pressing());
+    assert_eq!(events.next_to_send(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#851 の完了の条件 8：view を閉じるときは、待っているものがすべて、番号の順に出る。
+#[test]
+fn all_that_waits_goes_as_the_view_closes() {
+    let mut events = Events::default();
+    let event = |of: &str| json!({"action": of});
+    assert!(events.press("a", event("a")));
+    assert_eq!(events.next_to_send(), Some((1, event("a"))));
+    events.change("f", event("f"));
+    assert!(events.press("b", event("b")));
+    let told = |of: &str, press: bool| Told { of: of.into(), press };
+    assert_eq!(
+        events.rest_to_send(),
+        [(2, event("f"), told("f", false)), (3, event("b"), told("b", true))]
+    );
+    assert!(events.rest_to_send().is_empty());
+    assert_eq!(events.answered(1), Some(told("a", true)));
     assert_eq!(events.next_to_send(), None);
 }
 
@@ -333,6 +435,115 @@ fn what_a_handler_asks_of_the_screen_is_read() {
     );
     assert_eq!(read(json!({"type": "of-a-newer-api"})), None);
     assert_eq!(read(json!({})), None);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (1): what plugin API 2.2 adds, and which of all of them go to another place: of these, those of
+/// the panels are about the panel open too.
+#[test]
+fn what_a_handler_of_2_2_asks_of_the_screen_is_read() {
+    let read = |v: Value| ScreenAction::from_json(&v).unwrap();
+    let params = || [("a".to_owned(), "1".to_owned())].into();
+    let panel = read(
+        json!({"type": "open-session-panel", "machine": "m1", "sessionId": "s1", "panel": "p",
+        "params": {"a": "1"}}),
+    );
+    assert_eq!(
+        panel,
+        ScreenAction::OpenSessionPanel {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            panel: "p".into(),
+            params: params()
+        }
+    );
+    let page = read(json!({"type": "replace-page", "page": "p", "params": {"a": "1"}}));
+    assert_eq!(
+        page,
+        ScreenAction::ReplacePage {
+            page: "p".into(),
+            params: params()
+        }
+    );
+    let tab = read(
+        json!({"type": "replace-worktree-view", "machine": "m1", "path": "/w", "view": "v",
+        "params": {"a": "1"}}),
+    );
+    assert_eq!(
+        tab,
+        ScreenAction::ReplaceWorktreeView {
+            machine: "m1".into(),
+            path: "/w".into(),
+            view: "v".into(),
+            params: params()
+        }
+    );
+    let gasho = read(json!({"type": "open-gasho", "name": "home"}));
+    assert_eq!(gasho, ScreenAction::OpenGasho("home".into()));
+    for moving in [panel, page, tab, gasho] {
+        assert_eq!(moving.moves(), Some(Moves::Page), "{moving:?}");
+    }
+    for kind in ["open-panel", "replace-panel", "close-panel"] {
+        assert_eq!(
+            read(json!({"type": kind, "panel": "p"})).moves(),
+            Some(Moves::Panel),
+            "{kind}"
+        );
+    }
+
+    let kept = |value: Option<&str>| ScreenAction::Keep {
+        name: "tab".into(),
+        value: value.map(str::to_owned),
+    };
+    let stays = [
+        (json!({"type": "keep", "name": "tab", "value": "b"}), kept(Some("b"))),
+        (json!({"type": "keep", "name": "tab"}), kept(None)),
+        (json!({"type": "keep", "name": "tab", "value": null}), kept(None)),
+        (
+            json!({"type": "notify", "message": "消しました", "tone": "success", "detail": "feat/x",
+                "action": {"label": "元に戻す", "action": "undo"}}),
+            ScreenAction::Notify(Notice {
+                message: "消しました".into(),
+                tone: Tone::Success,
+                detail: Some("feat/x".into()),
+                button: Some(NoticeButton {
+                    label: "元に戻す".into(),
+                    action: "undo".into(),
+                }),
+            }),
+        ),
+        (
+            json!({"type": "notify", "message": "だめでした", "tone": "of-a-newer-api"}),
+            ScreenAction::Notify(Notice {
+                message: "だめでした".into(),
+                tone: Tone::Info,
+                detail: None,
+                button: None,
+            }),
+        ),
+        (
+            json!({"type": "end-terminal", "machine": "m1", "sessionId": "s1"}),
+            ScreenAction::EndTerminal {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+            },
+        ),
+        (
+            json!({"type": "send-input", "machine": "m1", "sessionId": "s1", "text": "続けて"}),
+            ScreenAction::SendInput {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                text: "続けて".into(),
+            },
+        ),
+    ];
+    for (asked, action) in stays {
+        assert_eq!(read(asked), action);
+        assert_eq!(action.moves(), None, "{action:?}");
+    }
+    assert_eq!(
+        read(json!({"type": "open-url", "url": "https://a.example"})).moves(),
+        None
+    );
 }
 
 #[test]
@@ -414,7 +625,7 @@ fn a_view_is_opened_with_the_session_and_the_pick() {
         open.to_json(),
         json!({"slot": "answer-selection", "id": "meaning", "sessionId": "s1", "selectedText": "合掌",
             "replyText": "合掌です", "textBefore": "", "textAfter": "です",
-            "app": {"kind": "gpui", "revision": 1, "narrow": false, "settings": {}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": false, "settings": {}}})
     );
     let mut ms = machines();
     ms[0].sessions = vec![SessionInfo {
@@ -455,7 +666,7 @@ fn a_view_is_opened_with_what_its_place_gives() {
         json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
             "filePath": "/w/a.csv",
             "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
-            "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
+            "app": {"kind": "gpui", "revision": 2, "narrow": true, "settings": {"dense": true}}})
     );
     let c = open.to_context(&machines());
     assert_eq!(c.params, [("run".to_owned(), "7".to_owned())]);
@@ -488,7 +699,7 @@ fn with_page(more: Value, wasm: Value) -> PluginInfo {
 /// Where a plugin's page is drawn.
 fn page_on(info: &PluginInfo, machines: &[MachineInfo]) -> DrawnOn {
     let c = &contributed(std::slice::from_ref(info), "page", true)[0];
-    drawn_on(info, &c.contribution, c.place_part, machines)
+    drawn_on(info, &c.contribution, c.place_part, machines, &Ran::default())
 }
 
 /// 4rtofl/Gasho.GPUI#843 (7): a page belongs to the hub part, which draws it with no working server; of a plugin with
@@ -575,7 +786,7 @@ fn a_tile_says_its_place_and_its_size() {
         {"id": "c", "size": "huge"}, {"id": "d", "size": "large"}, {"id": "e", "size": "stat"}]);
     let git = info(
         json!({"manifest": {"id": "git", "name": "Git", "version": "1.0.0", "api": "1.21",
-        "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
+        "wasm": {"api": "2.2", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
     );
     let said: Vec<_> = (contributed(&[git], "homeTile", true).into_iter())
         .map(|item| {
@@ -631,4 +842,251 @@ fn the_latest_reply_is_of_the_last_message() {
     };
     assert_ne!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u2")));
     assert_eq!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u1")));
+}
+
+/// The plugin kit for the plugin API 2 `api`, with `contributes`.
+fn kit(api: &str, contributes: Value) -> PluginInfo {
+    info(
+        json!({"id": "kit", "manifest": {"id": "kit", "name": "見本", "version": "1.0.0", "api": "1.21",
+        "wasm": {"api": api, "daemon": "daemon.wasm", "contributes": contributes}}}),
+    )
+}
+
+/// 4rtofl/Gasho.GPUI#852 (3), (4), (5): what a button of a panel and a page say of themselves is read; a value of another
+/// shape is as if it was not written, and what has no id is nothing.
+#[test]
+fn what_plugin_api_2_2_adds_to_a_contribution_is_read_where_it_is_of_its_shape() {
+    use gasho_gpui::plugin::{Layout, When};
+    let plugins = [kit(
+        "2.2",
+        json!({
+            "sessionPanel": [
+                {"id": "list", "label": "PR", "order": 100, "title": "一覧", "when": "github", "opens": "item",
+                    "agents": ["claude", "codex"]},
+                {"id": "plain", "label": "なか"},
+                {"id": "odd", "label": "変", "icon": 7, "order": "100", "title": 5, "when": "elsewhere",
+                    "opens": ["item"], "agents": ["codex", 5], "parts": "daemon"},
+                null, "text", {"label": "名無し"},
+            ],
+            "page": [{"id": "wide", "layout": "full"}, {"id": "odd", "layout": 1}],
+            "pagePanel": {},
+        }),
+    )];
+    let panels = contributed(&plugins, "sessionPanel", true);
+    let ids: Vec<_> = panels.iter().map(|item| item.contribution.id.as_str()).collect();
+    assert_eq!(ids, ["list", "plain", "odd"]);
+    let list = &panels[0].contribution;
+    assert_eq!((list.order, list.title.as_deref()), (Some(100.), Some("一覧")));
+    assert_eq!((list.when, list.opens.as_deref()), (Some(When::Github), Some("item")));
+    assert_eq!(list.agents, Some(vec!["claude".to_owned(), "codex".to_owned()]));
+    for item in &panels[1..] {
+        let c = &item.contribution;
+        assert_eq!(c.order, Some(500.), "{}", c.id);
+        assert!(c.title.is_none() && c.when.is_none() && c.opens.is_none() && c.agents.is_none());
+        assert!(c.icon.is_none() && c.parts.is_none());
+    }
+    let pages: Vec<_> = (contributed(&plugins, "page", true).into_iter())
+        .map(|item| item.contribution.layout)
+        .collect();
+    assert_eq!(pages, [Some(Layout::Full), None]);
+    assert!(contributed(&plugins, "pagePanel", true).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#852 (8): a plugin for a plugin API before 2.2 has none of what came with that, whatever it writes;
+/// one for a later one has.
+#[test]
+fn a_plugin_for_plugin_api_2_1_has_nothing_of_2_2() {
+    use gasho_gpui::plugin::TileSize;
+    let of = |api: &str| {
+        kit(
+            api,
+            json!({
+                "sessionPanel": [{"id": "a", "label": "なか", "order": 100, "title": "x", "when": "github",
+                    "opens": "b", "agents": ["codex"]}],
+                "homeTile": [{"id": "n", "after": "busy", "size": "large", "tall": true}],
+                "page": [{"id": "p", "layout": "full"}],
+                "sessionHeader": [{"id": "session-header"}, {"id": "twice"}],
+                "worktreeTabs": [{"id": "worktree-tabs", "parts": ["app"]}],
+            }),
+        )
+    };
+    for api in ["2.0", "2.1"] {
+        let plugins = [of(api)];
+        let first = |place: &str| contributed(&plugins, place, true)[0].contribution.clone();
+        let panel = first("sessionPanel");
+        assert_eq!(panel.label.as_deref(), Some("なか"));
+        assert!(panel.order.is_none() && panel.title.is_none() && panel.when.is_none());
+        assert!(panel.opens.is_none() && panel.agents.is_none());
+        let tile = first("homeTile");
+        assert_eq!((tile.after, tile.size, tile.tall), (None, TileSize::Small, false));
+        assert_eq!(first("page").layout, None);
+        for place in ["sessionHeader", "worktreeTabs"] {
+            assert!(contributed(&plugins, place, true).is_empty(), "{place} of {api}");
+        }
+    }
+    for api in ["2.2", "2.10", "3.0"] {
+        let plugins = [of(api)];
+        assert_eq!(
+            contributed(&plugins, "sessionPanel", true)[0].contribution.order,
+            Some(100.)
+        );
+        // Each once, by the daemon part.
+        for place in ["sessionHeader", "worktreeTabs"] {
+            let items = contributed(&plugins, place, true);
+            assert_eq!(items.len(), 1, "{place} of {api}");
+            assert_eq!(
+                (items[0].place_part, &items[0].contribution.parts),
+                (PartKind::Daemon, &None)
+            );
+        }
+    }
+    assert_eq!(slot("sessionHeader"), Some("session-header"));
+    assert_eq!(slot("worktreeTabs"), Some("worktree-tabs"));
+}
+
+/// 4rtofl/Gasho.GPUI#852 (2): the tabs of a worktree in a plugin's tree, whatever holds them.
+#[test]
+fn the_tabs_of_a_worktree_are_read_from_a_tree() {
+    use gasho_gpui::plugin_views::{AddedTab, added_tabs};
+    let tree = json!({"fill": false, "nodes": [
+        {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [["tab", "a"]], "label": "カンバン",
+            "icon": {"name": "list", "tone": "neutral"}, "badge": "3", "tooltip": "3 件"}}},
+        {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [], "label": "一覧"}}},
+        {"part": {"tag": "worktree-tab", "val": {"view": "board"}}},
+        {"part": {"tag": "text", "val": {"text": "文"}}},
+        {"part": {"tag": "stack", "val": {"children": [0, 1, 2, 3]}}},
+    ]});
+    assert_eq!(
+        added_tabs(&tree),
+        [
+            AddedTab {
+                view: "board".into(),
+                params: [("tab".to_owned(), "a".to_owned())].into(),
+                label: "カンバン".into(),
+                icon: Some("list".into()),
+                badge: Some("3".into()),
+                tooltip: Some("3 件".into()),
+            },
+            AddedTab {
+                view: "board".into(),
+                label: "一覧".into(),
+                ..AddedTab::default()
+            },
+        ]
+    );
+    assert!(added_tabs(&json!({"nodes": []})).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed while the part was away is sent once it is back, and what was pressed is not.
+#[test]
+fn what_changed_waits_for_a_part_that_is_away() {
+    let mut events = Events::default();
+    events.change("f", json!({"action": "typed", "key": "f", "value": 1}));
+    assert!(events.press("go", json!({"action": "go"})));
+    assert_eq!(
+        events.next_to_send(),
+        Some((1, json!({"action": "typed", "key": "f", "value": 1})))
+    );
+    events.interrupted();
+    assert!(!events.pressing());
+    events.change("f", json!({"action": "typed", "key": "f", "value": 2}));
+    assert_eq!(
+        events.next_to_send(),
+        Some((2, json!({"action": "typed", "key": "f", "value": 2})))
+    );
+    assert_eq!(events.next_to_send(), None);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed and has no answer as the part goes is sent again once it is back, as it is by
+/// then; what was pressed is not. While the connection is lost, what is pressed goes alone, to be said why it is not done.
+#[test]
+fn what_changed_and_was_not_answered_is_sent_again() {
+    let typed = |value: u32| json!({"action": "typed", "key": "f", "value": value});
+    let mut events = Events::default();
+    events.change("f", typed(1));
+    assert_eq!(events.next_to_send(), Some((1, typed(1))));
+    events.interrupted();
+    assert_eq!(events.answered(1), None);
+    assert_eq!(events.next_to_send(), Some((2, typed(1))));
+    events.change("f", typed(2));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), Some((3, typed(2))));
+    assert!(events.answered(3).is_some());
+    assert_eq!(events.next_to_send(), None);
+
+    let go = json!({"action": "go"});
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.next_to_send(), Some((4, go.clone())));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), None);
+
+    events.change("f", typed(3));
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.press_to_send(), Some((5, go)));
+    assert_eq!(events.press_to_send(), None, "one at a time");
+    assert!(events.answered(5).is_some());
+    assert_eq!(events.press_to_send(), None);
+    assert_eq!(events.next_to_send(), Some((6, typed(3))));
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what was pressed and has no answer to come is told apart by whether it was sent, in turn.
+#[test]
+fn what_was_pressed_is_told_as_the_part_goes() {
+    let go = |of: &str| json!({"action": of});
+    let mut events = Events::default();
+    assert!(events.press("a", go("a")) && events.press("b", go("b")));
+    events.change("f", go("f"));
+    assert_eq!(events.next_to_send(), Some((1, go("a"))));
+    let gone = |of: &str, sent: bool| Unanswered { of: of.into(), sent };
+    assert_eq!(events.interrupted(), [gone("a", true), gone("b", false)]);
+    assert!(events.interrupted().is_empty());
+    assert_eq!(events.next_to_send(), Some((2, go("f"))), "it waits on");
+    assert!(events.interrupted().is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#861 (3): each thing done keeps which it was, sent again too; one that takes the place of another is
+/// a new one.
+#[test]
+fn what_was_done_keeps_which_it_was() {
+    let event = |of: &str| json!({"action": of});
+    let mut events = Events::default();
+    assert!(events.press("a", event("a")));
+    events.change("f", event("f"));
+    let first: Vec<u64> = events.pending().collect();
+    assert_eq!(first.len(), 2);
+    events.change("f", event("f"));
+    let now: Vec<u64> = events.pending().collect();
+    assert_eq!(now[0], first[0]);
+    assert!(!first.contains(&now[1]));
+    assert_eq!(events.next_to_send(), Some((1, event("a"))));
+    assert_eq!(events.done_as(1), Some(now[0]));
+    events.answered(1);
+    assert_eq!(events.next_to_send(), Some((2, event("f"))));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), Some((3, event("f"))));
+    assert_eq!(events.done_as(3), Some(now[1]));
+    assert!(events.press("b", event("b")));
+    let last = events.pending().last();
+    assert_eq!(events.rest_to_send().len(), 1);
+    assert_eq!(events.done_as(4), last);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (13): what a part that is back is told first takes the place of what waited of the same nodes,
+/// before what was pressed since.
+#[test]
+fn what_a_part_that_is_back_is_told_goes_first() {
+    let event = |of: &str, value: u32| json!({"action": of, "value": value});
+    let mut events = Events::default();
+    events.change("f", event("f", 1));
+    events.change("g", event("g", 1));
+    events.change("list", event("list", 1));
+    assert!(events.press("go", event("go", 1)));
+    let told = vec![("e".to_owned(), event("e", 2)), ("f".to_owned(), event("f", 2))];
+    events.tell_first(&["e", "f", "g"], told);
+    let mut sent = Vec::new();
+    while let Some((n, event)) = events.next_to_send() {
+        events.answered(n);
+        sent.push(event);
+    }
+    assert_eq!(sent, [event("e", 2), event("f", 2), event("list", 1), event("go", 1)]);
 }

@@ -1661,6 +1661,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         profile,
         tables: false,
         g2rusl: false,
+        orchestration: false,
     };
     assert_eq!(
         sent(&launch(Some(SessionProfile::Chat))),
@@ -1847,6 +1848,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         profile: None,
         tables: false,
         g2rusl: false,
+        orchestration: false,
     };
     assert_eq!(
         sent(&launch(None, None)),
@@ -3556,6 +3558,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             account: account.clone(),
             tables: false,
             g2rusl: false,
+            orchestration: false,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
     );

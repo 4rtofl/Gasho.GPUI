@@ -34,7 +34,11 @@ fn code(lang: &str, code: &str) -> Block {
 }
 
 fn item(blocks: Vec<Block>) -> ListItem {
-    ListItem { checked: None, blocks }
+    ListItem {
+        checked: None,
+        mark: None,
+        blocks,
+    }
 }
 
 fn list(ordered: bool, start: u32, loose: bool, items: Vec<ListItem>) -> Block {
@@ -198,8 +202,9 @@ fn reads_blocks_inside_an_item_in_it() {
 
 #[test]
 fn reads_task_items_with_their_boxes() {
-    let task = |checked, s: &str| ListItem {
+    let task = |checked, mark, s: &str| ListItem {
         checked: Some(checked),
+        mark: Some(mark),
         blocks: vec![paragraph(s)],
     };
     let Block::List(tasks) = &claude("- [x] 済んだ\n- [ ] まだ\n- [X]そのまま")[0] else {
@@ -208,8 +213,8 @@ fn reads_task_items_with_their_boxes() {
     assert_eq!(
         tasks.items,
         vec![
-            task(true, "済んだ"),
-            task(false, "まだ"),
+            task(true, 2, "済んだ"),
+            task(false, 18, "まだ"),
             item(vec![paragraph("[X]そのまま")])
         ]
     );
@@ -585,6 +590,21 @@ fn a_line_of_very_many_marks_is_left_as_it_is_written() {
     }
 }
 
+/// 4rtofl/Gasho.GPUI#851: the name of a footnote may have brackets and backslashes in it that are escaped; with a space
+/// or a bracket that is not, it is none.
+#[cfg(feature = "canary")]
+#[test]
+fn a_footnote_with_escapes_in_its_name_is_a_mark() {
+    let source = |mark: &str| format!("# 見出し\n\n{}底\n", mark.repeat(101));
+    for mark in [r"[^a\]b]: ", r"[^\]]:", r"[^a\[b]: ", r"[^\\\]c]: "] {
+        let source = source(mark);
+        assert_eq!(claude(&source), [paragraph(&source)], "{mark:?}");
+    }
+    for mark in ["[^a b]: ", "[^a[b]: ", "[^a]b]: "] {
+        assert_eq!(claude(&source(mark))[0], heading(1, "見出し"), "{mark:?}");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#840: the lines of a code block are not counted: they hold no marks.
 #[test]
 fn a_line_of_very_many_marks_in_a_code_block_is_code() {
@@ -662,4 +682,46 @@ fn an_image_is_known_by_its_address_as_it_is_read() {
     let shows = |url: &str| gasho_gpui::markdown::shows_image(&read, url);
     assert!(shows("https://example.test/a.png?x=1&y=2"));
     assert!(!shows("https://example.test/a.png"));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): where the boxes of the tasks are in the text: those in others, in a quote and after a row
+/// of a table that starts with a mark too.
+#[cfg(feature = "canary")]
+#[test]
+fn the_boxes_of_tasks_are_known_by_their_place_in_the_text() {
+    use gasho_gpui::markdown::{task_marks, with_task};
+    let source = "- [x] 一\n  - [ ] 二\n\n> 1. [X] 三\n\n|列|b|\n|---|---|\n*強* | c\n\n+   [ ] 四\n- [ ]\n";
+    let read = claude(source);
+    let marks = task_marks(&read);
+    let boxes: Vec<_> = marks
+        .iter()
+        .map(|&at| (&source[at..at + 3], &source[at + 4..at + 7]))
+        .collect();
+    assert_eq!(boxes, [("[x]", "一"), ("[ ]", "二"), ("[X]", "三"), ("[ ]", "四")]);
+    let checked = with_task(&read, marks[1], true);
+    let mut written = source.to_owned();
+    written.replace_range(marks[1]..marks[1] + 3, "[x]");
+    assert_eq!(checked, claude(&written));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (4): images and links with others in their place, by their URLs however they are written.
+#[cfg(feature = "canary")]
+#[test]
+fn images_and_links_have_others_in_their_place() {
+    use gasho_gpui::markdown::{in_place, same_url};
+    assert_eq!(same_url("https://Example.test"), same_url("https://example.test/"));
+    assert_ne!(same_url("https://example.test/a"), same_url("https://example.test/b"));
+    assert_eq!(same_url("no url"), "no url");
+    let read = claude("- **[a](https://a.test/)** と ![b](https://b.test/)\n\n|[c](https://c.test/)|\n|---|\n|x|\n");
+    let link = |url: &str| (url == "https://a.test/" || url == "https://c.test/").then(|| "x:link".to_owned());
+    let image = |url: &str| (url == "https://b.test/").then(|| "x:image".to_owned());
+    let placed = in_place(&read, &image, &link);
+    let wanted = claude("- **[a](https://1.test/)** と ![b](https://2.test/)\n\n|[c](https://1.test/)|\n|---|\n|x|\n");
+    let all = |url: &str| match url {
+        "https://1.test/" => Some("x:link".to_owned()),
+        "https://2.test/" => Some("x:image".to_owned()),
+        _ => None,
+    };
+    assert_eq!(placed, in_place(&wanted, &all, &all));
+    assert_eq!(in_place(&read, &|_| None, &|_| None), read);
 }

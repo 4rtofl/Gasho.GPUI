@@ -311,12 +311,12 @@ async function see(page: Page, seen: boolean): Promise<void> {
   await page.waitForTimeout(300);
 }
 
-/** The switch of 「この端末に通知する」, at the end of the first card of 「通知」. */
-const NOTIFY_SWITCH: [number, number] = [width - 51, 195];
+/** The switch of 「この端末に通知する」, at the end of the first section of 「通知」. */
+const NOTIFY_SWITCH: [number, number] = [width - 34, 74];
 
 /** Opens 「通知」 of the settings from the home: the sidebar, 「設定」 and 「通知」. */
 async function openNotifySettings(page: Page): Promise<void> {
-  for (const [x, y] of [[28, 24], [62, 234], [width / 2, 280]]) {
+  for (const [x, y] of [[28, 24], [62, 234], [width / 2, 160]]) {
     await page.touchscreen.tap(x, y);
     await page.waitForTimeout(1000);
   }
