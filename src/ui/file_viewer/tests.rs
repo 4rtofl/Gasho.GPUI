@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use gasho_gpui::i18n;
+
 use super::formats::{Contents, Format, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
@@ -291,13 +293,14 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
 #[test]
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
+    let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
     for name in ["notes.txt", "server.LOG", "data.csv", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
-            assert_eq!(format_for(name, size).err(), Some(large), "{name}: {size}");
+            assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
     }
-    let other = format_for("a.bin", 2 * 1024 * 1024).err().expect("no format reads it");
+    let other = said("a.bin", 2 * 1024 * 1024).expect("no format reads it");
     assert!(other.starts_with("この形式の中身は表示できません"), "{other}");
 }
 
@@ -481,6 +484,8 @@ mod taking {
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
+    use gasho_gpui::i18n;
+
     use super::super::TOO_LARGE;
     use super::super::formats::Format;
     use super::super::inner::InnerFile;
@@ -512,8 +517,8 @@ mod taking {
     fn a_file_held_by_another_is_what_the_process_gives_or_why_it_does_not() {
         assert_eq!(opened("cat; printf ' and more'"), Ok(b"PK and more".to_vec()));
         assert_eq!(
-            opened("printf half; printf 'パスワード' >&2; exit 4"),
-            Err("パスワード".into())
+            opened("printf half; printf viewer-archive-password >&2; exit 4"),
+            Err("パスワードが付いているので、開けません。".into())
         );
         for script in ["printf half; kill -SEGV $$", "printf half; exit 1"] {
             assert_eq!(opened(script), Err(Failure::Crashed.said().into()), "{script}");
@@ -526,7 +531,7 @@ mod taking {
         let largest = opened("head -c 52428800 /dev/zero").map(|bytes| bytes.len());
         assert_eq!(largest, Ok(50 * 1024 * 1024));
         let started = Instant::now();
-        assert_eq!(opened("exec cat /dev/zero"), Err(TOO_LARGE.into()));
+        assert_eq!(opened("exec cat /dev/zero"), Err(i18n::text(TOO_LARGE).into()));
         assert!(started.elapsed() < WITHIN, "it was not read to its end");
     }
 
@@ -558,9 +563,14 @@ mod taking {
         let there = || std::fs::read_dir(&folder).unwrap().count();
         let to = folder.join("a.bin");
 
-        READER.set(Some(|| sh("printf half; printf 'だめ' >&2; exit 4")));
+        READER.set(Some(|| {
+            sh("printf half; printf viewer-archive-broken-file >&2; exit 4")
+        }));
         let refused = inner().saving()(&to).map_err(|error| error.to_string());
-        assert_eq!(refused, Err("だめ".into()));
+        assert_eq!(
+            refused,
+            Err("圧縮ファイルから取り出せませんでした。壊れている可能性があります。".into())
+        );
         assert_eq!(there(), 0, "nothing is left of it");
 
         // It is told which file, to take it out, and that it has 10 minutes to.
@@ -1767,7 +1777,7 @@ mod window {
             env!("CARGO_MANIFEST_DIR"),
             r#"/tests/fixtures/archive/shot.png' ;;
               "take 1 "*) printf hello ;;
-              "take 2 "*) printf 'パスワードが付いているので、開けません。' >&2; exit 4 ;;
+              "take 2 "*) printf viewer-archive-password >&2; exit 4 ;;
               "take 3 "*) printf big ;;
               *hello) printf '{"text":"hello"}' ;;
               *) printf '%s' '{"archive":{"files":4,"size":2048,"cut":false,"rows":[

@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use gasho_gpui::attachment::{decoded_pixels, guess_mime};
 use gasho_gpui::hub;
+use gasho_gpui::i18n;
 use gpui::{Context, ImageFormat, RenderImage, SvgRenderer, Task};
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, ImageDecoder, ImageReader, Limits};
@@ -32,13 +33,14 @@ use super::{FileViewer, MAX_BYTES, NOT_SHOWN, Stage, TOO_LARGE, format_for, save
 
 /// How long a file is written to where it is saved before it is given up. One of any size is saved, unlike one shown.
 const SAVED_WITHIN: Duration = Duration::from_secs(10 * 60);
-const NO_IMAGE: &str = "画像を表示できませんでした。壊れている可能性があります。";
+/// The ids of why an image is not shown.
+const NO_IMAGE: &str = "viewer-image-broken";
+const LARGE_IMAGE: &str = "viewer-image-too-large";
 /// The most pixels of an image that is shown, in all its frames: 1 GiB as they are decoded, as much as the process that
 /// reads a file of another format may hold. An image is decoded by this one, and a file of few bytes can tell of more.
 const MAX_PIXELS: u64 = 256 * 1024 * 1024;
 /// The longest side of an image that is shown: gpui draws nothing of a longer one (`MAX_ATLAS_SIZE`), and says nothing.
 const MAX_SIDE: u32 = 16_384;
-const LARGE_IMAGE: &str = "画像が大きすぎるので、表示しません。";
 
 /// Where a file held by another is.
 #[derive(Clone)]
@@ -57,14 +59,14 @@ impl InnerFile {
             let mut bytes = Vec::new();
             // One larger than its archive says is given up here.
             match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
-                Ok(_) if bytes.len() as u64 > MAX_BYTES => Err(TOO_LARGE.to_owned()),
+                Ok(_) if bytes.len() as u64 > MAX_BYTES => Err(i18n::text(TOO_LARGE).into_owned()),
                 Ok(_) => Ok(bytes),
                 Err(error) => Err(error.to_string()),
             }
         };
         reader::take(command, self.bytes.clone(), keep, reader::WITHIN, stop).map_err(|untaken| match untaken {
             Untaken::Refused(why) => why,
-            Untaken::Failed(failure) => failure.said().to_owned(),
+            Untaken::Failed(failure) => failure.said().into_owned(),
         })
     }
 
@@ -81,8 +83,8 @@ impl InnerFile {
                 reader::take(command, bytes, keep, SAVED_WITHIN, &AtomicBool::new(false)).map_err(|untaken| {
                     hub::Error::Other(match untaken {
                         Untaken::Refused(why) => why,
-                        Untaken::Failed(Failure::TimedOut) => "10 分たっても終わらないので、止めました。".into(),
-                        Untaken::Failed(_) => "ファイルを取り出す処理が、途中で止まりました。".into(),
+                        Untaken::Failed(Failure::TimedOut) => i18n::text("viewer-inner-save-timed-out").into_owned(),
+                        Untaken::Failed(_) => i18n::text("viewer-inner-save-stopped").into_owned(),
                     })
                 })
             })
@@ -95,7 +97,7 @@ fn image_type(name: &str) -> Option<&'static str> {
     guess_mime(name).filter(|mime| ImageFormat::from_mime_type(mime).is_some())
 }
 
-/// The image `bytes`, whose name is of the type `named`, or why it is not shown.
+/// The image `bytes`, whose name is of the type `named`, or the id of why it is not shown.
 fn read_image(
     key: &str,
     named: &'static str,
@@ -222,7 +224,7 @@ impl Root {
                 Stage::Reading,
                 Self::read_inner_file(file.clone(), format, stop.clone(), cx),
             ),
-            (None, Err(why)) => (Stage::Said(why.into()), Task::ready(())),
+            (None, Err(why)) => (Stage::Said(i18n::text(why).into()), Task::ready(())),
         };
         let Some(detail) = self.detail_mut() else {
             return;
@@ -286,7 +288,7 @@ impl Root {
             let bytes = file.take(take, &stopped)?;
             match read_image(&key, mime, bytes, svg_renderer) {
                 Ok(image) => Ok((key, image)),
-                Err(why) => Err(why.to_owned()),
+                Err(why) => Err(i18n::text(why).into_owned()),
             }
         });
         cx.spawn(async move |this, cx| {

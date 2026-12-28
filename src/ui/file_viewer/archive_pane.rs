@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gpui::{AnyElement, Context, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
@@ -27,7 +28,7 @@ use super::archive::{Listing, Row};
 use super::formats::Format;
 use super::inner::InnerFile;
 use super::text::scroll_by;
-use super::{FileViewer, SAVING_ANOTHER, Stage};
+use super::{FileViewer, Stage};
 
 /// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
 const ROW_HEIGHT: f32 = 37.;
@@ -70,10 +71,10 @@ impl ArchivePane {
 
     /// How many files there are, and how large they are once taken out.
     pub(super) fn facts(&self) -> String {
-        format!(
-            "ファイル {} 件 · 展開すると {}",
-            self.listing.files,
-            format_bytes(self.listing.size)
+        let size = format_bytes(self.listing.size);
+        i18n::text_with(
+            "viewer-archive-facts",
+            [("count", i18n::plain(self.listing.files)), ("size", size.into())],
         )
     }
 
@@ -122,12 +123,10 @@ impl ArchivePane {
             }),
         )
         .focused_from(move |window, cx| focused_row(view.read(cx).detail_ref()?, window));
-        let cut = self.listing.cut.then(|| {
-            format!(
-                "ファイルが多いので、{} 行めまで表示しています。",
-                self.listing.rows.len()
-            )
-        });
+        let cut = self
+            .listing
+            .cut
+            .then(|| i18n::text_with("viewer-archive-cut", [("count", i18n::plain(self.listing.rows.len()))]));
         div()
             .flex_1()
             .min_h_0()
@@ -197,16 +196,16 @@ impl ArchivePane {
             let button = panel_button(("file-viewer-entry-save", at), saving.is_none())
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
                 .tooltip(tooltip::text_on_viewer(if saving.is_some() && !saving_it {
-                    SAVING_ANOTHER
+                    i18n::text("viewer-save-tip-busy")
                 } else {
-                    "この端末に保存する"
+                    i18n::text("viewer-save-tip")
                 }))
                 .child(if saving_it {
                     div()
                         .debug_selector(move || format!("file-viewer-entry-saving {saved}"))
-                        .child("保存中…")
+                        .child(SharedString::from(i18n::text("viewer-saving")))
                 } else {
-                    div().child("保存")
+                    div().child(SharedString::from(i18n::text("viewer-save")))
                 });
             let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
             let button = button

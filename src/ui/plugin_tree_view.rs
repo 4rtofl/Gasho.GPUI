@@ -324,6 +324,7 @@ fn marked_button(
     div()
         .id(id.clone())
         .min_w_0()
+        .max_w_full()
         .flex()
         .items_center()
         .gap(px(6.))

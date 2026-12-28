@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The Viewer, a file open over the whole window (src/ui/file_viewer.rs, src/ui/file_viewer/).
+
+## Its buttons, and what comes of them
+
+# In the file panel, which cannot show the file itself.
+viewer-open = Open in viewer
+viewer-close = Close (Esc)
+viewer-open-elsewhere = Open in another app
+viewer-open-elsewhere-tip = Save it to this device as read-only, and open it in the OS’s default app
+viewer-opening = Opening…
+# { $file }: where it is saved.
+viewer-opened = Handed the file to another app. If it doesn’t open, open the saved file yourself: { $file }
+viewer-not-opened = Couldn’t open the file in another app: { $error }
+# Why it was not opened in another app, after the text above.
+viewer-folder-not-made = Couldn’t create a folder to save it in: { $error }
+viewer-save = Save
+viewer-save-tip = Save to this device
+viewer-save-tip-busy = Another file is being saved. You can save this one once that’s done.
+viewer-saving = Saving…
+
+## Under the box, before the file's size
+
+# { $extension }: in capitals, such as ZIP.
+viewer-kind = { $extension } file
+viewer-kind-unknown = File
+
+## In the box, in place of what is in the file
+
+viewer-loading = Loading…
+viewer-empty = This file is empty.
+viewer-offline = The working server is offline, so the file can’t be read. Open it again once the server is connected.
+viewer-too-large = This file is larger than 50 MB, so its contents aren’t shown. Press “Save” to save it to this device.
+viewer-text-too-large = This file is too large, so its contents aren’t shown. Text can be up to 1 MB.
+viewer-not-shown = Can’t show the contents of files in this format.
+# Of a file over 1 MB, which may be a text by any name.
+viewer-not-shown-large = Can’t show the contents of files in this format. (Text files can be up to 1 MB.)
+viewer-not-text = Can’t show the contents, because they can’t be read as UTF-8 text. The file has a different encoding, or isn’t text.
+viewer-reader-stopped = Couldn’t open the file. The process that reads its contents stopped partway.
+viewer-timed-out = Couldn’t open the file. Its contents still weren’t read after 30 seconds, so reading was stopped.
+# The Viewer was closed meanwhile.
+viewer-given-up = Stopped reading the file.
+
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = { $count ->
+    [one] { $count } file · { $size } unpacked
+   *[other] { $count } files · { $size } unpacked
+}
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = { $count ->
+    [one] There are too many files to list, so only the first { $count } row is shown.
+   *[other] There are too many files to list, so only the first { $count } rows are shown.
+}
+viewer-archive-empty = There are no files in this archive.
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = Can’t open this, because it’s protected by a password.
+viewer-archive-unsupported = Can’t open this, because it’s compressed with an unsupported method.
+viewer-archive-too-much-memory = Can’t open this, because it would take too much memory.
+viewer-archive-split = Can’t open this, because it’s one part of a split archive.
+viewer-archive-broken = Couldn’t open the file. It can’t be read as an archive, and may be damaged.
+viewer-archive-broken-file = Couldn’t extract the file from the archive. It may be damaged.
+viewer-archive-no-file = Can’t open this, because it’s a link or something else with no contents of its own.
+
+## Of a file held by another, as by an archive
+
+viewer-image-broken = Couldn’t show the image. It may be damaged.
+viewer-image-too-large = This image is too large, so it isn’t shown.
+# Why it was not saved.
+viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
+viewer-inner-save-stopped = The process that extracts the file stopped partway.
