@@ -335,8 +335,6 @@ struct State {
     clip: Clip,
     /// The clip that is there when there is no other.
     floor: Clip,
-    /// The last rectangle that what is drawn was told to be seen in, and how that became one on the screen.
-    within: Option<([[f64; 2]; 2], Transform)>,
 }
 
 impl Default for State {
@@ -359,7 +357,6 @@ impl Default for State {
             combines: 13,
             clip: Clip::default(),
             floor: Clip::default(),
-            within: None,
         }
     }
 }
@@ -372,6 +369,8 @@ struct Clip {
     /// And in none of these, which are apart from each other. What has another form than a rectangle is told as all that is
     /// around it, in hundreds of them.
     left_out: Vec<Rect>,
+    /// The last rectangle that it was told as, and how that became one on the screen.
+    told: Option<([[f64; 2]; 2], Transform)>,
 }
 
 impl Clip {
@@ -804,13 +803,14 @@ impl<'a> Player<'a> {
                 // another at, with each text of that picture.
                 let is_told = self
                     .state
-                    .within
+                    .clip
+                    .told
                     .is_some_and(|(its, before)| its == place && before != way);
                 if kind == 29 {
                     self.clip_to(place, false);
                 } else if !is_told {
                     self.clip_to(place, true);
-                    self.state.within = Some((place, way));
+                    self.state.clip.told = Some((place, way));
                 }
             }
             31 | 32 if matches!(state.mode, 7 | 8) => {

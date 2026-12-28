@@ -1696,15 +1696,10 @@ impl GuideEvaluator {
     }
 
     pub fn evaluate_guides(&mut self, guides: &[Guide]) -> Result<(), GeometryError> {
-        let mut evaluated = BTreeSet::new();
         for guide in guides {
             let value = self.evaluate_operation(guide.op, &guide.args)?;
-            if evaluated.insert(guide.name.clone()) {
-                self.insert_named(&guide.name, value)?;
-            } else {
-                ensure_finite(value, &guide.name)?;
-                self.values.insert(guide.name.clone(), value);
-            }
+            ensure_finite(value, &guide.name)?;
+            self.values.insert(guide.name.clone(), value);
         }
         Ok(())
     }

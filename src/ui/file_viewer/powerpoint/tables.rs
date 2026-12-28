@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The tables on a slide, where rpptx has them in another way than PowerPoint does: the lines around a cell that goes over
-//! others, and the style of their texts.
+//! others, those that tell no color, and the style of their texts.
 
 use std::collections::BTreeSet;
 
@@ -12,8 +12,8 @@ use rpptx::OpcPackage;
 
 use super::rewrites::levels;
 use super::xml::{
-    Edits, NAMESPACES, alone, at, child, children, copied, edit, from_theme, is, is_on, number, parts_of, prefix, set,
-    text, written_in,
+    Edits, NAMESPACES, alone, at, child, children, copied, edit, fill_in, from_theme, is, is_on, number, parts_of,
+    prefix, set, text, written_in,
 };
 
 /// The lines of a cell, in the order that they are told.
@@ -21,6 +21,17 @@ const LINES: [&str; 4] = ["lnL", "lnR", "lnT", "lnB"];
 
 fn its_own(id: &str) -> String {
     id.to_owned()
+}
+
+/// Takes the lines that tell no color out of the cells of `document`. They have that of the style of the table, and rpptx has
+/// what is told of a line in a cell in place of all that the style does.
+pub(super) fn without_color(document: &Document) -> Edits {
+    let cells = document.descendants().filter(|its| is(*its, "tcPr"));
+    let lines = cells.flat_map(|its| its.children().filter(|its| LINES.contains(&its.tag_name().name())));
+    lines
+        .filter(|its| fill_in(*its).is_none())
+        .map(|its| (its.range(), String::new()))
+        .collect()
 }
 
 /// Gives the cells of `document`, a part of `xml`, that another goes over the lines of that one. The edges of that one are

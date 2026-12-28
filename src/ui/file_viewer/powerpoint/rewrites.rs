@@ -54,6 +54,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     }
     tables::styles(package, &slides);
     for part in &slides {
+        if text(package, part).is_some_and(|xml| xml.contains("tcPr>")) {
+            edit(package, part, |_, _, document| tables::without_color(document));
+        }
         if text(package, part).is_some_and(|xml| xml.contains("Merge=")) {
             edit(package, part, |_, xml, document| tables::lines(xml, document));
         }
