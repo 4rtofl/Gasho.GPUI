@@ -43,3 +43,14 @@ viewer-reader-stopped = ファイルを開けませんでした。中身を読�
 viewer-timed-out = ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = パスワードなどで保護されているので、開けません。
+viewer-excel-broken = ファイルを開けませんでした。壊れているか、Excel のファイルではありません。
+viewer-excel-too-wide = 使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。
+viewer-sheet-empty = このシートには、表示できるセルがありません。
+viewer-sheet-not-read = このシートは読めませんでした。「別のアプリで開く」で開いてください。
+viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
