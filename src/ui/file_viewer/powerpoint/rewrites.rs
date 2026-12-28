@@ -43,6 +43,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
         if text(package, &part).is_some_and(|xml| xml.contains(r#"typeface="""#) || xml.contains(r#"char="""#)) {
             edit(package, &part, |_, xml, document| without_names(xml, document));
         }
+        if text(package, &part).is_some_and(|xml| xml.contains(r#"lim="0""#) || xml.contains("custDash")) {
+            edit(package, &part, |_, _, document| without_zeros(document));
+        }
         let its = text(package, &part).filter(|xml| OTHERS.iter().any(|name| xml.contains(name)));
         if its.is_some() {
             edit(package, &part, |_, xml, document| plain(xml, document));
@@ -276,6 +279,17 @@ fn without_names(xml: &str, document: &Document) -> Edits {
         }
     };
     document.descendants().filter_map(made).collect()
+}
+
+/// Writes one hundredth for what the corners and the dashes of a line in `document` tell as 0, for which rpptx opens no file.
+/// It draws a corner the same whatever that tells.
+fn without_zeros(document: &Document) -> Edits {
+    let nodes = document.descendants();
+    let of_lines = nodes.filter(|node| matches!(node.tag_name().name(), "miter" | "ds"));
+    let zeros = of_lines
+        .flat_map(|node| node.attributes())
+        .filter(|its| its.value() == "0");
+    zeros.map(|its| (its.range_value(), "1000".to_owned())).collect()
 }
 
 /// Writes the parts that are in UTF-16, as some of the templates of PowerPoint have them, in UTF-8: rpptx reads that alone.
