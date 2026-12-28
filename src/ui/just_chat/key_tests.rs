@@ -5,14 +5,15 @@
 //! The Chat page by the keys, as gasho-web's Just Chat: Tab goes through its list, the buttons of the chat open and its
 //! conversation, and Enter presses the one it is at.
 
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 #[cfg(feature = "canary")]
-use gpui::{Modifiers, point};
+use gpui::Modifiers;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::{at, press_and_let_go, redraw, round_from_the_box, settle, tab, tab_to};
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, root_for_test};
+use super::super::window_controls::{self, told};
 use super::*;
 
 /// A window on `page`, of a gasho-hub that answers nothing and a working server that starts chats of Claude Code alone,
@@ -293,4 +294,32 @@ fn enter_and_space_press_no_button_of_the_page_without_the_focus(app: &mut TestA
         assert_eq!(asked(&root, cx), (false, false), "{keys}");
         assert_eq!(selected(&root, cx), Some(key("c1")), "{keys}");
     }
+}
+
+// 4rtofl/Gasho.Epic#1916: at the usual width, Windows drags the window by what is empty at the page's top: around
+// 「新しいチャット」 and beside the chat's name, and not by what is pressed there, the field of its name too.
+#[gpui::test]
+fn on_windows_the_window_is_dragged_by_what_is_empty_at_the_page_s_top(app: &mut TestAppContext) {
+    window_controls::show_for_test(true);
+    let (root, cx, _next) = window(app, &["c1", "c2"], Page::Chat(key("c1")));
+    let bounds =
+        |id: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn"));
+    let new = bounds("chat-new", cx);
+    assert!(!told::at(cx, new.center()), "it is pressed");
+    assert!(told::at(cx, point(new.center().x, px(4.))), "over it");
+    let rename = bounds("chat-rename", cx);
+    assert!(!told::at(cx, rename.center()), "it is pressed");
+    let beside = point(rename.left() - px(40.), rename.center().y);
+    assert!(told::at(cx, beside), "between the name and the buttons");
+    let left = new.left() - px(8.);
+    told::sweep(cx, left, px(1400.));
+
+    root.update(cx, |root, cx| root.chat_rename(cx));
+    settle(&root, cx);
+    told::sweep(cx, left, px(1400.));
+
+    root.update(cx, |root, cx| root.chat_page(Page::New, cx));
+    settle(&root, cx);
+    assert!(told::at(cx, beside), "the first screen of a chat");
+    told::sweep(cx, left, px(1400.));
 }

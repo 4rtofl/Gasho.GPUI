@@ -20,6 +20,7 @@ use super::super::plugin_tree_view::header_icon;
 use super::super::tab_stops::{BUTTON_KEYS, pressable};
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::window_controls;
 use super::view::{PluginView, Said};
 
 /// How wide a title that is longer is at least with the parts at the header's end beside it.
@@ -106,7 +107,12 @@ impl RenderOnce for Head {
                 .children(end)
         });
         let around = self.view.read(cx).head_focus.clone();
-        let head = div()
+        // At the top of a page, Windows drags the window by what is empty in it.
+        let part = |of_page: fn() -> Div| match self.look {
+            Look::Page | Look::Bar => of_page(),
+            _ => div(),
+        };
+        let head = part(window_controls::vacant)
             .debug_selector(|| "plugin-head".into())
             .track_focus(&around)
             .text_color(FOREGROUND());
@@ -131,7 +137,7 @@ impl RenderOnce for Head {
                 _ => line.tw_text_xs(),
             }
         });
-        let words = div()
+        let words = part(window_controls::words)
             .debug_selector(|| "plugin-head-words".into())
             .flex_auto()
             .min_w_0()
@@ -149,7 +155,7 @@ impl RenderOnce for Head {
         let at_top = move |line: Div| {
             if top { line.items_start() } else { line.items_center() }
         };
-        let row = div()
+        let row = part(window_controls::vacant)
             .flex_1()
             .min_w_0()
             .flex()

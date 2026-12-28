@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use gasho_gpui::i18n;
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, EntityInputHandler,
     FillOptions, FillRule, Focusable, FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
@@ -147,7 +148,7 @@ impl FontPane {
                 this.specimen = match read {
                     Ok(Contents::Font(font)) => Ok(Arc::new(font.specimen)),
                     Ok(Contents::Refused(why)) => Err(why.into()),
-                    Ok(_) => Err(NOT_SHOWN.into()),
+                    Ok(_) => Err(i18n::text(NOT_SHOWN).into()),
                     Err(failure) => Err(failure.said().into()),
                 };
                 this.reading = None;
