@@ -36,12 +36,14 @@ pub(super) fn found<'a>(live: &'a Live, of: &SessionRef) -> Result<(&'a MachineI
     })
 }
 
-/// A row of `title` over `under`, with `mark` on its left and `state` on its right.
+/// A row of `title` over `under`, `scale` times their standard size ([`Drawing::scale`]), with `mark` on its left and
+/// `state` on its right.
 fn row(
     id: SharedString,
     mark: impl IntoElement,
     title: String,
     under: String,
+    scale: f32,
     state: Option<AnyElement>,
 ) -> Hovered<Stateful<Div>> {
     div()
@@ -62,8 +64,20 @@ fn row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().tw_text_sm().text_color(FOREGROUND()).truncate().child(title))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).truncate().child(under)),
+                .child(
+                    div()
+                        .tw_text_sm_by(scale)
+                        .text_color(FOREGROUND())
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .tw_text_xs_by(scale)
+                        .text_color(MUTED_FG())
+                        .truncate()
+                        .child(under),
+                ),
         )
         .children(state.map(|state| div().flex_none().child(state)))
         .hover_now(|row| row.bg(SURFACE_RAISED()))
@@ -75,12 +89,20 @@ pub(in crate::ui) fn session_row(
     id: SharedString,
     session: &SessionInfo,
     failed: bool,
+    scale: f32,
     over: &Slots,
 ) -> Hovered<Stateful<Div>> {
     let agent = session.agent();
     let state = status_badge(SharedString::from(format!("{id}-state")), session, failed, over);
     let mark = div().children(mark_of(agent, 16.));
-    row(id, mark, display_name(session), agent_name(agent).into(), Some(state))
+    row(
+        id,
+        mark,
+        display_name(session),
+        agent_name(agent).into(),
+        scale,
+        Some(state),
+    )
 }
 
 /// The row `id` of the worktree `entry`: its branch (or its name, over the branch), its repository, and what its
@@ -89,6 +111,7 @@ pub(in crate::ui) fn worktree_row(
     id: SharedString,
     entry: &WorktreeEntry,
     unread: &Unread,
+    scale: f32,
     over: &Slots,
 ) -> Hovered<Stateful<Div>> {
     let mark = status_dot(
@@ -104,7 +127,7 @@ pub(in crate::ui) fn worktree_row(
     } else {
         under.join(" · ")
     };
-    row(id, mark, entry.title().to_owned(), under, None)
+    row(id, mark, entry.title().to_owned(), under, scale, None)
 }
 
 /// What is dragged, under the pointer: its name.
@@ -145,7 +168,7 @@ impl Drawing {
         match found(live, of) {
             Ok((machine, session)) => {
                 let failed = live.machines.stopped_by_error(machine, session);
-                let row = session_row(self.id("session", id), session, failed, &self.kept.moving);
+                let row = session_row(self.id("session", id), session, failed, self.scale, &self.kept.moving);
                 let row = dragged(row, Dropped::Session(of.clone()), display_name(session));
                 let of = of.clone();
                 self.changes(row, ("session", id), move || Act::OpenSession(of.clone()), cx)
@@ -164,7 +187,7 @@ impl Drawing {
             return self.not_shown(format!("このワークツリー（{}）は見つかりません。", of.path));
         };
         let unread = Unread::of(&live.machines);
-        let row = worktree_row(self.id("worktree", id), entry, &unread, &self.kept.moving);
+        let row = worktree_row(self.id("worktree", id), entry, &unread, self.scale, &self.kept.moving);
         let row = dragged(row, Dropped::Worktree(of.clone()), entry.title().to_owned());
         let key = entry.key.clone();
         self.changes(row, ("worktree", id), move || Act::OpenWorktree(key.clone()), cx)
