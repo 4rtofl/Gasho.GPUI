@@ -3580,6 +3580,45 @@ fn a_legend_has_the_series_in_the_order_that_they_are_seen_in() {
     assert_eq!(told("col", "stacked", "r", without), "32");
 }
 
+// No more than ten steps, and to where Excel has an axis end.
+#[test]
+fn an_axis_tells_the_values_that_powerpoint_has_along_it() {
+    let told = |kind: &str, series: &str, axes: &str| -> String {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let drawn = rewritten(&with_chart(&format!("<c:{kind}>{series}{on}</c:{kind}>{axes}")));
+        let said = drawn.split("<a:t>").skip(1).map(|its| its.split_once('<').unwrap().0);
+        let said: Vec<&str> = said.filter(|its| its.parse::<f64>().is_ok()).collect();
+        said.join(" ")
+    };
+    let axes = axes(1, 2);
+    let bars = |values: [i32; 3], axes: &str| told("barChart", &series(0, values), axes);
+    assert_eq!(bars([2, 4, 5], &axes), "0 1 2 3 4 5 6");
+    assert_eq!(bars([100; 3], &axes), "0 20 40 60 80 100 120");
+    assert_eq!(bars([97, 100, 103], &axes), "94 95 96 97 98 99 100 101 102 103 104");
+    // One that is solid may end with the greatest of its values.
+    let solid = told("bar3DChart", &series(0, [3, 5, 4]), &axes);
+    assert_eq!(solid, "0 0.5 1 1.5 2 2.5 3 3.5 4 4.5 5");
+
+    // Where it is told how far it goes, the values may go on far beyond that, or not nearly to there.
+    let up_to = |ends: &str| {
+        let (names, values) = axes.split_once("<c:valAx>").unwrap();
+        let values = values.replace("</c:scaling>", &format!("{ends}</c:scaling>"));
+        format!("{names}<c:valAx>{values}")
+    };
+    let tens = "0 10 20 30 40 50 60 70 80 90 100";
+    assert_eq!(bars([20, 30, 1000], &up_to(r#"<c:max val="100"/>"#)), tens);
+    assert_eq!(bars([2, 5, 8], &up_to(r#"<c:max val="100"/><c:min val="0"/>"#)), tens);
+
+    // Long names that go down leave them a place that is not as high.
+    let down = r#"<c:txPr><a:bodyPr rot="-5400000"/><a:p/></c:txPr><c:crossAx val="2"/>"#;
+    let large = r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="4000"/></a:pPr></a:p></c:txPr><c:crossAx val="1"/>"#;
+    let low = axes
+        .replace(r#"<c:crossAx val="2"/>"#, down)
+        .replace(r#"<c:crossAx val="1"/>"#, large);
+    let named = series(0, [2, 4, 7]).replace("東京", &"東".repeat(25));
+    assert_eq!(told("barChart", &named, &low), "0 2 4 6 8");
+}
+
 // Half of what is told at the end of an axis is beyond that.
 #[test]
 fn what_is_told_at_the_end_of_an_axis_is_in_the_chart() {
@@ -3587,7 +3626,7 @@ fn what_is_told_at_the_end_of_an_axis_is_in_the_chart() {
     let axes = axes(1, 2).replace(r#"<c:crossAx val="1"/>"#, large);
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
     let middle = |way: &str| -> [f64; 2] {
-        let series = series(0, [10, 20, 30]);
+        let series = series(0, [10, 20, 37]);
         let bars = format!(r#"<c:barChart><c:barDir val="{way}"/>{series}{on}</c:barChart>{axes}"#);
         let drawn = rewritten(&with_chart(&bars));
         let shape = drawn.split("<p:sp>").find(|its| its.contains("<a:t>40</a:t>")).unwrap();
@@ -4478,7 +4517,12 @@ fn what_is_along_an_axis_of_days_is_by_its_day() {
     let told = drawn(&[("barChart", &of_days(["46001", "46002", "46300"]))]);
     let is_told = ["2025/12/10", "2025/12/11", "2026/10/5"].map(|day| told.contains(&format!("<a:t>{day}</a:t>")));
     assert_eq!(is_told, [true, false, true]);
-    // A row of the table with nothing in it is of no day: the bar of the only one there is, is as wide as that.
+    // A row of the table with nothing in it is of no day: nothing goes there.
+    let longer = days.replace(r#"<c:ptCount val="3"/>"#, r#"<c:ptCount val="5"/>"#);
+    for kind in ["lineChart", "areaChart", "barChart"] {
+        assert!(drawn(&[(kind, &longer)]) == drawn(&[(kind, &days)]), "{kind}");
+    }
+    // The bar of the only one there is, is as wide as that.
     let mut one = of_days(["46001", "46002", "46005"]);
     for (at, day, value) in [(0, 46_001, 1), (2, 46_005, 2)] {
         for its in [day, value] {
