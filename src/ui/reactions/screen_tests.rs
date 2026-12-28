@@ -13,7 +13,7 @@ use gasho_gpui::automation::AutomationRun;
 use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
 use gasho_gpui::usage::iso_time;
 use gasho_gpui::ws;
-use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
@@ -24,6 +24,7 @@ use super::super::{
     INPUT, Live, Root, Route, Screen,
     parts::window_for_test,
     tests::{hub_event, root_for_test},
+    window_controls::{self, told},
 };
 use super::Pane;
 
@@ -1848,4 +1849,27 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
         press(cx, message_box.top() - px(80.)).as_deref(),
         Some("https://a.example/steps")
     );
+}
+
+// 4rtofl/Gasho.Epic#1916: at the usual width, Windows drags the window by what is empty at the screen's top: around
+// 「新しい Reaction」 and beside the title of what is open, and not by what is pressed there.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn on_windows_the_window_is_dragged_by_what_is_empty_at_the_screen_s_top(app: &mut TestAppContext) {
+    window_controls::show_for_test(true);
+    let (root, cx) = window(app, 1400., true, Route::Automations);
+    let new = at(cx, "reaction-new").expect("the list is drawn");
+    assert!(!told::at(cx, new.center()), "it is pressed");
+    assert!(told::at(cx, point(new.center().x, px(4.))), "over it");
+    let toggle = at(cx, "reaction-switch").expect("the conversation's heading is drawn");
+    assert!(!told::at(cx, toggle.center()), "it is pressed");
+    let beside = point(toggle.left() - px(40.), toggle.center().y);
+    assert!(told::at(cx, beside), "between the name and the buttons");
+    let left = new.left() - px(8.);
+    told::sweep(cx, left, px(1400.));
+
+    root.update(cx, |root, cx| root.open_reaction_runs(cx));
+    redraw(&root, cx);
+    assert!(told::at(cx, beside), "the records");
+    told::sweep(cx, left, px(1400.));
 }

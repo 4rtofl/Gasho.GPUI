@@ -21,7 +21,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
+use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -61,7 +61,7 @@ pub(super) fn render_worktree(
                     .min_h_0()
                     .scroll_down()
                     .child(
-                        div()
+                        window_controls::page()
                             .mx_auto()
                             .w_full()
                             .max_w(px(768.))
@@ -167,7 +167,7 @@ pub(super) fn render_session_not_shown(
                 .min_h_0()
                 .scroll_down()
                 .child(
-                    div()
+                    window_controls::page()
                         .mx_auto()
                         .w_full()
                         .max_w(px(768.))
@@ -190,7 +190,7 @@ const SPACED: f32 = 16.;
 /// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
 /// is on, `line` high.
 fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div().flex().items_start().h(px(line)).child(
+    window_controls::vacant().flex().items_start().h(px(line)).child(
         div()
             .id(id)
             .debug_selector(move || id.into())
