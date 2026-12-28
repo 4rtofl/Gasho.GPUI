@@ -35,6 +35,7 @@ use gasho_gpui::config::Device;
 use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent, Pixels,
@@ -60,12 +61,9 @@ pub(super) use self::views::PanelView;
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
-const TOO_LARGE: &str =
-    "50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。";
-const NOT_SHOWN: &str = "この形式の中身は表示できません。";
-const NOT_READ_AS_TEXT: &str =
-    "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
-const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
+/// The ids of what is said of a larger one, and of one no format reads.
+const TOO_LARGE: &str = "viewer-too-large";
+const NOT_SHOWN: &str = "viewer-not-shown";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -212,7 +210,7 @@ fn nothing_in(name: &str, text: &str) -> bool {
     text.is_empty() || is_markdown(name) && text.trim().is_empty()
 }
 
-/// The format that reads the file `name` of `size` bytes, or why what is in it is not shown.
+/// The format that reads the file `name` of `size` bytes, or the id of why what is in it is not shown.
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
     match Format::of(name) {
         Some(format) if size <= format.max_bytes.min(MAX_BYTES) => Ok(format),
@@ -222,7 +220,7 @@ fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
     }
 }
 
-/// What is said of the file `name` of `size` bytes, which is more than `format` reads.
+/// The id of what is said of the file `name` of `size` bytes, which is more than `format` reads.
 fn too_large(format: &Format, name: &str, size: u64) -> &'static str {
     // A text's is what is tried of any file no other format takes.
     match format.id {
@@ -358,7 +356,7 @@ impl Root {
                 Stage::Reading,
                 Self::read_viewed_file(Arc::new(remote), size, stop.clone(), cx),
             ),
-            None => (Stage::Said(OFFLINE.into()), Task::ready(())),
+            None => (Stage::Said(i18n::text("viewer-offline").into()), Task::ready(())),
         };
         let Some(detail) = self.detail_mut() else {
             return;
@@ -412,7 +410,8 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    reader::read(command, bytes, reader::WITHIN, &stopped)
+                        .map_err(|failure| failure.said().into_owned())
                 })
                 .await;
             this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
@@ -448,7 +447,7 @@ impl Root {
         match format_for(&viewer.name, size) {
             Ok(format) => Some(format),
             Err(why) => {
-                viewer.stage = Stage::Said(why.into());
+                viewer.stage = Stage::Said(i18n::text(why).into());
                 None
             }
         }
@@ -460,9 +459,13 @@ impl Root {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => Stage::Said("空のファイルです。".into()),
+            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => {
+                Stage::Said(i18n::text("viewer-empty").into())
+            }
             Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::OnlyText { text, why }) => Stage::OnlyText(why.into(), Box::new(TextPane::new(&text, cx))),
+            Ok(Contents::OnlyText { text, why }) => {
+                Stage::OnlyText(why.said().into(), Box::new(TextPane::new(&text, cx)))
+            }
             Ok(Contents::Json(document)) => {
                 let text = document.text();
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
@@ -474,9 +477,9 @@ impl Root {
                 let place = Place { stops, within: None };
                 Stage::Drawn(View::notebook(notebook, place, cx), text)
             }
-            Ok(Contents::Refused(why)) => Stage::Said(why.into()),
-            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
+            Ok(Contents::Refused(why)) => Stage::Said(why.said().into()),
+            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(i18n::text("viewer-not-text").into()),
+            Ok(Contents::Unknown) => Stage::Said(i18n::text(NOT_SHOWN).into()),
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -554,12 +557,10 @@ impl Root {
                 {
                     let outcome: Outcome = match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
-                        Ok(file) => Ok(format!(
-                            "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
-                            file.display()
-                        )
-                        .into()),
-                        Err(error) => Err(format!("別のアプリで開けませんでした: {error}").into()),
+                        Ok(file) => {
+                            Ok(i18n::text_with("viewer-opened", [("file", file.display().to_string().into())]).into())
+                        }
+                        Err(error) => Err(i18n::text_with("viewer-not-opened", [("error", error.into())]).into()),
                     };
                     match &outcome {
                         Ok(said) => detail.notice = Some(said.clone()),
@@ -744,7 +745,7 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &C
     let button = panel_button("panel-file-viewer", true)
         .debug_selector(|| "panel-file-viewer".into())
         .child(icon("maximize", 14., MUTED_FG()))
-        .child("ビューアーで開く");
+        .child(SharedString::from(i18n::text("viewer-open")));
     let press = act(cx, move |this, _, cx| {
         // The Viewer says why, when the file cannot be read any more.
         if let Some(full) = this.in_session_folder(&path) {
@@ -771,7 +772,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     let close = div()
         .id("file-viewer-close")
         .debug_selector(|| "file-viewer-close".into())
-        .tooltip(tooltip::text_on_viewer("閉じる（Esc）"))
+        .tooltip(tooltip::text_on_viewer(i18n::text("viewer-close")))
         .size(px(36.))
         .flex()
         .items_center()
@@ -886,7 +887,7 @@ fn render_stage(
     }
     let said = match &viewer.stage {
         Stage::Said(said) => said.clone(),
-        _ => "読み込み中…".into(),
+        _ => i18n::text("viewer-loading").into(),
     };
     let selector = format!("file-viewer-said {said}");
     stage
@@ -925,15 +926,13 @@ fn render_info(
     let open = viewer.opens_elsewhere().then(|| {
         let button = panel_button("file-viewer-open-elsewhere", can_open)
             .debug_selector(|| "file-viewer-open-elsewhere".into())
-            .tooltip(tooltip::text_on_viewer(
-                "この端末に読み取り専用で保存して、OS が決めているアプリで開く",
-            ))
+            .tooltip(tooltip::text_on_viewer(i18n::text("viewer-open-elsewhere-tip")))
             .child(icon("external-link", 14., dim()))
-            .child(if viewer.opening {
-                "開いています…"
+            .child(SharedString::from(if viewer.opening {
+                i18n::text("viewer-opening")
             } else {
-                "別のアプリで開く"
-            });
+                i18n::text("viewer-open-elsewhere")
+            }));
         let press = act(cx, |this, _, cx| this.open_viewed_file_elsewhere(cx));
         (detail.viewer_stops.stop("open-elsewhere", cx))
             .button(button, online.then_some(press))
@@ -946,15 +945,17 @@ fn render_info(
     let save = panel_button("file-viewer-save", can_save)
         .debug_selector(|| "file-viewer-save".into())
         .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
-            "ほかのファイルを保存しています。終わったら、保存できます。"
+            i18n::text("viewer-save-tip-busy")
         } else {
-            "この端末に保存する"
+            i18n::text("viewer-save-tip")
         }))
         .child(icon("download", 14., dim()))
         .child(if saving_it {
-            div().debug_selector(|| "file-viewer-saving".into()).child("保存中…")
+            div()
+                .debug_selector(|| "file-viewer-saving".into())
+                .child(SharedString::from(i18n::text("viewer-saving")))
         } else {
-            div().child("保存")
+            div().child(SharedString::from(i18n::text("viewer-save")))
         });
     let press = act(cx, move |this, _, cx| {
         if !saving {

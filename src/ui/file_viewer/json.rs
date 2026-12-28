@@ -13,7 +13,7 @@ use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::palette::fold;
 use serde::{Deserialize, Serialize};
 
-use super::formats::{Contents, MAX_TEXT, has_nul_at_start};
+use super::formats::{Contents, MAX_TEXT, Why, has_nul_at_start};
 
 #[cfg(test)]
 mod tests;
@@ -117,17 +117,17 @@ fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
             lines,
         }),
         Err(Halt::Broken(at)) => {
-            let why = format!("JSON の文法が間違っています（{} 行目）。", line_at(&text, at));
+            let line = line_at(&text, at);
             if text.len() <= MAX_TEXT {
                 Contents::OnlyText {
                     text,
-                    why: format!("{why}テキストで表示しています。"),
+                    why: Why::BrokenJson { line },
                 }
             } else {
-                Contents::Refused(format!("{why}テキストで表示できるのは、1MB までです。"))
+                Contents::Refused(Why::BrokenLargeJson { line })
             }
         }
-        Err(Halt::TooMany) => Contents::Refused("項目が 60 万個を超えるので、中身は表示しません。".into()),
+        Err(Halt::TooMany) => Contents::Refused(Why::TooManyValues),
     }
 }
 
@@ -826,7 +826,7 @@ fn is_identifier(name: &str) -> bool {
     let mut characters = name.chars();
     characters.next().is_some_and(|c| c.is_alphabetic() || is_mark(c))
         // Other numbers, as the `²` of `m²`, are in no name.
-        && characters.all(|c| c.is_alphabetic() || matches!(c, '0'..='9' | '０'..='９') || is_mark(c))
+        && characters.all(|c| c.is_alphabetic() || matches!(c, '0'..='9' | '\u{ff10}'..='\u{ff19}') || is_mark(c))
 }
 
 /// The characters of a text: of what is between the quotes of a string, when it is `escaped`.

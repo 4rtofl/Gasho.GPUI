@@ -132,7 +132,7 @@ fn a_line_ends_with_a_cr_alone_too_as_in_its_text() {
     let Contents::OnlyText { why, .. } = read("{\r\"a\": 1\r\"b\": 2\r}".into()) else {
         panic!("a comma is missing");
     };
-    assert!(why.contains("（3 行目）"), "{why}");
+    assert_eq!(why, Why::BrokenJson { line: 3 });
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn a_json_that_breaks_the_grammar_is_a_text_with_the_line_it_breaks_it_on() {
         // Blank, but not to JSON.
         ("{\n  \"a\": 1\n}\n\u{3000}\n", 4),
     ] {
-        let why = format!("JSON の文法が間違っています（{line} 行目）。テキストで表示しています。");
+        let why = Why::BrokenJson { line };
         assert_eq!(
             read(text.into()),
             Contents::OnlyText { text: text.into(), why },
@@ -351,12 +351,12 @@ fn a_json_that_breaks_the_grammar_is_a_text_with_the_line_it_breaks_it_on() {
     let Contents::OnlyText { why, .. } = read_lines("\n{\n  \"a\": 1\n}\n".into()) else {
         panic!("no line of it is JSON");
     };
-    assert!(why.contains("（2 行目）"), "{why}");
+    assert_eq!(why, Why::BrokenJson { line: 2 });
     // Too large to be shown as a text.
     let Contents::Refused(why) = read(format!("[\n{}", " ".repeat(MAX_TEXT)).into()) else {
         panic!("it is refused");
     };
-    assert!(why.contains("（1 行目）"), "{why}");
+    assert_eq!(why, Why::BrokenLargeJson { line: 1 });
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn what_has_nothing_in_it_is_a_text_and_what_is_no_text_is_not_read() {
     let Contents::OnlyText { why, .. } = read(cut_off.clone().into()) else {
         panic!("it is a text");
     };
-    assert!(why.contains("（2 行目）"), "{why}");
+    assert_eq!(why, Why::BrokenJson { line: 2 });
     let log = tree(read_lines, &cut_off);
     assert_eq!([log.kind(0), log.kind(1)], [Kind::Text, Kind::Broken]);
     let with_bom = tree(read, "\u{feff}{\"a\":1}");

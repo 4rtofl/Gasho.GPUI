@@ -20,6 +20,7 @@ use std::task::{Poll, Waker};
 
 use gasho_gpui::attachment::{first_gif_frame, image_dimensions, webp_frames};
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{Block, Html, parse};
 use gpui::{
     AnyElement, App, Bounds, Context, CursorStyle, Display, Element, ElementId, FlexDirection, FocusHandle, FontStyle,
@@ -46,7 +47,7 @@ use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, terminal};
 use super::ansi::{Color, Mark, Style, Written};
 use super::json_pane::Place;
-use super::notebook::{self, CellKind, Notebook, Output, Picture, Tone};
+use super::notebook::{self, CellKind, Notebook, Output, Picture, Said, Tone};
 
 /// How far around what is seen the parts are drawn, and their pictures kept decoded, in heights of the box.
 const DRAWN: f32 = 1.;
@@ -83,8 +84,9 @@ const MAX_PIXELS: u64 = (MAX_SIDE as u64).pow(2);
 const MAX_SVG_SIDE: f32 = 8192.;
 const MAX_SVG_PIXELS: u64 = (MAX_SVG_SIDE as u64).pow(2);
 const SMALL: f32 = 1. / 16.;
-const TOO_LARGE: &str = "画像が大きすぎるので、表示できません。";
-const NOT_READ: &str = "画像を表示できませんでした。";
+/// The ids of why a picture is not drawn ([`i18n::text`]).
+const TOO_LARGE: &str = "viewer-notebook-picture-too-large";
+const NOT_READ: &str = "viewer-notebook-picture-not-read";
 
 pub(super) struct NotebookPane {
     /// What draws the Markdown and the code, as it does those of the conversation.
@@ -148,7 +150,7 @@ enum Shown {
     Blocks(Vec<Block>),
     Lines(Box<ShownLines>),
     Picture(Box<ShownPicture>),
-    Said(SharedString),
+    Said(Said),
 }
 
 struct ShownPicture {
@@ -168,6 +170,7 @@ enum State {
         _task: Task<()>,
     },
     Drawn(Drawn),
+    /// The id of why.
     Failed(&'static str),
 }
 
@@ -722,7 +725,7 @@ impl NotebookPane {
                 (format!("{tone}: {first}"), self.render_lines(i, lines))
             }
             Shown::Picture(shown) => match &shown.state {
-                State::Failed(why) => said((*why).into()),
+                State::Failed(why) => said(i18n::text(why).into()),
                 state => {
                     let image = match state {
                         State::Drawn(drawn) => Some(img(drawn.image.clone()).size_full()),
@@ -738,7 +741,7 @@ impl NotebookPane {
                     (known.to_owned(), div().w_full().flex().child(sheet).into_any_element())
                 }
             },
-            Shown::Said(why) => said(why.clone()),
+            Shown::Said(why) => said(why.said().into()),
         };
         let cell = part.first.as_ref().map(|(kind, _)| format!("notebook-cell {n} {kind}"));
         let output = part
@@ -890,9 +893,12 @@ impl Render for NotebookPane {
             pane: self.this.clone(),
         };
         let left_out = match (count, self.left_out) {
-            (0, 0) => Some("セルがありません。".to_owned()),
+            (0, 0) => Some(i18n::text("viewer-notebook-empty").into_owned()),
             (_, 0) => None,
-            (_, count) => Some(format!("大きいので、残りの {count} 個のセルは表示していません。")),
+            (_, count) => Some(i18n::text_with(
+                "viewer-notebook-more-cells",
+                [("count", i18n::plain(count))],
+            )),
         };
         let pane = self.this.clone();
         // After the pick is painted, its end moved to the pointer.
@@ -1370,7 +1376,7 @@ impl Shown {
                 picture: Arc::new(picture),
                 state: State::Away,
             })),
-            Output::Said(said) => Self::Said(said.into()),
+            Output::Said(said) => Self::Said(said),
         }
     }
 
@@ -1972,7 +1978,10 @@ mod tests {
                 first: None,
                 last: false,
                 changed: false,
-                shown: Shown::Said(text.to_string().into()),
+                shown: Shown::Said(Said::NotShown {
+                    of: notebook::Of::Result,
+                    mime: text.into(),
+                }),
             };
             (1..)
                 .zip(cells)

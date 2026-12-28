@@ -41,10 +41,6 @@ fn text(tone: Tone, text: &str) -> Output {
     }
 }
 
-fn said(why: &str) -> Output {
-    Output::Said(why.into())
-}
-
 /// What is under a Markdown cell of this source, and the source as it is drawn.
 fn markdown(source: &str, attachments: Value) -> (String, Vec<Output>) {
     let cell = json!({"cell_type": "markdown", "metadata": {}, "source": source, "attachments": attachments});
@@ -222,7 +218,7 @@ fn the_pictures_of_markdown_are_under_it_in_its_order() {
 
 #[test]
 fn a_cell_of_html_alone_is_said_not_to_be_shown() {
-    let why = "このセルは HTML なので、ここでは表示できません。";
+    let why = || Output::Said(Said::HtmlCell { pictures: false });
     for html in [
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
@@ -245,7 +241,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
     ] {
         assert_eq!(
             markdown(html, json!({})),
-            (String::new(), vec![said(why), text(Tone::Plain, html)])
+            (String::new(), vec![why(), text(Tone::Plain, html)])
         );
     }
     // Markdown is drawn without the HTML in it, and nothing is lost of what has nothing to show.
@@ -274,19 +270,22 @@ fn the_pictures_of_html_alone_are_drawn_and_the_rest_of_it_is_said_not_to_be() {
     let cell = |html: &str| markdown(html, json!({"a.png": {"image/png": figure}}));
     let alone = "<div align=\"center\"><img src=\"attachment:a.png\" width=\"50\"></div>";
     assert_eq!(cell(alone), (alone.to_owned(), vec![drawn()]));
-    let why = "このセルは HTML なので、ここでは画像だけを表示します。";
+    let why = || Output::Said(Said::HtmlCell { pictures: true });
     for html in [
         "<div><img src=\"attachment:a.png\"><br>図 1</div>",
         "<img src=\"attachment:a.png\"> <img src=\"https://a.example/b.png\">",
     ] {
-        let shown = vec![said(why), text(Tone::Plain, html), drawn()];
+        let shown = vec![why(), text(Tone::Plain, html), drawn()];
         assert_eq!(cell(html), (String::new(), shown));
     }
     let html = |data: &str| format!("<div><img src=\"data:image/png;base64,{data}\"><br>図 1</div>");
     assert_eq!(
         result(json!({"text/markdown": html(&figure)})),
         [
-            said("この結果は HTML なので、ここでは画像だけを表示します。"),
+            Output::Said(Said::Html {
+                of: Of::Result,
+                pictures: true
+            }),
             text(Tone::Plain, &html("")),
             drawn(),
         ]
@@ -295,7 +294,10 @@ fn the_pictures_of_html_alone_are_drawn_and_the_rest_of_it_is_said_not_to_be() {
         markdown("a", json!({"a.tiff": {"image/tiff": "SUkq"}})),
         (
             "a".to_owned(),
-            vec![said("この添付（image/tiff）は、ここでは表示できません。")]
+            vec![Output::Said(Said::NotShown {
+                of: Of::Attachment,
+                mime: "image/tiff".into()
+            })]
         )
     );
 }
@@ -337,8 +339,13 @@ fn a_picture_is_as_large_as_the_notebook_says() {
 // Condition 4.
 #[test]
 fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
-    let html = "この結果は HTML なので、ここでは表示できません。";
-    assert_eq!(result(json!({"text/html": "<b>1</b>"})), [said(html)]);
+    let html = || {
+        Output::Said(Said::Html {
+            of: Of::Result,
+            pictures: false,
+        })
+    };
+    assert_eq!(result(json!({"text/html": "<b>1</b>"})), [html()]);
     assert_eq!(
         result(json!({"text/html": "<table></table>", "text/plain": "   a\n0  1"})),
         [text(Tone::Plain, "   a\n0  1")]
@@ -347,13 +354,13 @@ fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
     let object = "<IPython.core.display.HTML object>";
     assert_eq!(
         result(json!({"text/html": "<b>1</b>", "text/plain": object})),
-        [said(html), text(Tone::Plain, object)]
+        [html(), text(Tone::Plain, object)]
     );
     // Markdown that is HTML alone is one too, whose source says what is in it.
     let object = "<IPython.core.display.Markdown object>";
     assert_eq!(
         result(json!({"text/markdown": "<div>売上</div>", "text/plain": object})),
-        [said(html), text(Tone::Plain, "<div>売上</div>")]
+        [html(), text(Tone::Plain, "<div>売上</div>")]
     );
     assert_eq!(
         result(json!({"text/markdown": "<div>売上</div>", "text/plain": "売上"})),
@@ -363,7 +370,7 @@ fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
     let object = "<pandas.io.formats.style.Styler at 0x7f0a>";
     assert_eq!(
         result(json!({"text/html": "<table></table>", "text/plain": object})),
-        [said(html), text(Tone::Plain, object)]
+        [html(), text(Tone::Plain, object)]
     );
     assert_eq!(
         result(json!({"text/plain": object})),
@@ -373,9 +380,10 @@ fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
     // The JSON a chart is drawn from is no text.
     assert_eq!(
         result(json!({"application/vnd.plotly.v1+json": {"data": [{"y": [1, 2]}]}})),
-        [said(
-            "この結果（application/vnd.plotly.v1+json）は、ここでは表示できません。"
-        )]
+        [Output::Said(Said::NotShown {
+            of: Of::Result,
+            mime: "application/vnd.plotly.v1+json".into()
+        })]
     );
 }
 
@@ -508,7 +516,7 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
         shown,
         [
             text(Tone::Plain, &"1\n".repeat(MAX_LINES)),
-            said("長いので、残りの 2 行は表示していません。")
+            Output::Said(Said::MoreLines(2))
         ]
     );
     let line = ansi::read(&"あ".repeat(1_000_000)).text;
@@ -517,19 +525,13 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
     let many = vec![json!({"output_type": "display_data", "data": {"text/plain": "1"}}); MAX_OUTPUTS + 3];
     let shown = under(many.into());
     assert_eq!(shown.len(), MAX_OUTPUTS + 1);
-    assert_eq!(
-        shown.last(),
-        Some(&said("多いので、残りの 3 個の結果は表示していません。"))
-    );
+    assert_eq!(shown.last(), Some(&Output::Said(Said::MoreResults(3))));
 
     // Each counts as one, with what is said over it.
     let html = json!({"output_type": "display_data", "data": {"text/html": "a", "text/plain": "<a>"}});
     let shown = under(vec![html; MAX_OUTPUTS + 3].into());
     assert_eq!(shown.len(), 2 * MAX_OUTPUTS + 1);
-    assert_eq!(
-        shown.last(),
-        Some(&said("多いので、残りの 3 個の結果は表示していません。"))
-    );
+    assert_eq!(shown.last(), Some(&Output::Said(Said::MoreResults(3))));
 
     let cell = json!({"cell_type": "code", "source": "a".repeat(MAX_TEXT / 4), "outputs": []});
     let read = notebook(&json!({"cells": vec![cell; 6]}).to_string());
@@ -549,7 +551,7 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
         .iter()
         .map(|cell| (cell.source.as_str(), cell.outputs.as_slice()))
         .collect();
-    let why = [said("大きいので、このセルは表示していません。")];
+    let why = [Output::Said(Said::LargeCell)];
     assert_eq!(shown, [("a", &[][..]), ("", &why[..]), ("", &why[..]), ("b", &[][..])]);
     // A picture in Markdown is not laid out with it.
     let figure = png(640, 480) + &"A".repeat(2 * MAX_TEXT);
@@ -597,44 +599,35 @@ fn what_is_no_notebook_is_its_text_and_why() {
     for (text, why) in [
         (
             "{\n \"cells\": [\n  {\"cell_type\": \"code\",\n  }\n ]\n}\n",
-            "JSON の文法が間違っています（4 行目）。",
+            Why::BrokenJson { line: 4 },
         ),
         // Cut short: its last line with something on it.
-        ("{\n \"cells\": [\n", "JSON の文法が間違っています（2 行目）。"),
+        ("{\n \"cells\": [\n", Why::BrokenJson { line: 2 }),
         // Not that of a half of a character, which is read.
         (
             "{\n \"cells\": [\n  {\"cell_type\": \"raw\", \"source\": \"\\ud83d\",\n  }\n ]\n}\n",
-            "JSON の文法が間違っています（4 行目）。",
+            Why::BrokenJson { line: 4 },
         ),
         (
             r#"{"cells": [{"cell_type": "raw", "source": "\ud83d"}, 1]}"#,
-            "Jupyter Notebook の形になっていません。",
+            Why::NoNotebook { large: false },
         ),
-        ("[1, 2]", "Jupyter Notebook の形になっていません。"),
-        ("{\"a\": 1}", "Jupyter Notebook の形になっていません。"),
-        (
-            "{\"cells\": [{\"source\": \"\"}]}",
-            "Jupyter Notebook の形になっていません。",
-        ),
+        ("[1, 2]", Why::NoNotebook { large: false }),
+        ("{\"a\": 1}", Why::NoNotebook { large: false }),
+        ("{\"cells\": [{\"source\": \"\"}]}", Why::NoNotebook { large: false }),
         (
             "{\"nbformat\": 3, \"worksheets\": [{\"cells\": []}]}",
-            "古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。",
+            Why::OldNotebook { large: false },
         ),
     ] {
         assert_eq!(
             read(text.into()),
-            Contents::OnlyText {
-                text: text.into(),
-                why: format!("{why}テキストで表示しています。"),
-            },
+            Contents::OnlyText { text: text.into(), why },
             "{text}"
         );
     }
     for large in [format!("{{{}", " ".repeat(MAX_TEXT)), " ".repeat(MAX_TEXT + 1)] {
-        assert_eq!(
-            read(large.into()),
-            Contents::Refused("JSON の文法が間違っています（1 行目）。テキストで表示できるのは、1MB までです。".into())
-        );
+        assert_eq!(read(large.into()), Contents::Refused(Why::BrokenLargeJson { line: 1 }));
     }
     assert_eq!(read(Vec::new()), Contents::Text(String::new()));
     assert_eq!(read(b"PK\x03\x04\x00".to_vec()), Contents::Unknown);
@@ -643,7 +636,7 @@ fn what_is_no_notebook_is_its_text_and_why() {
     let Contents::OnlyText { why, .. } = read(cut_off.into()) else {
         panic!("it is a text");
     };
-    assert!(why.starts_with("JSON の文法が間違っています（2 行目）。"), "{why}");
+    assert_eq!(why, Why::BrokenJson { line: 2 });
 }
 
 // What Jupyter reads too.

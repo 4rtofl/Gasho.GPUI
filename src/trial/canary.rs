@@ -4,6 +4,7 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
+use crate::i18n::{ENGLISH, JAPANESE, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
@@ -77,6 +78,10 @@ pub const MODEL_CATALOG: bool = true;
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
+
+/// display-language (4rtofl/Gasho.Epic#1286): the languages the screens can be in, picked in 設定 › 表示, in the order of
+/// their own names.
+pub static LANGUAGES: [&Language; 2] = [&ENGLISH, &JAPANESE];
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops…

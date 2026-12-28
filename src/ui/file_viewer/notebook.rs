@@ -12,13 +12,14 @@ use std::iter;
 use std::ops::RangeInclusive;
 
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{Block, Html, Inline, parse};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ansi::{self, Written};
-use super::formats::{Contents, MAX_TEXT, has_nul_at_start};
+use super::formats::{Contents, MAX_TEXT, Why, has_nul_at_start};
 
 #[cfg(test)]
 mod tests;
@@ -84,7 +85,64 @@ pub(super) enum Output {
     Markdown(String),
     Picture(Picture),
     /// Why a result is not drawn.
-    Said(String),
+    Said(Said),
+}
+
+/// Why a cell or a result is not drawn, or not all of it. The window puts it in words, as it does [`Why`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Said {
+    LargeCell,
+    /// So many results, or lines of one, are left out.
+    MoreResults(usize),
+    MoreLines(usize),
+    /// The Markdown of a cell is HTML alone, of which the `pictures` are drawn, if it has any.
+    HtmlCell {
+        pictures: bool,
+    },
+    Html {
+        of: Of,
+        pictures: bool,
+    },
+    /// Of a type that is not drawn.
+    NotShown {
+        of: Of,
+        mime: String,
+    },
+}
+
+/// What is not drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Of {
+    /// What is attached to a cell of Markdown.
+    Attachment,
+    Result,
+}
+
+impl Said {
+    pub(super) fn said(&self) -> String {
+        let more = |id: &str, count: usize| i18n::text_with(id, [("count", i18n::plain(count))]);
+        let not_shown = |id: &str, mime: &str| i18n::text_with(id, [("type", mime.to_owned().into())]);
+        let text = |id: &str| i18n::text(id).into_owned();
+        match self {
+            Said::LargeCell => text("viewer-notebook-large-cell"),
+            Said::MoreResults(count) => more("viewer-notebook-more-results", *count),
+            Said::MoreLines(count) => more("viewer-notebook-more-lines", *count),
+            Said::HtmlCell { pictures: false } => text("viewer-notebook-html-cell"),
+            Said::HtmlCell { pictures: true } => text("viewer-notebook-html-cell-pictures"),
+            Said::Html { of, pictures } => text(match (of, pictures) {
+                (Of::Attachment, false) => "viewer-notebook-html-attachment",
+                (Of::Attachment, true) => "viewer-notebook-html-attachment-pictures",
+                (Of::Result, false) => "viewer-notebook-html-result",
+                (Of::Result, true) => "viewer-notebook-html-result-pictures",
+            }),
+            Said::NotShown { of, mime } => match of {
+                Of::Attachment => not_shown("viewer-notebook-attachment-not-shown", mime),
+                Of::Result => not_shown("viewer-notebook-result-not-shown", mime),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +179,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
     if text.trim().is_empty() && text.len() <= MAX_TEXT {
         return Contents::Text(text);
     }
-    const ANOTHER_SHAPE: &str = "Jupyter Notebook の形になっていません。";
+    let large = text.len() > MAX_TEXT;
     let why = match raw(&text) {
         Ok(RawNotebook {
             cells: Some(cells),
@@ -130,22 +188,23 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
         }) => return Contents::Notebook(Notebook::new(cells, metadata, text)),
         Ok(RawNotebook {
             worksheets: Some(_), ..
-        }) => "古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。".to_owned(),
-        Ok(_) => ANOTHER_SHAPE.to_owned(),
-        Err(error) if error.is_data() => ANOTHER_SHAPE.to_owned(),
+        }) => Why::OldNotebook { large },
+        Ok(_) => Why::NoNotebook { large },
+        Err(error) if error.is_data() => Why::NoNotebook { large },
         Err(error) => {
             // The end of the text is on the last line with something on it.
             let line = error.line().min(text.trim_end().lines().count().max(1));
-            format!("JSON の文法が間違っています（{line} 行目）。")
+            if large {
+                Why::BrokenLargeJson { line }
+            } else {
+                Why::BrokenJson { line }
+            }
         }
     };
-    if text.len() <= MAX_TEXT {
-        Contents::OnlyText {
-            text,
-            why: format!("{why}テキストで表示しています。"),
-        }
+    if large {
+        Contents::Refused(why)
     } else {
-        Contents::Refused(format!("{why}テキストで表示できるのは、1MB までです。"))
+        Contents::OnlyText { text, why }
     }
 }
 
@@ -209,7 +268,7 @@ impl Notebook {
                 || (too_large && cell.bytes() > MAX_BYTES / PART_OF_ALL)
             {
                 cell.source = String::new();
-                cell.outputs = vec![Output::Said("大きいので、このセルは表示していません。".into())];
+                cell.outputs = vec![Output::Said(Said::LargeCell)];
             }
             laid_out += cell.laid_out();
             bytes += cell.bytes();
@@ -240,7 +299,9 @@ impl Cell {
             "markdown" => {
                 let (source, pictures) = without_pictures(&source, raw.attachments.unwrap_or_default());
                 if is_html(&source, &pictures) {
-                    let mut said = vec![html_said("このセル", &pictures)];
+                    let mut said = vec![Output::Said(Said::HtmlCell {
+                        pictures: has_picture(&pictures),
+                    })];
                     write(Tone::Plain, &source, &mut said);
                     said.extend(pictures);
                     (CellKind::Markdown, String::new(), said)
@@ -309,7 +370,7 @@ fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (Strin
         // Each is looked for in all of the source: of a great many, the others come after it.
         let at = (i < MAX_OUTPUTS).then(find).flatten();
         let mut shown = Vec::new();
-        show("この添付", data, None, false, &mut shown);
+        show(Of::Attachment, data, None, false, &mut shown);
         pictures.extend(shown.into_iter().map(|picture| (at.unwrap_or(source.len()), picture)));
     }
     let mut rest = source;
@@ -379,14 +440,8 @@ fn is_html(source: &str, pictures: &[Output]) -> bool {
         })
 }
 
-/// Why `what`, HTML alone, is not drawn but for its `pictures`.
-fn html_said(what: &str, pictures: &[Output]) -> Output {
-    let drawn = if pictures.iter().any(|picture| matches!(picture, Output::Picture(_))) {
-        "画像だけを表示します"
-    } else {
-        "表示できません"
-    };
-    Output::Said(format!("{what}は HTML なので、ここでは{drawn}。"))
+fn has_picture(outputs: &[Output]) -> bool {
+    outputs.iter().any(|output| matches!(output, Output::Picture(_)))
 }
 
 /// Whether `text`, of an HTML in lower case, has spaces alone, written as they are or as `&nbsp;` and `&#160;` are.
@@ -509,9 +564,7 @@ impl Results {
     fn take(mut self) -> Vec<Output> {
         let more = self.count.saturating_sub(MAX_OUTPUTS);
         if more > 0 {
-            self.outputs.push(Output::Said(format!(
-                "多いので、残りの {more} 個の結果は表示していません。"
-            )));
+            self.outputs.push(Output::Said(Said::MoreResults(more)));
         }
         self.outputs
     }
@@ -549,7 +602,7 @@ fn results(raw: Vec<RawOutput>, language: &str) -> Vec<Output> {
                 write(Tone::Error, &output.error(), outputs);
             } else {
                 let data = output.data.unwrap_or_default();
-                show("この結果", data, output.metadata.as_ref(), text_first, outputs);
+                show(Of::Result, data, output.metadata.as_ref(), text_first, outputs);
             }
         });
     }
@@ -569,13 +622,13 @@ fn write(tone: Tone, text: &str, outputs: &mut Vec<Output>) {
         outputs.push(Output::Text { tone, written });
     }
     if more > 0 {
-        outputs.push(Output::Said(format!("長いので、残りの {more} 行は表示していません。")));
+        outputs.push(Output::Said(Said::MoreLines(more)));
     }
 }
 
 /// Adds the one of the forms of a result, `data` by their MIME types, that shows the most of it here: its text before its
-/// Markdown when `text_first`. `what` it is, is said of one that is not drawn.
-fn show(what: &str, mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mut Vec<Output>) {
+/// Markdown when `text_first`. What it is `of` is said of one that is not drawn.
+fn show(of: Of, mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mut Vec<Output>) {
     let mut take = |mime: &str| {
         let text = data.remove(mime)?.0?;
         (!text.trim().is_empty()).then_some(text)
@@ -600,12 +653,15 @@ fn show(what: &str, mut data: Data, metadata: Option<&Value>, text_first: bool, 
     }
     if !told {
         let why = if html.is_some() || data.contains_key("text/html") {
-            Some(html_said(what, &under))
+            Some(Said::Html {
+                of,
+                pictures: has_picture(&under),
+            })
         } else {
-            let mime = data.keys().next();
-            mime.map(|mime| Output::Said(format!("{what}（{mime}）は、ここでは表示できません。")))
+            let mime = data.keys().next().cloned();
+            mime.map(|mime| Said::NotShown { of, mime })
         };
-        outputs.extend(why);
+        outputs.extend(why.map(Output::Said));
     }
     if let Some(text) = html.filter(|_| !told).or(text) {
         write(Tone::Plain, &text, outputs);

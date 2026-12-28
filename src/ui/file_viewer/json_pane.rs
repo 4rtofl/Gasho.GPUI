@@ -12,6 +12,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels,
     Render, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px, relative,
@@ -64,8 +65,11 @@ const COPY_PATH: &str = "json-copy-path";
 const COPY_VALUE: &str = "json-copy-value";
 const PARTS: [&str; 6] = [SEARCH, PREVIOUS, NEXT, ROW, COPY_PATH, COPY_VALUE];
 
-/// What is said of a line of JSONL that is no JSON.
-const BROKEN: &str = "JSON として読めません";
+/// The id of what is said of a line of JSONL that is no JSON.
+const BROKEN: &str = "viewer-json-line-broken";
+
+/// The id of what the search says while nothing is typed.
+const FIND: &str = "viewer-json-search";
 
 /// Where a tree is shown: in the Viewer or in the file panel.
 pub(super) struct Place {
@@ -122,7 +126,7 @@ pub(super) struct JsonPane {
 
 impl JsonPane {
     pub(super) fn new(tree: Tree, place: Place, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "名前と値を検索", cx).search().pass_tab());
+        let search = cx.new(|cx| TextInput::new(false, "", i18n::text(FIND), cx).search().pass_tab());
         let typed = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Edited => this.look(cx),
             InputEvent::Submit => this.step(1, cx),
@@ -347,7 +351,7 @@ impl JsonPane {
     fn value_room(&self, value: usize, label: &str, row: f32) -> f32 {
         let name = width(label.chars()).min(self.name_room(value, row));
         let said = match self.tree.kind(value) {
-            Kind::Broken => width(BROKEN.chars()),
+            Kind::Broken => width(i18n::text(BROKEN).chars()),
             _ => width(self.tree.drawn_count(value).unwrap_or_default().chars()),
         };
         (row - self.indent(value, row) - ROW_PADDING - MARK - 3. * GAP) / TEXT_SIZE - name - said
@@ -471,7 +475,7 @@ impl JsonPane {
     fn render_search(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let found = self.found.as_ref().map(|found| {
             let said = if found.is_empty() {
-                "見つかりません".to_owned()
+                i18n::text("viewer-json-not-found").into_owned()
             } else {
                 format!("{} / {}", self.at + 1, found.len())
             };
@@ -482,7 +486,7 @@ impl JsonPane {
         let step = |id: &'static str, name: &'static str, label: &'static str, by: isize| {
             panel_button(id, steps)
                 .debug_selector(move || id.into())
-                .tooltip(self.tip(move || label.into()))
+                .tooltip(self.tip(move || i18n::text(label).into()))
                 .child(icon(name, 14., MUTED_FG()))
                 .when(steps, |b| {
                     b.on_click(cx.listener(move |this, _, window, cx| {
@@ -525,8 +529,8 @@ impl JsonPane {
                     .child(search_bar(SEARCH, &self.search, on_clear)),
             )
             .children(found)
-            .child(step(PREVIOUS, "chevron-up", "前へ", -1))
-            .child(step(NEXT, "chevron-down", "次へ", 1))
+            .child(step(PREVIOUS, "chevron-up", "viewer-json-previous", -1))
+            .child(step(NEXT, "chevron-down", "viewer-json-next", 1))
     }
 
     fn render_rows(&self, rows: Range<usize>, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -645,7 +649,12 @@ impl JsonPane {
                     .map(|count| div().flex_none().text_color(MUTED_ON_GRAY()).child(count)),
             )
             .when(kind == Kind::Broken, |b| {
-                b.child(div().flex_none().text_color(rgb(RED_400)).child(mono_text(BROKEN)))
+                b.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(RED_400))
+                        .child(mono_text(i18n::text(BROKEN))),
+                )
             })
             .children(said)
             .child(
@@ -675,8 +684,8 @@ impl JsonPane {
 
     fn render_copy(&self, value: usize, part: Part, current: bool, cx: &Context<Self>) -> AnyElement {
         let (id, label) = match part {
-            Part::Path => (COPY_PATH, "道をコピー"),
-            Part::Value => (COPY_VALUE, "値をコピー"),
+            Part::Path => (COPY_PATH, "viewer-json-copy-path"),
+            Part::Value => (COPY_VALUE, "viewer-json-copy-value"),
         };
         let copied = self.copied == Some((value, part));
         let tree = self.tree.clone();
@@ -695,7 +704,11 @@ impl JsonPane {
             .text_color(FOREGROUND())
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
-            .child(if copied { "コピーしました" } else { label })
+            .child(SharedString::from(i18n::text(if copied {
+                "viewer-json-copied"
+            } else {
+                label
+            })))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Not the row's press too, which opens it.
                 cx.stop_propagation();
@@ -737,6 +750,9 @@ fn act(
 
 impl Render for JsonPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The language may have been picked anew in the settings, which open over the file panel.
+        self.search
+            .update(cx, |input, cx| input.set_placeholder(i18n::text(FIND), cx));
         let row = self.current_row();
         let mut has_keys = self.part_with_keys(window, cx);
         // The row may be another now, one with no way to copy.

@@ -14,7 +14,7 @@ use super::super::Root;
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, RADIUS_XL, SURFACE, TwText, border, rgb};
-use super::formats::{Contents, Format};
+use super::formats::{Contents, Format, Why};
 use super::json::{Document, Tree};
 use super::json_pane::{JsonPane, Place};
 use super::notebook::Notebook;
@@ -123,7 +123,7 @@ pub(super) fn only_text(why: &SharedString) -> Div {
 pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
-    read: Option<Result<View, SharedString>>,
+    read: Option<Result<View, Why>>,
     /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
     tree: Option<Entity<JsonPane>>,
     /// Its cells, as its tree.
@@ -189,7 +189,7 @@ impl PanelView {
                 self.notebook = view.notebook.as_ref().map(|(pane, _)| pane.clone());
                 Some(Ok(view))
             }
-            Contents::OnlyText { why, .. } => Some(Err(why.into())),
+            Contents::OnlyText { why, .. } => Some(Err(why)),
             _ => None,
         };
         self.of = Some((path.to_owned(), text.clone()));
@@ -241,6 +241,6 @@ impl PanelView {
     /// Why it is shown only as a text.
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
         let why = self.read.as_ref()?.as_ref().err()?;
-        Some(only_text(why).into_any_element())
+        Some(only_text(&why.said().into()).into_any_element())
     }
 }
