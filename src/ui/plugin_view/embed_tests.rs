@@ -90,11 +90,11 @@ fn session_ref(id: &str) -> Value {
     json!({"machine": "m1", "sessionId": id})
 }
 
-fn on_session(key: &str, tag: &str, id: &str) -> Value {
+pub(super) fn on_session(key: &str, tag: &str, id: &str) -> Value {
     part(key, tag, session_ref(id))
 }
 
-fn message_input(key: &str, id: &str) -> Value {
+pub(super) fn message_input(key: &str, id: &str) -> Value {
     part(
         key,
         "message-input",
@@ -177,11 +177,11 @@ fn a_view_s_terminal_says_its_shell_ended() {
     assert!(written.drew("シェルが終了しました（終了コード 0）。"));
 }
 
-fn said(uuid: &str, role: &str, text: &str) -> Value {
+pub(super) fn said(uuid: &str, role: &str, text: &str) -> Value {
     json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
 }
 
-fn page(session: &str, entries: &[Value], start: usize, total: usize) -> Value {
+pub(super) fn page(session: &str, entries: &[Value], start: usize, total: usize) -> Value {
     json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "entries": entries, "start": start,
         "total": total})
 }
