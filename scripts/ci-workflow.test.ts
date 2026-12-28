@@ -34,6 +34,14 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --locked --features canary/);
 });
 
+test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
+  const linux = job("linux");
+  const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
+  const at = steps.map((step) => linux.indexOf(step));
+  assert.ok(!at.includes(-1), `${at}`);
+  assert.deepEqual(at, at.toSorted((a, b) => a - b));
+});
+
 // 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
 const WINDOWS_CAP = 4;
 const LINUX_CAP = 8;
