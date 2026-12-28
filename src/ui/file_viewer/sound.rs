@@ -312,7 +312,7 @@ impl SoundPane {
     fn read(&mut self, part: u64, cx: &mut Context<Root>) {
         let stop = Arc::new(AtomicBool::new(false));
         // The part 0 of the file is how long the sound is (`audio.rs`).
-        let command = reader::command(self.format, part as usize + 1);
+        let command = reader::command(self.format, part as usize + 1)();
         let (bytes, stopped, reading) = (self.bytes.clone(), stop.clone(), stop.clone());
         let read =
             (cx.background_executor()).spawn(async move { reader::read(command, bytes, reader::WITHIN, &stopped) });

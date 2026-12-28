@@ -71,7 +71,17 @@ viewer-open-elsewhere e2704401 b032548e
 viewer-open-elsewhere-tip d691efa0 7ca9bebc
 viewer-opened 90f18453 18023a96
 viewer-opening d4f923bc c926c2c5
+viewer-page-drawing 3312ded8 9bebb380
+viewer-page-drawing-short f2f8e52e 5d09951b
+viewer-page-not-shown 22708a12 19253fa5
+viewer-page-not-shown-short 2ef3d693 34f5fb11
+viewer-page-not-shown-zoomed d4cfc9a6 1ccc3aaf
+viewer-page-stopped d8a0029e 06e4a512
+viewer-page-timed-out d937ae37 83564322
 viewer-pause b8aaf2c6 858e4ba7
+viewer-pdf-broken 0ab6c004 1b801bc9
+viewer-pdf-locked bb6bac9a 328bbeb0
+viewer-pdf-unknown-lock 8f1bb351 9b2a25f3
 viewer-play d25e1490 436e6101
 viewer-reader-stopped 5c372ce3 755d11e2
 viewer-save a3030bf8 1509f561
@@ -93,3 +103,8 @@ viewer-table-cut c510de1a d48f5786
 viewer-text-too-large 4aa1fe26 5f377432
 viewer-timed-out 05df8c32 181c35b2
 viewer-too-large ab613d73 03cd76fd
+viewer-zoom 205f1483 3926ced4
+viewer-zoom-in da39c794 0e47f09a
+viewer-zoom-out 092a4a0b bc7b631a
+viewer-zoom-width fe40b7fe b911c419
+viewer-zoom-width-tip dc954021 90c3a869

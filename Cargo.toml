@@ -62,6 +62,11 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
+# The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
+hayro = { version = "0.10.0", optional = true }
+# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs): the version gpui 0.3.0 already
+# brings in Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
@@ -156,7 +161,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:cpal", "dep:symphonia", "dep:calamine", "dep:cfb", "dep:codepage"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:cpal", "dep:symphonia", "dep:hayro", "dep:image", "dep:calamine", "dep:cfb", "dep:codepage"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

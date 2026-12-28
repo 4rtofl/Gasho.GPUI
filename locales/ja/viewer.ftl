@@ -60,6 +60,30 @@ viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $
 # On Linux.
 viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
 
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。
+viewer-pdf-locked = パスワードが付いているので、開けません。
+viewer-pdf-unknown-lock = この PDF の暗号化の方式には対応していないので、開けません。
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = このページは表示できません。{ $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = このページは、この倍率では表示できません。{ $why }
+viewer-page-timed-out = 30 秒たっても描き終わらないので、止めました。
+viewer-page-stopped = 描く処理が、途中で止まりました。
+viewer-page-drawing = 描いています…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = 描けません
+viewer-page-drawing-short = 描画中…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = 倍率
+viewer-zoom-in = 拡大
+viewer-zoom-out = 縮小
+viewer-zoom-width = 幅に合わせる
+viewer-zoom-width-tip = ページの幅を、枠の幅に合わせる
+
 ## Of an Excel file, and the table of a sheet of it
 
 viewer-excel-locked = パスワードなどで保護されているので、開けません。

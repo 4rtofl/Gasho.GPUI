@@ -5,7 +5,7 @@
 //! Conditions 1 and 5 of 4rtofl/Gasho.GPUI#729, on the files of `tests/fixtures/audio`: each is three seconds of a tone
 //! that rises from 200 Hz, at half the loudest, and at a twentieth of it from the middle on.
 
-use super::super::formats::{Contents, Format};
+use super::super::formats::{Contents, Format, Reads};
 use super::mend::mend;
 use super::{MAX_PEAKS, PART, RUN, drawn, samples};
 
@@ -22,7 +22,10 @@ const FILES: [(&str, &[u8]); 4] = [
 fn read(name: &str, bytes: &[u8], part: usize) -> Contents {
     let format = Format::of(name).unwrap();
     assert_eq!(format.id, "audio", "{name}");
-    (format.read)(bytes.to_vec(), part)
+    let Reads::Whole(read) = format.reads else {
+        panic!("{name}: the sound is read at once");
+    };
+    read(bytes.to_vec(), part)
 }
 
 /// The loudest of `peaks` from `from` to `to` percent of the way.
