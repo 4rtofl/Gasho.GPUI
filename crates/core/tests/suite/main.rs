@@ -9,6 +9,7 @@
 mod api_account;
 mod app_icon;
 mod attachment;
+mod auth_session;
 mod bulk_update;
 mod cloneable;
 mod config;
