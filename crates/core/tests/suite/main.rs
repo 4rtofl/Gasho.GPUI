@@ -49,6 +49,8 @@ mod plugin_tree;
 mod plugin_tree_2;
 mod plugin_views;
 mod prompt_history;
+mod protocol_orchestration;
+mod protocol_plugin;
 mod question;
 mod reply_visual;
 mod reply_visual_check;
