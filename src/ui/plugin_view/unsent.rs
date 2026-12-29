@@ -26,10 +26,10 @@ fn key(of: &SessionRef) -> (String, String) {
 }
 
 impl Root {
-    /// The messages `lost` on their way from the views to their sessions, as they were sent, are kept with those of the
-    /// sessions' own boxes. One whose session is gone meanwhile has no box to go back to.
-    pub(super) fn keep_unsent(&mut self, lost: Vec<(SessionRef, Message)>, cx: &mut Context<Self>) {
-        for (session, message) in lost {
+    /// The messages `lost` on their way from the views to their sessions, each with its request, are kept with those of
+    /// the sessions' own boxes. One whose session is gone meanwhile has no box to go back to.
+    pub(super) fn keep_unsent(&mut self, lost: Vec<(SessionRef, String, Message)>, cx: &mut Context<Self>) {
+        for (session, request_id, message) in lost {
             let there = (self.live_mut())
                 .is_some_and(|live| (live.machines.session(&session.machine, &session.session_id)).is_some());
             if !there {
@@ -41,6 +41,7 @@ impl Root {
                 .collect();
             let list = self.unsent.entry(key).or_default();
             list.push(Unsent {
+                request_id,
                 waited,
                 text: message.text,
                 attachments: AttachmentQueue::default(),
@@ -61,6 +62,8 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         let mut gone = false;
+        // Those told of no more, and whether they are known to have been sent.
+        let mut settled = Vec::new();
         for view in views {
             let mut talk = view.read(cx).kept.talk.borrow_mut();
             let Some(talk) = talk.as_mut().filter(|talk| talk.reads) else {
@@ -75,13 +78,24 @@ impl Root {
                 continue;
             };
             let before = list.len();
-            settle_unsent_list(list, talk.transcript());
-            list.retain(|unsent| delivered.is_none_or(|at| unsent.at >= at));
+            let recorded = settle_unsent_list(list, talk.transcript());
+            settled.extend(recorded.into_iter().map(|request| (key.clone(), request, true)));
+            list.retain(|unsent| {
+                let kept = delivered.is_none_or(|at| unsent.at >= at);
+                if !kept {
+                    settled.push((key.clone(), unsent.request_id.clone(), false));
+                }
+                kept
+            });
             gone |= list.len() < before;
             if list.is_empty() {
                 self.unsent.remove(&key);
             }
         }
+        for (key, request, sent) in settled {
+            self.comments_settled(&key, &request, sent);
+        }
+        self.show_settled_comments(cx);
         if gone {
             self.tell_unsent(cx);
             cx.notify();
@@ -149,12 +163,16 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let request_id = first.request_id.clone();
         if first.attachments.is_empty() {
             list.remove(0);
         }
         if list.is_empty() {
             self.unsent.remove(&key);
         }
+        // It is in the box of the view, and nowhere else.
+        self.comments_settled(&key, &request_id, true);
+        self.show_settled_comments(cx);
         view.update(cx, |view, cx| view.takes_back(&text, cx));
         self.tell_unsent(cx);
         cx.notify();
@@ -162,7 +180,11 @@ impl Root {
 
     /// Forgets those of the session `of`, as [`Root::dismiss_unsent`] does on its own screen.
     pub(super) fn forget_unsent(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
-        self.unsent.remove(&key(of));
+        let key = key(of);
+        for unsent in self.unsent.remove(&key).unwrap_or_default() {
+            self.comments_settled(&key, &unsent.request_id, false);
+        }
+        self.show_settled_comments(cx);
         self.tell_unsent(cx);
         cx.notify();
     }

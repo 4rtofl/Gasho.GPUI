@@ -1199,7 +1199,8 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) -> V
 }
 
 /// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
-fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
+/// Tells their requests.
+fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) -> Vec<String> {
     let names: Vec<Vec<String>> = unsent.iter().map(|u| u.attachments.names()).collect();
     let sent: Vec<pending::SentAs<'_>> = unsent
         .iter()
@@ -1212,13 +1213,18 @@ fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
         })
         .collect();
     let mut left = pending::not_recorded_yet(&sent, &transcript.entries, transcript.start).into_iter();
+    let mut recorded = Vec::new();
     unsent.retain_mut(|u| match left.next().flatten() {
         Some(after) => {
             u.after = after;
             true
         }
-        None => false,
+        None => {
+            recorded.push(std::mem::take(&mut u.request_id));
+            false
+        }
     });
+    recorded
 }
 
 /// An input currently waiting for its `command.result` from gasho-hub. The box was emptied as it was sent (gasho-web's
@@ -5037,10 +5043,8 @@ impl Root {
         // Those told of no more, and whether they are known to have been sent.
         let mut settled: Vec<(String, bool)> = Vec::new();
         if let Some(list) = self.unsent.get_mut(&key) {
-            let before: Vec<String> = list.iter().map(|u| u.request_id.clone()).collect();
-            settle_unsent_list(list, transcript);
-            let recorded = |request: &String| !list.iter().any(|u| u.request_id == *request);
-            settled.extend(before.into_iter().filter(recorded).map(|request| (request, true)));
+            let recorded = settle_unsent_list(list, transcript);
+            settled.extend(recorded.into_iter().map(|request| (request, true)));
             // The bubble goes as an instruction sent after them is delivered.
             list.retain(|u| {
                 let kept = delivered.iter().all(|id| u.waited.contains(id));

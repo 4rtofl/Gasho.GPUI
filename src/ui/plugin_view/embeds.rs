@@ -824,7 +824,7 @@ impl Root {
     pub(in crate::ui) fn plugin_sends_lost(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let mut lost = Vec::new();
-        for sent in std::mem::take(&mut live.plugin_views.sends.0).into_values() {
+        for (request_id, sent) in std::mem::take(&mut live.plugin_views.sends.0) {
             let Some(message) = sent.message else { continue };
             if let Some(view) = live.plugin_views.get(&sent.instance) {
                 view.update(cx, |view, cx| {
@@ -834,13 +834,13 @@ impl Root {
                     cx.notify();
                 });
             }
-            lost.push((sent.from.session, message));
+            lost.push((sent.from.session, request_id, message));
         }
         for view in live.plugin_views.all() {
             view.read(cx).lose_talk();
         }
         if !lost.is_empty() {
-            lost.sort_by(|(_, a), (_, b)| a.at.total_cmp(&b.at).then(a.n.cmp(&b.n)));
+            lost.sort_by(|(.., a), (.., b)| a.at.total_cmp(&b.at).then(a.n.cmp(&b.n)));
             self.keep_unsent(lost, cx);
         }
     }
