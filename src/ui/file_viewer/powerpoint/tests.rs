@@ -773,14 +773,13 @@ fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
             r#"<a:r><a:rPr sz="10000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r>"#
         )
     };
-    let made = |font: Vec<u8>, runs: &[String]| {
+    let drawn = |font: Vec<u8>, runs: &[String]| {
         let deck = deck_after(|package| {
             let text = r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#;
             put(package, "/ppt/slides/slide2.xml", text, &runs.concat());
         });
-        pdf_on_machine(&[font], deck)
+        pixels(pdf_on_machine(&[font], deck), 1)
     };
-    let drawn = |font: Vec<u8>, runs: &[String]| pixels(made(font, runs), 1);
     let latin = "Liberation Sans";
     // With other looks for its characters than the app's font has.
     let looks = [('中', 'あ'), ('们', 'い')].map(|(its, looks)| (u32::from(its), looks));
@@ -791,17 +790,11 @@ fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
     assert!(whole == drawn(chinese(), &apart));
 
     // A symbol of an equation, which none of those for the text of East Asia has.
-    let looks = [('⋅', 'あ'), ('ℝ', 'い')].map(|(its, looks)| (u32::from(its), looks));
+    // In the order of the characters, by which a font is looked in.
+    let looks = [('ℝ', 'い'), ('⋅', 'あ')].map(|(its, looks)| (u32::from(its), looks));
     let symbols = || office::with_characters("Segoe UI Symbol", false, looks);
     let apart = [run("Calibri", "A"), run("Segoe UI Symbol", "⋅ℝ"), run("Calibri", "B")];
-    let pdfs = [made(symbols(), &[run("Calibri", "A⋅ℝB")]), made(symbols(), &apart)];
-    let fonts = pdfs.each_ref().map(|its| fonts_of(its));
-    let [is, its] = pdfs.map(|its| pixels(its, 1));
-    // Where they are not the same: across, down, and what each has there.
-    let others = (0..is.len()).filter(|at| is[*at] != its[*at]);
-    let others: Vec<_> = others.map(|at| (at % 960, at / 960, is[at], its[at])).collect();
-    let ends = [others.first(), others.last()];
-    assert!(others.is_empty(), "{} pixels, {ends:?}, {fonts:?}", others.len());
+    assert!(drawn(symbols(), &[run("Calibri", "A⋅ℝB")]) == drawn(symbols(), &apart));
 
     // The one that the theme has for Japanese, before that of the app.
     let theme = "ＭＳ Ｐゴシック";
