@@ -57,6 +57,13 @@ files-wrap-tip = Lange regels laten teruglopen
 files-too-large = Dit bestand is te groot om te tonen ({ $size }). Tekst mag maximaal 1 MB zijn en afbeeldingen maximaal 5 MB.
 files-not-text = Dit is geen tekstbestand (het is binair of de codering is geen UTF-8), dus het wordt niet getoond.
 files-empty-file = Dit bestand is leeg.
+files-encoding-auto = Automatisch
+files-view-only = Alleen bekijken
+files-view-only-tip = Alleen bestanden die goed als UTF-8 te lezen zijn, kun je bewerken en opslaan
+files-crlf-view-only = Dit bestand heeft CRLF-regeleinden.
+files-loading = Laden…
+files-line-too-long = Een regel is te lang, dus de tekst wordt niet getoond. Klopt de codering niet, kies dan een andere in het veld hierboven.
+files-not-text-in-encoding = Het bestand is niet als tekst te lezen en wordt daarom niet getoond. Probeer een andere codering in het veld hierboven.
 
 ## Saving a file
 

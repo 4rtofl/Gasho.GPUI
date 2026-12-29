@@ -54,6 +54,13 @@ files-wrap-tip = Bungkus baris yang panjang
 files-too-large = File ini terlalu besar untuk ditampilkan ({ $size }). Batasnya 1 MB untuk teks dan 5 MB untuk gambar.
 files-not-text = Ini bukan file teks (file biner, atau pengodeannya bukan UTF-8), jadi tidak ditampilkan.
 files-empty-file = File ini kosong.
+files-encoding-auto = Otomatis
+files-view-only = Hanya lihat
+files-view-only-tip = Hanya file yang terbaca dengan benar sebagai UTF-8 yang dapat diedit dan disimpan
+files-crlf-view-only = File ini memakai akhir baris CRLF.
+files-loading = Memuat…
+files-line-too-long = Ada baris yang terlalu panjang, jadi teksnya tidak ditampilkan. Jika encoding-nya salah, pilih yang lain di kolom di atas.
+files-not-text-in-encoding = File tidak dapat dibaca sebagai teks, jadi tidak ditampilkan. Coba pilih encoding lain di kolom di atas.
 
 ## Saving a file
 

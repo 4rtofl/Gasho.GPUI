@@ -57,6 +57,13 @@ files-wrap-tip = Rivitä pitkät rivit
 files-too-large = Tiedosto on liian suuri näytettäväksi ({ $size }). Teksti voi olla enintään 1 Mt ja kuva enintään 5 Mt.
 files-not-text = Tämä ei ole tekstitiedosto (se on binaaritiedosto tai sen merkistö ei ole UTF-8), joten sitä ei näytetä.
 files-empty-file = Tämä tiedosto on tyhjä.
+files-encoding-auto = Automaattinen
+files-view-only = Vain katselu
+files-view-only-tip = Vain oikein UTF-8:na luettavia tiedostoja voi muokata ja tallentaa
+files-crlf-view-only = Tässä tiedostossa on CRLF-rivinvaihdot.
+files-loading = Ladataan…
+files-line-too-long = Rivi on liian pitkä, joten tekstiä ei näytetä. Jos merkistökoodaus on väärä, valitse toinen yllä olevasta kentästä.
+files-not-text-in-encoding = Tiedostoa ei voi lukea tekstinä, joten sitä ei näytetä. Kokeile valita toinen merkistökoodaus yllä olevasta kentästä.
 
 ## Saving a file
 

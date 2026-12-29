@@ -58,6 +58,13 @@ files-wrap-tip = Încadrează liniile lungi
 files-too-large = Acest fișier este prea mare pentru a fi afișat ({ $size }). Textele pot avea cel mult 1 MB, iar imaginile cel mult 5 MB.
 files-not-text = Acesta nu este un fișier text (este binar sau codificarea lui nu este UTF-8), așa că nu este afișat.
 files-empty-file = Acest fișier este gol.
+files-encoding-auto = Automat
+files-view-only = Doar vizualizare
+files-view-only-tip = Pot fi editate și salvate doar fișierele care se citesc corect ca UTF-8
+files-crlf-view-only = Acest fișier are sfârșituri de linie CRLF.
+files-loading = Se încarcă…
+files-line-too-long = O linie este prea lungă, așa că textul nu este afișat. Dacă codificarea este greșită, alegeți alta în câmpul de mai sus.
+files-not-text-in-encoding = Fișierul nu poate fi citit ca text, așa că nu este afișat. Încercați să alegeți altă codificare în câmpul de mai sus.
 
 ## Saving a file
 

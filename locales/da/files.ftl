@@ -57,6 +57,13 @@ files-wrap-tip = Ombryd lange linjer
 files-too-large = Filen er for stor til at blive vist ({ $size }). Tekst kan højst fylde 1 MB og billeder 5 MB.
 files-not-text = Dette er ikke en tekstfil (den er binær, eller dens tegnkodning er ikke UTF-8), så den vises ikke.
 files-empty-file = Denne fil er tom.
+files-encoding-auto = Automatisk
+files-view-only = Kun visning
+files-view-only-tip = Kun filer, der læses korrekt som UTF-8, kan redigeres og gemmes
+files-crlf-view-only = Denne fil har CRLF-linjeskift.
+files-loading = Indlæser…
+files-line-too-long = En linje er for lang, så teksten vises ikke. Hvis tegnkodningen er forkert, kan du vælge en anden i feltet ovenfor.
+files-not-text-in-encoding = Filen kan ikke læses som tekst, så den vises ikke. Prøv at vælge en anden tegnkodning i feltet ovenfor.
 
 ## Saving a file
 

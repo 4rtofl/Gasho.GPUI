@@ -54,6 +54,13 @@ files-wrap-tip = 长行自动换行
 files-too-large = 此文件过大，无法显示（{ $size }）。文本最大 1 MB，图片最大 5 MB。
 files-not-text = 这不是文本文件（可能是二进制文件，或编码不是 UTF-8），因此不显示。
 files-empty-file = 此文件为空。
+files-encoding-auto = 自动
+files-view-only = 仅查看
+files-view-only-tip = 只有能以 UTF-8 正确读取的文件才能编辑和保存
+files-crlf-view-only = 此文件的换行符为 CRLF。
+files-loading = 正在加载…
+files-line-too-long = 有一行太长，因此不显示。如果编码不正确，可在上方的栏中重新选择。
+files-not-text-in-encoding = 无法作为文本读取，因此不显示。在上方的栏中选择其他编码，也许就能读取。
 
 ## Saving a file
 

@@ -58,6 +58,13 @@ files-wrap-tip = Zalamovat dlouhé řádky
 files-too-large = Tento soubor je na zobrazení příliš velký ({ $size }). Text může mít nejvýše 1 MB a obrázky 5 MB.
 files-not-text = Toto není textový soubor (je binární nebo jeho kódování není UTF-8), takže se nezobrazuje.
 files-empty-file = Tento soubor je prázdný.
+files-encoding-auto = Automaticky
+files-view-only = Jen pro čtení
+files-view-only-tip = Upravovat a ukládat lze jen soubory, které se správně čtou jako UTF-8
+files-crlf-view-only = Tento soubor má konce řádků CRLF.
+files-loading = Načítá se…
+files-line-too-long = Řádek je příliš dlouhý, proto se text nezobrazuje. Pokud je kódování špatně, vyberte v poli nahoře jiné.
+files-not-text-in-encoding = Soubor nelze přečíst jako text, proto se nezobrazuje. Zkuste v poli nahoře vybrat jiné kódování.
 
 ## Saving a file
 

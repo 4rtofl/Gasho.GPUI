@@ -57,6 +57,13 @@ files-wrap-tip = Lange Zeilen umbrechen
 files-too-large = Diese Datei ist zu groß zum Anzeigen ({ $size }). Textdateien dürfen bis zu 1 MB, Bilder bis zu 5 MB groß sein.
 files-not-text = Diese Datei wird nicht angezeigt, weil sie keine Textdatei ist (sie ist binär oder nicht in UTF-8 codiert).
 files-empty-file = Diese Datei ist leer.
+files-encoding-auto = Automatisch
+files-view-only = Nur Ansicht
+files-view-only-tip = Nur Dateien, die sich korrekt als UTF-8 lesen lassen, können bearbeitet und gespeichert werden
+files-crlf-view-only = Diese Datei hat CRLF-Zeilenumbrüche.
+files-loading = Wird geladen …
+files-line-too-long = Eine Zeile ist zu lang, daher wird der Text nicht angezeigt. Falls die Codierung falsch ist, oben im Feld eine andere wählen.
+files-not-text-in-encoding = Die Datei lässt sich nicht als Text lesen und wird daher nicht angezeigt. Vielleicht hilft es, oben im Feld eine andere Codierung zu wählen.
 
 ## Saving a file
 

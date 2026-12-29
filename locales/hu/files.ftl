@@ -54,6 +54,13 @@ files-wrap-tip = Hosszú sorok tördelése
 files-too-large = Ez a fájl túl nagy a megjelenítéshez ({ $size }). A szöveg legfeljebb 1 MB, a kép legfeljebb 5 MB lehet.
 files-not-text = Ez nem szövegfájl (bináris, vagy a kódolása nem UTF-8), ezért nem jelenik meg.
 files-empty-file = Ez a fájl üres.
+files-encoding-auto = Automatikus
+files-view-only = Csak megtekintés
+files-view-only-tip = Csak az UTF-8-ként helyesen olvasható fájlok szerkeszthetők és menthetők
+files-crlf-view-only = Ebben a fájlban CRLF sorvégek vannak.
+files-loading = Betöltés…
+files-line-too-long = Egy sor túl hosszú, ezért a szöveg nem jelenik meg. Ha a kódolás hibás, válasszon másikat a fenti mezőben.
+files-not-text-in-encoding = A fájl nem olvasható szövegként, ezért nem jelenik meg. Próbáljon másik kódolást választani a fenti mezőben.
 
 ## Saving a file
 

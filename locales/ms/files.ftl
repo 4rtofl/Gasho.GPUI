@@ -54,6 +54,13 @@ files-wrap-tip = Balut baris yang panjang
 files-too-large = Fail ini terlalu besar untuk dipaparkan ({ $size }). Had saiz ialah 1 MB untuk teks dan 5 MB untuk imej.
 files-not-text = Ini bukan fail teks (fail binari, atau pengekodannya bukan UTF-8), jadi tidak dipaparkan.
 files-empty-file = Fail ini kosong.
+files-encoding-auto = Automatik
+files-view-only = Lihat sahaja
+files-view-only-tip = Hanya fail yang dibaca dengan betul sebagai UTF-8 boleh diedit dan disimpan
+files-crlf-view-only = Fail ini menggunakan penghujung baris CRLF.
+files-loading = Memuatkan…
+files-line-too-long = Ada baris yang terlalu panjang, jadi teks tidak dipaparkan. Jika pengekodan salah, pilih yang lain dalam medan di atas.
+files-not-text-in-encoding = Fail tidak dapat dibaca sebagai teks, jadi tidak dipaparkan. Cuba pilih pengekodan lain dalam medan di atas.
 
 ## Saving a file
 

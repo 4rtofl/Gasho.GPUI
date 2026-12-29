@@ -54,6 +54,13 @@ files-wrap-tip = Tự động ngắt các dòng dài
 files-too-large = Tệp này quá lớn để hiển thị ({ $size }). Văn bản tối đa 1 MB và hình ảnh tối đa 5 MB.
 files-not-text = Đây không phải là tệp văn bản (tệp nhị phân hoặc có bảng mã khác UTF-8) nên không được hiển thị.
 files-empty-file = Tệp này trống.
+files-encoding-auto = Tự động
+files-view-only = Chỉ xem
+files-view-only-tip = Chỉ có thể sửa và lưu những tệp đọc được đúng dưới dạng UTF-8
+files-crlf-view-only = Tệp này dùng ký tự xuống dòng CRLF.
+files-loading = Đang tải…
+files-line-too-long = Có một dòng quá dài nên văn bản không được hiển thị. Nếu bảng mã không đúng, hãy chọn bảng mã khác ở ô phía trên.
+files-not-text-in-encoding = Không đọc được tệp dưới dạng văn bản nên không hiển thị. Hãy thử chọn bảng mã khác ở ô phía trên.
 
 ## Saving a file
 

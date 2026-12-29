@@ -57,6 +57,13 @@ files-wrap-tip = Radbryt långa rader
 files-too-large = Filen är för stor för att visas ({ $size }). Text får vara högst 1 MB och bilder högst 5 MB.
 files-not-text = Det här är inte en textfil (den är binär eller har en annan teckenkodning än UTF-8), så den visas inte.
 files-empty-file = Filen är tom.
+files-encoding-auto = Automatisk
+files-view-only = Endast visning
+files-view-only-tip = Bara filer som läses korrekt som UTF-8 kan redigeras och sparas
+files-crlf-view-only = Den här filen har CRLF-radbrytningar.
+files-loading = Laddar…
+files-line-too-long = En rad är för lång, så texten visas inte. Om teckenkodningen är fel kan du välja en annan i fältet ovanför.
+files-not-text-in-encoding = Filen kan inte läsas som text, så den visas inte. Prova att välja en annan teckenkodning i fältet ovanför.
 
 ## Saving a file
 

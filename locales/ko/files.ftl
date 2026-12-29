@@ -54,6 +54,13 @@ files-wrap-tip = 긴 줄을 자동으로 줄바꿈
 files-too-large = 파일이 너무 커서 표시할 수 없습니다({ $size }). 텍스트는 1 MB, 이미지는 5 MB까지 표시할 수 있습니다.
 files-not-text = 텍스트 파일이 아니므로(바이너리이거나 인코딩이 UTF-8이 아님) 표시하지 않습니다.
 files-empty-file = 빈 파일입니다.
+files-encoding-auto = 자동
+files-view-only = 보기 전용
+files-view-only-tip = UTF-8로 올바르게 읽을 수 있는 파일만 편집하고 저장할 수 있습니다
+files-crlf-view-only = 줄바꿈이 CRLF인 파일입니다.
+files-loading = 불러오는 중…
+files-line-too-long = 한 줄이 너무 길어 표시하지 않습니다. 문자 인코딩이 다르면 위의 칸에서 다시 선택하세요.
+files-not-text-in-encoding = 텍스트로 읽을 수 없어 표시하지 않습니다. 위의 칸에서 다른 문자 인코딩을 선택하면 읽을 수도 있습니다.
 
 ## Saving a file
 

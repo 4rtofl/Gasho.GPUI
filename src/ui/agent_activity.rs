@@ -26,7 +26,6 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::Spring;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
-use super::Root;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, motion_reduced};
 use super::conversation_pick::TextPicks;
 use super::detail::{chat_px, fold_text, place, tool_label};
@@ -35,6 +34,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops, act};
 use super::theme::*;
+use super::{Root, trial};
 
 /// The spring by which a step's parts open and close (egpui's own, `SPRING_PHYSICS`): how long a card keeps the parts of
 /// a step that closes.
@@ -165,6 +165,7 @@ pub(super) fn render(
     let key = activity.key;
     let (parts_key, spinner_key, toggled) = (key.clone(), key.clone(), key.clone());
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     let layer = layer.cloned();
     let picks = activity.picks;
     let mut timeline = AIAgentActivity::new(SharedString::from(format!("activity-{key}")))
@@ -178,7 +179,8 @@ pub(super) fn render(
         .expanded_ids(open)
         .on_toggle(move |step, _, cx| {
             // The card is gone with the window: nothing to open.
-            root.update(cx, |root, cx| root.toggle_step(&toggled, step, cx)).ok();
+            root.update(cx, |root, cx| at.on(root, |root| root.toggle_step(&toggled, step, cx)))
+                .ok();
         })
         // 2px past egpui's 12px gap to the chevron, which leaves gasho-web's 10px.
         .title_element(move |step, _, _| {

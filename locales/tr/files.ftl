@@ -54,6 +54,13 @@ files-wrap-tip = Uzun satırları alt satıra kaydır
 files-too-large = Bu dosya gösterilemeyecek kadar büyük ({ $size }). Metin en fazla 1 MB, görseller en fazla 5 MB olabilir.
 files-not-text = Bu bir metin dosyası olmadığından (ikili dosya veya kodlaması UTF-8 değil) gösterilmiyor.
 files-empty-file = Bu dosya boş.
+files-encoding-auto = Otomatik
+files-view-only = Yalnızca görüntüleme
+files-view-only-tip = Yalnızca UTF-8 olarak doğru okunan dosyalar düzenlenip kaydedilebilir
+files-crlf-view-only = Bu dosyada CRLF satır sonları var.
+files-loading = Yükleniyor…
+files-line-too-long = Bir satır çok uzun olduğundan metin gösterilmiyor. Kodlama yanlışsa yukarıdaki alandan başka birini seçin.
+files-not-text-in-encoding = Dosya metin olarak okunamadığından gösterilmiyor. Yukarıdaki alandan başka bir kodlama seçmeyi deneyin.
 
 ## Saving a file
 

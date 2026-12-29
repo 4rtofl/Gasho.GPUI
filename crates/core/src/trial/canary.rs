@@ -7,6 +7,10 @@
 use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
+/// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
+/// conversation shows them.
+pub use super::orchestration::subtasks::in_tabs;
+
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = true;
