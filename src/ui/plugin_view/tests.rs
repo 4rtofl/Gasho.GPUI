@@ -47,6 +47,8 @@ mod heads;
 mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
+/// The header over a session as an island (4rtofl/Gasho.GPUI#1071).
+mod island;
 /// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
 mod keys;
 /// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).

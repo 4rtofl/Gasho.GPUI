@@ -10071,6 +10071,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            island_header: false,
                             language: None,
                             plugin_kept: Default::default(),
                             #[cfg(feature = "canary")]
@@ -10435,6 +10436,8 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            island: session_header::Island::new(false, cx),
             #[cfg(feature = "canary")]
             picked_theme: None,
             // On an OS in Japanese.

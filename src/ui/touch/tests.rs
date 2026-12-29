@@ -31,8 +31,8 @@ use super::super::settings::Category;
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{
-    FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, Tool, URL,
-    WORKTREE_NAME,
+    FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool,
+    URL, WORKTREE_NAME,
 };
 use super::{asked_for_test, set_for_test};
 
@@ -345,7 +345,9 @@ fn drawn_as(popover: Popover) -> (&'static str, Option<Popover>) {
         Popover::Usage => ("usage-details", Some(Popover::Repos)),
         Popover::Repos => ("repos-popover", Some(Popover::Plus)),
         Popover::Plus => ("plus-menu", Some(Popover::PanelGroup)),
-        Popover::PanelGroup => ("panel-group-menu", None),
+        Popover::PanelGroup => ("panel-group-menu", Some(Popover::HeaderMore)),
+        // In the header as an island alone (4rtofl/Gasho.GPUI#1071).
+        Popover::HeaderMore => ("dynamic-island", None),
     }
 }
 
@@ -425,8 +427,11 @@ fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Ent
             run: |_, _, _| {},
         };
         root.plus_for_test = vec![item; 20];
-        if popover == Popover::PanelGroup {
+        if matches!(popover, Popover::PanelGroup | Popover::HeaderMore) {
             live_with_a_group(root, 20);
+        }
+        if popover == Popover::HeaderMore {
+            root.set_island_header(true, cx);
         }
         if matches!(popover, Popover::Repos | Popover::PanelGroup) && !root.header_open() {
             root.toggle_header(cx);
@@ -458,6 +463,52 @@ fn each_popover_opens_in_what_the_keyboard_leaves_of_the_window() {
         })
         .collect();
     assert!(out.is_empty(), "seen from {TOP} to {KEYBOARD}: {out:#?}");
+}
+
+/// The header over a session as an island, with the panels of [`live_with_a_group`].
+fn with_island(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, true, 0);
+    root.update(cx, |root, cx| {
+        live_with_a_group(root, 3);
+        root.set_island_header(true, cx);
+    });
+    settle(&root, cx);
+    (root, cx)
+}
+
+/// 4rtofl/Gasho.GPUI#1071 (8): a finger opens the island by its 「＋」, which stays open wherever else is touched, and
+/// opens every panel from it.
+#[test]
+fn a_finger_opens_the_island_and_every_panel_from_it() {
+    for row in 0..3 {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_island(&mut app);
+        let island = laid(cx, "dynamic-island");
+        // Its 「＋」, 28px wide in the padding of its end.
+        tap(cx, point(island.right() - px(23.), island.center().y));
+        settle(&root, cx);
+        assert_seen(cx, "island-close", HEIGHT);
+        tap(cx, point(px(WIDTH / 2.), px(400.)));
+        settle(&root, cx);
+        assert!(cx.debug_bounds("island-close").is_some(), "open still");
+        for part in ["island-more", "meta-group-g"] {
+            let part = laid(cx, part).center();
+            tap(cx, part);
+            settle(&root, cx);
+        }
+        let row = format!("panel-group-kit-p{row}");
+        assert_seen(cx, &row, HEIGHT);
+        let at = laid(cx, &row);
+        assert_eq!(at.size.height, px(44.), "as high as a finger");
+        tap(cx, at.center());
+        settle(&root, cx);
+        root.read_with(cx, |root, _| {
+            let SidePanel::Plugin(open) = &root.panel else {
+                panic!("{row} opens no panel")
+            };
+            assert_eq!(format!("panel-group-{}-{}", open.plugin, open.id), row);
+        });
+    }
 }
 
 /// A field to pick one of 20 options, low in the window.
