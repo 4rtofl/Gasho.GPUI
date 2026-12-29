@@ -1443,8 +1443,10 @@ pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement
     error.map(|e| div().tw_text_sm().text_color(DESTRUCTIVE()).child(e))
 }
 
+/// `server`: the URL of the gasho-hub signed in at.
 pub fn render(
     live: &Live,
+    server: &str,
     dialog: &Dialog,
     inputs: &OverlayFields,
     focus: &DialogFocus,
@@ -1509,7 +1511,7 @@ pub fn render(
         Dialog::DeviceRegister(d) => modal(
             "device-register",
             448.,
-            devices::register::render(live, d, focus, cx),
+            devices::register::render(server, d, focus, cx),
             None,
             cx,
         ),

@@ -8,20 +8,17 @@
 use gpui::Context;
 
 use super::composer::view::ComposerView;
-use super::{Root, Screen, trial};
+use super::{Root, trial};
 
 impl Root {
     /// gasho-hub ended this device's registration: the drafts stay, and the inputs whose results did not come are kept
-    /// to be put back.
+    /// to be put back. Whose they are is in [`Root::written_on`].
     pub(super) fn keep_written(&mut self, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.clear_inflight_inputs(cx);
         trial::plugin_sends_lost(self, cx);
         self.pending_inputs.clear();
         self.panel_file_connection_lost(cx);
-        if let Screen::Connected(live) = &self.screen {
-            self.written_on = Some(live.connected.server.clone());
-        }
     }
 
     /// This device is registered with `server`: what was kept of another one's sessions is forgotten.
@@ -40,6 +37,7 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use gasho_gpui::config::Device;
     use gasho_gpui::hub::Me;
     use gasho_gpui::session::Connected;
     use gasho_gpui::ws;
@@ -52,6 +50,14 @@ mod tests {
 
     const SERVER: &str = "http://127.0.0.1:9";
 
+    fn device() -> Device {
+        Device {
+            device_id: "dev".into(),
+            token: "tok".into(),
+            name: "test".into(),
+        }
+    }
+
     /// This device registered with the server at `url`, whose working server m1 has the sessions s1 and s2.
     fn register(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         let connected = Connected {
@@ -60,9 +66,9 @@ mod tests {
                 id: "dev".into(),
                 name: "desk".into(),
             },
-            device: live(root).connected.device.clone(),
+            device: device(),
         };
-        root.connected(connected, cx);
+        root.register_for_test(connected, cx);
         live(root).ws = None;
         root.restoring = false;
         live(root).machines.list = vec![machine()].into();
@@ -92,8 +98,6 @@ mod tests {
 
     /// The device of `root` registered again with the server at `url`, after `gasho-hub` ended its registration.
     fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
-        // The screen before the registration has no session to take the device from.
-        let device = live(root).connected.device.clone();
         root.ws_event(ws::Event::Unauthorized, cx);
         assert!(matches!(root.screen, Screen::Pair));
         let connected = Connected {
@@ -102,9 +106,9 @@ mod tests {
                 id: "dev2".into(),
                 name: "desk".into(),
             },
-            device,
+            device: device(),
         };
-        root.connected(connected, cx);
+        root.register_for_test(connected, cx);
         live(root).ws = None;
         root.restoring = false;
         live(root).machines.list = vec![machine()].into();

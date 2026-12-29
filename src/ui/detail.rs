@@ -504,6 +504,8 @@ pub struct View<'a> {
     pub(super) panel: &'a SidePanel,
     /// The window's height (`100vh`).
     pub tall: Pixels,
+    /// As [`footer::FooterView::device`].
+    pub device: &'a str,
     /// The row lit of the list of a group of panels, and how far that list is scrolled ([`BoxView::list_active`]).
     #[cfg(feature = "canary")]
     pub(super) list_active: Option<usize>,
@@ -642,6 +644,7 @@ pub fn render(
                 popover: view.popover,
                 phone: view.narrow,
                 room: footer_room,
+                device: view.device,
             };
             b.child(footer::render(live, machine, session, &footer, cx))
         })

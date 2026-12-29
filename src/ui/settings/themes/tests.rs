@@ -285,7 +285,7 @@ fn picking_a_theme_tells_gasho_hub_nothing(app: &mut TestAppContext) {
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &root.connection.connected_for_test().device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {

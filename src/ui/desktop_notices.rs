@@ -352,10 +352,7 @@ mod tests {
                     Box::pin(std::future::ready(Ok(())))
                 }
             });
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let mut registered = live.connected.clone();
+            let mut registered = root.connection.connected_for_test().clone();
             // Nowhere to connect to: the test tells what comes.
             registered.server.clear();
             let mut opens = |enabled, result| {
@@ -398,15 +395,12 @@ mod tests {
     fn the_first_connection_after_registering_again_shows_nothing() {
         run(|root, shown, cx| {
             root.ws_event(snapshot(&[]), cx);
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let mut registered = live.connected.clone();
+            let mut registered = root.connection.connected_for_test().clone();
             // Nowhere to connect to: the test tells what comes.
             registered.server.clear();
             root.ws_event(ws::Event::Unauthorized, cx);
             assert!(matches!(root.screen, Screen::Pair));
-            root.connected(registered, cx);
+            root.register_for_test(registered, cx);
             root.ws_event(snapshot(&[told("meanwhile", "s1", false)]), cx);
             assert!(shown.borrow().is_empty(), "{shown:?}");
         });

@@ -1033,7 +1033,7 @@ fn the_registration_s_code_takes_the_keys_as_it_is_touched_and_its_fields_are_ty
     let (root, cx) = window(&mut app, true, 0);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.code = Some(code_input(window, cx));
         })
     });
@@ -1106,7 +1106,7 @@ fn registering<'a>(
     let (root, cx) = window(app, touch, 0);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.inputs[URL] = cx.new(|cx| server_field(saved, cx));
             root.show_server = asks_server(saved);
             root.code = Some(code_input(window, cx));
