@@ -163,9 +163,13 @@ fn level_name(level: LogLevel) -> &'static str {
     }
 }
 
+/// The version of the WIT package gasho:plugin the bindings are of. Not the plugin API's (`gasho_wasm_host::API`), which goes
+/// up without it when it adds nothing for a component: 2.3 has 2.2's WIT (4rtofl/Gasho.Epic#1995).
+const WIT: &str = "2.2.0";
+
 /// The interface of `name` in package gasho:plugin, as the linker names it.
 fn iface(name: &str) -> String {
-    format!("gasho:plugin/{name}@{}.0", gasho_wasm_host::API)
+    format!("gasho:plugin/{name}@{WIT}")
 }
 
 pub fn linker(engine: &wasmtime::Engine) -> Result<Linker<PartState>> {
