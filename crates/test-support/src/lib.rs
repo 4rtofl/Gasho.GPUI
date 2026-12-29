@@ -9,7 +9,10 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+
+use tungstenite::WebSocket;
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -69,21 +72,42 @@ pub struct Server {
 
 impl Server {
     pub fn start(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler)
+        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler, None)
+    }
+
+    /// [`Self::start`], which takes `/ws/client` as well: the connections opened there, for the test to talk on.
+    pub fn start_hub(handler: impl Fn(&Request) -> Reply + Send + 'static) -> (Server, Receiver<WebSocket<TcpStream>>) {
+        let (sockets, opened) = mpsc::channel();
+        let server = Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler, Some(sockets));
+        (server, opened)
     }
 
     /// [`Self::start`] at a [`closed_url`]: a server that starts later than what asks it.
     pub fn start_at(url: &str, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        Self::listen(TcpListener::bind(url.trim_start_matches("http://")).unwrap(), handler)
+        Self::listen(
+            TcpListener::bind(url.trim_start_matches("http://")).unwrap(),
+            handler,
+            None,
+        )
     }
 
-    fn listen(listener: TcpListener, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
+    fn listen(
+        listener: TcpListener,
+        handler: impl Fn(&Request) -> Reply + Send + 'static,
+        sockets: Option<Sender<WebSocket<TcpStream>>>,
+    ) -> Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
+                if let Some(sockets) = sockets.as_ref().filter(|_| opens_socket(&stream)) {
+                    if let Ok(socket) = tungstenite::accept(stream) {
+                        sockets.send(socket).ok();
+                    }
+                    continue;
+                }
                 let Some(request) = read_request(&stream) else { continue };
                 let reply = handler(&request);
                 seen.lock().unwrap().push(request);
@@ -99,6 +123,20 @@ impl Server {
 
     pub fn routes(&self) -> Vec<String> {
         self.requests().iter().map(Request::route).collect()
+    }
+}
+
+/// Whether what comes on `stream`, which is left to be read, opens `/ws/client`.
+fn opens_socket(stream: &TcpStream) -> bool {
+    const OPENS: &[u8] = b"GET /ws/client";
+    let mut start = [0; OPENS.len()];
+    loop {
+        match stream.peek(&mut start) {
+            Ok(read) if read == OPENS.len() => return start == OPENS,
+            // The rest of a line that came in part.
+            Ok(read) if read > 0 && OPENS.starts_with(&start[..read]) => std::thread::yield_now(),
+            _ => return false,
+        }
     }
 }
 

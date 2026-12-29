@@ -24,6 +24,8 @@ mod cleared;
 mod clock;
 mod clone_palette;
 mod composer;
+#[cfg(all(test, target_os = "linux"))]
+mod connection_tests;
 mod conversation_pick;
 mod desktop_notices;
 mod detail;

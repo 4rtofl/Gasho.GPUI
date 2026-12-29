@@ -97,7 +97,7 @@ impl Root {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver};
@@ -116,7 +116,7 @@ mod tests {
     use super::*;
 
     /// A Gasho server that knows the device [`started`] has saved.
-    fn answers(request: &Request) -> Reply {
+    pub(in crate::ui) fn answers(request: &Request) -> Reply {
         match request.path.as_str() {
             "/api/health" => health(1),
             "/api/me" if request.header("cookie") == Some("gasho_device=dev.tok") => {
@@ -127,7 +127,10 @@ mod tests {
     }
 
     /// The app started with a registration at `url`, its first try done.
-    fn started<'a>(app: &'a mut TestAppContext, url: &str) -> (Entity<Root>, &'a mut VisualTestContext, PathBuf) {
+    pub(in crate::ui) fn started<'a>(
+        app: &'a mut TestAppContext,
+        url: &str,
+    ) -> (Entity<Root>, &'a mut VisualTestContext, PathBuf) {
         // Once connected, the connection's own thread wakes the window's.
         app.executor().allow_parking();
         let dir = temp_dir("reconnect");
@@ -146,7 +149,7 @@ mod tests {
     }
 
     /// Waits for what the server asked last says, if one is being asked.
-    fn tried(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui) fn tried(root: &Entity<Root>, cx: &mut VisualTestContext) {
         run_until(cx, |cx| {
             root.read_with(cx, |root, _| {
                 root.task.is_none() && root.retrying.as_ref().is_none_or(|r| r.waiting)
@@ -154,7 +157,7 @@ mod tests {
         });
     }
 
-    fn advance(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
+    pub(in crate::ui) fn advance(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
         cx.executor().advance_clock(by);
         tried(root, cx);
     }
@@ -168,7 +171,7 @@ mod tests {
         })
     }
 
-    fn end(root: &Entity<Root>, cx: &mut VisualTestContext, dir: PathBuf) {
+    pub(in crate::ui) fn end(root: &Entity<Root>, cx: &mut VisualTestContext, dir: PathBuf) {
         root.update(cx, |root, _| {
             if let Screen::Connected(live) = &mut root.screen
                 && let Some((client, _)) = live.ws.take()
