@@ -187,7 +187,11 @@ fn on_macos_the_sidebar_begins_with_a_row_for_the_three_buttons_over_its_logo() 
     assert_eq!(row.size, size(px(width - 1.), px(37.)), "inside the sidebar's line");
     let header = laid(cx, "sidebar-drag");
     assert_eq!(header.top(), row.bottom());
-    assert_eq!(header.size, size(px(width - 1.), px(56.)), "the logo's row, as high as it was");
+    assert_eq!(
+        header.size,
+        size(px(width - 1.), px(56.)),
+        "the logo's row, as high as it was"
+    );
     let [logo, fixed, bar, history, tab] = ids.map(|id| laid(cx, id));
     assert_eq!(logo.origin, before[0].origin + point(px(0.), px(ROW)));
     assert_eq!(fixed.top(), before[1].top() + px(ROW), "what is under the logo");
@@ -296,7 +300,10 @@ fn on_macos_the_drawer_of_a_narrow_window_begins_with_a_row_as_high_as_the_top_b
 fn on_macos_a_screen_with_no_sidebar_is_dragged_by_the_window_s_top() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, true, 1100.);
-    assert!(cx.debug_bounds("window-drag-top").is_none(), "the sidebar's row drags it");
+    assert!(
+        cx.debug_bounds("window-drag-top").is_none(),
+        "the sidebar's row drags it"
+    );
     root.update(cx, |root, _| root.screen = Screen::Retry);
     redraw(&root, cx);
     let drag = laid(cx, "window-drag-top");
@@ -357,7 +364,10 @@ fn on_macos_a_window_in_full_screen_is_laid_out_as_without_the_three_buttons() {
             root.update(cx, |root, _| root.notice = Some("送れませんでした".into()));
             redraw(&root, cx);
             if lights {
-                assert!(all_laid(cx, ADDED).iter().any(Option::is_some), "{width} {folded} {home}");
+                assert!(
+                    all_laid(cx, ADDED).iter().any(Option::is_some),
+                    "{width} {folded} {home}"
+                );
                 full_screen(&root, cx);
                 assert_eq!(all_laid(cx, ADDED), [None; 4], "{width} {folded} {home} {drawer}");
                 for x in [20., 100., 300., 600.] {

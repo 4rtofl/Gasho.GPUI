@@ -117,6 +117,7 @@ mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
+pub mod traffic_lights;
 mod trail;
 mod trial;
 mod unanswered;
@@ -6076,6 +6077,16 @@ impl Render for Root {
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
         trial::candidates_sorting_frame(self, window, cx);
+        // Before the places the window is dragged by: on macOS they are the app's too.
+        traffic_lights::lay(self, window);
+        // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
+        traffic_lights::new_page(match &self.screen {
+            Screen::Connected(live) => matches!(
+                live.route,
+                Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
+            ),
+            _ => false,
+        });
         window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
@@ -6231,6 +6242,8 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .children(chat_stopped)
+            // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
+            .children(traffic_lights::band())
             .when(self.sidebar.narrow, |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -6316,7 +6329,18 @@ impl Render for Root {
                     .h_full()
                     .flex_none()
                     .flex()
-                    .child(sidebar::render(self, live, self.accounts.shown(), cx))
+                    .map(|b| match traffic_lights::corner() {
+                        // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
+                        Some(corner) => b.flex_col().child(corner).child(
+                            div()
+                                .debug_selector(|| "sidebar-beside".into())
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                        ),
+                        None => b.child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                    })
                     .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
                         b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
                     }),

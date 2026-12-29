@@ -313,6 +313,10 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
         .when(!full && window_controls::shown(), |b| {
             b.py(px(window_controls::HEIGHT + 8.))
         })
+        // …and of the three buttons of macOS, at the window's top left.
+        .when(!full && crate::ui::traffic_lights::over_window(), |b| {
+            b.py(px(crate::ui::traffic_lights::ROW + 8.))
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -401,6 +405,10 @@ fn bar(front: Option<AnyElement>, page: &Page, cx: &Context<Root>) -> Div {
         // Left of the window's buttons, which are drawn over all the rest.
         .when(page.narrow && window_controls::shown(), |b| {
             b.pr(px(window_controls::WIDTH))
+        })
+        // Right of the three buttons of macOS.
+        .when(page.narrow && crate::ui::traffic_lights::over_window(), |b| {
+            b.pl(px(crate::ui::traffic_lights::ROOM))
         })
 }
 
