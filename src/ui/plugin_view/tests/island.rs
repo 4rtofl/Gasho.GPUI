@@ -5,6 +5,7 @@
 //! The header over a session as egpui's Dynamic Island (4rtofl/Gasho.GPUI#1071), over the plugins of [`super::header`].
 
 use egpui::DynamicIslandState as Shown;
+use gasho_gpui::i18n::{HEBREW, use_language_on_this_thread};
 use gpui::Point;
 
 use super::super::super::tab_stops::session_tests::{press_and_let_go, tab_until};
@@ -213,6 +214,38 @@ fn a_group_turns_the_island_into_its_list_and_back_as_a_panel_is_picked(app: &mu
     assert_eq!(open(&root, cx), (at_panel("git", "pulls"), None));
     assert_eq!(shown(&root, cx), Shown::Expanded);
     assert!(bounds("panel-group-git-pulls", cx).is_none() && bounds(CLOSE, cx).is_some());
+}
+
+/// 4rtofl/Gasho.Epic#1310: where the language is read from the right, the island starts there, and is pressed where it is
+/// drawn.
+#[gpui::test]
+fn the_island_starts_at_the_right_where_the_language_is_read_from_there(app: &mut TestAppContext) {
+    use_language_on_this_thread(&HEBREW);
+    let (root, cx, _) = island(app, 2200., json!({"gitBranch": "main"}), plugins());
+    let mark = |cx: &mut VisualTestContext| laid(cx, "dynamic-island-avatar");
+    let folded = laid(cx, ISLAND);
+    assert!(mark(cx).center().x > folded.center().x);
+    press_at(&root, cx, point(folded.left() + px(23.), folded.center().y));
+    assert_eq!(shown(&root, cx), Shown::Expanded, "by its plus");
+
+    let (open_at, group, close) = (laid(cx, ISLAND), laid(cx, GROUP), laid(cx, CLOSE));
+    assert_eq!(open_at.center().x, folded.center().x);
+    assert!(
+        close.left() >= open_at.left() && close.right() <= group.left(),
+        "{close:?} {group:?}"
+    );
+    assert!(group.right() <= mark(cx).left() && mark(cx).right() <= open_at.right());
+    press(&root, cx, GROUP);
+    assert_eq!(shown(&root, cx), Shown::List);
+    let (list, row) = (laid(cx, ISLAND), laid(cx, "panel-group-git-pulls"));
+    assert!(
+        row.left() >= list.left() && row.right() <= list.right(),
+        "{row:?} {list:?}"
+    );
+    press(&root, cx, "panel-group-git-pulls");
+    assert_eq!(open(&root, cx), (at_panel("git", "pulls"), None));
+    press(&root, cx, CLOSE);
+    assert_eq!(shown(&root, cx), Shown::Collapsed);
 }
 
 /// 4rtofl/Gasho.GPUI#1071 (6): a press out of the list, and Esc, go back to the open island; the panel open is marked.
