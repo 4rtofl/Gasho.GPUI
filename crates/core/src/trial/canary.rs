@@ -4,7 +4,7 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::i18n::{ENGLISH, JAPANESE, Language};
+use crate::i18n::{self, ENGLISH, JAPANESE, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
@@ -84,40 +84,40 @@ pub const GITHUB_REF_CARDS: bool = true;
 pub static LANGUAGES: [&Language; 2] = [&ENGLISH, &JAPANESE];
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
-/// ([`crate::automation::AutomationTrigger::Session`]): how it stops…
+/// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…
 pub fn stopped_trigger(state: Option<&str>) -> &'static str {
     match state {
-        Some("question") => "セッションが質問で止まったとき",
-        Some("ended") => "セッションがターンを終えたとき",
-        None => "セッションが質問で止まったときか、ターンを終えたとき",
-        Some(_) => "セッションが止まったとき",
+        Some("question") => "reactions-when-stopped-question",
+        Some("ended") => "reactions-when-stopped-ended",
+        None => "reactions-when-stopped-either",
+        Some(_) => "reactions-when-stopped",
     }
 }
 
 /// …the sessions it is of, and the words looked for in what they said last…
 pub fn stopped_conditions(folder: &str, state: Option<&str>, body: Option<&str>) -> Vec<String> {
     let said = match state {
-        Some("question") => "質問",
-        Some("ended") => "最後の返答",
-        _ => "質問か最後の返答",
+        Some("question") => "reactions-if-question",
+        Some("ended") => "reactions-if-last-reply",
+        _ => "reactions-if-question-or-reply",
     };
-    std::iter::once(format!("{folder} の中のセッション"))
-        .chain(body.map(|body| format!("{said}に「{body}」がある")))
+    std::iter::once(i18n::text_with("reactions-if-session-in", [("folder", folder.into())]))
+        .chain(body.map(|body| i18n::text_with(said, [("body", body.into())])))
         .collect()
 }
 
-/// …where it starts its session…
-pub const STOPPED_FOLDER: &str = "止まったセッションのフォルダー";
+/// …where it starts its session, the id of its text too…
+pub const STOPPED_FOLDER: &str = "reactions-folder-of-stopped";
 
 /// …and, of a run, how a session stopped and which: 「セッションの質問 #241 直す」.
 pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> {
-    let what = match state {
-        Some("question") => "セッションの質問",
-        Some("ended") => "ターンの終了",
-        _ => "セッションの停止",
-    };
+    let what = i18n::text(match state {
+        Some("question") => "reactions-event-question",
+        Some("ended") => "reactions-event-turn-ended",
+        _ => "reactions-event-stopped",
+    });
     Some(match name.filter(|name| !name.is_empty()) {
-        Some(name) => format!("{what} {name}"),
+        Some(name) => i18n::text_with("reactions-event", [("kind", what.into()), ("what", name.into())]),
         None => what.into(),
     })
 }

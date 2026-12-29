@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Confirm, MenuEntry, Part, Press, Submit};
 use gpui::{App, Context, FocusHandle, FontWeight, div, prelude::*};
 use web_time::Instant;
@@ -89,10 +90,10 @@ pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root
             name.to_owned()
         }
     };
-    let heading = named(&d.label, "確かめる");
+    let heading = named(&d.label, &i18n::text("dialogs-plugin-button-title"));
     let yes = named(
         d.confirm.button.as_deref().unwrap_or_default(),
-        &named(&d.label, "続ける"),
+        &named(&d.label, &i18n::text("dialogs-plugin-button-yes")),
     );
     let yes = if d.danger {
         danger("plugin-button-yes", yes, true)
@@ -122,7 +123,7 @@ pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("plugin-button-cancel", "やめる", true),
+                    secondary("plugin-button-cancel", i18n::text("common-stop-doing"), true),
                     focus.get(&Control::Cancel),
                     true,
                     cx,

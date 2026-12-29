@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 
+use crate::i18n;
 use crate::markdown::js_space;
 use crate::state::{CLAUDE, SessionCvp, SessionInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use crate::transcript_group::{self, At, Call, Item, Part};
@@ -663,8 +664,8 @@ pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> Str
 /// ("CVP（Defense Access）"), else that the program is on.
 pub fn cvp_tip(cvp: &SessionCvp) -> String {
     match cvp.tier.as_deref().and_then(cvp_tier_name) {
-        Some(tier) => format!("CVP（{tier}）"),
-        None => "CVP が有効".to_owned(),
+        Some(tier) => i18n::text_with("turns-cvp", [("tier", tier.into())]),
+        None => i18n::text("turns-cvp-on").into(),
     }
 }
 

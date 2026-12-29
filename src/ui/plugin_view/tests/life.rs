@@ -5,7 +5,7 @@
 //! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
 //! under another id, while its working server is away, and with nothing in it.
 
-use gasho_gpui::state::RESULT_LOST;
+use gasho_gpui::state::result_lost;
 use gpui::{KeyUpEvent, Keystroke};
 
 use super::super::super::trail::Way;
@@ -644,7 +644,7 @@ fn what_changes_while_the_connection_is_lost_is_told_once_it_is_back(app: &mut T
         let failures = view.kept.failures.borrow();
         (failures.iter()).map(|(of, why)| (of.clone(), why.clone())).collect()
     });
-    assert_eq!(failed, [(kept_by(&view, "go", cx), RESULT_LOST.to_owned())]);
+    assert_eq!(failed, [(kept_by(&view, "go", cx), result_lost().into_owned())]);
 
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     assert_eq!(

@@ -13,7 +13,7 @@ use gasho_gpui::plugin_tree::{NodeId, Part, Picker, Picking, Pointed, Tree, even
 use gpui::{App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Window, point, prelude::*, px};
 use serde_json::{Value, json};
 
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::plugin_tree_view::{Act, Pick, opener_of, window_stop};
 use super::super::tab_stops::focus_into;
 use super::embeds::let_go;
@@ -332,7 +332,7 @@ impl PluginView {
         if picker.disabled || self.waits(&key) {
             return;
         }
-        let placeholder = picker.placeholder.clone().unwrap_or_else(|| "絞り込む".to_owned());
+        let placeholder = (picker.placeholder.clone()).map_or(Placeholder::Text("plugins-view-filter"), Into::into);
         let input = cx.new(|cx| TextInput::new(false, "", placeholder, cx).search().pass_tab());
         let said = cx.subscribe(&input, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Edited) {
