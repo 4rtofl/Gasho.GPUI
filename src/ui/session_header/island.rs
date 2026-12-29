@@ -640,7 +640,7 @@ fn title(name: &'static str, says: SharedString) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(icon(name, ICON, FOREGROUND()))
+        .child(icon(name, ICON, MUTED_FG()))
         .child(div().min_w_0().truncate().child(says))
 }
 
