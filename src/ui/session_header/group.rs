@@ -17,8 +17,8 @@ use super::super::icons::icon;
 use super::super::pickers::menu_item;
 use super::super::theme::*;
 use super::super::{Popover, Root, Screen, SidePanel, tooltip, touch};
-use super::LIST_PRIORITY;
 use super::buttons::{GroupButton, HeaderButton, PanelButton, buttons};
+use super::{LIST_PRIORITY, island};
 
 /// How wide the list is, its border too.
 const WIDTH: f32 = 220.;
@@ -43,7 +43,7 @@ pub(in crate::ui) fn list(
     on: &Listeners<Root>,
 ) -> impl IntoElement + use<> {
     let rows = (group.panels.iter().enumerate())
-        .map(|(i, panel)| row(panel, i, active == Some(i), on).into_any_element())
+        .map(|(i, panel)| row(panel, i, active == Some(i), 8., on).into_any_element())
         .collect();
     let list = AnchoredList::new("panel-group-menu", Side::Roomier, WIDTH, scroll, rows)
         .priority(LIST_PRIORITY)
@@ -52,7 +52,14 @@ pub(in crate::ui) fn list(
     div().absolute().top_0().right_0().h_full().w(px(WIDTH)).child(list)
 }
 
-fn row(panel: &PanelButton, at: usize, lit: bool, on: &Listeners<Root>) -> impl IntoElement + use<> {
+/// The row of the `at`th panel, with corners of `radius`.
+pub(super) fn row(
+    panel: &PanelButton,
+    at: usize,
+    lit: bool,
+    radius: f32,
+    on: &Listeners<Root>,
+) -> impl IntoElement + use<> {
     let id = format!("panel-group-{}-{}", panel.at.plugin, panel.at.id);
     let checked = format!("{id}-open");
     menu_item(("panel-group-row", at), lit, on)
@@ -61,7 +68,7 @@ fn row(panel: &PanelButton, at: usize, lit: bool, on: &Listeners<Root>) -> impl 
         .h(px(if touch::on() { TOUCHED_ROW } else { ROW }))
         .py_0()
         .gap(px(10.))
-        .rounded(px(8.))
+        .rounded(px(radius))
         .text_size(px(13.))
         .line_height(px(18.))
         .text_color(FOREGROUND())
@@ -82,7 +89,7 @@ fn row(panel: &PanelButton, at: usize, lit: bool, on: &Listeners<Root>) -> impl 
 
 impl Root {
     /// The group whose list is open, as drawn.
-    fn open_group(&self) -> Option<GroupButton> {
+    pub(super) fn open_group(&self) -> Option<GroupButton> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
@@ -116,8 +123,14 @@ impl Root {
 
     /// Closes the list, the focus going back to the button of `group`.
     fn close_panel_group(&mut self, group: &GroupButton, window: &mut Window, cx: &mut Context<Self>) {
+        // As an island, it may have its button gathered with the others: read while its list is open.
+        let button = if self.gathered(cx) {
+            island::MORE.into()
+        } else {
+            group.stop()
+        };
         self.close_popover(cx);
-        focus_by_last_input(&self.tab_sort.stops.get(group.stop(), cx), window, cx);
+        focus_by_last_input(&self.tab_sort.stops.get(button, cx), window, cx);
     }
 
     /// Opens the panel of the `at`th row of the list, which closes. The one open already stays, and gets the keys.

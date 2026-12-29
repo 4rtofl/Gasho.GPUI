@@ -1896,9 +1896,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "egpui"
-version = "0.3.9"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1b104263e1eefde9a36b8b3e9065c8f2d6199fae6ca5e094ad128507d841f4d"
+checksum = "5209db591bc77b21a7bf1d57e8e9aff722a51d58a259581ec8b705f143e64302"
 dependencies = [
  "gpui",
  "image",
@@ -2633,7 +2633,7 @@ dependencies = [
 [[package]]
 name = "gasho-wasm-host"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=95a2ca091ca27077ed5ea50471721d4251bfe402#95a2ca091ca27077ed5ea50471721d4251bfe402"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=14957a793188bb6c14d50e3e8c097a5176579458#14957a793188bb6c14d50e3e8c097a5176579458"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",

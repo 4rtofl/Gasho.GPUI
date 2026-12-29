@@ -166,6 +166,7 @@ ael.Component("hub_client") {
 
 impl.Bind(ref.component("hub_client")) {
     owns = [
+        impl.glob("crates/core/src/connection_controller.rs", purpose = "接続のライフサイクルの状態機械と、gasho-hub の場所を答える口（HubEndpointProvider）")
         impl.glob("crates/core/src/http.rs")
         impl.glob("crates/core/src/http/**")
         impl.glob("crates/core/src/hub.rs")
@@ -238,10 +239,13 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/cloneable.rs")
         impl.glob("crates/core/src/dashboard.rs")
         impl.glob("crates/core/src/devices_cards.rs")
+        impl.glob("crates/core/src/file_editor.rs")
+        impl.glob("crates/core/src/file_router.rs")
         impl.glob("crates/core/src/github_refs.rs")
         impl.glob("crates/core/src/graph_layout.rs")
         impl.glob("crates/core/src/just_chat.rs")
         impl.glob("crates/core/src/launch.rs")
+        impl.glob("crates/core/src/media_controller.rs")
         impl.glob("crates/core/src/model.rs")
         impl.glob("crates/core/src/outside.rs")
         impl.glob("crates/core/src/pending.rs")
@@ -257,6 +261,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/slash.rs")
         impl.glob("crates/core/src/state.rs")
         impl.glob("crates/core/src/terminal.rs")
+        impl.glob("crates/core/src/terminal_controller.rs")
         impl.glob("crates/core/src/transcript_group.rs")
         impl.glob("crates/core/src/trial.rs")
         impl.glob("crates/core/src/trial/**")
@@ -298,11 +303,13 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/markdown.rs")
         impl.glob("crates/core/src/markdown/**")
         impl.glob("crates/core/src/md_looks.rs")
+        impl.glob("crates/core/src/notice_queue.rs")
         impl.glob("crates/core/src/palette.rs")
         impl.glob("crates/core/src/prompt_history.rs")
         impl.glob("crates/core/src/reply_image.rs")
         impl.glob("crates/core/src/reply_visual.rs")
         impl.glob("crates/core/src/reply_visual/**")
+        impl.glob("crates/core/src/selectable_list.rs")
         impl.glob("crates/core/src/version.rs")
     ]
 }

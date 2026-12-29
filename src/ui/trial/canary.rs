@@ -28,14 +28,15 @@ use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, language, modal, themes};
+use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
     scheduled, session_header as header, slash_commands, touch, week_pace,
 };
 
-/// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar).
+/// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
+/// settings, the place of the island over the conversation (header-island, as are those that follow).
 pub(in crate::ui) fn session_header(
     live: &Live,
     detail: &Detail,
@@ -43,7 +44,51 @@ pub(in crate::ui) fn session_header(
     width: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    header::render(live, detail, view, width, cx)
+    match view.island {
+        Some(spot) => header::island::place(live, spot).into_any_element(),
+        None => header::render(live, detail, view, width, cx).into_any_element(),
+    }
+}
+
+/// Whether the header is always there, as an island: nothing hides it.
+pub(in crate::ui) fn header_stays(root: &Root) -> bool {
+    root.island.on
+}
+
+pub(in crate::ui) fn header_floats(view: &View<'_>) -> bool {
+    view.island.is_some()
+}
+
+/// How much of the conversation's top is under the header, in px.
+pub(in crate::ui) fn header_over_conversation(root: &Root) -> f32 {
+    header::island::over_conversation(root)
+}
+
+/// [`Root`] is drawn again, and lays out again where the header goes.
+pub(in crate::ui) fn header_drawn(root: &Root) {
+    if let Some(spot) = root.island.spot() {
+        spot.forget();
+    }
+}
+
+/// [`Root`] was told to be drawn again: so is the header it does not draw.
+pub(in crate::ui) fn follow_header(root: &mut Root, cx: &mut Context<Root>) {
+    header::island::follow(root, cx);
+}
+
+/// The header [`Root`] does not draw, over it.
+pub(in crate::ui) fn header_layer(root: &Root) -> Option<AnyElement> {
+    header::island::layer(root)
+}
+
+/// Whether the keys are in it.
+pub(in crate::ui) fn header_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    header::island::focused(root, window, cx)
+}
+
+/// Esc in it, or in one of its lists: true where it closed something.
+pub(in crate::ui) fn escape_header(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_island(window, cx)
 }
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -310,6 +355,15 @@ pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Di
 
 pub(in crate::ui) fn language_words() -> String {
     language::words()
+}
+
+/// The card in 設定 › 表示 that makes the header an island, which is found by these words too.
+pub(in crate::ui) fn island_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(island::card(page, cx))
+}
+
+pub(in crate::ui) fn island_words() -> String {
+    island::words()
 }
 
 pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
