@@ -10,11 +10,14 @@
 //! Each part is worked out from the session ([`Place::of`], [`buttons::buttons`]) apart from how it is drawn, so that a header
 //! of another shape can have the same.
 //!
+//! As picked in the settings, it is an island over the conversation instead ([`island`]).
+//!
 //! Where the row is narrow, when the session was last used and its cost go first ([`USED_FROM`]), then the
 //! repository's name ([`REPO_FROM`]); then the branch is cut, and the buttons are scrolled across.
 
 mod buttons;
 mod group;
+pub(super) mod island;
 mod place;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -35,6 +38,7 @@ use super::{Detail, Live, Popover, Root, SidePanel, tooltip};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use buttons::{GroupButton, HeaderButton, buttons};
 pub(super) use group::State;
+pub(super) use island::Island;
 use place::{Place, Shown};
 
 const HEIGHT: f32 = 44.;
