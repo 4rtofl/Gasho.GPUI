@@ -511,10 +511,11 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux"))]
 pub(in crate::ui) mod tests {
+    use std::cell::Cell;
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use gasho_gpui::state::{CLAUDE, CODEX, CommandResult};
     use gasho_gpui::{worktree, ws};
@@ -563,7 +564,20 @@ pub(in crate::ui) mod tests {
         connect_to(root, vec![kind], cx)
     }
 
-    /// A gasho-hub `root` is connected to, which hands over the commands of the `kinds` it is sent, in the order sent.
+    /// The text the stand-in gasho-hub of [`connect_to`] takes for a mark, not for a command.
+    const MARK: &str = "test.mark";
+
+    /// What came to the stand-in gasho-hub of [`connect_to`].
+    enum Came {
+        Wire(Value),
+        /// The mark of this number: all the app sent before it has come.
+        Mark(u64),
+    }
+
+    /// A gasho-hub `root` is connected to, which hands over the commands of the `kinds` it is sent, in the order sent;
+    /// and none once all that was sent has come. It knows that by a mark sent behind the commands, on the same
+    /// connection, so that it does not wait to see that nothing more comes (4rtofl/Gasho.GPUI#1079). Where no mark can
+    /// be sent (no connection), it waits.
     pub(in crate::ui) fn connect_to(
         root: &mut Root,
         kinds: Vec<&'static str>,
@@ -579,7 +593,15 @@ pub(in crate::ui) mod tests {
                 let Ok(wire) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default()) else {
                     continue;
                 };
-                if kinds.contains(&wire["type"].as_str().unwrap_or_default()) && sent_tx.send(wire).is_err() {
+                let kind = wire["type"].as_str().unwrap_or_default();
+                let came = if kind == MARK {
+                    Came::Mark(wire["n"].as_u64().unwrap_or_default())
+                } else if kinds.contains(&kind) {
+                    Came::Wire(wire)
+                } else {
+                    continue;
+                };
+                if sent_tx.send(came).is_err() {
                     break;
                 }
             }
@@ -598,8 +620,25 @@ pub(in crate::ui) mod tests {
         )
         .unwrap();
         connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mark = client.marker();
         live.ws = Some((client, cx.spawn(async |_, _| {})));
-        move || sent_rx.recv_timeout(Duration::from_millis(1500)).ok()
+        let marks = Cell::new(0);
+        move || {
+            let n = marks.get() + 1;
+            marks.set(n);
+            // A mark that is not sent, or is lost with its connection, does not come: none after the wait, as before.
+            mark(&json!({"type": MARK, "n": n}).to_string());
+            let until = Instant::now() + Duration::from_millis(1500);
+            loop {
+                match sent_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(Came::Wire(wire)) => return Some(wire),
+                    Ok(Came::Mark(came)) if came == n => return None,
+                    // The mark of an earlier call, which a command came before.
+                    Ok(Came::Mark(_)) => {}
+                    Err(_) => return None,
+                }
+            }
+        }
     }
 
     fn answered(root: &mut Root, wire: &Value, result: CommandResult, cx: &mut Context<Root>) {
