@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use gasho_gpui::i18n::{ENGLISH, use_language_on_this_thread};
 use gasho_gpui::state::{
     AntigravityUsage, AntigravityUsageGroup, CodexLimitWindow, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory,
     MachineUsage, ModelUsageWindow, PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
@@ -266,6 +267,38 @@ fn times_are_said_from_now() {
     assert_eq!(relative_time(0., 30_000.), "たった今");
     assert_eq!(relative_time(0., 120_000.), "2 分前");
     assert_eq!(relative_time(0., 3. * 3_600_000.), "3 時間前");
+}
+
+// 4rtofl/Gasho.Epic#1290
+#[test]
+fn english_says_times_in_the_form_their_number_has() {
+    const JST: i64 = 9 * 3600;
+    let minute = 60_000.;
+    let hour = 60. * minute;
+    // 2026-12-19 08:00 in Japan, a Saturday.
+    let now = 1_797_634_800_000.;
+    use_language_on_this_thread(&ENGLISH);
+    let said = |at: f64| relative_time_in(at, now, JST);
+    assert_eq!(said(now), "just now");
+    assert_eq!(said(now - minute), "1 minute ago");
+    assert_eq!(said(now - 2. * minute), "2 minutes ago");
+    assert_eq!(said(now - hour), "1 hour ago");
+    assert_eq!(said(now - 2. * hour), "2 hours ago");
+    assert_eq!(said(now - 25. * hour), "yesterday");
+    assert_eq!(said(now - 33. * hour), "2 days ago");
+    assert_eq!(said(now - 3. * 24. * hour), "3 days ago");
+    assert_eq!(said(now + minute), "in 1 minute");
+    assert_eq!(said(now + 2. * minute), "in 2 minutes");
+    let elapsed = |ms: f64| elapsed_time(now - ms, now);
+    assert_eq!(elapsed(40_000.), "40 sec");
+    assert_eq!(elapsed(12. * minute), "12 min");
+    assert_eq!(elapsed(hour), "1 hr");
+    assert_eq!(elapsed(65. * minute), "1 hr 5 min");
+    assert_eq!(elapsed(24. * hour), "1 day");
+    assert_eq!(elapsed(48. * hour), "2 days");
+    assert_eq!(reset_label_in(now + hour, now, JST), "Resets at 9:00");
+    assert_eq!(reset_label_in(now + 25. * hour, now, JST), "Resets Sun, Dec 20 at 9:00");
+    assert_eq!([span_name(300.), span_name(43_200.)], ["5-hour", "30-day"]);
 }
 
 // gasho-web's `relativeTime`: from 45 seconds, rounded; past a day, the days of the calendar here.

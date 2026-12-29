@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::config::{PluginList, ShownList};
+use crate::i18n;
 use crate::plugin::{Contribution, PluginDaemonState, PluginInfo};
 use crate::plugin_tree::{self, NodeId, Part, SessionRef, Tree, WorktreeRef};
 use crate::state::MachineInfo;
@@ -225,7 +226,7 @@ pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry], moved: &HashMap<Stri
         rest.sort_by(|(a, x), (b, y)| b.total_cmp(a).then_with(|| x.key.cmp(&y.key)));
         out.push(Category {
             id: OTHER.into(),
-            title: "その他".into(),
+            title: i18n::text("sidebar-group-other").into(),
             subtitle: None,
             tooltip: None,
             launch: None,
@@ -375,10 +376,11 @@ pub fn trouble(plugins: &[PluginInfo], said: Option<&Said>, late: &HashSet<Strin
     let is = |info: &&PluginInfo| info.id == id;
     if let Some(info) = hub_parts(plugins, PluginDaemonState::Failed).find(is) {
         let why = info.hub.as_ref().and_then(|hub| hub.error.clone());
-        return Some(why.unwrap_or_else(|| PluginDaemonState::Failed.label().to_owned()));
+        return Some(why.unwrap_or_else(|| PluginDaemonState::Failed.label().into()));
     }
     let stopped = hub_parts(plugins, PluginDaemonState::Stopped).find(is)?;
-    late.contains(&stopped.id).then(|| "まだ起動していません".to_owned())
+    late.contains(&stopped.id)
+        .then(|| i18n::text("sidebar-list-not-started").into())
 }
 
 /// What the sidebar lists, by what is known: `received`, whether gasho-hub told of its `plugins`; what the list's

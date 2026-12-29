@@ -58,6 +58,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
+| code-highlight | Canary だけのモジュール（`ui/highlight.rs`） | ファイルのパネルと会話のコードの、言語ごとの色分け |
 | file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。圧縮ファイル（zip・tar.gz・7z）は、中のファイルの一覧を見せ、押したファイルを `--take-file` で起動した別のプロセスで取り出して、同じ Viewer で開くか保存する。PDF（`hayro`。Gasho Canary のビルドにだけ入る）は、そのプロセスを開いている間動かし続け、見えているページの近くだけを、表示の倍率で描かせる。Excel のファイル（xlsx・xls）は、シートごとに表で見せる。メール（eml・msg）は、件名・差出人・宛先・日時・本文と添付の一覧を見せ、添付は圧縮ファイルの中のファイルと同じように開くか保存する。HTML のメールは文字だけにし、外の画像は読みに行かない。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ライト・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | display-language | Canary だけのモジュール（`ui/settings/language.rs`）・選べる言語の並び `LANGUAGES` | 設定の「表示」の「言語」（日本語・英語・OS の設定に合わせる）。画面の文は `locales/<言語>/` の訳のファイルから引き、Gasho はいつも日本語 |

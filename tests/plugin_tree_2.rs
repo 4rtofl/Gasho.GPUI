@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use gasho_gpui::plugin_tree::{BAD_TREE, ICONS, Icon, PARTS_2, Part, Target, Tone, Tree, ViewState};
+use gasho_gpui::plugin_tree::{ICONS, Icon, PARTS_2, Part, Target, Tone, Tree, ViewState, bad_tree};
 use serde_json::{Map, Value, json};
 
 const WIT: &str = include_str!("fixtures/parts-2.wit");
@@ -337,7 +337,7 @@ fn a_tree_of_a_header_alone_has_no_root() {
     let both = Tree::read(&with(json!([0])), 2).unwrap();
     assert_eq!((both.root(), both.tops(), both.fill), (Some(1), vec![0, 1], true));
     for actions in [json!([0, 0]), json!([2])] {
-        assert_eq!(Tree::read(&with(actions), 2), Err(BAD_TREE.to_string()));
+        assert_eq!(Tree::read(&with(actions), 2), Err(bad_tree()));
     }
     let nothing = Tree::read(&json!({"nodes": [], "fill": false}), 2).unwrap();
     assert!(nothing.root().is_none() && nothing.header.is_none() && nothing.nodes.is_empty());
@@ -352,7 +352,7 @@ fn a_tree_deeper_than_revision_2_has_them_is_refused() {
         Tree::read(&json!({"nodes": nodes, "fill": false}), 2)
     };
     assert!(deep(64).is_ok());
-    assert_eq!(deep(65), Err(BAD_TREE.to_string()));
+    assert_eq!(deep(65), Err(bad_tree()));
 }
 
 /// 4rtofl/Gasho.GPUI#851 (3): in a view as high as its place, what takes the height the others leave is what WIT says:

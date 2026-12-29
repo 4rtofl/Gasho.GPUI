@@ -19,7 +19,7 @@ use super::link::{Link, SocketEvent, Step};
 use super::{Event, Options, Outgoing, client_url, mismatch_of};
 use crate::config::Device;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
-use crate::state::{ClientToHub, NOT_CONNECTED};
+use crate::state::{self, ClientToHub};
 use crate::web_host::{self, HostSocket, field};
 
 /// What the task is told: with the number of the attempt to connect it is of, where it is of one.
@@ -102,7 +102,7 @@ impl Client {
     }
 
     fn queue(&self, outgoing: impl FnOnce() -> Result<Outgoing, Error>) -> Result<(), Error> {
-        let not_connected = || Error::Other(NOT_CONNECTED.into());
+        let not_connected = || Error::Other(state::not_connected().into());
         let attempt = self.online.load(Ordering::SeqCst);
         if self.stop.load(Ordering::SeqCst) || attempt == 0 {
             return Err(not_connected());

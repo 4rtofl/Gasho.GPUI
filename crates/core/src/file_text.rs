@@ -6,6 +6,8 @@
 
 use std::borrow::Cow;
 
+use crate::i18n;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditableText {
     pub value: String,
@@ -82,22 +84,22 @@ pub fn path_steps(path: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-pub fn new_file_name_problem(name: &str) -> Option<&'static str> {
-    if name.trim().is_empty() {
-        Some("ファイルの名前を入れてください。")
+pub fn new_file_name_problem(name: &str) -> Option<Cow<'static, str>> {
+    Some(i18n::text(if name.trim().is_empty() {
+        "files-name-missing"
     } else if name != name.trim() {
-        Some("ファイルの名前の前後に空白は使えません。")
+        "files-name-spaces"
     } else if matches!(name, "." | "..") {
-        Some("この名前は使えません。")
+        "files-name-not-allowed"
     } else if name.contains('/') {
-        Some("名前に / は使えません。ほかのフォルダーに作るときは、そのフォルダーを開いてから作ってください。")
+        "files-name-slash"
     } else if name.chars().any(char::is_control) {
-        Some("ファイルの名前に改行や制御文字は使えません。")
+        "files-name-control"
     } else if name.len() > 255 {
-        Some("ファイルの名前が長すぎます。")
+        "files-name-long"
     } else {
-        None
-    }
+        return None;
+    }))
 }
 
 pub fn line_count(text: &str) -> usize {

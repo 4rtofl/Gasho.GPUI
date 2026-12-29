@@ -10,7 +10,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gasho_gpui::state::{MachineInfo, RESULT_LOST, SessionInfo, SessionStatus};
+use gasho_gpui::i18n;
+use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, result_lost};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*, px, rgba,
 };
@@ -29,8 +30,8 @@ const GAP: f32 = 10.;
 /// How far from the bubble's left its arrow points.
 const ARROW_AT: f32 = 26.;
 
-/// What an input the connection was lost in is said to be.
-pub(in crate::ui) const UNSENT: &str = "接続が切れ、最後の指示が届いたか分かりません。";
+/// What an input the connection was lost in is said to be, by its id.
+pub(in crate::ui) const UNSENT: &str = "composer-unsent";
 
 /// What the bubble tells of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,10 +76,12 @@ impl State {
 
     fn text(self, session: &SessionInfo) -> SharedString {
         match self {
-            Self::Unanswerable => {
-                "この確認は Gasho から答えられません。ターミナルか公式アプリで答えてください。".into()
-            }
-            Self::Waiting => format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs).into(),
+            Self::Unanswerable => i18n::text("composer-waiting-elsewhere").into(),
+            Self::Waiting => i18n::text_with(
+                "composer-waiting-to-send",
+                [("count", i18n::plain(session.pending_inputs))],
+            )
+            .into(),
         }
     }
 }
@@ -117,13 +120,13 @@ impl Said {
     /// That inputs may not have been sent, the first of which the button puts back.
     pub(in crate::ui) fn unsent(unsent: UnsentView) -> Self {
         let label = if unsent.count > 1 {
-            format!("入力欄に戻す（残り {} 件）", unsent.count).into()
+            i18n::text_with("composer-unsent-put-back-of", [("count", i18n::plain(unsent.count))]).into()
         } else {
-            "入力欄に戻す".into()
+            i18n::text("composer-unsent-put-back").into()
         };
         Self {
             put_back: Some((label, unsent.can_put_back)),
-            ..Self::plain(Source::Unsent, UNSENT)
+            ..Self::plain(Source::Unsent, i18n::text(UNSENT))
         }
     }
 }
@@ -149,7 +152,7 @@ pub(in crate::ui) fn said(
     // What else waited as the connection was lost was not refused: it hides no input that may not have been sent, which
     // can be put back.
     let sent_unknown = unsent.is_some() || detail.sent_unknown;
-    let error = (detail.error.as_ref()).filter(|error| !(sent_unknown && error.as_str() == RESULT_LOST));
+    let error = (detail.error.as_ref()).filter(|error| !(sent_unknown && error.as_str() == result_lost()));
     if let Some(error) = detail.attach_error.as_ref().or(error) {
         return Some(Said::plain(Source::Failed, error.clone()));
     }
@@ -158,7 +161,7 @@ pub(in crate::ui) fn said(
     }
     // A chat's is not kept to be put back.
     if detail.sent_unknown {
-        return Some(Said::plain(Source::Unsent, UNSENT));
+        return Some(Said::plain(Source::Unsent, i18n::text(UNSENT)));
     }
     let state = State::of(machine, session, paged)
         .filter(|state| detail.closed_state != Some(*state))
@@ -266,7 +269,7 @@ fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<
     let close = div()
         .id("bubble-close")
         .debug_selector(|| "bubble-close".into())
-        .tooltip(tooltip::text("閉じる"))
+        .tooltip(tooltip::text(i18n::text("common-close")))
         .flex_none()
         .size(px(24.))
         .flex()

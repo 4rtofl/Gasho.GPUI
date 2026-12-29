@@ -33,8 +33,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::edition;
 use crate::hub::Releases;
+use crate::{edition, i18n, not_shown};
 use feed::{Archive, Feed, Malformed, Release, Version};
 use place::{ByHand, Place};
 use replace::{Limits, Plan};
@@ -113,7 +113,7 @@ pub fn command(args: impl IntoIterator<Item = OsString>, me: &Identity) -> Comma
         Some(REPLACE) => {
             let done = args
                 .next()
-                .ok_or_else(|| "計画のファイルがありません".to_owned())
+                .ok_or_else(|| not_shown!("計画のファイルがありません").to_owned())
                 .and_then(|plan| replace::replace(Path::new(&plan)));
             return Command::Done(match done {
                 Ok(()) => 0,
@@ -169,7 +169,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Busy => f.write_str("ほかの更新が進んでいます。終わるまで待ってください。"),
+            Self::Busy => f.write_str(&i18n::text("app-update-busy")),
             Self::Download(why) | Self::Refused(why) | Self::Here(why) => f.write_str(why),
         }
     }
@@ -177,8 +177,9 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn here(what: &str) -> impl FnOnce(io::Error) -> Error + '_ {
-    move |e| Error::Here(format!("{what}: {e}"))
+/// The text `id`, which says its `$error`.
+fn here(id: &str) -> impl FnOnce(io::Error) -> Error + '_ {
+    move |e| Error::Here(i18n::text_with(id, [("error", e.to_string().into())]))
 }
 
 /// A newer version, and how it is got.
@@ -325,10 +326,8 @@ pub fn prepare(
     on: &mut dyn FnMut(Step),
 ) -> Result<Ready, Error> {
     let work = place.work();
-    fs::create_dir_all(&work).map_err(here("更新のためのフォルダを作れません"))?;
-    let held = hold(&work)
-        .map_err(here("更新のロックを取れません"))?
-        .ok_or(Error::Busy)?;
+    fs::create_dir_all(&work).map_err(here("app-update-no-folder"))?;
+    let held = hold(&work).map_err(here("app-update-no-lock"))?.ok_or(Error::Busy)?;
     sweep(place);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let run = work.join(format!("{}-{}", now.as_millis(), std::process::id()));
@@ -351,7 +350,7 @@ pub fn prepare(
         held: Some(held),
     };
     for folder in ["new", "old"] {
-        fs::create_dir_all(run.join(folder)).map_err(here("更新のためのフォルダを作れません"))?;
+        fs::create_dir_all(run.join(folder)).map_err(here("app-update-no-folder"))?;
     }
 
     let file = run.join(&archive.file);
@@ -368,10 +367,19 @@ pub fn prepare(
         .try_for_each(|check| check(&got))
         .map_err(Error::Refused)?;
     let new = run.join("new");
-    unpack::unpack(&file, &new).map_err(|e| Error::Refused(format!("{} を展開できません: {e}", archive.file)))?;
+    unpack::unpack(&file, &new).map_err(|e| {
+        Error::Refused(i18n::text_with(
+            "app-update-not-unpacked",
+            [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
+        ))
+    })?;
     fs::remove_file(&file).ok();
-    ready.plan.new = unpacked(place, &new)
-        .ok_or_else(|| Error::Refused(format!("{} に、このアプリが入っていません", archive.file)))?;
+    ready.plan.new = unpacked(place, &new).ok_or_else(|| {
+        Error::Refused(i18n::text_with(
+            "app-update-without-app",
+            [("file", archive.file.as_str().into())],
+        ))
+    })?;
     let program = place.program_in(&ready.plan.new);
     let app = check::Unpacked {
         program: &program,
@@ -410,7 +418,7 @@ fn download(
 ) -> Result<(u64, String), Error> {
     let total = archive.size;
     on(Step::Downloading { done: 0, total });
-    let mut out = File::create(file).map_err(here("落としたものを書けません"))?;
+    let mut out = File::create(file).map_err(here("app-update-not-written"))?;
     let (mut done, mut told, mut sha256) = (0_u64, 0_u64, Sha256::new());
     let mut wrote = Ok(());
     Releases::new(feed.https_only())
@@ -428,7 +436,7 @@ fn download(
         .map_err(|e| Error::Download(e.to_string()))?;
     wrote
         .and_then(|()| out.sync_all())
-        .map_err(here("落としたものを書けません"))?;
+        .map_err(here("app-update-not-written"))?;
     let hex = sha256.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     Ok((done, hex))
 }
@@ -437,7 +445,7 @@ impl Ready {
     /// Starts the process that replaces the app, and waits until it has the lock that keeps other updates off. The app
     /// has to end next.
     pub fn hand_over(mut self) -> Result<Leaving, Error> {
-        const WHAT: &str = "更新のプロセスを始められません";
+        const WHAT: &str = "app-update-not-started";
         let (plan, log) = (self.run.join("plan.json"), self.run.join("replace.log"));
         serde_json::to_vec(&self.plan)
             .map_err(io::Error::from)
@@ -461,7 +469,7 @@ impl Ready {
             let ended = child.try_wait().ok().flatten();
             if ended.is_some() || from.elapsed() > Duration::from_secs(20) {
                 run::end(&mut child);
-                return Err(Error::Here(format!("{WHAT}: {}", said.trim())));
+                return Err(Error::Here(i18n::text_with(WHAT, [("error", said.trim().into())])));
             }
             std::thread::sleep(run::EVERY);
         }

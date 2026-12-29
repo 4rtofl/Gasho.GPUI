@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::session_list::{Category, Listed, Mode};
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
@@ -242,13 +243,13 @@ pub(in crate::ui) fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Co
     let button = |id: &'static str, name: &'static str, label: &'static str| {
         section_button(id, name, false, false)
             .debug_selector(move || id.into())
-            .tooltip(tooltip::text(label))
+            .tooltip(tooltip::text(i18n::text(label)))
     };
     let stop = |id: &'static str| state.stops.stop(id, cx);
     let error = state.move_error.as_ref().map(|(text, _)| text.clone());
     if look.collapsed {
         // Under the line, what starts a session has a row of its own.
-        let launch = item_row(look, "session-launch", Some("新しいセッション".into()))
+        let launch = item_row(look, "session-launch", Some(i18n::text("home-new-session").into()))
             .content(lit_icon("plus"))
             .on_click(cx.listener(|this, _, _, cx| this.launch_from_list(cx)))
             .keyed(
@@ -258,17 +259,17 @@ pub(in crate::ui) fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Co
         let frame = div().flex().flex_col().child(title_frame(None, None, None));
         return Some(frame.child(launch).into_any_element());
     }
-    let launch = button("session-launch", "plus", "新しいセッション")
+    let launch = button("session-launch", "plus", "home-new-session")
         .on_click(cx.listener(|this, _, _, cx| this.launch_from_list(cx)))
         .keyed(
             &stop("session-launch"),
             act(cx, |this, _, cx| this.launch_from_list(cx)),
         );
-    let heading = title_bar("セッション".into())
+    let heading = title_bar(i18n::text("common-session").into())
         .child(trial::repo_button(root, live, 1 + usize::from(ordered), cx))
         .when(ordered, |b| {
             b.child(
-                button("order-reset", "list-restart", "最後に使った順に戻す")
+                button("order-reset", "list-restart", "sidebar-order-reset")
                     .on_click(cx.listener(|this, _, _, cx| this.reset_session_list(cx)))
                     .keyed(&stop("order-reset"), act(cx, |this, _, cx| this.reset_session_list(cx))),
             )
@@ -463,15 +464,19 @@ fn session_row(
     let agent = marks.then(|| agent_mark("agent", session.agent())).flatten();
     let dot = session_status_dot(machine, session, unread);
     let badge = if !machine.connected {
-        Some(count("オフライン"))
+        Some(count(i18n::text("common-offline")))
     } else if session.status == SessionStatus::Waiting {
         let selector = format!("session-waits-{id}");
         let waits = div().flex_none().debug_selector(move || selector);
-        Some(waits.child(count("確認")).into_any_element())
+        Some(
+            waits
+                .child(count(i18n::text("sidebar-worktree-waiting")))
+                .into_any_element(),
+        )
     } else if dot == StatusDot::Failed {
         let selector = format!("session-failed-{id}");
         let failed = div().flex_none().debug_selector(move || selector);
-        Some(failed.child(row_count(FAILED)).into_any_element())
+        Some(failed.child(row_count(i18n::text(FAILED))).into_any_element())
     } else {
         None
     };
@@ -493,7 +498,10 @@ fn session_row(
                 .id("account")
                 .flex_none()
                 .child(icon("circle-user-round", 14., MUTED_FG()))
-                .tooltip(tooltip::text(format!("アカウント：{account}")))
+                .tooltip(tooltip::text(i18n::text_with(
+                    "tabs-account",
+                    [("account", account.into())],
+                )))
         }))
         .when(background > 0, |b| {
             b.child(
@@ -504,7 +512,10 @@ fn session_row(
                         Some(layer) => spinner.over(layer).into_any_element(),
                         None => spinner.into_any_element(),
                     })
-                    .tooltip(tooltip::text(format!("バックグラウンドで {background} 件実行中"))),
+                    .tooltip(tooltip::text(i18n::text_with(
+                        "tabs-background",
+                        [("count", i18n::plain(background))],
+                    ))),
             )
         });
     let (open, menu) = (listed.session.clone(), listed.session.clone());
