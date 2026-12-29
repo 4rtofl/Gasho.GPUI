@@ -10,7 +10,7 @@ use gpui::Point;
 use super::super::super::tab_stops::session_tests::{press_and_let_go, tab_until};
 use super::super::super::{Popover, SidePanel, window_controls};
 use super::header::{GROUP, at_panel, open, plugins};
-use super::places::{bounds, gives, header_kit, m1, one, read, screen, tells};
+use super::places::{bounds, gives, has, header_kit, m1, one, read, screen, tells};
 use super::*;
 
 const ISLAND: &str = "dynamic-island";
@@ -432,6 +432,43 @@ fn the_conversation_says_the_instruction_being_read_under_the_island(app: &mut T
         root.detail_mut().unwrap().scroll.bounds_for_item(1).unwrap()
     });
     assert!(first.top() >= laid(cx, ISLAND).bottom(), "{first:?}");
+}
+
+/// 4rtofl/Gasho.GPUI#1071 (6): the island is over the instruction being read as a list, and until it has closed: a press
+/// there is the island's.
+#[gpui::test]
+fn the_list_is_over_the_instruction_being_read_until_it_has_closed(app: &mut TestAppContext) {
+    let lines: Vec<String> = (0..200).map(|i| format!("{i} 行目")).collect();
+    let entries = json!([
+        {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+        {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": lines.join("\n\n")}]}
+    ]);
+    let (root, cx) = session(app, true, entries, json!([]));
+    tells(&root, m1(json!({"gitBranch": "main"})), cx);
+    has(&root, plugins(), cx);
+    root.update(cx, |root, cx| {
+        root.set_island_header(true, cx);
+        root.detail_mut().unwrap().scroll_to_bottom();
+    });
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    rest(&root, cx);
+    let pill = laid(cx, "sent-prompts-pill").center();
+    press_plus(&root, cx);
+    press(&root, cx, GROUP);
+    assert!(laid(cx, ISLAND).contains(&pill), "the list over {pill:?}");
+
+    root.update(cx, |root, cx| root.close_popover(cx));
+    redraw(&root, cx);
+    assert!(laid(cx, ISLAND).contains(&pill), "it is closing");
+    cx.simulate_click(pill, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open(&root, cx).1, None, "the island is still over it");
+
+    rest(&root, cx);
+    assert!(!laid(cx, ISLAND).contains(&pill));
+    cx.simulate_click(pill, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open(&root, cx).1, Some(Popover::SentPrompts));
 }
 
 /// 4rtofl/Gasho.GPUI#1071 (14): with a panel beside the conversation, or over it where the window leaves too little room,
