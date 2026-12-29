@@ -685,7 +685,7 @@ mod tests {
         })
     }
 
-    /// The dark themes, as their plugins set them, Gasho's own first.
+    /// The dark themes, Gasho's own first.
     fn dark_themes() -> Vec<BTreeMap<String, String>> {
         let ayu = include_str!("../../tests/fixtures/themes/ayu-dark.json");
         let vscode = include_str!("../../tests/fixtures/themes/vscode-dark-2026.json");
@@ -693,7 +693,19 @@ mod tests {
             let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
             serde_json::from_value(manifest["theme"].clone()).unwrap()
         };
-        vec![BTreeMap::new(), values(ayu), values(vscode)]
+        #[cfg(feature = "canary")]
+        {
+            vec![
+                BTreeMap::new(),
+                values(ayu),
+                values(vscode),
+                builtin::BuiltinTheme::TokyoNight.values(),
+            ]
+        }
+        #[cfg(not(feature = "canary"))]
+        {
+            vec![BTreeMap::new(), values(ayu), values(vscode)]
+        }
     }
 
     /// Each color is Tailwind 4.3.5's, `--color-*` of `tailwindcss/theme.css`, in each of the dark themes; a theme's are
@@ -794,6 +806,34 @@ mod tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// WCAG 2.1's 4.5:1 for text in Tokyo Night (4rtofl/Gasho.GPUI#1086): foreground and muted-foreground on the
+    /// grounds of the screens, cards and sidebar, and primary-foreground on primary.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn tokyo_night_s_text_stands_out_from_its_ground() {
+        set(&builtin::BuiltinTheme::TokyoNight.values());
+        let read = |name: &str, text: Rgba, ground: Rgba| {
+            let ratio = contrast(drawn_on(ground, text), ground);
+            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
+        };
+        let grounds = [BACKGROUND(), CARD(), SURFACE(), SURFACE_RAISED(), SIDEBAR_BG()];
+        for ground in grounds {
+            for (name, text) in [
+                ("foreground", FOREGROUND()),
+                ("muted-foreground", MUTED_FG()),
+                ("destructive", DESTRUCTIVE()),
+                ("neutral-300", NEUTRAL_300()),
+                ("neutral-400", NEUTRAL_400()),
+                ("neutral-500", SUBTLE_FG()),
+            ] {
+                read(name, text, ground);
+            }
+        }
+        read("foreground", FOREGROUND(), SECONDARY());
+        read("muted-foreground", MUTED_FG(), SECONDARY());
+        read("primary-foreground", PRIMARY_FG(), PRIMARY());
     }
 
     /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3), on the grounds a screen, a card and the sidebar have,
