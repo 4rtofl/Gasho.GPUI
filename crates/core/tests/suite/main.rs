@@ -16,6 +16,7 @@ mod dashboard;
 mod devices_cards;
 mod edition;
 mod emoji;
+mod file_editor;
 mod file_router;
 mod folders;
 mod github_refs;
