@@ -138,6 +138,7 @@ fn conversation(
             ..cards_of_post(machine, session, detail)
         }),
         wide: false,
+        covered: false,
         ends: Default::default(),
     };
     let clock = Clock::new(now_ms());
