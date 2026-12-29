@@ -253,12 +253,12 @@ pub(super) fn reveal_across(bounds: Bounds<Pixels>, scroll: &ScrollHandle) {
     scroll.set_offset(offset);
 }
 
-/// `f` on the screen, as what a press or a key does.
+/// `f` on the screen, as what a press or a key does in the conversation it is made for ([`trial::heard`]).
 pub(super) fn act(
     cx: &Context<Root>,
     f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
-    let listener = cx.listener(move |root, _: &(), window, cx| f(root, window, cx));
+    let listener = trial::heard(cx, move |root, _: &(), window, cx| f(root, window, cx));
     move |window, cx| listener(&(), window, cx)
 }
 
@@ -470,7 +470,7 @@ impl Root {
         let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
         // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
         let conversation = || {
-            live.detail.as_ref().is_some_and(|detail| {
+            self.details().any(|detail| {
                 detail.stops.focused(window)
                     || detail.over.focused(window)
                     || self.marked_focused(detail, window, cx).is_some()
