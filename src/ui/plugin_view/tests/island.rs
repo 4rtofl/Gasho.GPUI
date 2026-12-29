@@ -274,6 +274,53 @@ fn a_narrow_island_gathers_the_buttons_and_opens_every_panel_from_there(app: &mu
     assert_eq!(shown(&root, cx), Shown::Expanded);
 }
 
+/// 4rtofl/Gasho.GPUI#1071 (7), (14): beside a panel that leaves the least of the conversation, the island has 「…」 and its
+/// 「×」 alone, all in it, and the branch and the files are under 「…」 too.
+#[gpui::test]
+fn the_narrowest_island_gathers_all_it_holds(app: &mut TestAppContext) {
+    let (root, cx, _) = island(app, 800., json!({"gitBranch": "main"}), plugins());
+    root.update(cx, |root, _| root.panel_width = Some(620.));
+    for (step, panel) in [
+        ("meta-files", "folder"),
+        ("meta-branch-graph", "graph"),
+        ("meta-plugin-shell-shell", "shell"),
+    ] {
+        root.update(cx, |root, cx| root.open_panel(at_panel("git", "issues"), cx));
+        rest(&root, cx);
+        if shown(&root, cx) == Shown::Collapsed {
+            press_plus(&root, cx);
+        }
+        let (conversation, dock) = (laid(cx, "conversation"), laid(cx, "dock"));
+        assert!(dock.left() - conversation.left() < px(150.), "{dock:?}");
+        let (island, more, close) = (laid(cx, ISLAND), laid(cx, MORE), laid(cx, CLOSE));
+        assert!(
+            conversation.left() <= island.left()
+                && island.left() < more.left()
+                && more.right() <= close.left()
+                && close.right() < island.right()
+                && island.right() <= dock.left(),
+            "{island:?}, {more:?}, {close:?}"
+        );
+        assert!(bounds(step, cx).is_none(), "{step}");
+        press(&root, cx, MORE);
+        let (island, button) = (laid(cx, ISLAND), laid(cx, step));
+        assert!(
+            island.left() <= button.left() && button.right() <= island.right() && island.right() <= dock.left(),
+            "{step}: {button:?} in {island:?}"
+        );
+        press(&root, cx, step);
+        let (opened, list) = open(&root, cx);
+        let opened = match opened {
+            SidePanel::Folder { .. } => "folder",
+            SidePanel::Graph { .. } => "graph",
+            opened if opened == at_panel("shell", "shell") => "shell",
+            _ => "another",
+        };
+        assert_eq!((opened, list), (panel, None));
+        assert_eq!(shown(&root, cx), Shown::Expanded, "{step}");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#1071 (7): so are more buttons than the island has room for, in a wide window too: it goes on being in
 /// the conversation.
 #[test]
