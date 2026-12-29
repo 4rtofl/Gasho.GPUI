@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Which part draws a view of a plugin of plugin API 2 (4rtofl/Gasho.Epic#1177): the contribution's `parts`, in their
-//! order, skipping one that cannot draw here and now. The app part (app.wasm, run by this app: src/app_part.rs) while
+//! order, skipping one that cannot draw here and now. The app part (app.wasm, run by this app: crates/core/src/app_part.rs) while
 //! the trial feature wasm-plugins is built in (Gasho Canary), when this app can run it (never on the web, which has no
 //! wasmtime); the daemon part on a working server that runs its component (of a session's or a worktree's view, on its
 //! own alone); the hub part while gasho-hub runs it (4rtofl/Gasho.Epic#1176). A view whose part fails to start goes

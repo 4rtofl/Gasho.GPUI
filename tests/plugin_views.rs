@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Which part draws a plugin's view (src/plugin_views.rs): 4rtofl/Gasho.GPUI#631's completion conditions 6 (a view of
+// Which part draws a plugin's view (crates/core/src/plugin_views.rs): 4rtofl/Gasho.GPUI#631's completion conditions 6 (a view of
 // parts ["app", "daemon"] whose app part cannot run is drawn by the daemon part) and 9 (without the trial feature wasm-plugins,
 // nothing changes). And what the screens' host of the views keeps of one with no window: 4rtofl/Gasho.GPUI#846's 5, 6
 // and 9.
