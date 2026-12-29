@@ -2336,19 +2336,53 @@ dependencies = [
  "cpal",
  "egpui",
  "embed-resource",
+ "encoding_rs",
  "flate2",
- "fluent-bundle",
  "futures",
+ "gasho-gpui-core",
  "gasho-gpui-just-chat",
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
  "hayro",
- "http",
- "icu_normalizer",
  "icu_segmenter",
  "image",
+ "js-sys",
+ "libc",
+ "markdown",
+ "objc",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2 0.11.3",
+ "symphonia",
+ "tar",
+ "ttf-parser",
+ "tungstenite",
+ "ureq",
+ "url",
+ "usvg",
+ "vt100",
+ "wasm-bindgen",
+ "web-time",
+ "windows 0.61.3",
+ "zip",
+]
+
+[[package]]
+name = "gasho-gpui-core"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "async-channel",
+ "flate2",
+ "fluent-bundle",
+ "futures",
+ "gasho-gpui-just-chat",
+ "gasho-wasm-host",
+ "http",
+ "icu_normalizer",
  "indexmap",
  "js-sys",
  "libc",
@@ -2360,15 +2394,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "symphonia",
  "sys-locale",
  "tar",
  "tokio",
- "ttf-parser",
  "tungstenite",
  "ureq",
  "url",
- "usvg",
  "vt100",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3866,6 +3897,12 @@ dependencies = [
  "lyon_geom",
  "num-traits",
 ]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "mac-notification-sys"
@@ -5954,6 +5991,18 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e57bd0f008a91a24392b2203960371e8b505bf226a4745bab1b10c0dad2781"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
 ]
 
 [[package]]

@@ -60,6 +60,30 @@ viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $
 # On Linux.
 viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
 
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = ファイル { $count } 件 · 展開すると { $size }
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = ファイルが多いので、{ $count } 行めまで表示しています。
+viewer-archive-empty = ファイルが 1 つも入っていません。
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = パスワードが付いているので、開けません。
+viewer-archive-unsupported = 対応していない方式で圧縮されているので、開けません。
+viewer-archive-too-much-memory = 開くのに使うメモリーが多すぎるので、開けません。
+viewer-archive-split = 分割された圧縮ファイルの一部なので、開けません。
+viewer-archive-broken = ファイルを開けませんでした。圧縮ファイルとして読めません。壊れている可能性があります。
+viewer-archive-broken-file = 圧縮ファイルから取り出せませんでした。壊れている可能性があります。
+viewer-archive-no-file = リンクなど、中身を持たないものなので、開けません。
+
+## Of a file held by another, as by an archive
+
+viewer-image-broken = 画像を表示できませんでした。壊れている可能性があります。
+viewer-image-too-large = 画像が大きすぎるので、表示しません。
+# Why it was not saved.
+viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
+viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。
