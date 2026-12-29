@@ -314,6 +314,7 @@ impl.Bind(ref.component("platform")) {
         impl.glob("crates/core/src/app_icon.rs")
         impl.glob("crates/core/src/local_time.rs")
         impl.glob("crates/core/src/notify.rs")
+        impl.glob("crates/core/src/notify/**")
         impl.glob("crates/core/src/reduced_motion.rs")
     ]
 }
