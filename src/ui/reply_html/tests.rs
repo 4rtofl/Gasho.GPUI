@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::{at, hub as connected, press_and_let_go, redraw as redraw_once, tab_to};
 use super::super::tests::root_for_test;
+use super::super::theme::{self, builtin::BuiltinTheme};
 use super::super::ws;
 use super::cards::Card;
 use super::*;
@@ -239,6 +240,18 @@ fn a_ticket_in_a_reply_is_its_page_and_what_is_done_there_goes_to_it() {
         }
     };
     assert_eq!(told["input"]["text"], "備品");
+}
+
+// 1: a page begins as light or as dark as the app is.
+#[test]
+fn a_page_begins_in_the_app_s_own_theme() {
+    for (theme, asks) in [(BuiltinTheme::Light, "light"), (BuiltinTheme::Gasho, "dark")] {
+        let mut app = TestAppContext::single();
+        app.update(|cx| theme::draw_with(&theme.values(), cx));
+        let (root, cx) = window(&mut app, with_card(), true);
+        let hub = hub(&root, cx, &["html.open"]);
+        assert_eq!(open(&root, cx, &hub)["theme"], json!(asks), "{theme:?}");
+    }
 }
 
 // 2: the page goes on as it was: neither the view nor the page is opened again.
