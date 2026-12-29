@@ -64,6 +64,41 @@ test("No other build has its debug info or its linker set: the release's, macOS'
   for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
 });
 
+// 4rtofl/Gasho.GPUI#1078: Cargo takes a profile of the packages from no variable of the environment
+// (https://doc.rust-lang.org/cargo/reference/config.html: `[profile.<name>.package.<name>]`, "Environment: not
+// supported"), so a step writes it to the runner's own Cargo home, which is no file of the repository.
+const DEPS = "CARGO_CI_DEPS_OPT_LEVEL";
+const DEPS_STEP = `printf '[profile.dev.package."*"]\\nopt-level = %s\\n' "$${DEPS}" >>"\${CARGO_HOME:-$HOME/.cargo}/config.toml"`;
+
+test("Linux's test and Windows's job build the dependencies optimized, and the workspace's own crates as before", () => {
+  for (const [name, level] of [["linux", "${{ matrix.command == 'test' && '1' || '0' }}"], ["other", "1"]]) {
+    const text = job(name);
+    // In the job's own env, so that rust-cache's key has it: a cache of dependencies built otherwise is not read.
+    const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
+    assert.ok(env.includes(`\n      ${DEPS}: ${level}\n`), `${name} has the level in its env`);
+    // Written before the first cargo that builds: every cargo of the job after it (clippy, test, native) reads it.
+    const at = [DEPS_STEP, "node scripts/wasm-probe.ts", "cargo clippy", "cargo test"].map((step) => text.indexOf(`run: ${step}`));
+    const first = Math.min(...at.slice(1).filter((i) => i !== -1));
+    assert.ok(at[0] !== -1 && at[0] < first, `${name} writes it before it builds: ${at}`);
+    assert.equal(text.match(/profile\.dev\.package/g)?.length, 1, `${name} names the dependencies alone`);
+    assert.doesNotMatch(text, /_OPT_LEVEL(?<!CARGO_CI_DEPS_OPT_LEVEL)|--config/, `${name} optimizes nothing else`);
+  }
+  // Linux's clippy shares nothing with its test, and builds as before: the level 0 is Cargo's own.
+  assert.match(job("linux"), /\n {6}- if: matrix\.command == 'test'\n {8}name: the dependencies' optimization\n {8}shell: bash\n/);
+});
+
+test("No other build has its dependencies' optimization changed: the release's, macOS's, the web's and a developer's own", () => {
+  const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") && f !== "ci.yml");
+  assert.ok(files.includes("release-build.yml") && files.includes("darwin-check.yml"));
+  for (const f of files) assert.doesNotMatch(code(f), /OPT_LEVEL|opt-level|profile\.\w+\.package|config\.toml/, f);
+  assert.equal(code("ci.yml").match(new RegExp(`${DEPS}:`, "g"))?.length, 2, "ci.yml sets it in the two jobs alone");
+  const root = new URL("../", import.meta.url);
+  assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
+  for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
+  // The script that builds the app (the release's, and CI's native) passes cargo no profile of its own.
+  assert.doesNotMatch(fs.readFileSync(new URL("scripts/native.ts", root), "utf8"), /--config|opt-level|OPT_LEVEL/);
+});
+
 test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
   const linux = job("linux");
   const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
