@@ -863,6 +863,29 @@ mod tests {
         }
     }
 
+    /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3) in Discord (4rtofl/Gasho.Epic#2023): basic text on the
+    /// grounds a screen, a card and the sidebar have, and primary text on the primary accent.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn discord_s_text_stands_out_from_its_ground() {
+        set(&builtin::BuiltinTheme::Discord.values());
+        let read = |name: &str, text: Rgba, ground: Rgba| {
+            let ratio = contrast(drawn_on(ground, text), ground);
+            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
+        };
+        let grounds = [BACKGROUND(), CARD(), SURFACE(), SURFACE_RAISED(), SIDEBAR_BG()];
+        for ground in grounds {
+            for (name, text) in [
+                ("foreground", FOREGROUND()),
+                ("muted-foreground", MUTED_FG()),
+                ("destructive", DESTRUCTIVE()),
+            ] {
+                read(name, text, ground);
+            }
+        }
+        read("primary-foreground", PRIMARY_FG(), PRIMARY());
+    }
+
     /// As [`light_s_text_stands_out_from_its_ground`], on what is laid over those grounds: a card, a row picked or under
     /// the pointer, and a chip on it.
     #[cfg(feature = "canary")]

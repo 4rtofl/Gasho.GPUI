@@ -234,6 +234,26 @@ fn gasho_has_no_light_theme() {
     assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
 }
 
+/// Gasho: Discord picked in Gasho Canary's settings does nothing (theme-setting), and 設定 › 表示 has no Discord theme
+/// to pick.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_discord_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "discord"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(!drawn(cx, "settings-card-theme"));
+    assert!(!drawn(cx, "theme-discord"));
+    assert_eq!(BACKGROUND(), rgb(0x0a0a0a));
+}
+
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
 fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Route, bool) {
     cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
