@@ -37,6 +37,39 @@ viewer-archive-split = لا يمكن فتحه لأنه جزء واحد من أر
 viewer-archive-broken = تعذّر فتح الملف. لا يُقرأ كأرشيف، وقد يكون تالفًا.
 viewer-archive-broken-file = تعذّر استخراج الملف من الأرشيف. قد يكون تالفًا.
 viewer-archive-no-file = لا يمكن فتحه لأنه رابط أو عنصر آخر بلا محتوى خاص به.
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] مرفق واحد
+    [two] مرفقان
+    [few] { $count } مرفقات
+    [many] { $count } مرفقًا
+   *[other] { $count } مرفق
+}
+viewer-mail-no-subject = (بلا موضوع)
+# Before what they are of, in a narrow column.
+viewer-mail-from = من
+viewer-mail-to = إلى
+viewer-mail-cc = Cc
+viewer-mail-date = التاريخ
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = مرفق { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = لا يوجد نص في هذه الرسالة.
+viewer-mail-only-rtf = لا يمكن عرض نص هذه الرسالة لأنه بتنسيق غير مدعوم (RTF).
+viewer-mail-sealed = لا يمكن عرض نص هذه الرسالة لأنه مشفّر أو موقّع رقميًا (S/MIME أو PGP).
+# Under the text.
+viewer-mail-cut = النص طويل، ولذلك يُعرض أول 1 MB منه فقط.
+viewer-mail-broken = تعذّر فتح الملف. لا يُقرأ كرسالة بريد إلكتروني، وقد يكون تالفًا.
+# Of an attachment, as those below.
+viewer-mail-broken-file = تعذّر استخراج الملف من الرسالة. قد يكون تالفًا.
+viewer-mail-no-contents = محتوى هذا الملف غير موجود في الرسالة.
+viewer-mail-embedded = لا يمكن استخراجه لأنه شكل أو جدول مضمّن في النص.
+
+## Of a file held by another, as by an archive or a mail
+
 viewer-image-broken = تعذّر عرض الصورة. قد تكون تالفة.
 viewer-image-too-large = الصورة كبيرة جدًا، ولذلك لا تُعرض.
 viewer-inner-save-timed-out = لم ينتهِ الحفظ خلال 10 دقائق، ولذلك أُوقف.

@@ -71,6 +71,21 @@ files-too-large = הקובץ הזה גדול מדי להצגה ({ $size }). אפ
 files-not-text = זה לא קובץ טקסט (הוא בינארי, או שהקידוד שלו אינו UTF-8), ולכן הוא לא מוצג.
 files-empty-file = הקובץ הזה ריק.
 
+## The encoding a file is read in (src/ui/files_panel/encoding.rs)
+
+# In the field where the encoding a file is read in is picked, beside names such as Shift_JIS: Gasho tells it itself.
+files-encoding-auto = אוטומטי
+# Of a file whose text is not UTF-8.
+files-view-only = לצפייה בלבד
+files-view-only-tip = עריכה ושמירה אפשריות רק בקבצים שנקראים נכון כ-UTF-8
+# Over "CRLF", for a file that is only looked at.
+files-crlf-view-only = מעברי השורה בקובץ הזה הם CRLF.
+# In place of the text, while it is read in the one picked.
+files-loading = טוען…
+# "The field above" is where the encoding is picked.
+files-line-too-long = יש שורה ארוכה מדי, ולכן הטקסט לא מוצג. אם הקידוד שגוי, אפשר לבחור קידוד אחר בשדה שלמעלה.
+files-not-text-in-encoding = לא ניתן לקרוא את הקובץ כטקסט, ולכן הוא לא מוצג. אפשר לנסות לבחור קידוד אחר בשדה שלמעלה.
+
 ## Saving a file
 
 files-not-saved = שמירת הקובץ נכשלה.

@@ -99,3 +99,30 @@ conversation-viewer-unreadable = קריאת התמונה נכשלה. ייתכן 
 conversation-viewer-scale = זום
 conversation-viewer-fit = התאמה
 conversation-viewer-fit-tip = התאמת הגודל כך שכל התמונה תוצג
+
+## The sessions an orchestrator handed work to (src/ui/trial/subtasks.rs).
+
+# Over the list of those at work, in the orchestrator's conversation.
+conversation-subtasks = עבודות שהואצלו
+# The buttons of one of them: its conversation in the panel beside, and its work stopped.
+conversation-subtask-open = פתיחה
+conversation-subtask-stop = עצירה
+conversation-subtask-stopping = עוצר…
+conversation-subtask-stop-tip = הפסקת העבודה הזאת. השיחה שלה נשמרת, ואפשר לפתוח אותה אחר כך
+# Why one goes on, where nothing more is told.
+conversation-subtask-not-stopped = העצירה נכשלה
+# In the panel: opens its conversation over the whole window.
+conversation-subtask-full = פתיחה במסך מלא
+# On the line of where they were handed out.
+conversation-subtasks-given = { $count ->
+    [one] הואצלה עבודה אחת
+    [two] הואצלו 2 עבודות
+   *[other] הואצלו { $count } עבודות
+}
+# How each goes, at the end of its row.
+conversation-subtask-working = בעבודה
+conversation-subtask-done = הסתיים
+conversation-subtask-stopped = נעצר
+# It failed, or was stopped.
+conversation-subtask-unfinished = לא הושלם
+conversation-subtask-not-started = ההתחלה נכשלה: { $error }

@@ -37,6 +37,37 @@ viewer-archive-split = אי אפשר לפתוח, כי זה רק חלק אחד מ
 viewer-archive-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כארכיון, וייתכן שהוא פגום.
 viewer-archive-broken-file = חילוץ הקובץ מהארכיון נכשל. ייתכן שהוא פגום.
 viewer-archive-no-file = אי אפשר לפתוח, כי זה קישור או פריט אחר בלי תוכן משלו.
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] קובץ מצורף אחד
+    [two] 2 קבצים מצורפים
+   *[other] { $count } קבצים מצורפים
+}
+viewer-mail-no-subject = (ללא נושא)
+# Before what they are of, in a narrow column.
+viewer-mail-from = מאת
+viewer-mail-to = אל
+viewer-mail-cc = Cc
+viewer-mail-date = תאריך
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = קובץ מצורף { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = אין טקסט בהודעה הזאת.
+viewer-mail-only-rtf = אי אפשר להציג את הטקסט של ההודעה, כי הוא בפורמט שאינו נתמך (RTF).
+viewer-mail-sealed = אי אפשר להציג את הטקסט של ההודעה, כי הוא מוצפן או חתום דיגיטלית (S/MIME או PGP).
+# Under the text.
+viewer-mail-cut = הטקסט ארוך, ולכן מוצג רק 1 MB הראשון.
+viewer-mail-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כהודעת דוא"ל, וייתכן שהוא פגום.
+# Of an attachment, as those below.
+viewer-mail-broken-file = חילוץ הקובץ מההודעה נכשל. ייתכן שהוא פגום.
+viewer-mail-no-contents = התוכן של הקובץ הזה לא נמצא בהודעה.
+viewer-mail-embedded = אי אפשר לחלץ, כי זה איור או טבלה שמוטמעים בטקסט.
+
+## Of a file held by another, as by an archive or a mail
+
 viewer-image-broken = הצגת התמונה נכשלה. ייתכן שהיא פגומה.
 viewer-image-too-large = התמונה גדולה מדי, ולכן היא לא מוצגת.
 viewer-inner-save-timed-out = השמירה לא הסתיימה תוך 10 דקות, ולכן היא הופסקה.

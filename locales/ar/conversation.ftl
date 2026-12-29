@@ -107,3 +107,32 @@ conversation-viewer-unreadable = تعذّرت قراءة الصورة. ربما 
 conversation-viewer-scale = التكبير
 conversation-viewer-fit = ملاءمة
 conversation-viewer-fit-tip = ملاءمة الصورة كاملةً ضمن العرض
+
+## The sessions an orchestrator handed work to (src/ui/trial/subtasks.rs).
+
+# Over the list of those at work, in the orchestrator's conversation.
+conversation-subtasks = الأعمال الموكَلة
+# The buttons of one of them: its conversation in the panel beside, and its work stopped.
+conversation-subtask-open = فتح
+conversation-subtask-stop = إيقاف
+conversation-subtask-stopping = جارٍ الإيقاف…
+conversation-subtask-stop-tip = مقاطعة هذا العمل. تبقى محادثته، ويمكنك فتحها لاحقًا
+# Why one goes on, where nothing more is told.
+conversation-subtask-not-stopped = تعذّر الإيقاف
+# In the panel: opens its conversation over the whole window.
+conversation-subtask-full = فتح بملء الشاشة
+# On the line of where they were handed out.
+conversation-subtasks-given = { $count ->
+    [one] تم توكيل عمل واحد
+    [two] تم توكيل عملين
+    [few] تم توكيل { $count } أعمال
+    [many] تم توكيل { $count } عملًا
+   *[other] تم توكيل { $count } عمل
+}
+# How each goes, at the end of its row.
+conversation-subtask-working = قيد العمل
+conversation-subtask-done = تم
+conversation-subtask-stopped = تم الإيقاف
+# It failed, or was stopped.
+conversation-subtask-unfinished = لم يكتمل
+conversation-subtask-not-started = تعذّر البدء: { $error }

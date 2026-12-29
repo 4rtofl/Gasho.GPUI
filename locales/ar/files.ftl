@@ -75,6 +75,21 @@ files-too-large = هذا الملف أكبر من أن يُعرض ({ $size }). �
 files-not-text = هذا ليس ملفًا نصيًا (فهو ثنائي، أو ترميزه ليس UTF-8)، لذا لا يُعرض.
 files-empty-file = هذا الملف فارغ.
 
+## The encoding a file is read in (src/ui/files_panel/encoding.rs)
+
+# In the field where the encoding a file is read in is picked, beside names such as Shift_JIS: Gasho tells it itself.
+files-encoding-auto = تلقائي
+# Of a file whose text is not UTF-8.
+files-view-only = للعرض فقط
+files-view-only-tip = لا يمكن التحرير والحفظ إلا للملفات التي تُقرأ بشكل صحيح بترميز UTF-8
+# Over "CRLF", for a file that is only looked at.
+files-crlf-view-only = فواصل الأسطر في هذا الملف هي CRLF.
+# In place of the text, while it is read in the one picked.
+files-loading = جارٍ التحميل…
+# "The field above" is where the encoding is picked.
+files-line-too-long = أحد الأسطر طويل جدًا، لذا لا يُعرض النص. إذا كان الترميز غير صحيح، فاختر ترميزًا آخر من الحقل أعلاه.
+files-not-text-in-encoding = تتعذّر قراءة هذا الملف كنص، لذا لا يُعرض. جرّب اختيار ترميز آخر من الحقل أعلاه.
+
 ## Saving a file
 
 files-not-saved = تعذّر حفظ الملف.
