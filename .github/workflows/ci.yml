@@ -372,7 +372,7 @@ jobs:
       - name: size cold
         run: du -sm target
       - name: as the cache keeps it
-        run: cargo clean --locked -p gasho-gpui -p gasho-gpui-core -p gasho-gpui-test-support -p gasho-gpui-just-chat && du -sm target
+        run: for p in gasho-gpui gasho-gpui-core gasho-gpui-test-support gasho-gpui-just-chat; do cargo clean --locked -p "$p" || echo "no $p"; done && du -sm target
       - name: warm test
         continue-on-error: true
         run: cargo test --workspace --locked --no-fail-fast
@@ -426,7 +426,7 @@ jobs:
         run: cargo test --workspace --locked --features canary --no-fail-fast
       - name: as the cache keeps it
         shell: bash
-        run: du -sm target && cargo clean --locked -p gasho-gpui -p gasho-gpui-core -p gasho-gpui-test-support -p gasho-gpui-just-chat && du -sm target
+        run: du -sm target && for p in gasho-gpui gasho-gpui-core gasho-gpui-test-support gasho-gpui-just-chat; do cargo clean --locked -p "$p" || echo "no $p"; done && du -sm target
       - name: warm clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: warm clippy (canary)
