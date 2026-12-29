@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # アプリの自己更新
 
-配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。知らせと操作は、端末の画面の「GPUI」のカードにあります（[4rtofl/Gasho.Epic#1752](https://github.com/4rtofl/Gasho.Epic/issues/1752)）。処理は `src/self_update.rs` とその下、カードの中身は `src/ui/app_update.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
+配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。知らせと操作は、端末の画面の「GPUI」のカードにあります（[4rtofl/Gasho.Epic#1752](https://github.com/4rtofl/Gasho.Epic/issues/1752)）。処理は `crates/core/src/self_update.rs` とその下、カードの中身は `src/ui/app_update.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
 
 ## 流れ
 
@@ -68,4 +68,4 @@ SPDX-License-Identifier: MPL-2.0
 - `http://127.0.0.1:<ポート>/gpui`：手元の代わりの配布元。HTTPS でなくてよいのは、`127.0.0.1` だけです
 - 無し：調べません。`cargo build` はこれです
 
-署名の確かめを足すときは、`src/self_update/check.rs` の並びに関数を 1 つ足します（[4rtofl/Gasho.Epic#1333](https://github.com/4rtofl/Gasho.Epic/issues/1333)）。
+署名の確かめを足すときは、`crates/core/src/self_update/check.rs` の並びに関数を 1 つ足します（[4rtofl/Gasho.Epic#1333](https://github.com/4rtofl/Gasho.Epic/issues/1333)）。

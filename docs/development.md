@@ -30,10 +30,10 @@ Rust は `rust-toolchain.toml` の版を使います。
 cargo run                                              # Gasho を開く
 cargo run --features canary                            # Gasho Canary を開く
 cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --all-targets --locked --features canary -- -D warnings
-cargo test --locked
-cargo test --locked --features canary
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --locked --features canary
 ```
 
 Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
@@ -72,7 +72,7 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 
 Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `[workspace.package]` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
 
-macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
+macOS と Linux では、起動したときにアプリがアイコンを出します（`crates/core/src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
 
 - macOS：`NSApplication` の `setApplicationIconImage:` で、Dock とアプリの切り替えのアイコンを `icon-mac-256.png` にします。リリースの `Gasho.app` と `Gasho Canary.app` は、Finder と、起動する前の Dock でも、中の `gasho.icns` のアイコンで出ます。裸の実行ファイル（tar.gz と `cargo build` のもの）の Finder でのアイコンは標準のままです
 - Linux：窓の `app_id`（Wayland）と `WM_CLASS`（X11）は `gasho-gpui` です。シェルがそれに合う `.desktop` からアイコンを引けるよう、`$XDG_DATA_HOME`（無ければ `~/.local/share`）の `applications/gasho-gpui.desktop`（`Exec` は今の実行ファイルの場所、`Icon=gasho-gpui`、`StartupWMClass=gasho-gpui`）と `icons/hicolor/256x256/apps/gasho-gpui.png` を書きます。どちらも、無いときと中身が違うとき（実行ファイルを動かしたときなど）だけ書きます。書けなくても、アプリはそのまま動きます。`.desktop` が入ると、アプリの一覧にも Gasho が出ます。消すときは、この 2 つのファイルを消します
