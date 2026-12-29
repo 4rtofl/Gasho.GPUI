@@ -15,6 +15,7 @@ use gasho_gpui_core::browser::{
     Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect, Request, Status,
     address, comments, console, recent, shot,
 };
+use gasho_gpui_core::i18n;
 use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo};
 use serde_json::{Value, json};
 
@@ -548,6 +549,35 @@ fn a_message_of_comments_is_read_back_as_what_was_written_on_each_element() {
     // One sent at once is the same.
     let one = comments::message(&[&comment("c1", "借りる", "すぐ")], &[]);
     assert_eq!(comments::read(&one).unwrap().len(), 1);
+}
+
+// 12: what the agent is told is the same in whichever language the screens are, so that what was sent in one is read
+// back in another.
+#[test]
+fn what_the_agent_is_told_is_the_same_in_every_language_and_read_back_in_each() {
+    let on = comment("c1", "借りる", "押しても変わらない");
+    let entries = [Entry {
+        level: Level::Error,
+        text: "Uncaught".into(),
+        source: None,
+    }];
+    let told = [&i18n::JAPANESE, &i18n::ENGLISH].map(|language| {
+        i18n::use_language_on_this_thread(language);
+        (
+            comments::message(&[&on], &[Some("comment-1.png".into())]),
+            console::text("http://localhost:3000/", &entries),
+        )
+    });
+    assert_eq!(told[0], told[1]);
+    for language in [&i18n::JAPANESE, &i18n::ENGLISH] {
+        i18n::use_language_on_this_thread(language);
+        let said = comments::read(&told[0].0).expect("a message of comments");
+        assert_eq!(
+            (said[0].label.as_str(), said[0].text.as_str()),
+            ("button.btn", "押しても変わらない")
+        );
+    }
+    i18n::use_language_on_this_thread(&i18n::JAPANESE);
 }
 
 // 12: what is not in the form it is sent in, to the letter, is shown as it is.
