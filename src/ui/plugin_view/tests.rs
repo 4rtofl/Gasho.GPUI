@@ -76,6 +76,8 @@ mod text_size;
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod told;
+/// A terminal beside the conversation and one in a view, open at once (4rtofl/Gasho.Epic#2030).
+mod two_terminals;
 
 const KINDS: [&str; 5] = [
     "plugin.view.render",

@@ -115,6 +115,8 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
+#[cfg(all(test, target_os = "linux"))]
+mod terminals_tests;
 mod toolbar_keys;
 mod tooltip;
 mod touch;

@@ -811,6 +811,7 @@ impl Render for Panel {
 fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
     div()
         .id("terminal-retry")
+        .debug_selector(|| "terminal-retry".into())
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(alpha(0xffffff, 0x4d))
