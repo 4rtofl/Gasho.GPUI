@@ -192,7 +192,7 @@ impl Root {
     /// waiting to be removed is removed now.
     pub(super) fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut() {
-            live.dialog = None;
+            live.drop_dialog(cx);
         }
         let waiting = self.change_plugins(cx, |page| {
             page.errors.remove(id);
@@ -1136,7 +1136,7 @@ fn detail_body(
                     .child(i18n::text("plugins-open-settings"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(live) = this.live_mut() {
-                            live.dialog = None;
+                            live.drop_dialog(cx);
                         }
                         this.open_plugin_settings(&id, cx)
                     })),
@@ -1507,7 +1507,7 @@ mod tests {
         for (id, permissions, commands) in asks {
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id} asks first");
+            assert!(root.read_with(cx, |root, cx| root.modal_open(cx)), "{id} asks first");
             let mut drawn = |kind: &str, name: &str| {
                 cx.debug_bounds(format!("plugin-confirm-{kind}-{name}").leak())
                     .is_some()
@@ -1536,7 +1536,10 @@ mod tests {
         // The first sent: those closed were not added.
         root.update(cx, |root, cx| root.grid_install("none", false, false, cx));
         redraw(&root, cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()), "nothing to say first");
+        assert!(
+            !root.read_with(cx, |root, cx| root.modal_open(cx)),
+            "nothing to say first"
+        );
         assert_eq!(sent().expect("it is added")["plugin"], "none");
     }
 
@@ -1573,7 +1576,7 @@ mod tests {
             written.clear();
             root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()));
+            assert!(root.read_with(cx, |root, cx| root.modal_open(cx)));
             assert_eq!(written.drew(one), old, "{api}");
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
@@ -1650,7 +1653,10 @@ mod tests {
             daemon("2.0", cx);
             written.clear();
             press(card, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert!(written.drew(note), "{id}");
             let at = cx.debug_bounds(button).expect("the detail's button is drawn");
             cx.simulate_click(at.center(), gpui::Modifiers::none());
@@ -1664,7 +1670,7 @@ mod tests {
             daemon("2.2", cx);
             press(card, cx);
             assert!(
-                !root.read_with(cx, |root, _| root.modal_open()),
+                !root.read_with(cx, |root, cx| root.modal_open(cx)),
                 "{id}: nothing to say first"
             );
             assert_eq!(asked(), (json!(kind), json!(id)));
@@ -1672,7 +1678,7 @@ mod tests {
         // Disabled, it runs nowhere: it is updated at once.
         daemon("2.0", cx);
         press("plugin-card-label-off", cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()));
+        assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)));
         assert_eq!(asked(), (json!("plugin.update"), json!("off")));
     }
 
@@ -1727,7 +1733,7 @@ mod tests {
             cx.simulate_click(button.center(), gpui::Modifiers::none());
             redraw(&root, cx);
             let ids: Vec<String> = root.update(cx, |root, cx| {
-                let Some(Dialog::Plugin(d)) = &live(root).dialog else {
+                let Some(Dialog::Plugin(d)) = live(root).dialog(cx) else {
                     panic!("no dialog is open");
                 };
                 let PluginAsk::UpdateAll(targets) = &d.ask else {
@@ -1875,7 +1881,7 @@ mod tests {
         );
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
+        assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)), "Esc closes it");
     }
 
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of
@@ -1945,7 +1951,10 @@ mod tests {
         for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
@@ -2066,7 +2075,10 @@ mod tests {
             written.clear();
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert!(written.drew(said), "{id}: {said}");
             assert_eq!(written.drew(SCREEN), said == SCREEN, "{id}: {SCREEN}");
             root.update(cx, |root, cx| root.close_modal(cx));
@@ -2094,7 +2106,7 @@ mod tests {
         );
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "the ▾ leaves the detail open"
         );
         // a has an update: the menu, above the button with its right edge on the button's (`align="end"`,
@@ -2111,7 +2123,7 @@ mod tests {
                 .waiting
                 .as_ref()
                 .map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
@@ -2143,7 +2155,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "Esc leaves the detail open"
         );
         open_menu(cx);
@@ -2160,7 +2172,7 @@ mod tests {
                 .waiting
                 .as_ref()
                 .map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
@@ -2201,7 +2213,7 @@ mod tests {
         });
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "the ▾ leaves the detail open"
         );
         written.clear();
@@ -2217,7 +2229,7 @@ mod tests {
                 .waiting
                 .as_ref()
                 .map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");

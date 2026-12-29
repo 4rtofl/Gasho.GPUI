@@ -2930,9 +2930,9 @@ pub(super) mod tests {
             root.open_repo_unregister("m1", "/r1", "gasho", cx);
         });
         cx.run_until_parked();
-        let open = root.read_with(cx, |root, _| {
+        let open = root.read_with(cx, |root, cx| {
             matches!(&root.screen, Screen::Connected(live)
-                if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
+                if matches!(live.dialog(cx), Some(super::super::dialogs::Dialog::RepoUnregister(_))))
         });
         assert!(open, "m1 has /r1 registered");
         let folder = cx.debug_bounds("fact-common-folder").expect("its folder");
@@ -4111,13 +4111,12 @@ pub(super) mod tests {
                 assert_eq!(listed(&again), ["/wt", "/loose"]);
 
                 root.open_worktree_remove(&worktree::key("m1", "/wt"), cx);
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!()
-                };
-                let Some(Dialog::WorktreeRemove(d)) = &mut live.dialog else {
+                let mut overlay = root.overlay.as_mut(cx);
+                let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
                     panic!("the dialog to remove it opens");
                 };
                 d.busy = Some("r1".into());
+                drop(overlay);
                 root.ws_event(
                     ws::Event::Message(
                         serde_json::from_value(serde_json::json!({
@@ -4408,11 +4407,11 @@ pub(super) mod tests {
                 connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
 
-                let plan = |root: &Root, search: &str, replacement: &str| {
+                let plan = |root: &Root, cx: &App, search: &str, replacement: &str| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let Some(Dialog::WorktreeNames(d)) = &live.dialog else {
+                    let Some(Dialog::WorktreeNames(d)) = live.dialog(cx) else {
                         panic!("expected the renaming of the worktrees selected");
                     };
                     plan_names(live, d, search, replacement)
@@ -4420,11 +4419,11 @@ pub(super) mod tests {
                         .map(|p| (p.before, p.after))
                         .collect::<Vec<_>>()
                 };
-                let dialog = |root: &Root| {
+                let dialog = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    match &live.dialog {
+                    match live.dialog(cx) {
                         Some(Dialog::WorktreeNames(d)) => Some((d.busy.len(), d.failed.clone(), d.renamed.clone())),
                         Some(_) => panic!("another dialog is open"),
                         None => None,
@@ -4435,7 +4434,7 @@ pub(super) mod tests {
                 // Before and after, for each of them, before anything is sent.
                 assert!(root.open_worktree_names(keys.clone(), cx));
                 assert_eq!(
-                    plan(root, "feat-", ""),
+                    plan(root, cx, "feat-", ""),
                     [
                         ("feat-a".to_owned(), renamed("a")),
                         ("feat-b".to_owned(), renamed("b")),
@@ -4445,7 +4444,7 @@ pub(super) mod tests {
                 // Cancelled: nothing is sent (the first message gasho-hub gets is from the one applied below).
                 root.set_value(NAMES_SEARCH, "feat-", cx);
                 root.close_modal(cx);
-                assert_eq!(dialog(root), None);
+                assert_eq!(dialog(root, cx), None);
 
                 // Applied: those that change are renamed as one is, and it closes once every one is answered.
                 assert!(root.open_worktree_names(keys.clone(), cx));
@@ -4466,16 +4465,16 @@ pub(super) mod tests {
                     );
                     requests.push(wire["requestId"].as_str().unwrap().to_owned());
                 }
-                assert_eq!(dialog(root).map(|d| d.0), Some(2));
+                assert_eq!(dialog(root, cx).map(|d| d.0), Some(2));
                 root.close_modal(cx);
                 root.dialog_result(&requests[0], &ok, cx);
                 assert_eq!(
-                    dialog(root).map(|d| d.0),
+                    dialog(root, cx).map(|d| d.0),
                     Some(1),
                     "it stays open while one is not answered"
                 );
                 root.dialog_result(&requests[1], &ok, cx);
-                assert_eq!(dialog(root), None);
+                assert_eq!(dialog(root, cx), None);
 
                 // One refused: it tells why, and the one renamed is not replaced in again.
                 assert!(root.open_worktree_names(keys, cx));
@@ -4494,15 +4493,18 @@ pub(super) mod tests {
                     ..Default::default()
                 };
                 root.dialog_result(&requests[1], &refused, cx);
-                let (busy, failed, done) = dialog(root).unwrap();
+                let (busy, failed, done) = dialog(root, cx).unwrap();
                 assert_eq!(busy, 0);
                 assert_eq!(
                     failed.get(&b).map(SharedString::as_str),
                     Some("名前を変えられませんでした: オフラインです")
                 );
                 assert_eq!(done, [a.clone()].into());
-                assert_eq!(plan(root, "feat-", "")[0], ("feat-a".to_owned(), Renamed::Unchanged));
-                assert_eq!(plan(root, "feat-", "")[1], ("feat-b".to_owned(), renamed("b")));
+                assert_eq!(
+                    plan(root, cx, "feat-", "")[0],
+                    ("feat-a".to_owned(), Renamed::Unchanged)
+                );
+                assert_eq!(plan(root, cx, "feat-", "")[1], ("feat-b".to_owned(), renamed("b")));
                 assert!(sent_rx.try_recv().is_err(), "nothing else was sent");
 
                 if let Screen::Connected(live) = &mut root.screen

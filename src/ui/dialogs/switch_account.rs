@@ -328,12 +328,11 @@ impl Root {
     }
 
     fn pick_switch_account(&mut self, account: &str, cx: &mut Context<Self>) {
-        if let Some(Dialog::SwitchAccount(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::SwitchAccount(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
         {
             d.account = Some(account.to_owned());
             d.error = None;
-            cx.notify();
         }
     }
 
@@ -343,7 +342,7 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        let Some(Dialog::SwitchAccount(d)) = &live.dialog else {
+        let Some(Dialog::SwitchAccount(d)) = live.dialog(cx) else {
             return;
         };
         let Some(account) = d.to_send(live) else {
@@ -356,26 +355,29 @@ impl Root {
             session_id,
             account,
         });
-        if let Some(Dialog::SwitchAccount(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        let waited = sent.as_ref().ok().cloned();
+        if let Some(Dialog::SwitchAccount(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
-                    d.busy = Some(request_id.clone());
+                    d.busy = Some(request_id);
                     d.error = None;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(WAIT).await;
-                        this.update(cx, |this, cx| {
-                            let none = CommandResult {
-                                error: Some(i18n::text("common-no-reply").into()),
-                                ..Default::default()
-                            };
-                            this.dialog_result(&request_id, &none, cx);
-                        })
-                        .ok();
-                    })
-                    .detach();
                 }
                 Err(e) => d.error = Some(e),
             }
+        }
+        if let Some(request_id) = waited {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WAIT).await;
+                this.update(cx, |this, cx| {
+                    let none = CommandResult {
+                        error: Some(i18n::text("common-no-reply").into()),
+                        ..Default::default()
+                    };
+                    this.dialog_result(&request_id, &none, cx);
+                })
+                .ok();
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -563,11 +565,11 @@ mod window_tests {
     }
 
     fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl Fn(&SwitchAccount) -> T) -> Option<T> {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("connected")
             };
-            match &live.dialog {
+            match live.dialog(cx) {
                 Some(Dialog::SwitchAccount(d)) => Some(read(d)),
                 _ => None,
             }

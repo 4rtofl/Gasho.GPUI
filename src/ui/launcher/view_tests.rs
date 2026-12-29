@@ -69,7 +69,7 @@ fn at(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
 }
 
 fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.read_with(cx, |root, _| root.dialog_open())
+    root.read_with(cx, |root, cx| root.dialog_open(cx))
 }
 
 fn value(root: &Entity<Root>, cx: &mut VisualTestContext, index: usize) -> String {
@@ -309,7 +309,7 @@ fn the_dialog_s_form_outlives_a_lost_connection_and_not_a_sign_out(app: &mut Tes
         root.connected(again, cx);
         // Nothing is connected to.
         live(root).ws = None;
-        assert!(!root.dialog_open());
+        assert!(!root.dialog_open(cx));
         root.new_session(LaunchPlacement::Modal, cx);
     });
     redraw(&root, cx);

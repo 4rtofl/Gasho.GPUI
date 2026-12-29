@@ -5,6 +5,7 @@
 //! Renaming a session from its menu (`session.rename`), as gasho-web does (`NameDialog`, `components/session-menu.tsx`):
 //! the dialog opens over the page open, which stays where it is, with the name written and selected.
 
+use crate::ui::overlay_host::OverlayFields;
 use crate::ui::theme::rgb;
 use std::borrow::Cow;
 
@@ -12,10 +13,9 @@ use gasho_gpui::dashboard::session_label;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult, QWEN};
 use gasho_gpui::worktree::name_problem;
-use gpui::{Context, Entity, SharedString, Window, div, prelude::*};
+use gpui::{Context, SharedString, Window, div, prelude::*};
 
 use super::super::info_tip::info_tip_at;
-use super::super::input::TextInput;
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Root, Screen, error_text, field_label, lost, notice_box, pressable_button, primary,
@@ -79,7 +79,7 @@ pub fn rename_says(agent: &str) -> Cow<'static, str> {
 
 pub(super) fn render(
     d: &SessionRename,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -193,7 +193,9 @@ impl Root {
         let current = dialog.current.clone();
         let opener = self.dialog_opener_now(window, cx);
         self.set_value(SESSION_NAME, &current, cx);
-        self.inputs[SESSION_NAME].update(cx, |input, cx| input.select_all(cx));
+        self.field(SESSION_NAME, cx)
+            .clone()
+            .update(cx, |input, cx| input.select_all(cx));
         self.open_dialog(Dialog::SessionRename(dialog), cx);
         self.dialog_opener = opener;
         window.focus(&self.focus(SESSION_NAME, cx), cx);
@@ -204,8 +206,9 @@ impl Root {
         if self.composing(&[SESSION_NAME], cx) {
             return;
         }
-        let typed = self.inputs[SESSION_NAME].read(cx).text().to_owned();
-        let Some(Dialog::SessionRename(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) else {
+        let typed = self.field(SESSION_NAME, cx).read(cx).text().to_owned();
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::SessionRename(d)) = &mut overlay.dialog else {
             return;
         };
         if !d.ready(&typed) {
@@ -213,10 +216,10 @@ impl Root {
         }
         if let Some(problem) = name_problem(&typed) {
             d.error = Some(problem.into());
-            cx.notify();
             return;
         }
         let (machine, session_id) = (d.machine.clone(), d.session_id.clone());
+        drop(overlay);
         let name = typed.trim().to_owned();
         let sent = self.send_command(|request_id| ClientToHub::SessionRename {
             request_id,
@@ -224,7 +227,7 @@ impl Root {
             session_id,
             name,
         });
-        if let Some(Dialog::SessionRename(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::SessionRename(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -238,11 +241,10 @@ impl Root {
 
     /// The name is written again: what was refused for the last one no longer stands.
     pub(in crate::ui) fn session_name_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::SessionRename(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::SessionRename(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
-            && d.error.take().is_some()
         {
-            cx.notify();
+            d.error = None;
         }
     }
 }

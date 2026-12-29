@@ -177,15 +177,16 @@ pub(super) struct Parts {
     /// them: [`Self::over_root`] is drawn before anything deferred, under it.
     over_popovers: Entity<Layer>,
     pub(super) popover_motion: Slots,
-    /// The parts of [`Root`]'s dialogs that go on moving. The dialogs are deferred, and drawn over the layer of
-    /// [`Self::root_motion`]: their layer is deferred as they are, and drawn after them, under the menus.
+    /// The parts of the dialogs that go on moving, drawn over them while [`OverlayHost`] has something open. The dialogs
+    /// are deferred, and drawn over the layer of [`Self::root_motion`]: their layer is deferred as they are, and drawn
+    /// after them, under the menus.
     over_modals: Entity<Layer>,
     pub(super) modal_motion: Slots,
     /// The parts of the launch form's dialog that go on moving, drawn over it while it is open: apart from those of
-    /// [`Root`]'s dialogs, as the form is drawn without [`Root`].
+    /// the other dialogs, as the form is drawn without them.
     pub(super) over_launch: Entity<Layer>,
     pub(super) launch_motion: Slots,
-    /// The parts of the command palette that go on moving. [`Root`] draws the palette deferred over the menus
+    /// The parts of the command palette that go on moving. [`OverlayHost`] draws the palette deferred over the menus
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
     pub(super) palette_motion: Slots,
@@ -301,6 +302,12 @@ impl Parts {
         self.beneath_screen_motion.clear();
     }
 
+    /// Forgets what moves in the palettes and the dialogs, as [`Self::screen_drawn`] does in the screen.
+    pub(super) fn overlay_drawn(&self) {
+        self.modal_motion.clear();
+        self.palette_motion.clear();
+    }
+
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
     /// again, which lays out again those it still has.
     pub(super) fn root_drawn(&self) {
@@ -310,8 +317,6 @@ impl Parts {
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
-        self.modal_motion.clear();
-        self.palette_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -606,10 +611,11 @@ impl Render for Shell {
                     root,
                     undo,
                     window,
+                    cx,
                 ),
             )
         } else {
-            self.layers(shell, root, undo, window)
+            self.layers(shell, root, undo, window, cx)
         }
     }
 }
@@ -651,7 +657,7 @@ impl Shell {
     }
 
     /// All the window shows, in `el`, which is as large as what is seen of it, `undo` among it.
-    fn layers(&self, el: Div, root: &Root, undo: Option<Entity<UndoToast>>, window: &Window) -> Div {
+    fn layers(&self, el: Div, root: &Root, undo: Option<Entity<UndoToast>>, window: &Window, cx: &App) -> Div {
         let parts = &root.parts;
         // On macOS: where the window's three buttons lie over it, and where it is dragged by.
         let lights = traffic_lights::lay(root, window);
@@ -659,7 +665,7 @@ impl Shell {
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
             .children(super::trial::watch_buttons(&self.root))
-            // Before [`Root`], which defers its dialogs at the same priority: they are drawn over it.
+            // Before the dialogs, deferred at the same priority: they are drawn over it.
             .children(undo)
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
@@ -667,7 +673,11 @@ impl Shell {
                     .into_any_element(),
                 under: parts.under_root().into_any_element(),
             })
-            // Deferred next after [`Root`]'s dialogs, whose place it takes.
+            .when(root.overlay_shown(cx), |b| {
+                let overlay = AnyView::from(root.overlay.clone());
+                b.child(overlay.cached(StyleRefinement::default().absolute().inset_0()))
+            })
+            // Deferred next after the other dialogs, whose place it takes.
             .children(
                 root.launch_dialog()
                     .map(|form| AnyView::from(form.clone()).cached(StyleRefinement::default().absolute().inset_0())),
@@ -687,12 +697,14 @@ impl Shell {
             .child(parts.over_overlays.clone())
             // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_popovers.clone()).with_priority(1))
-            // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
-            .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            // Of the same priority, it is drawn after the dialogs, which were deferred before it.
+            .when(root.overlay_shown(cx), |b| {
+                b.child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
+                    .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            })
             .when(root.launch_dialog().is_some(), |b| {
                 b.child(deferred(parts.over_launch.clone()).with_priority(dialogs::MODAL_PRIORITY))
             })
-            .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
             .when(lights.is_some(), |b| {
                 // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
                 b.when(lights == Some(traffic_lights::Place::Top), |b| {
@@ -716,7 +728,7 @@ impl Shell {
                     window_controls::HEIGHT
                 };
                 // An image or a file is open over the window on black, in every theme.
-                let over_dark = root.viewer_shown();
+                let over_dark = root.viewer_shown(cx);
                 // With no sidebar, the window is dragged by its top, left of the buttons.
                 b.when(!connected, |b| {
                     b.child(window_controls::drags(
@@ -943,12 +955,20 @@ impl Root {
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
+        if self.overlay_shown(cx) {
+            App::notify(cx, self.overlay.entity_id());
+        }
         if let Some(form) = self.launch_dialog() {
             App::notify(cx, form.entity_id());
         }
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
+    }
+
+    /// Whether a palette or a dialog that [`OverlayHost`] draws is open.
+    fn overlay_shown(&self, cx: &App) -> bool {
+        matches!(self.screen, Screen::Connected(_)) && self.overlay.read(cx).open()
     }
 
     /// The launch form open as a dialog.
@@ -1058,7 +1078,7 @@ fn draw_plugin_detail(root: &mut Root, window: &mut Window, cx: &mut Context<Roo
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    let Some(dialog) = &live.dialog else {
+    let Some(dialog) = live.dialog(cx) else {
         return Empty.into_any_element();
     };
     let id = match dialog {
@@ -1083,7 +1103,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     let viewer = live
         .detail
         .as_ref()
-        .filter(|_| !root.modal_open())
+        .filter(|_| !root.modal_open(cx))
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
@@ -1098,7 +1118,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
             }
         });
     // The palette and the dialog of a plugin's view come over the Viewer, and what is in them says its tooltips.
-    let under_none = root.palette.is_none() && !super::trial::plugin_dialog_open(root);
+    let under_none = !root.palette_open(cx) && !super::trial::plugin_dialog_open(root);
     super::tooltip::cover(file_viewer_drawn && under_none, cx);
     let accounts = root.accounts_page(cx);
     div()
@@ -1469,9 +1489,17 @@ mod tests {
         width: f32,
         setup: impl FnOnce(&mut Root),
     ) -> (Entity<Root>, &mut VisualTestContext) {
+        window_with(app, width, |root, _| setup(root))
+    }
+
+    fn window_with(
+        app: &mut TestAppContext,
+        width: f32,
+        setup: impl FnOnce(&mut Root, &mut App),
+    ) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            setup(&mut root);
+            setup(&mut root, cx);
             root
         });
         cx.simulate_resize(size(px(width), px(900.)));
@@ -1496,7 +1524,11 @@ mod tests {
     #[test]
     fn frames_of_what_goes_on_moving_draw_neither_the_window_s_state_nor_the_conversation() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
+            serving(root, working());
+            live(root).show_dialog(Dialog::Repos(Repos::default()), cx);
+            root.overlay.as_mut(cx).palette = Some(0);
+        });
         let moving = root.read_with(cx, |root, _| {
             let parts = &root.parts;
             [
@@ -1537,32 +1569,35 @@ mod tests {
     }
 
     #[test]
-    fn a_button_of_the_window_s_state_under_the_pointer_draws_it_for_its_colors_frames_and_not_the_conversation() {
+    fn a_button_of_a_dialog_under_the_pointer_draws_it_for_its_colors_frames_and_not_the_conversation() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            live.dialog = Some(Dialog::EndOutside(EndOutside {
-                machine: "m1".into(),
-                machine_name: "box".into(),
-                worktree_path: "/repo".into(),
-                worktree_key: "m1:/repo".into(),
-                sessions: vec![],
-                busy: None,
-                pending: vec![],
-                ended_so_far: vec![],
-                warnings: vec![],
-                error: None,
-            }));
+            live.show_dialog(
+                Dialog::EndOutside(EndOutside {
+                    machine: "m1".into(),
+                    machine_name: "box".into(),
+                    worktree_path: "/repo".into(),
+                    worktree_key: "m1:/repo".into(),
+                    sessions: vec![],
+                    busy: None,
+                    pending: vec![],
+                    ended_so_far: vec![],
+                    warnings: vec![],
+                    error: None,
+                }),
+                cx,
+            );
         });
         root.update(cx, |_, cx| cx.notify());
         let cancel = cx
             .debug_bounds("end-outside-cancel")
             .expect("the dialog's button is drawn");
-        let view = root.entity_id();
-        let (_, conversation) = drawn_times(&root, cx);
+        let view = root.read_with(cx, |root, _| root.overlay.entity_id());
+        let still = drawn_times(&root, cx);
         let asked = anim::hover_frames::times(view);
 
         cx.simulate_mouse_move(cancel.center(), None, gpui::Modifiers::none());
@@ -1575,9 +1610,9 @@ mod tests {
         let frames = anim::hover_frames::times(view) - asked;
         assert!((1..=10).contains(&frames), "{frames} frames");
         assert_eq!(
-            drawn_times(&root, cx).1,
-            conversation,
-            "the conversation is not drawn again"
+            drawn_times(&root, cx),
+            still,
+            "neither the window's state nor the conversation is drawn again"
         );
     }
 
@@ -1989,7 +2024,7 @@ mod tests {
     #[ignore = "run in release mode with --nocapture for timings"]
     fn profile_palette_navigation() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
             let sessions = &mut live(root).machines.list[0].sessions;
             for i in 2..=1000 {
@@ -1999,7 +2034,7 @@ mod tests {
                 sessions.push(s);
             }
             live(root).route = super::super::Route::Home;
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
         let mut times = Vec::new();
@@ -2020,7 +2055,7 @@ mod tests {
     #[test]
     fn the_palette_measures_only_nearby_rows_and_follows_the_selection_across_both_ends() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             let sessions = &mut live(root).machines.list[0].sessions;
             for i in 2..=200 {
@@ -2028,10 +2063,10 @@ mod tests {
                 s.session_id = format!("s{i}");
                 sessions.push(s);
             }
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
-        let scroll = root.read_with(cx, |root, _| root.palette_scroll.clone());
+        let scroll = root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.clone());
         let last = scroll.item_count() - 1;
         assert!(last >= 199);
         assert!(scroll.bounds_for_item(0).is_some());
@@ -2040,7 +2075,7 @@ mod tests {
         assert!(
             scroll.bounds_for_item(last).is_some(),
             "active={:?} top={:?} bounds={:?}",
-            root.read_with(cx, |r, _| r.palette),
+            root.read_with(cx, |r, cx| r.overlay.read(cx).palette),
             scroll.logical_scroll_top(),
             scroll.viewport_bounds()
         );
@@ -2048,7 +2083,10 @@ mod tests {
         root.update(cx, |root, cx| root.step_palette(1, cx));
         assert!(scroll.bounds_for_item(0).is_some());
         root.update(cx, |root, cx| root.set_value(PALETTE, "no-match", cx));
-        assert_eq!(root.read_with(cx, |root, _| root.palette_scroll.item_count()), 0);
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.item_count()),
+            0
+        );
     }
 
     // gasho-web's `title` of a row's second line, which is cut at the palette's width.
@@ -2056,12 +2094,12 @@ mod tests {
     fn a_row_of_the_palette_tells_its_second_line_in_full_under_the_pointer() {
         let folder = format!("/home/me/{}", "とても長い名前のフォルダー".repeat(6));
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             let mut session = idle();
             session["cwd"] = json!(folder);
             session["name"] = json!("会話の名前");
             serving(root, session);
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "会話の名前", cx));
         cx.run_until_parked();
@@ -2075,11 +2113,11 @@ mod tests {
     #[test]
     fn the_palette_s_rows_fill_its_width_inside_the_padding() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
-        let view = root.read_with(cx, |root, _| root.palette_scroll.viewport_bounds());
+        let view = root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.viewport_bounds());
         // The first is under its group's heading, the second is not.
         for row in ["palette-row-0", "palette-row-1"] {
             let row = cx.debug_bounds(row).expect("drawn");
@@ -2105,9 +2143,9 @@ mod tests {
     fn the_palette_is_36rem_wide_or_the_window_but_2rem_and_6rem_down_or_3rem_in_a_window_narrower_than_sm() {
         for (width, palette, top) in [(1400., 576., 96.), (600., 568., 48.)] {
             let mut app = TestAppContext::single();
-            let (_, cx) = window(&mut app, width, |root| {
+            let (_, cx) = window_with(&mut app, width, |root, cx| {
                 serving(root, idle());
-                root.palette = Some(0);
+                root.overlay.as_mut(cx).palette = Some(0);
             });
             cx.run_until_parked();
             let frame = cx.debug_bounds("palette-frame").expect("drawn");
@@ -2123,14 +2161,14 @@ mod tests {
     #[test]
     fn the_palette_closes_as_its_esc_is_pressed() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         cx.run_until_parked();
         let esc = cx.debug_bounds("spotlight-search-close").expect("drawn");
         cx.simulate_click(esc.center(), gpui::Modifiers::none());
-        assert_eq!(root.read_with(cx, |root, _| root.palette), None);
+        assert_eq!(root.read_with(cx, |root, cx| root.overlay.read(cx).palette), None);
     }
 
     // gasho-web's palette: one highlight, `inset-x-1.5` in the list, under the row picked; it glides to the next by
@@ -2140,9 +2178,9 @@ mod tests {
         for reduce in [false, true] {
             let mut app = TestAppContext::single();
             app.update(|cx| anim::set_motion_reduced(cx, reduce));
-            let (root, cx) = window(&mut app, 1400., |root| {
+            let (root, cx) = window_with(&mut app, 1400., |root, cx| {
                 serving(root, idle());
-                root.palette = Some(0);
+                root.overlay.as_mut(cx).palette = Some(0);
             });
             let (first, highlight) = palette_now(&root, cx, "palette-row-0");
             assert_eq!(highlight, first, "under the row picked as it opens");
@@ -2178,9 +2216,9 @@ mod tests {
         // All that can be done, the pages, s1's worktree and s1 go past the list's 26rem; those "repo" finds do not.
         for (query, overflows) in [("", true), ("repo", false)] {
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, 1400., |root| {
+            let (root, cx) = window_with(&mut app, 1400., |root, cx| {
                 serving(root, idle());
-                root.palette = Some(0);
+                root.overlay.as_mut(cx).palette = Some(0);
             });
             root.update(cx, |root, cx| root.set_value(PALETTE, query, cx));
             // Drawn once more, as it finds whether it overflows.
@@ -2207,7 +2245,7 @@ mod tests {
     #[test]
     fn the_palette_scrolls_the_row_picked_into_view_4px_from_the_list_s_edge() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
             let sessions = &mut live(root).machines.list[0].sessions;
             for i in 2..=40 {
@@ -2215,10 +2253,10 @@ mod tests {
                 s.session_id = format!("s{i}");
                 sessions.push(s);
             }
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         let view = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.palette_scroll.viewport_bounds())
+            root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.viewport_bounds())
         };
         for _ in 0..20 {
             root.update(cx, |root, cx| root.step_palette(1, cx));
@@ -2252,9 +2290,9 @@ mod tests {
     #[test]
     fn a_worktree_and_a_session_at_work_ping_in_the_palette_over_its_layer_deferred_after_it() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         assert_eq!(laid_out, palette_dots());
@@ -2276,10 +2314,10 @@ mod tests {
     #[test]
     fn a_bell_shakes_in_the_palette_over_its_layer_in_place_of_the_dots_of_what_has_a_notification_not_read() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             live(root).machines.notifications = vec![not_read()];
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         assert_eq!(laid_out, palette_dots().map(|dot| format!("{dot}-bell")));
@@ -2290,10 +2328,10 @@ mod tests {
     #[test]
     fn the_palette_left_open_shows_a_bell_as_a_notification_comes_and_a_dot_again_once_it_is_read() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             live(root).machines.notifications = vec![not_read()];
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         let bells = palette_dots().map(|dot| format!("{dot}-bell"));
@@ -2378,7 +2416,7 @@ mod tests {
         assert_eq!(laid_out(cx), ["worktree-remove-ping-w1", "worktree-remove-ping-o1"]);
         assert_eq!(drew(&over_modals, cx), 2, "drawn in the frame the dialog is drawn in");
 
-        change(&root, cx, |root| live(root).dialog = None);
+        root.update(cx, |root, cx| live(root).drop_dialog(cx));
         root.update(cx, |root, cx| root.ask_end_outside("m1", "/repo-wt", cx));
         assert_eq!(laid_out(cx), ["end-outside-ping-o1"]);
         assert_eq!(drew(&over_modals, cx), 1, "drawn in the frame the dialog is drawn in");
@@ -2675,7 +2713,7 @@ mod tests {
         );
         cx.simulate_keystrokes("ctrl-k");
         assert!(
-            root.read_with(cx, |root, _| root.palette.is_some()),
+            root.read_with(cx, |root, cx| root.palette_open(cx)),
             "the palette opened"
         );
     }
@@ -2997,7 +3035,7 @@ mod tests {
     fn the_keys_pressed_with_the_palette_or_a_dialog_open_are_theirs() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., two_worktrees);
-        let palette = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.palette.is_some());
+        let palette = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.palette_open(cx));
         let open = route(&root, cx);
 
         cx.simulate_keystrokes("ctrl-k");
@@ -3010,8 +3048,8 @@ mod tests {
         cx.simulate_keystrokes("ctrl-k");
         assert!(!palette(cx), "it closes as it opened");
 
-        change(&root, cx, |root| {
-            live(root).dialog = Some(Dialog::Repos(Repos::default()))
+        root.update(cx, |root, cx| {
+            live(root).show_dialog(Dialog::Repos(Repos::default()), cx)
         });
         cx.simulate_keystrokes("ctrl-k");
         assert!(!palette(cx), "not over a dialog");
@@ -3021,7 +3059,7 @@ mod tests {
         }
 
         // Closed, the keys are the screen's again: one of them goes to the other worktree.
-        change(&root, cx, |root| live(root).dialog = None);
+        root.update(cx, |root, cx| live(root).drop_dialog(cx));
         cx.simulate_keystrokes("ctrl-alt-down");
         if route(&root, cx) == open {
             cx.simulate_keystrokes("ctrl-alt-up");

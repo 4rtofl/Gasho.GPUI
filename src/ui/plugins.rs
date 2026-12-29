@@ -284,13 +284,13 @@ impl Root {
     /// What the screen keeps changed, and is drawn again where it shows: on the screen alone or in the settings, unless a
     /// plugin's detail is open, which is drawn as the window's state is.
     pub(super) fn plugins_changed(&self, cx: &mut Context<Self>) {
-        if super::trial::settings_shown(self) && !self.dialog_open() {
+        if super::trial::settings_shown(self) && !self.dialog_open(cx) {
             self.update_settings(cx, |_| ());
             // Behind them, where they are a dialog.
             if self.plugins_open() {
                 self.plugins.update(cx, |_, cx| cx.notify());
             }
-        } else if self.plugins_open() && !self.modal_open() {
+        } else if self.plugins_open() && !self.modal_open(cx) {
             self.plugins.update(cx, |_, cx| cx.notify());
         } else {
             cx.notify();
@@ -751,7 +751,12 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        let Some(Dialog::Plugin(d)) = live.dialog.take_if(|d| matches!(d, Dialog::Plugin(_))) else {
+        let Some(Dialog::Plugin(d)) = live
+            .overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|d| matches!(d, Dialog::Plugin(_)))
+        else {
             return;
         };
         match d.ask {
@@ -1514,7 +1519,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("not connected");
                 };
-                assert!(live.dialog.is_none() && trial::settings_shown(root));
+                assert!(live.dialog(cx).is_none() && trial::settings_shown(root));
                 assert!(root.plugins_page(cx).open.contains("github"));
                 let mut keys: Vec<&str> = root
                     .plugins_page(cx)
@@ -1647,8 +1652,8 @@ mod tests {
         });
     }
 
-    fn dialog_open(root: &Root) -> bool {
-        matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
+    fn dialog_open(root: &Root, cx: &App) -> bool {
+        matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some())
     }
 
     #[test]
@@ -1660,7 +1665,7 @@ mod tests {
                 root.go(Route::Plugins, cx);
                 root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
                 root.confirm_plugin_dialog(cx);
-                assert!(!dialog_open(root));
+                assert!(!dialog_open(root, cx));
                 // Started: each one was tried (none can be sent here).
                 assert_eq!(root.plugins_page(cx).all.as_ref().unwrap().failures.len(), 3);
             });
@@ -1683,10 +1688,10 @@ mod tests {
                 let targets = updatable(root);
                 root.go(Route::Plugins, cx);
                 root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
-                assert!(dialog_open(root));
+                assert!(dialog_open(root, cx));
                 // 「キャンセル」 (`plugin-confirm-cancel`), as Esc.
                 root.close_modal(cx);
-                assert!(!dialog_open(root));
+                assert!(!dialog_open(root, cx));
                 assert!(root.plugins_page(cx).all.is_none());
                 assert!(root.plugins_page(cx).pending.is_empty());
                 assert!(!root.plugins_page(cx).updating_all());

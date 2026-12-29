@@ -1026,9 +1026,9 @@ impl Root {
             return None;
         };
         let shown = live.route == Route::JustChat
-            && self.palette.is_none()
-            && live.dialog.is_none()
-            && live.launcher_open().is_none()
+            && !self.palette_open(cx)
+            && live.dialog(cx).is_none()
+            && live.launcher_open(cx).is_none()
             // Unlike under an image, the Viewer has the keys.
             && !live.detail.as_ref().is_some_and(trial::viewing_file)
             && !trial::settings_modal_open(self);

@@ -208,7 +208,7 @@ pub(super) fn name_placeholder(machine: &MachineInfo, agent: &str) -> Cow<'stati
 /// The form `view`: as a dialog, or on the home. Under a dialog, the home's is drawn as it was, reached by nothing.
 fn render(root: &Root, live: &Live, view: &LaunchFormView, cx: &Context<Root>) -> AnyElement {
     let placement = view.form.placement;
-    let focus = live.launcher_at(placement).then_some(&root.dialog_focus);
+    let focus = live.launcher_at(placement, cx).then_some(&root.dialog_focus);
     let drawn = Drawn::new(focus, &view.form, root.sidebar.window_width, cx);
     match placement {
         LaunchPlacement::Modal => {
@@ -989,7 +989,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let view = live.launch_form()?.read(cx);
+        let view = live.launch_form(cx)?.read(cx);
         let machine = selected_machine(live, &view.form)?;
         Some((machine.id.clone(), launch_cwd(view, machine, cx)))
     }
@@ -1086,7 +1086,7 @@ impl Root {
     /// The answer to a tool of the form that is used now.
     pub(super) fn tool_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
-            && let Some(form) = live.launch_form()
+            && let Some(form) = live.launch_form(cx)
         {
             tool_answered(live, form, request_id, result, cx);
         }

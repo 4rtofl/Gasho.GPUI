@@ -1124,7 +1124,7 @@ impl Root {
             }
         } else if std::mem::take(&mut add.keyed) {
             let opener = add.opener.take();
-            if self.dialog_open() {
+            if self.dialog_open(cx) {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == field) {
                     self.dialog_opener = opener;
                 }

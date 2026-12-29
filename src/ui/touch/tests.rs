@@ -1019,7 +1019,7 @@ fn the_keyboard_comes_as_a_field_is_touched_and_not_as_a_screen_opens() {
         })
     });
     settle(&root, cx);
-    let name = root.read_with(cx, |root, _| root.inputs[WORKTREE_NAME].clone());
+    let name = root.read_with(cx, |root, cx| root.field(WORKTREE_NAME, cx).clone());
     assert!(
         cx.update(|window, cx| name.focus_handle(cx).is_focused(window)),
         "it takes the keys of a keyboard"

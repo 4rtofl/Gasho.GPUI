@@ -93,7 +93,7 @@ impl Root {
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {
                     let open = matches!(&self.screen, Screen::Connected(live)
-                        if matches!(live.dialog, Some(Dialog::PluginDetail(_))));
+                        if matches!(live.dialog(cx), Some(Dialog::PluginDetail(_))));
                     let grid = &self.plugins_page(cx).grid;
                     (open && grid.stops.focused(window))
                         .then(|| grid.detail_focus.clone())

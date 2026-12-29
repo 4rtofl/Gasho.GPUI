@@ -1130,7 +1130,7 @@ impl Root {
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
     /// conversation's; in a field of theirs, the field picks its own.
     pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let in_field = self.form_fields().any(|field| field.read(cx).selecting());
+        let in_field = self.form_fields(cx).any(|field| field.read(cx).selecting());
         self.let_go_of_text(cx);
         let Some(detail) = self.detail_ref() else {
             return;

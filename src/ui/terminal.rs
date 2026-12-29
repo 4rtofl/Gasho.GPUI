@@ -165,7 +165,7 @@ impl Panel {
 
     /// Whether the keys go to it: it has the focus, and nothing is open over the screen.
     fn has_keys(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) && (self.root).read_with(cx, |root, _| !root.covered()).unwrap_or(false)
+        self.focus.is_focused(window) && (self.root).read_with(cx, |root, cx| !root.covered(cx)).unwrap_or(false)
     }
 
     /// Whether `message` is of its shell, or of the one it is opening.
@@ -612,8 +612,8 @@ impl Root {
     }
 
     /// Whether something open over the screen has the keys: the palette, a dialog, an image.
-    fn covered(&self) -> bool {
-        self.palette.is_some() || self.modal_open() || self.detail_ref().is_some_and(|detail| detail.viewing())
+    fn covered(&self, cx: &App) -> bool {
+        self.palette_open(cx) || self.modal_open(cx) || self.detail_ref().is_some_and(|detail| detail.viewing())
     }
 
     /// Whether the keys go to a terminal.
@@ -621,7 +621,7 @@ impl Root {
         let dock = self.dock.read(cx);
         let beside = dock.terminal.as_ref().map(|_| &dock.terminal_focus);
         let of_views = trial::plugin_terminals(self).map(|(_, focus)| focus);
-        beside.into_iter().chain(of_views).any(|focus| focus.is_focused(window)) && !self.covered()
+        beside.into_iter().chain(of_views).any(|focus| focus.is_focused(window)) && !self.covered(cx)
     }
 }
 

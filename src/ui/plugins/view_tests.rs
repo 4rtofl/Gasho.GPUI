@@ -184,10 +184,10 @@ fn scrolling_the_plugins_draws_only_their_screen_and_they_stay_scrolled(app: &mu
     assert_eq!(bounds(cx, card).top(), at.top() - px(100.));
     cx.simulate_keystrokes("ctrl-k");
     redraw(&root, cx);
-    assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+    assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
-    assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+    assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
     assert_eq!(bounds(cx, card).top(), at.top() - px(100.));
 }
 
@@ -201,7 +201,7 @@ fn the_search_is_the_screen_s_own_and_typing_in_it_draws_only_the_screen(app: &m
     let drawn = drawn_by(&root, cx, |cx| cx.simulate_input("23"));
     assert_eq!(drawn, (0, 0));
     let in_root = root.read_with(cx, |root, cx| {
-        root.inputs.iter().any(|field| field.read(cx).text() == "P23")
+        root.own_fields(cx).any(|field| field.read(cx).text() == "P23")
     });
     assert!(!in_root, "in none of the window's fields");
     bounds(cx, "plugin-card-label-p23");
@@ -329,7 +329,7 @@ fn the_focus_stays_on_a_card_s_button_as_the_plugins_are_drawn_again(app: &mut T
 fn the_keys_of_a_search_being_converted_do_not_reach_the_window(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
     let field = press_search(&root, cx);
-    let palette = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.palette.is_some());
+    let palette = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.palette_open(cx));
     cx.update(|window, cx| {
         field.update(cx, |field, cx| {
             field.replace_and_mark_text_in_range(None, "しらべ", None, window, cx);

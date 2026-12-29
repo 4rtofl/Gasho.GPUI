@@ -167,7 +167,10 @@ pub(in crate::ui) fn plugin_settings(_: &Live, _: &Context<Root>) -> Option<AnyE
     None
 }
 
-pub(in crate::ui) fn plugin_settings_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn plugin_settings_fields<'a>(
+    _: &'a Root,
+    _: &'a App,
+) -> impl Iterator<Item = &'a Entity<TextInput>> {
     std::iter::empty()
 }
 

@@ -1899,7 +1899,7 @@ impl PluginView {
         };
         let (dialog, under_viewer) = (self.root.upgrade()).map_or((None, false), |root| {
             let root = root.read(cx);
-            (root.plugin_dialog(), root.viewer_shown())
+            (root.plugin_dialog(), root.viewer_shown(cx))
         });
         self.kept.shows(tree, &self.state, id, None)
             && dialog.map_or(!under_viewer, |dialog| {

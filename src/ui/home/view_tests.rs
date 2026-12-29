@@ -391,11 +391,11 @@ fn the_keys_of_what_is_being_converted_do_not_reach_the_home(app: &mut TestAppCo
         })
     });
     cx.simulate_keystrokes("escape ctrl-k");
-    assert!(root.read_with(cx, |root, _| root.palette.is_none()), "the IME's");
+    assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)), "the IME's");
     assert!(root.read_with(cx, |root, cx| root.launcher(cx).is_some()));
     cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
     cx.simulate_keystrokes("ctrl-k");
-    assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+    assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
 }
 
 // What the home is drawn from is the window's state: changed, the home is drawn again.

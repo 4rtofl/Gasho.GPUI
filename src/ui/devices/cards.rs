@@ -294,7 +294,7 @@ pub(in crate::ui) fn render(
     }
     // The code of the dialog over the screen counts down, and its copy button shows a check for a while: drawn again
     // with the screen's clock.
-    if let Some(d) = super::register::open(live) {
+    if let Some(d) = super::register::open(live, cx) {
         d.redraw_with(clock);
     }
     let screen = div()

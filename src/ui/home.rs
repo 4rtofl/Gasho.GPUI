@@ -523,7 +523,7 @@ fn render_home(
                         cx,
                     ))
                 })
-                .when(!live.launcher_at(LaunchPlacement::Home), |b| {
+                .when(!live.launcher_at(LaunchPlacement::Home, cx), |b| {
                     let focus = buttons.borrow_mut().button(HEADER, "launch".into(), cx);
                     b.child(focusable_button(
                         div()
@@ -1305,9 +1305,9 @@ impl Root {
             || m.platform
             || m.function
             || !matches!(&self.screen, Screen::Connected(live) if home_shown(live))
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
+            || self.modal_open(cx)
             || self.sidebar.drawer
         {
             return false;
@@ -1426,9 +1426,9 @@ impl Root {
 
     pub(super) fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
         if key.modifiers.modified()
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
+            || self.modal_open(cx)
             || self.sidebar.drawer
         {
             return;
@@ -1576,9 +1576,9 @@ impl Root {
             return false;
         };
         if !home_shown(live)
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
+            || self.modal_open(cx)
             || !self.home.read(cx).notifications.focused(window, cx)
         {
             return false;
@@ -2794,7 +2794,7 @@ mod home_window_tests {
             |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
         ));
         cx.simulate_keystrokes("ctrl-k");
-        assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+        assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
     }
 
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.

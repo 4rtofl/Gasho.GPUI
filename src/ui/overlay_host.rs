@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What opens over the whole window as a view of its own, as the 端末 screen is ([`super::devices::DevicesView`]): the
+//! command palette, the clone palette and the dialogs, with what is typed and picked in them. It stays as long as the
+//! window, and [`super::parts::Shell`] draws it while something of it is open. The launch form's dialog is a view of its
+//! own ([`super::launcher::LaunchFormView`]), and a plugin's detail is drawn by [`super::parts::Parts`]. What had the
+//! focus as they opened, and the focus of the controls, which the launch forms have too, are [`Root`]'s.
+
+use std::ops::Index;
+
+use gpui::{AnyElement, App, Context, Empty, Entity, ListState, Render, WeakEntity, Window, div, prelude::*};
+
+use super::dialogs::{self, Dialog};
+use super::input::{Placeholder, TextInput};
+use super::{
+    CLONE_QUERY, FORK_NAME, Live, NAMES_REPLACE, NAMES_SEARCH, PALETTE, REACTION_NAME, Root, SESSION_NAME, Screen,
+    WORKTREE_NAME, clone_palette, palette, reactions, touch, worktree,
+};
+
+pub(super) const OVERLAY_FIELDS: [usize; 8] = [
+    PALETTE,
+    WORKTREE_NAME,
+    NAMES_SEARCH,
+    NAMES_REPLACE,
+    REACTION_NAME,
+    FORK_NAME,
+    SESSION_NAME,
+    CLONE_QUERY,
+];
+
+/// The fields of the palettes and the dialogs, by their places in [`OVERLAY_FIELDS`].
+pub(super) struct OverlayFields([Entity<TextInput>; OVERLAY_FIELDS.len()]);
+
+impl Index<usize> for OverlayFields {
+    type Output = Entity<TextInput>;
+
+    fn index(&self, field: usize) -> &Entity<TextInput> {
+        let at = OVERLAY_FIELDS.iter().position(|&index| index == field);
+        &self.0[at.expect("a field of a palette or a dialog")]
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl OverlayFields {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        self.0.iter()
+    }
+
+    #[cfg(feature = "canary")]
+    pub(super) fn replace(&mut self, field: usize, by: Entity<TextInput>) {
+        let at = OVERLAY_FIELDS.iter().position(|&index| index == field);
+        self.0[at.expect("a field of a palette or a dialog")] = by;
+    }
+}
+
+pub(super) struct OverlayHost {
+    root: WeakEntity<Root>,
+    /// The dialog open over the screen, the clone palette among them.
+    pub(super) dialog: Option<Dialog>,
+    /// The row of the open command palette that Enter runs.
+    pub(super) palette: Option<usize>,
+    /// The search the palette's row was picked in: another one starts from the first row.
+    palette_query: String,
+    pub(super) palette_scroll: ListState,
+    /// ↑↓ moved the palette's row: the list scrolls it into view.
+    pub(super) palette_follow: bool,
+    pub(super) fields: OverlayFields,
+}
+
+impl OverlayHost {
+    pub(super) fn new(root: WeakEntity<Root>, cx: &mut Context<Self>) -> Self {
+        Self {
+            root,
+            dialog: None,
+            palette: None,
+            palette_query: String::new(),
+            palette_scroll: palette::scroll(),
+            palette_follow: false,
+            fields: OverlayFields(OVERLAY_FIELDS.map(|index| cx.new(|cx| overlay_field(index, cx)))),
+        }
+    }
+
+    /// Whether there is something of it to draw.
+    pub(super) fn open(&self) -> bool {
+        self.palette.is_some() || !matches!(self.dialog, None | Some(Dialog::PluginDetail(_)))
+    }
+
+    /// Closes all of it and forgets what is typed in it: another registration signs in, or none.
+    pub(super) fn reset(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.palette = None;
+        for field in &self.fields.0 {
+            field.update(cx, |field, cx| field.set_text("", cx));
+        }
+        cx.notify();
+    }
+
+    /// Until a field of theirs is touched, on a device used by touch, the keyboard is not up for it.
+    pub(super) fn untouched(&self, cx: &mut App) {
+        for field in &self.fields.0 {
+            field.update(cx, |input, _| input.set_touched(false));
+        }
+    }
+
+    /// Another text in the box of a palette goes back to its first row.
+    fn follow_queries(&mut self, cx: &App) {
+        let query = self.fields[PALETTE].read(cx).text();
+        if query != self.palette_query {
+            query.clone_into(&mut self.palette_query);
+            self.palette_scroll = palette::scroll();
+            if let Some(active) = &mut self.palette {
+                *active = 0;
+            }
+        }
+        if let Some(Dialog::ClonePalette(d)) = &mut self.dialog {
+            d.searched(self.fields[CLONE_QUERY].read(cx).text().trim());
+        }
+    }
+
+    /// Draws what is open. [`Root`] reads nothing of this view here, which is being drawn: what it needs is handed to it.
+    fn draw(&mut self, root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+        root.parts.overlay_drawn();
+        // Here, as what is typed in a dialog draws it alone.
+        self.follow_queries(cx);
+        if let Some(dialog) = &self.dialog {
+            root.sync_controls_of(dialog, &self.fields, cx);
+        }
+        let follow = std::mem::take(&mut self.palette_follow);
+        let Screen::Connected(live) = &root.screen else {
+            return Empty.into_any_element();
+        };
+        let room = touch::room(window);
+        let modal = match &self.dialog {
+            Some(Dialog::ClonePalette(d)) => Some(clone_palette::render(
+                live,
+                d,
+                &self.fields[CLONE_QUERY],
+                room,
+                &root.parts.modal_motion,
+                cx,
+            )),
+            // [`super::parts::Shell`] draws it over the screen ([`super::parts::Parts::plugin_detail`]).
+            Some(Dialog::PluginDetail(_)) | None => None,
+            Some(dialog) => Some(dialogs::render(
+                live,
+                dialog,
+                &self.fields,
+                &root.dialog_focus,
+                &root.parts.modal_motion,
+                cx,
+            )),
+        };
+        let palette = self.palette.map(|active| {
+            let lists = root.lists(live);
+            let palette = lists.palette(root, live);
+            let found = palette.found(&self.palette_query);
+            let active = active.min(found.len().saturating_sub(1));
+            palette::render(
+                palette.entries.clone(),
+                found,
+                active,
+                self.fields[PALETTE].clone(),
+                &self.palette_scroll,
+                follow,
+                room,
+                &root.parts.palette_motion,
+                cx,
+            )
+        });
+        div().size_full().children(modal).children(palette).into_any_element()
+    }
+}
+
+impl Render for OverlayHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        super::parts::drawn::count(cx.entity_id());
+        let root = self.root.clone();
+        root.update(cx, |root, cx| self.draw(root, window, cx))
+            .unwrap_or_else(|_| Empty.into_any_element())
+    }
+}
+
+fn overlay_field(index: usize, cx: &mut Context<TextInput>) -> TextInput {
+    let placeholder = match index {
+        PALETTE => Placeholder::Text("app-palette-search"),
+        NAMES_SEARCH => "feat/".into(),
+        REACTION_NAME => Placeholder::Text("app-reaction-name"),
+        _ => "".into(),
+    };
+    let field = TextInput::new(false, "", placeholder, cx);
+    match index {
+        PALETTE => field.bare(),
+        CLONE_QUERY => field.palette_box(),
+        WORKTREE_NAME | SESSION_NAME => field.max_len(worktree::MAX_NAME),
+        FORK_NAME => field.max_chars(dialogs::session_fork::MAX_SESSION_NAME),
+        REACTION_NAME => field.form().max_chars(reactions::MAX_NAME),
+        _ => field,
+    }
+}
+
+impl Live {
+    /// The dialog open over the screen.
+    pub(super) fn dialog<'a>(&self, cx: &'a App) -> Option<&'a Dialog> {
+        self.overlay.read(cx).dialog.as_ref()
+    }
+
+    pub(super) fn show_dialog(&self, dialog: Dialog, cx: &mut App) {
+        self.overlay.as_mut(cx).dialog = Some(dialog);
+    }
+
+    /// Closes the dialog, whatever it waits for ([`Root::close_modal`] leaves one that waits).
+    pub(super) fn drop_dialog(&self, cx: &mut App) {
+        self.overlay.as_mut(cx).dialog = None;
+    }
+}
+
+impl Root {
+    pub(super) fn palette_open(&self, cx: &App) -> bool {
+        self.overlay.read(cx).palette.is_some()
+    }
+
+    pub(super) fn drop_palette(&self, cx: &mut App) {
+        self.overlay.as_mut(cx).palette = None;
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;

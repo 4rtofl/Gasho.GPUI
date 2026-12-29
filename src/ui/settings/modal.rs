@@ -103,6 +103,7 @@ impl Root {
             for input in &self.inputs {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));
             self.launch.untouched(cx);
             self.settings_untouched(cx);
         }
@@ -129,7 +130,7 @@ impl Root {
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let category = self.settings_page(cx).category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
-        let covered = self.dialog_open() || self.palette.is_some();
+        let covered = self.dialog_open(cx) || self.palette_open(cx);
         let modal = &mut self.settings_modal;
         if !modal.open {
             if let Some(opener) = modal.opener.take().filter(|_| left) {
@@ -193,7 +194,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.settings_modal_open() || self.dialog_open() || self.palette.is_some() || self.menu.is_some() {
+        if !self.settings_modal_open() || self.dialog_open(cx) || self.palette_open(cx) || self.menu.is_some() {
             return false;
         }
         self.close_model_picker(window, cx);

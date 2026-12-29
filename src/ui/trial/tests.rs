@@ -238,11 +238,11 @@ fn gasho_has_no_light_theme() {
 fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Route, bool) {
     cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
     cx.simulate_keystrokes(key);
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal))
+        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal, cx))
     })
 }
 
@@ -508,11 +508,11 @@ fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
     });
     cx.run_until_parked();
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            (live.route.clone(), root.modal_open())
+            (live.route.clone(), root.modal_open(cx))
         })
     };
     assert_eq!(shown(&root, cx), (Route::Settings, false));
@@ -578,7 +578,7 @@ fn closes_dialog(root: &Entity<Root>, cx: &mut VisualTestContext, is: fn(&Dialog
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        let was = live.dialog.as_ref().is_some_and(is);
+        let was = live.dialog(cx).is_some_and(is);
         root.close_modal(cx);
         was
     });

@@ -237,7 +237,10 @@ fn enter_and_space_press_no_button_of_the_sidebar_without_the_focus(app: &mut Te
         root.read_with(cx, |root, cx| {
             (
                 root.sidebar.folded_groups.is_empty() && root.sidebar.folded.is_empty(),
-                root.sidebar.menu_open() || root.accounts_page(cx).open || root.modal_open() || root.popover.is_some(),
+                root.sidebar.menu_open()
+                    || root.accounts_page(cx).open
+                    || root.modal_open(cx)
+                    || root.popover.is_some(),
             )
         })
     };

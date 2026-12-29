@@ -471,7 +471,7 @@ pub(in crate::ui) fn keep_focus(root: &Root, window: &Window, cx: &App) -> bool 
         .find(|(_, focus)| focus.is_focused(window));
     let Some((page, focus)) = focused else {
         // The palette and the dialogs give the focus back to the tile, maybe with another screen open.
-        if root.palette.is_none() && !root.modal_open() {
+        if !root.palette_open(cx) && !root.modal_open(cx) {
             *over = None;
         }
         return false;
@@ -494,9 +494,9 @@ pub(in crate::ui) fn tab(root: &Root, back: bool, window: &mut Window, cx: &mut 
         return false;
     };
     // A session's screen steps through all it draws, the tiles too ([`Root::tab_session`]), or leaves Tab alone.
-    if root.palette.is_some()
+    if root.palette_open(cx)
         || root.menu.is_some()
-        || root.modal_open()
+        || root.modal_open(cx)
         || root.sidebar.filter_open
         || (!drawer && (root.popover.is_some() || matches!(live.route, Route::Session { .. })))
     {

@@ -384,8 +384,8 @@ impl Root {
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
             || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
-            || self.modal_open()
-            || self.palette.is_some()
+            || self.modal_open(cx)
+            || self.palette_open(cx)
             || self.menu.is_some()
             || self.sidebar_menu_open()
             || self.sidebar.drawer
@@ -423,14 +423,14 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)))
+        let detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)))
             .then(|| self.plugins_page(cx).grid.detail_focus.clone())
             .flatten();
-        let accounts = self.accounts_page(cx).open && !self.modal_open();
-        let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open());
-        let history = self.open_history().filter(|_| !self.modal_open());
+        let accounts = self.accounts_page(cx).open && !self.modal_open(cx);
+        let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open(cx));
+        let history = self.open_history().filter(|_| !self.modal_open(cx));
         if !(accounts || detail.is_some() || viewed.is_some() || history.is_some())
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
             || self.sidebar.drawer
         {
@@ -468,7 +468,7 @@ impl Root {
             return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
         };
         let grid = &self.plugins_page(cx).grid;
-        let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
+        let plugin_detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)));
         // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
         let conversation = || {
             self.details().any(|detail| {
@@ -613,7 +613,7 @@ impl Root {
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         // What is over the Viewer keeps the keys until it closes.
-        let covered = self.palette.is_some() || self.modal_open() || trial::plugin_dialog_open(self);
+        let covered = self.palette_open(cx) || self.modal_open(cx) || trial::plugin_dialog_open(self);
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -639,7 +639,7 @@ impl Root {
             if trial::plugin_dialog_opened_from(self, &opener) {
                 return;
             }
-            if self.focus_dialog_open() {
+            if self.focus_dialog_open(cx) {
                 self.dialog_opener = Some(opener);
             } else if !trial::sidebar_panel_opened_from(&mut self.sidebar, &opener) {
                 self.focus_back(&opener, window, cx);
@@ -708,7 +708,7 @@ impl Root {
         if let Some(id) = history {
             return format!("history:{id}");
         }
-        if let Some(Dialog::ClonePalette(palette)) = &live.dialog
+        if let Some(Dialog::ClonePalette(palette)) = live.dialog(cx)
             && let Some(id) = palette.stops.focused_id(window)
         {
             return format!("clone:{id}");
@@ -776,7 +776,10 @@ impl Root {
         if let Some((name, _)) = buttons.into_iter().find(|(_, handle)| **handle == focused) {
             return format!("toolbar:{name}");
         }
-        if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
+        if let Some(i) = (0..self.inputs.len())
+            .chain(super::OVERLAY_FIELDS)
+            .find(|&i| self.focus(i, cx) == focused)
+        {
             return format!("input {i}");
         }
         if (self.automations.read(cx).page.inputs())
@@ -799,7 +802,7 @@ impl Root {
             focused.tab_stop,
             live.route,
             self.sidebar.drawer,
-            self.modal_open()
+            self.modal_open(cx)
         )
     }
 }
@@ -863,14 +866,14 @@ impl Root {
         };
         if !there
             || live.detail.as_ref().is_some_and(|detail| detail.viewing())
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
             // A list open over it has the keys, as Radix's menu keeps Tab.
             || self.popover.is_some_and(|popover| {
                 // The rows of the repositories are buttons Tab goes through in the header that is always there.
                 popover.holds_tab() && !(popover == Popover::Repos && trial::header_stays(self))
             })
-            || self.modal_open()
+            || self.modal_open(cx)
             || self.sidebar_menu_open()
             || self.sidebar.drawer
             || self.panel_alone()
@@ -1162,8 +1165,8 @@ mod tests {
         }
         focus(&root, cx, |root, cx| &root.plugins_page(cx).grid.stops, "card-a");
         enter(&root, cx);
-        assert!(root.read_with(cx, |root, _| {
-            matches!(&root.screen, Screen::Connected(live) if matches!(&live.dialog, Some(Dialog::PluginDetail(id)) if id == "a"))
+        assert!(root.read_with(cx, |root, cx| {
+            matches!(&root.screen, Screen::Connected(live) if matches!(live.dialog(cx), Some(Dialog::PluginDetail(id)) if id == "a"))
         }));
         let detail = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
         for keys in ["tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab", "shift-tab"] {

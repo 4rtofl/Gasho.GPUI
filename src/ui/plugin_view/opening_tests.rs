@@ -1120,8 +1120,8 @@ fn in_detail(
 }
 
 fn detail_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| {
-        matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginDetail(_)))
+    root.update(cx, |root, cx| {
+        matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginDetail(_)))
     })
 }
 

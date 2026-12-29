@@ -130,7 +130,7 @@ fn on(session_id: &str) -> Route {
 fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     let (shown, held) = (
         drawn(cx, "settings-modal").is_some(),
-        root.read_with(cx, |root, _| root.modal_open()),
+        root.read_with(cx, |root, cx| root.modal_open(cx)),
     );
     assert_eq!(shown, held, "drawn, and holding the keys");
     shown

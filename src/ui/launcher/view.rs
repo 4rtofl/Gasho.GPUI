@@ -302,32 +302,32 @@ impl LaunchOpen {
 /// The launch forms open.
 impl Live {
     /// Where the form that is used now is: the dialog's, or the home's with no dialog over it.
-    pub(in crate::ui) fn launcher_open(&self) -> Option<LaunchPlacement> {
+    pub(in crate::ui) fn launcher_open(&self, cx: &App) -> Option<LaunchPlacement> {
         if self.launch_open.dialog {
             Some(LaunchPlacement::Modal)
-        } else if self.launch_open.home && self.dialog.is_none() {
+        } else if self.launch_open.home && self.dialog(cx).is_none() {
             Some(LaunchPlacement::Home)
         } else {
             None
         }
     }
 
-    pub(in crate::ui) fn launcher_at(&self, placement: LaunchPlacement) -> bool {
-        self.launcher_open() == Some(placement)
+    pub(in crate::ui) fn launcher_at(&self, placement: LaunchPlacement, cx: &App) -> bool {
+        self.launcher_open(cx) == Some(placement)
     }
 
     /// The form that is used now.
-    pub(in crate::ui) fn launch_form(&self) -> Option<&Entity<LaunchFormView>> {
-        self.launcher_open().map(|placement| self.launch.at(placement))
+    pub(in crate::ui) fn launch_form(&self, cx: &App) -> Option<&Entity<LaunchFormView>> {
+        self.launcher_open(cx).map(|placement| self.launch.at(placement))
     }
 
     pub(in crate::ui) fn launcher<'a>(&self, cx: &'a App) -> Option<&'a Launcher> {
-        self.launch_form().map(|form| &form.read(cx).form)
+        self.launch_form(cx).map(|form| &form.read(cx).form)
     }
 
     /// `change` of the form that is used now, which is drawn again.
     pub(in crate::ui) fn change_launcher<T>(&self, cx: &mut App, change: impl FnOnce(&mut Launcher) -> T) -> Option<T> {
-        self.launch_form().map(|form| {
+        self.launch_form(cx).map(|form| {
             form.update(cx, |view, cx| {
                 cx.notify();
                 change(&mut view.form)
@@ -337,7 +337,7 @@ impl Live {
 
     /// Whether the dialog open waits for an answer, and so stays.
     pub(in crate::ui) fn modal_busy(&self, cx: &App) -> bool {
-        self.dialog.as_ref().is_some_and(dialogs::Dialog::busy)
+        self.dialog(cx).is_some_and(dialogs::Dialog::busy)
             || (self.launch_open.dialog && self.launch.dialog.read(cx).form.busy())
     }
 
@@ -354,7 +354,7 @@ impl Live {
 
     /// Closes the form that is used now, unless it waits for an answer.
     pub(in crate::ui) fn close_launcher(&mut self, cx: &mut App) {
-        if let Some(placement) = self.launcher_open()
+        if let Some(placement) = self.launcher_open(cx)
             && self.launcher(cx).is_some_and(|launcher| !launcher.busy())
         {
             self.take_launcher(placement, cx);

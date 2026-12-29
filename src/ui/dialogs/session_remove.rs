@@ -250,7 +250,7 @@ impl Root {
 
     /// The dialog's 「削除する」.
     pub(in crate::ui) fn remove_asked(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::SessionRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+        let Some(Dialog::SessionRemove(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
             return;
         };
         if d.busy.is_some() {
@@ -258,7 +258,7 @@ impl Root {
         }
         let (machine, session_id) = (d.machine.clone(), d.session.session_id.clone());
         let sent = self.send_removal(&machine, &session_id, true);
-        if let Some(Dialog::SessionRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::SessionRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -436,7 +436,7 @@ mod removing {
 
     use gasho_gpui::state::MachineInfo;
     use gasho_gpui::ws;
-    use gpui::TestAppContext;
+    use gpui::{App, TestAppContext};
     use serde_json::{Value, json};
 
     use super::super::super::tests::{hub_event, root_for_test};
@@ -538,7 +538,7 @@ mod removing {
             root.close_tab("m1", "s1", cx);
             let first = sent().expect("session.remove of s1");
             assert_eq!(first["sessionId"], "s1");
-            assert!(live(root).dialog.is_none());
+            assert!(live(root).dialog(cx).is_none());
             assert!(live(root).tab_removing("m1", "s1"));
             // Pressed again while it waits: nothing more is sent.
             root.close_tab("m1", "s1", cx);
@@ -573,27 +573,30 @@ mod removing {
             let sent = connect(root, cx);
             root.close_tab("m1", "s3", cx);
             assert_eq!(sent(), None, "asked first");
-            let asked = |root: &mut Root| match &live(root).dialog {
+            let asked = |root: &mut Root, cx: &App| match live(root).dialog(cx) {
                 Some(Dialog::SessionRemove(d)) => {
                     Some((d.session.session_id.clone(), d.busy.is_some(), d.error.clone()))
                 }
                 _ => None,
             };
-            assert_eq!(asked(root), Some(("s3".into(), false, None)));
+            assert_eq!(asked(root, cx), Some(("s3".into(), false, None)));
 
             root.remove_asked(cx);
             let wire = sent().expect("session.remove of s3");
-            assert_eq!(asked(root), Some(("s3".into(), true, None)));
+            assert_eq!(asked(root, cx), Some(("s3".into(), true, None)));
             // Its tab does not spin: the dialog says it is removing it.
             assert!(!live(root).tab_removing("m1", "s3"));
             answer(root, &wire, json!({"ok": false, "error": "応答がありません"}), cx);
-            assert_eq!(asked(root), Some(("s3".into(), false, Some("応答がありません".into()))));
+            assert_eq!(
+                asked(root, cx),
+                Some(("s3".into(), false, Some("応答がありません".into())))
+            );
             assert_eq!(root.notice, None, "the dialog tells it");
 
             root.remove_asked(cx);
             let wire = sent().expect("session.remove of s3 again");
             answer(root, &wire, json!({"ok": true}), cx);
-            assert_eq!(asked(root), None);
+            assert_eq!(asked(root, cx), None);
             assert_eq!(shown(root), at("s2"), "the tab before it, as none comes after it");
         });
     }

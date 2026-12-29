@@ -1007,8 +1007,8 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         written.clear();
         click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
-            root.update(cx, |root, _| matches!(
-                root.live_mut().unwrap().dialog,
+            root.update(cx, |root, cx| matches!(
+                root.live_mut().unwrap().dialog(cx),
                 Some(Dialog::PluginButton(_))
             )),
             "it asks first"
@@ -1040,7 +1040,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
-        root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
+        root.update(cx, |root, cx| root.live_mut().unwrap().dialog(cx).is_none()),
         "the dialog closes"
     );
     let wire = sent().expect("sent as the person says yes");

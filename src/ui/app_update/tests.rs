@@ -747,11 +747,9 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
         redraw(&root, cx);
     };
     let form = |cx: &mut VisualTestContext, change: fn(&mut AccountAdd)| {
-        root.update(cx, |root, _| {
-            match root.live_mut().and_then(|live| live.dialog.as_mut()) {
-                Some(Dialog::AccountAdd(d, _)) => change(d),
-                _ => panic!("the form is open"),
-            }
+        root.update(cx, |root, cx| match &mut root.overlay.as_mut(cx).dialog {
+            Some(Dialog::AccountAdd(d, _)) => change(d),
+            _ => panic!("the form is open"),
         });
     };
     let open_form = |cx: &mut VisualTestContext| {

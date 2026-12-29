@@ -100,7 +100,7 @@ fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, sent: &Value, result:
 }
 
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| live(root).dialog.is_some())
+    root.update(cx, |root, cx| live(root).dialog(cx).is_some())
 }
 
 /// The commands `kinds` the window sends from now on.
@@ -287,8 +287,8 @@ fn the_clone_opens_from_the_panel_and_what_it_cloned_shows_lit_in_the_sidebar() 
     press(&root, cx, "repo-add");
     press(&root, cx, "repo-add-clone");
     assert!(!drawn(cx, "repo-add-panel"));
-    root.update(cx, |root, _| {
-        assert!(matches!(live(root).dialog, Some(Dialog::ClonePalette(_))))
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::ClonePalette(_))))
     });
 
     // The repository, the folder it goes in, and its name.
@@ -336,9 +336,9 @@ fn a_worktree_s_menu_takes_its_repository_off_where_no_heading_does() {
             continue;
         }
         press(&root, cx, "menu-worktree-unregister");
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             assert!(
-                matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/nakamaba"),
+                matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/nakamaba"),
                 "it asks before it takes it off"
             );
         });
@@ -357,8 +357,8 @@ fn the_keys_of_a_worktree_s_menu_reach_the_item_that_takes_its_repository_off() 
     press_with(&root, cx, &worktree_row("/r/nakamaba-wt"), MouseButton::Right);
     cx.simulate_keystrokes("down down enter");
     settle(&root, cx);
-    root.update(cx, |root, _| {
-        assert!(matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.path == "/r/nakamaba"));
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.path == "/r/nakamaba"));
     });
 }
 
@@ -385,9 +385,9 @@ fn a_repository_that_cannot_be_read_is_told_of_first_and_can_be_taken_off() {
 
     press(&root, cx, "repo-add-unregister-m1:/r/gone");
     assert!(!drawn(cx, "repo-add-panel"));
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         assert!(
-            matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/gone")
+            matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/gone")
         );
     });
     root.update(cx, |root, cx| root.unregister_from_heading(cx));
