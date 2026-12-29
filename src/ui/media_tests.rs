@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Weak, mpsc};
 use std::time::Duration;
 
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::ws;
 use gpui::{Entity, ImageId, RenderImage, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use super::file_reads_tests::{asked, file_in, get, picture, told, window, working_server};
 use super::parts::run_until;
 use super::test_hub::{Reply, Request, Server, not_found};
-use super::{Detail, Loading, MediaEntry, Root, Screen};
+use super::{Detail, Loading, Root, Screen};
 
 /// Sent by Claude, and read through gasho-hub's `/media/`.
 const SENT: &str = "/tmp/sent.svg";
@@ -53,17 +54,17 @@ pub(super) enum Shown {
 pub(super) fn shown_in(detail: &Detail, key: &str) -> Shown {
     match detail.media.get(key) {
         None => Shown::Unasked,
-        Some(MediaEntry::Loading(_)) => Shown::Reading,
-        Some(MediaEntry::Loaded(_)) => Shown::Drawn,
-        Some(MediaEntry::Unsupported(mime)) => Shown::Unsupported(mime.clone()),
-        Some(MediaEntry::Failed) => Shown::Failed,
+        Some(Media::Reading(_)) => Shown::Reading,
+        Some(Media::Done(Outcome::Loaded(_))) => Shown::Drawn,
+        Some(Media::Done(Outcome::Unsupported(mime))) => Shown::Unsupported(mime.clone()),
+        Some(Media::Done(Outcome::Failed)) => Shown::Failed,
     }
 }
 
 /// The picture a conversation draws, without holding it.
 pub(super) fn drawn_in(detail: &Detail, key: &str) -> Weak<RenderImage> {
     match detail.media.get(key) {
-        Some(MediaEntry::Loaded(image)) => Arc::downgrade(image),
+        Some(Media::Done(Outcome::Loaded(image))) => Arc::downgrade(image),
         _ => panic!("{key} is not drawn"),
     }
 }

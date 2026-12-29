@@ -1441,10 +1441,11 @@ mod tests {
 
     use super::super::dialogs::{Dialog, EndOutside, Repos};
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::{INPUT, MediaEntry, PALETTE, Pending, SidePanel};
+    use super::super::{INPUT, PALETTE, Pending, SidePanel};
     use super::*;
     use crate::ui::theme::rgb;
     use gasho_gpui::hub::ProtocolMismatch;
+    use gasho_gpui::media_controller::Outcome;
 
     /// Changes `root` as `change` does, then notifies it, as each change made from an event does: whether the
     /// conversation was told to be drawn again.
@@ -1505,7 +1506,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.toggle_fold("0-0", cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 let media = &mut root.detail_mut().unwrap().media;
-                media.make_mut().insert("/a.png".into(), MediaEntry::Failed);
+                media.put("/a.png", Outcome::Failed);
             }));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));

@@ -3571,7 +3571,7 @@ pub(in crate::ui) mod window {
                 let detail = root.detail_ref().unwrap();
                 (
                     detail.attached.as_ref().map(|image| image.name.clone()),
-                    detail.media.len(),
+                    detail.media.asked().len(),
                 )
             })
         };
@@ -4076,7 +4076,9 @@ pub(in crate::ui) mod window {
                 "{image}"
             );
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
-            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.detail_ref().unwrap().media.asked().len(), 0)
+            });
             click(&root, cx, "file-viewer-close");
         }
     }

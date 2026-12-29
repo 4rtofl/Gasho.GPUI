@@ -12,6 +12,8 @@ use std::time::Duration;
 use gasho_gpui::i18n::ENGLISH;
 use gasho_gpui::i18n::JAPANESE;
 #[cfg(not(feature = "canary"))]
+use gasho_gpui::reply_image::reply_image;
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
@@ -99,7 +101,9 @@ fn gasho_asks_for_a_file_in_no_encoding() {
         assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
     }
     root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+        let image = reply_image("a.svg", Some("/repo")).unwrap();
+        let read = root.detail_mut().unwrap().media.want(image).unwrap();
+        root.read_image(read, cx);
     });
     assert_eq!(
         next(),

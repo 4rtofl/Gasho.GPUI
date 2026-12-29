@@ -5,6 +5,7 @@
 //! The files and the folders read for the panel and for the images of the replies, from what asks for them to what
 //! gasho-hub is sent and what is shown of its answers (4rtofl/Gasho.Epic#2030).
 
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::{attachment::base64_encode, i18n, ws};
 use gpui::{Entity, Focusable, Task, TestAppContext, VisualTestContext, px, size};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use super::parts::window_for_test;
 use super::test_hub::ws_hub;
 use super::tests::{bmp, connect_for_test, hub_event, root_for_test};
-use super::{MediaEntry, Root, Screen, SidePanel};
+use super::{Root, Screen, SidePanel};
 
 const KINDS: &[&str] = &["file.get", "dir.get", "file.write", "machine.get"];
 const NOTES: &str = "docs/notes.md";
@@ -80,9 +81,9 @@ fn shot(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Shot> {
     root.read_with(cx, |root, _| {
         let entry = root.detail_ref().expect("the session is open").media.get(SHOT_KEY)?;
         Some(match entry {
-            MediaEntry::Loading(_) => Shot::Loading,
-            MediaEntry::Loaded(_) => Shot::Drawn,
-            MediaEntry::Failed | MediaEntry::Unsupported(_) => Shot::Unread,
+            Media::Reading(_) => Shot::Loading,
+            Media::Done(Outcome::Loaded(_)) => Shot::Drawn,
+            Media::Done(Outcome::Failed | Outcome::Unsupported(_)) => Shot::Unread,
         })
     })
 }
