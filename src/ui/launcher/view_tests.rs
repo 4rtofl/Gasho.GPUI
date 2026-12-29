@@ -305,10 +305,10 @@ fn the_dialog_s_form_outlives_a_lost_connection_and_not_a_sign_out(app: &mut Tes
     assert_eq!(value(&root, cx, LAUNCH_NAME), "調べもの");
 
     root.update(cx, |root, cx| {
-        let again = live(root).connected.clone();
+        let again = root.connection.connected_for_test().clone();
         root.ws_event(gasho_gpui::ws::Event::Unauthorized, cx);
         assert!(matches!(root.screen, Screen::Pair));
-        root.connected(again, cx);
+        root.register_for_test(again, cx);
         // Nothing is connected to.
         live(root).ws = None;
         assert!(!root.dialog_open(cx));

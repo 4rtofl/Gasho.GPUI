@@ -1892,7 +1892,7 @@ pub(in crate::ui) mod window {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = url;
+            root.connection.move_for_test(url);
             live.machines.list = vec![machine(true)].into();
             root
         });
@@ -2266,10 +2266,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
         // Kept down, it is told of on X11 as pressed again.
@@ -3684,10 +3681,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         click(&root, cx, "attachment-chip");
         assert_eq!(at(&root, cx), "the window's");
@@ -5418,10 +5412,7 @@ pub(in crate::ui) mod window {
         READER.set(Some(no_text));
         let (root, cx) = session(app, true, json!([]), json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         (root, cx)
     }
@@ -6115,10 +6106,10 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = hub.url.clone();
             // On its pages, a question's card over the message box takes the keys.
             live.detail.as_mut().unwrap().transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
@@ -6871,10 +6862,7 @@ pub(in crate::ui) mod window {
             let mut app = TestAppContext::single();
             let (root, cx) = session(&mut app, true, entries, json!([]));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.connected.server = hub.url.clone();
+                root.connection.move_for_test(hub.url.clone());
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");

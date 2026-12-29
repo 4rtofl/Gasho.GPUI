@@ -48,7 +48,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
-use super::super::{MediaEntry, Root, Screen, decoded};
+use super::super::{MediaEntry, Root, decoded};
 use super::embeds::{Errand, Turnover};
 use super::ends::IN_CONVERSATION;
 use super::head::Head;
@@ -1811,10 +1811,8 @@ impl PluginView {
         // One the host of plugins gave is read through gasho-hub, as the conversation's own.
         let asset = asset_of(&src).and_then(|(machine, sha256)| {
             let root = self.root.upgrade()?;
-            let Screen::Connected(live) = &root.read(cx).screen else {
-                return None;
-            };
-            let (server, device) = (live.connected.server.clone(), live.connected.device.clone());
+            let connected = root.read(cx).connection.connected()?;
+            let (server, device) = (connected.server.clone(), connected.device.clone());
             Some((
                 server,
                 device,

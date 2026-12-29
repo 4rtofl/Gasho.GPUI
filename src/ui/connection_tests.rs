@@ -12,13 +12,16 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gasho_gpui::auth_session::accept;
 use gasho_gpui::config;
-use gasho_gpui::connection_controller::RETRY_EVERY;
+use gasho_gpui::connection_controller::{RETRY_EVERY, Step};
 use gasho_gpui::hub::Error;
+use gasho_gpui::ws;
 use gpui::{Entity, EntityInputHandler, SharedString, TestAppContext, VisualTestContext};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message, WebSocket};
 
+use super::connection::Connection;
 use super::devices::DeviceDialog;
 use super::dialogs::Dialog;
 use super::parts::{run_until, window_for_test};
@@ -81,9 +84,10 @@ fn quiet(cx: &mut VisualTestContext) {
 
 /// The server the device is signed in at.
 fn signed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => Some(live.connected.server.clone()),
-        _ => None,
+    root.read_with(cx, |root, _| {
+        let server = root.connection.connected().map(|connected| connected.server.clone());
+        assert_eq!(matches!(root.screen, Screen::Connected(_)), server.is_some());
+        server
     })
 }
 
@@ -414,6 +418,112 @@ fn a_registration_refused_keeps_the_code_and_may_be_asked_for_again(app: &mut Te
     root.update(cx, |root, cx| root.pair(cx));
     tried(&root, cx);
     assert_eq!(signed_in(&root, cx).as_ref(), Some(&server.url));
+    end(&root, cx, dir);
+}
+
+fn link(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
+    root.read_with(cx, |root, _| match &root.screen {
+        Screen::Connected(live) => match live.link {
+            Link::Connecting => "connecting",
+            Link::Online => "online",
+            Link::Reconnecting => "reconnecting",
+            Link::Stopped => "stopped",
+        },
+        _ => "none",
+    })
+}
+
+// 完了の条件 1.
+#[gpui::test]
+fn what_was_asked_in_a_sign_in_that_ended_is_not_taken(app: &mut TestAppContext) {
+    enum End {
+        LogOut,
+        LogOutFailed,
+        Refused,
+        Elsewhere,
+    }
+    for end_by in [End::LogOut, End::LogOutFailed, End::Refused, End::Elsewhere] {
+        let fails = matches!(end_by, End::LogOutFailed);
+        let (root, cx, dir, _socket, _sockets) = connected(app, move |request| match request.path.as_str() {
+            "/api/logout" if fails => busy(),
+            _ => hub(request),
+        });
+        let asked = root.read_with(cx, |root, _| {
+            let session = root.connection.controller.session().expect("signed in");
+            session.generation().stamp(())
+        });
+        let (other, _others) = Server::start_hub(hub);
+        match end_by {
+            End::LogOut | End::LogOutFailed => {
+                root.update(cx, |root, cx| root.logout(false, cx));
+                tried(&root, cx);
+            }
+            End::Refused => root.update(cx, |root, cx| root.ws_event(ws::Event::Unauthorized, cx)),
+            End::Elsewhere => {
+                root.update(cx, |root, cx| root.ws_event(ws::Event::Unauthorized, cx));
+                register(&root, &other.url, cx);
+                assert_eq!(signed_in(&root, cx).as_ref(), Some(&other.url));
+            }
+        }
+        let taken = root.read_with(cx, |root, _| accept(root.connection.controller.session(), asked));
+        assert_eq!(taken.is_some(), fails, "only the logout that failed leaves the sign-in");
+        end(&root, cx, dir);
+    }
+}
+
+// 完了の条件 2.
+#[gpui::test]
+fn what_a_connection_that_is_over_brings_changes_nothing(app: &mut TestAppContext) {
+    let late = || {
+        [
+            ws::Event::Connecting,
+            ws::Event::Reconnecting { error: "lost".into() },
+            ws::Event::Unauthorized,
+        ]
+    };
+    let (root, cx, dir, _socket, _sockets) = connected(app, hub);
+    let before = root.read_with(cx, |root, _| root.connection.opened.expect("a connection is open"));
+    root.update(cx, |root, cx| root.logout(false, cx));
+    tried(&root, cx);
+    root.update(cx, |root, cx| root.ws_events(before, late(), cx));
+    assert!(to_register(&root, cx));
+    assert_eq!(message(&root, cx), None);
+
+    let (other, others) = Server::start_hub(hub);
+    register(&root, &other.url, cx);
+    let _socket = others.recv_timeout(WAIT).unwrap();
+    run_until(cx, |cx| online(&root, cx));
+    root.update(cx, |root, cx| root.ws_events(before, late(), cx));
+    assert_eq!(signed_in(&root, cx).as_ref(), Some(&other.url));
+    assert_eq!(link(&root, cx), "online");
+    assert_eq!(message(&root, cx), None);
+    end(&root, cx, dir);
+}
+
+// 完了の条件 2. Even were the task that waits for the answer not dropped.
+#[gpui::test]
+fn what_the_first_check_brings_late_changes_nothing(app: &mut TestAppContext) {
+    let Step::Check(first) = Connection::start().1 else {
+        unreachable!("it starts with the check")
+    };
+    let answers = || [Ok(None), Err(Error::Unauthorized), Err(Error::Unreachable)];
+    let (root, cx, dir) = started(app, &closed_url());
+    for late in answers() {
+        root.update(cx, |root, cx| root.checked(first, late, cx));
+        assert!(to_retry(&root, cx));
+    }
+    root.update(cx, |root, cx| root.back_to_pair(cx));
+    for late in answers() {
+        root.update(cx, |root, cx| root.checked(first, late, cx));
+        assert!(to_register(&root, cx));
+        assert_eq!(message(&root, cx), None);
+    }
+    let (other, _others) = Server::start_hub(hub);
+    register(&root, &other.url, cx);
+    for late in answers() {
+        root.update(cx, |root, cx| root.checked(first, late, cx));
+        assert_eq!(signed_in(&root, cx).as_ref(), Some(&other.url));
+    }
     end(&root, cx, dir);
 }
 

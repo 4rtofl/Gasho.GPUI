@@ -382,14 +382,14 @@ mod tests {
     use super::super::input::TextInput;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{NAME, Root, Screen, URL};
+    use super::super::{NAME, Root, URL};
     use super::{code_input, dashed};
 
     /// A window on the registration form, as `Root::new` makes its fields, the keys in the code.
     fn pairing(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.inputs[URL] = cx.new(|cx| TextInput::new(false, "http://hub:7742", "", cx).tab_stop());
             root.inputs[NAME] = cx.new(|cx| TextInput::new(false, "", "", cx).max_len(60).tab_stop());
             root

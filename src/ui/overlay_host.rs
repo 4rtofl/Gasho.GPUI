@@ -128,7 +128,7 @@ impl OverlayHost {
             root.sync_controls_of(dialog, &self.fields, cx);
         }
         let follow = std::mem::take(&mut self.palette_follow);
-        let Screen::Connected(live) = &root.screen else {
+        let (Screen::Connected(live), Some(connected)) = (&root.screen, root.connection.connected()) else {
             return Empty.into_any_element();
         };
         let room = touch::room(window);
@@ -145,6 +145,7 @@ impl OverlayHost {
             Some(Dialog::PluginDetail(_)) | None => None,
             Some(dialog) => Some(dialogs::render(
                 live,
+                &connected.server,
                 dialog,
                 &self.fields,
                 &root.dialog_focus,

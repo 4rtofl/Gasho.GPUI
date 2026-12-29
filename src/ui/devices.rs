@@ -320,7 +320,7 @@ impl Root {
 
     /// Sends `request` unless another waits for its answer: whether it was sent.
     fn device_request(&mut self, request: DeviceRequest, cx: &mut Context<Self>) -> bool {
-        let Screen::Connected(live) = &self.screen else {
+        let Some(connected) = self.connection.connected() else {
             return false;
         };
         let http = self.devices.read(cx).page.http.as_ref();
@@ -333,8 +333,8 @@ impl Root {
             DeviceRequest::Pairing | DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_)
         );
         let names_device = matches!(request, DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_));
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
+        let server = connected.server.clone();
+        let device = connected.device.clone();
         let agent = self.agent.clone();
         let work = cx.background_executor().spawn(async move {
             match request {

@@ -1751,7 +1751,7 @@ mod window_tests {
             let (connected_tx, connected_rx) = mpsc::channel();
             let client = gasho_gpui::ws::Client::start(
                 &format!("http://{addr}"),
-                &live.connected.device,
+                &root.connection.connected_for_test().device,
                 gasho_gpui::ws::Options::default(),
                 move |event| {
                     if event == gasho_gpui::ws::Event::Connected {

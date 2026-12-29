@@ -5,91 +5,70 @@
 //! Connecting again by itself, as gasho-web's `lib/store.ts`: every 5 seconds while the Gasho server cannot be reached
 //! as the app starts (`start`), and at once as the window is come back to (`retryNow`).
 
-use std::time::Duration;
-
-use gasho_gpui::connection_controller::RETRY_EVERY;
+use gasho_gpui::connection_controller::{self, Attempt, RETRY_EVERY};
 use gasho_gpui::hub::Error;
-use gasho_gpui::session;
-use gpui::{App, Context, Task};
+use gpui::{App, Context};
 
-use super::{Root, Screen, URL};
-
-/// The server tried again by itself while [`Screen::Retry`] shows. Dropped, it no longer is.
-pub(super) struct Retrying {
-    /// The URL tried, which the screen's field held when it could not be reached.
-    url: String,
-    /// Between two tries, not during one.
-    waiting: bool,
-    _task: Task<()>,
-}
+use super::{Root, URL};
 
 impl Root {
-    /// Tries the server at `url` with the saved registration once `wait` is over, then every [`RETRY_EVERY`] until it
-    /// answers. The screen stays, for its URL to be changed: only 「再接続」 connects to another one.
-    pub(super) fn retry_later(&mut self, url: String, wait: Duration, cx: &mut Context<Self>) {
-        let tried = url.clone();
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let trying = this.update(cx, |this, cx| this.try_again(&tried, cx));
-            let result = match trying {
-                Ok(Some(trying)) => Some(trying.await),
-                Ok(None) => None,
-                Err(_) => return,
-            };
+    /// Tries the server again once [`RETRY_EVERY`] is over. The screen stays, for its URL to be changed: only
+    /// 「再接続」 connects to another one.
+    pub(super) fn wait_to_try(&mut self, attempt: Attempt, cx: &mut Context<Self>) {
+        self.connection.trying = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RETRY_EVERY).await;
             this.update(cx, |this, cx| {
-                match result {
-                    // What came of a URL changed meanwhile would take the one being written away.
-                    Some(result) if this.url_is(&tried, cx) => this.connect_done(result, cx),
-                    _ => this.retry_later(tried, RETRY_EVERY, cx),
+                if let Some(step) = this.connection.controller.waited(attempt) {
+                    this.take_step(step, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Tries the server with the saved registration, unless its URL was changed.
+    pub(super) fn try_again(&mut self, attempt: Attempt, cx: &mut Context<Self>) {
+        if !self.url_is_as_tried(cx) {
+            self.put_off(attempt, cx);
+            return;
+        }
+        let (agent, path) = (self.agent.clone(), self.path.clone());
+        let provider = self.connection.controller.provider().clone();
+        let check = cx
+            .background_executor()
+            .spawn(async move { connection_controller::check(&agent, &path.map_err(Error::Other)?, &provider).await });
+        self.connection.trying = Some(cx.spawn(async move |this, cx| {
+            let result = check.await;
+            this.update(cx, |this, cx| {
+                // What came of a URL changed meanwhile would take the one being written away.
+                if this.url_is_as_tried(cx) {
+                    this.checked(attempt, result, cx);
+                } else {
+                    this.put_off(attempt, cx);
                 }
                 cx.notify();
             })
             .ok();
-        });
-        self.retrying = Some(Retrying {
-            url,
-            waiting: true,
-            _task: task,
-        });
+        }));
     }
 
-    /// Tries `url`, unless it was changed.
-    fn try_again(
-        &mut self,
-        url: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<Task<Result<Option<session::Connected>, Error>>> {
-        if !self.url_is(url, cx) {
-            return None;
+    fn put_off(&mut self, attempt: Attempt, cx: &mut Context<Self>) {
+        if let Some(step) = self.connection.controller.put_off(attempt) {
+            self.take_step(step, cx);
         }
-        self.retrying.as_mut()?.waiting = false;
-        let (agent, path, url) = (self.agent.clone(), self.path.clone(), url.to_owned());
-        Some(
-            cx.background_executor()
-                .spawn(async move { session::reconnect(&agent, &path.map_err(Error::Other)?, &url).await }),
-        )
     }
 
-    /// Whether the field of the server's URL holds `url`, and nothing is being converted in it.
-    fn url_is(&self, url: &str, cx: &App) -> bool {
-        !self.composing(&[URL], cx) && self.value(URL, cx) == url
+    /// Whether the field of the server's URL holds the one tried, and nothing is being converted in it.
+    fn url_is_as_tried(&self, cx: &App) -> bool {
+        !self.composing(&[URL], cx) && self.value(URL, cx) == self.connection.tried
     }
 
     /// The window is come back to, perhaps after a sleep or on another network: what waits to connect again does at
     /// once, and a connection that looks open is asked whether it is (gasho-web's `retryNow`).
     pub(super) fn reconnect_now(&mut self, cx: &mut Context<Self>) {
-        match &self.screen {
-            Screen::Connected(live) => {
-                if let Some((client, _)) = &live.ws {
-                    client.check();
-                }
-            }
-            Screen::Retry => {
-                if let Some(retrying) = self.retrying.take_if(|r| r.waiting) {
-                    self.retry_later(retrying.url, Duration::ZERO, cx);
-                }
-            }
-            Screen::Connecting | Screen::Pair => {}
+        if let Some(step) = self.connection.controller.wake() {
+            self.take_step(step, cx);
         }
     }
 }
@@ -100,7 +79,9 @@ pub(super) mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
+    use std::time::Duration;
 
+    use gasho_gpui::connection_controller::{Phase, Retry};
     use gasho_gpui::state::{HubToClient, not_connected, result_lost};
     use gasho_gpui::ws;
     use gpui::{Entity, SharedString, TestAppContext, VisualTestContext, prelude::*};
@@ -110,7 +91,7 @@ pub(super) mod tests {
     use super::super::parts::{run_until, window_for_test};
     use super::super::test_hub::{Reply, Request, Server, closed_url, health, not_found, temp_dir};
     use super::super::tests::root_for_test;
-    use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Tool, auth};
+    use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Screen, Tool, auth};
     use super::*;
 
     /// A Gasho server that knows the device [`started`] has saved.
@@ -150,7 +131,14 @@ pub(super) mod tests {
     pub(in crate::ui) fn tried(root: &Entity<Root>, cx: &mut VisualTestContext) {
         run_until(cx, |cx| {
             root.read_with(cx, |root, _| {
-                root.task.is_none() && root.retrying.as_ref().is_none_or(|r| r.waiting)
+                let trying = matches!(
+                    root.connection.controller.phase(),
+                    Phase::Retrying {
+                        retry: Retry::Trying,
+                        ..
+                    }
+                );
+                root.task.is_none() && !trying
             })
         });
     }
@@ -289,7 +277,7 @@ pub(super) mod tests {
                 unreachable!("the tests' window is connected")
             };
             let (tx, taken) = mpsc::channel();
-            let device = &live.connected.device;
+            let device = &root.connection.connected_for_test().device;
             let client = ws::Client::start(&url, device, ws::Options::default(), move |event| {
                 if matches!(event, ws::Event::Message(HubToClient::Snapshot { .. })) {
                     tx.send(()).ok();
@@ -315,7 +303,7 @@ pub(super) mod tests {
         let path = dir.join("gpui.json");
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.path = Ok(path);
             root.set_value(URL, url, cx);
             root.set_value(NAME, "desk", cx);

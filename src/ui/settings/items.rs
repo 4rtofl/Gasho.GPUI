@@ -577,11 +577,12 @@ mod tests {
                     live(root),
                     json!({"order": ["plugin:kanban:board", "home"], "hidden": ["plugin:kanban:board"]}),
                 );
+                let device = root.connection.connected_for_test().device.clone();
                 let link = live(root);
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &link.connected.device,
+                    &device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -841,11 +842,12 @@ mod tests {
                 let first = ["home", "chat", "devices", "plugins", "automations"];
                 assert_eq!(shown(root, cx), SidebarItems::default(), "none sent: the first order");
                 assert_eq!(sidebar_pages(root), first);
+                let device = root.connection.connected_for_test().device.clone();
                 let link = live(root);
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &link.connected.device,
+                    &device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {

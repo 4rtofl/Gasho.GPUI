@@ -766,7 +766,7 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
 #[gpui::test]
 fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
     fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
-        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.connection.move_for_test(hub.url.clone());
         root.open_file("a.zip".into(), cx);
         let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
         root.panel_file_received(serde_json::from_value(file).unwrap(), cx);

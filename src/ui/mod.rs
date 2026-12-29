@@ -24,6 +24,7 @@ mod cleared;
 mod clock;
 mod clone_palette;
 mod composer;
+mod connection;
 #[cfg(all(test, target_os = "linux"))]
 mod connection_tests;
 mod conversation_pick;
@@ -179,7 +180,7 @@ use gasho_gpui::app_badge::AppBadge;
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
-use gasho_gpui::connection_controller::RETRY_EVERY;
+use gasho_gpui::connection_controller::Attempt;
 use gasho_gpui::emoji;
 use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices};
@@ -198,7 +199,6 @@ use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
-use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
@@ -529,7 +529,7 @@ struct TabLaunch {
 
 /// The connected screen: the machines `/ws/client` tells of, while it is open.
 struct Live {
-    connected: Connected,
+    /// Written by [`Root::show_link`] alone.
     link: Link,
     machines: Machines,
     /// The runs of the Reactions, by working server: their posts and the records (4rtofl/Gasho.Epic#823).
@@ -2378,8 +2378,8 @@ pub struct Root {
     notice: Option<SharedString>,
     /// The request in flight: while there is one, the buttons and Enter do nothing.
     task: Option<Task<()>>,
-    /// The server tried again by itself, while it cannot be reached ([`Screen::Retry`]).
-    retrying: Option<reconnect::Retrying>,
+    /// Whether anyone is signed in, and where: [`Self::screen`] follows it.
+    connection: connection::Connection,
     /// The work going on in the open session, as the window was last drawn.
     working: Option<Working>,
     working_tick: Option<Task<()>>,
@@ -2663,6 +2663,7 @@ impl Root {
         });
         code.update(cx, |code, cx| code.focus(window, cx));
         cx.observe_self(Self::parts_changed).detach();
+        let (connection, step) = connection::Connection::start();
         let mut root = Self {
             agent: hub::agent(),
             #[cfg(not(target_family = "wasm"))]
@@ -2694,7 +2695,7 @@ impl Root {
             message: None,
             notice: None,
             task: None,
-            retrying: None,
+            connection,
             working: None,
             working_tick: None,
             usage_tick: None,
@@ -2757,7 +2758,7 @@ impl Root {
         root.restore_sidebar(kept, cx);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
-        root.connect(cx);
+        root.take_step(step, cx);
         root.watch_updates(cx);
         root
     }
@@ -2859,106 +2860,6 @@ impl Root {
         cx.notify();
     }
 
-    fn connect(&mut self, cx: &mut Context<Self>) {
-        self.screen = Screen::Connecting;
-        self.run(
-            cx,
-            |agent, path| async move { session::connect(&agent, &path).await },
-            Self::connect_done,
-        );
-    }
-
-    fn connect_done(&mut self, result: Result<Option<Connected>, Error>, cx: &mut Context<Self>) {
-        self.retrying = None;
-        match result {
-            Ok(Some(connected)) => {
-                self.connected(connected, cx);
-                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
-                self.ask_to_allow_notices(cx);
-            }
-            Ok(None) => self.screen = Screen::Pair,
-            Err(Error::Unauthorized) => {
-                self.message = Some(Error::Unauthorized.to_string().into());
-                self.screen = Screen::Pair;
-            }
-            Err(e) => {
-                // The screen's heading says that nothing answers.
-                self.message = (e != Error::Unreachable).then(|| e.to_string().into());
-                self.screen = Screen::Retry;
-                self.retry_later(self.value(URL, cx), RETRY_EVERY, cx);
-            }
-        }
-    }
-
-    /// Connects again with the saved token, at the URL in the form.
-    fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.task.is_some() {
-            return;
-        }
-        if self.composing(&[URL], cx) {
-            return;
-        }
-        let url = self.value(URL, cx);
-        self.retrying = None;
-        self.message = None;
-        self.screen = Screen::Connecting;
-        self.run(
-            cx,
-            move |agent, path| async move { session::reconnect(&agent, &path, &url).await },
-            Self::connect_done,
-        );
-    }
-
-    fn back_to_pair(&mut self, cx: &mut Context<Self>) {
-        if self.task.is_some() {
-            return;
-        }
-        self.retrying = None;
-        self.message = None;
-        self.screen = Screen::Pair;
-        cx.notify();
-    }
-
-    fn pair(&mut self, cx: &mut Context<Self>) {
-        if self.task.is_some() {
-            return;
-        }
-        if self.composing(&[URL, NAME], cx) {
-            return;
-        }
-        // gasho-web's 「登録する」 is not pressed until every box and the name are filled.
-        if !self.pair_ready(cx) {
-            return;
-        }
-        let [url, name] = [URL, NAME].map(|i| self.value(i, cx));
-        let code = auth::dashed(&self.code_value(cx));
-        self.message = None;
-        let by_touch = touch::on();
-        self.run(
-            cx,
-            move |agent, path| async move {
-                let paired = session::pair(&agent, &path, &url, &name, &code).await;
-                if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
-                    return Err(Error::Other(i18n::text(auth::SHUT_OUT).into()));
-                }
-                paired
-            },
-            |this, result, cx| match result {
-                Ok(connected) => {
-                    if let Some(code) = &this.code {
-                        code.update(cx, |code, cx| code.set_value("", cx));
-                    }
-                    this.connected(connected, cx);
-                }
-                Err(e) => {
-                    this.message = Some(e.to_string().into());
-                    // The server may be the one wrong, unless it answered: its URL is shown to check.
-                    this.show_server |= !matches!(e, Error::Refused(_));
-                }
-            },
-        );
-    }
-
     /// Whether every box of the code and the name are filled, for 「登録する」.
     fn pair_ready(&self, cx: &App) -> bool {
         self.code_value(cx).len() == CODE_GROUPS.iter().sum::<usize>()
@@ -2974,64 +2875,13 @@ impl Root {
         cx.notify();
     }
 
-    /// Signs this device out, revoking its registration. `in_dialog`: from the dialog that revokes it, which keeps why
-    /// it could not.
-    fn logout(&mut self, in_dialog: bool, cx: &mut Context<Self>) {
-        if self.task.is_some() {
+    /// The screen of who has just signed in, before `/ws/client` is opened.
+    fn connected(&mut self, cx: &mut Context<Self>) {
+        let Some(server) = self.connection.connected().map(|connected| connected.server.clone()) else {
             return;
-        }
-        self.message = None;
-        // The connection is closed before the token is revoked, off the window's thread: else gasho-hub could take
-        // the logout first and cut the connection with 4401.
-        let mut client = None;
-        if let Screen::Connected(live) = &mut self.screen {
-            client = live.ws.take().map(|(client, _events)| client);
-            live.link = Link::Stopped;
-        }
-        let logout = move |agent: hub::Agent, path: PathBuf| async move {
-            if let Some(client) = client {
-                client.join();
-            }
-            session::logout(&agent, &path).await
         };
-        self.panel_connection_lost(cx);
-        self.change_settings(cx, settings::Settings::connection_lost);
-        self.change_accounts(cx, accounts::Accounts::connection_lost);
-        self.automations
-            .update(cx, |automations, _| automations.page.connection_lost());
-        self.reactions_connection_lost();
-        self.sidebar_view.as_mut(cx).placing.clear();
-        self.run(cx, logout, move |this, result, cx| match result {
-            Ok(()) => {
-                this.overlay.update(cx, OverlayHost::reset);
-                this.notice = None;
-                this.forget_written(cx);
-                this.outside_notices.clear();
-                this.close_panel(cx);
-                this.dock.update(cx, dock_panel::DockView::reset);
-                this.devices_reset(cx);
-                this.plugins_reset(cx);
-                this.accounts.update(cx, accounts::AccountsView::reset);
-                this.just_chat.update(cx, just_chat::JustChatView::reset);
-                this.launch.reset(cx);
-                this.screen = Screen::Pair;
-            }
-            Err(e) => {
-                let told = in_dialog
-                    .then(|| this.change_device_dialog(cx, |dialog| dialog.refused(e.to_string().into())))
-                    .flatten();
-                if told.is_none() {
-                    let error = ("error", e.to_string().into());
-                    this.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
-                }
-                this.open_ws(cx);
-            }
-        });
-    }
-
-    fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
-        self.written_belongs_to(&connected.server, cx);
-        self.set_value(URL, &connected.server, cx);
+        self.written_belongs_to(&server, cx);
+        self.set_value(URL, &server, cx);
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings_reset(cx);
@@ -3041,7 +2891,6 @@ impl Root {
         self.overlay.update(cx, OverlayHost::reset);
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
-            connected,
             link: Link::Stopped,
             machines: Machines::default(),
             reaction_records: reactions::Records::default(),
@@ -3077,60 +2926,19 @@ impl Root {
             subtasks: trial::Subtasks::default(),
         }));
         self.restoring = true;
-        self.open_ws(cx);
-    }
-
-    /// Opens `/ws/client` for the connected screen, its events taken to [`Self::ws_event`].
-    fn open_ws(&mut self, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let (tx, rx) = async_channel::unbounded();
-        let client = ws::Client::start_checked(
-            &live.connected.server,
-            &live.connected.device,
-            ws::Options::default(),
-            self.agent.clone(),
-            move |event| {
-                tx.try_send(event).ok();
-            },
-        );
-        let client = match client {
-            Ok(client) => client,
-            Err(e) => {
-                live.link = Link::Reconnecting;
-                self.notice = Some(e.to_string().into());
-                return;
-            }
-        };
-        let task = cx.spawn(async move |this, cx| {
-            while let Ok(event) = rx.recv().await {
-                // Those that came meanwhile are taken with it, so that what they leave to do is done once.
-                let queued = rx.len();
-                let events = std::iter::once(event).chain((0..queued).filter_map(|_| rx.try_recv().ok()));
-                if this.update(cx, |this, cx| this.ws_events(events, cx)).is_err() {
-                    return;
-                }
-            }
-        });
-        live.link = Link::Connecting;
-        live.ws = Some((client, task));
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    fn ws_event(&mut self, event: ws::Event, cx: &mut Context<Self>) {
-        self.ws_events(vec![event], cx);
     }
 
     /// Takes the events in order, then does once what they leave to do: what follows the messages of gasho-hub, after
-    /// each run of them, and what follows any event, after the last.
-    fn ws_events(&mut self, events: impl IntoIterator<Item = ws::Event>, cx: &mut Context<Self>) {
+    /// each run of them, and what follows any event, after the last. They are of the connection opened for `attempt`.
+    fn ws_events(&mut self, attempt: Attempt, events: impl IntoIterator<Item = ws::Event>, cx: &mut Context<Self>) {
         let mut after = AfterEvents::default();
         for event in events {
             if !matches!(event, ws::Event::Message(_)) {
                 self.after_messages(&mut after, cx);
             }
-            self.take_event(event, &mut after, cx);
+            if let Some(event) = self.event_of(attempt, event) {
+                self.take_event(event, &mut after, cx);
+            }
         }
         self.after_messages(&mut after, cx);
         if !after.any {
@@ -3223,6 +3031,12 @@ impl Root {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
         }
+        if matches!(
+            event,
+            ws::Event::Connecting | ws::Event::Connected | ws::Event::Reconnecting { .. }
+        ) {
+            self.show_link();
+        }
         if let ws::Event::Message(message) = &event
             && (trial::plugin_talk_message(self, message, cx) || trial::subtask_message(self, message, cx))
         {
@@ -3232,9 +3046,8 @@ impl Root {
             return;
         };
         match event {
-            ws::Event::Connecting => live.link = Link::Connecting,
+            ws::Event::Connecting => {}
             ws::Event::Connected => {
-                live.link = Link::Online;
                 live.unreadable.clear();
                 live.connection_lost(cx);
                 // Before the open transcript is asked for (with the snapshot): gasho-hub takes them in order.
@@ -3262,7 +3075,6 @@ impl Root {
                 }
             }
             ws::Event::Reconnecting { .. } => {
-                live.link = Link::Reconnecting;
                 live.list_unread = false;
                 live.senju.connection_lost();
                 live.connection_lost(cx);
@@ -3601,23 +3413,7 @@ impl Root {
                     trial::file_encodings_told(self, cx);
                 }
             }
-            ws::Event::Unauthorized => {
-                self.message = Some(Error::Unauthorized.to_string().into());
-                self.change_settings(cx, settings::Settings::connection_lost);
-                self.sidebar_view.as_mut(cx).placing.clear();
-                self.overlay.update(cx, OverlayHost::reset);
-                self.notice = None;
-                self.keep_written(cx);
-                self.outside_notices.clear();
-                self.close_panel(cx);
-                self.dock.update(cx, dock_panel::DockView::reset);
-                self.devices_reset(cx);
-                self.plugins_reset(cx);
-                self.accounts.update(cx, accounts::AccountsView::reset);
-                self.just_chat.update(cx, just_chat::JustChatView::reset);
-                self.launch.reset(cx);
-                self.screen = Screen::Pair;
-            }
+            ws::Event::Unauthorized => self.signed_out_by_hub(cx),
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
             ws::Event::Unreadable(unreadable) => {
                 live.list_unread |= unreadable.is_snapshot();
@@ -4225,8 +4021,11 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
+        let Some(connected) = self.connection.connected() else {
+            return;
+        };
+        let server = connected.server.clone();
+        let device = connected.device.clone();
         let machine = detail.transcript.machine.clone();
         let session_id = detail.transcript.session_id.clone();
         let at = path.clone();
@@ -5482,8 +5281,11 @@ impl Root {
         if !machine_info.connected {
             return;
         }
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
+        let Some(connected) = self.connection.connected() else {
+            return;
+        };
+        let server = connected.server.clone();
+        let device = connected.device.clone();
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -5979,6 +5781,7 @@ impl Render for Root {
                     tabs: &self.tab_sort,
                     panel: &self.panel,
                     tall: room.height,
+                    device: self.connection.connected().map_or("", |connected| &connected.me.name),
                     #[cfg(feature = "canary")]
                     list_active: self.lit_list_row(cx),
                     #[cfg(feature = "canary")]
@@ -9721,6 +9524,7 @@ mod tests {
 
     #[test]
     fn a_gasho_hub_of_another_protocol_is_used_and_told_above_the_screen() {
+        use gasho_gpui::session;
         use test_hub::{Reply, Server, health, not_found, temp_dir};
 
         gpui_platform::headless().run(|cx| {
@@ -9736,14 +9540,11 @@ mod tests {
                 let path = dir.join("gpui.json");
                 let root = cx.new(|cx| root_for_test("m1", "s1", cx));
                 root.update(cx, |root, cx| {
-                    let Screen::Connected(live) = &root.screen else {
-                        unreachable!();
-                    };
                     config::save(
                         &path,
                         &config::Config {
                             server: server.url.clone(),
-                            device: Some(live.connected.device.clone()),
+                            device: Some(root.connection.connected_for_test().device.clone()),
                             chat_text_size: None,
                             notify: None,
                             sidebar: config::Sidebar::default(),
@@ -9772,7 +9573,7 @@ mod tests {
                     let Screen::Connected(live) = &mut root.screen else {
                         panic!("a gasho-hub of another protocol is connected to");
                     };
-                    assert_eq!(live.connected.me.name, "test");
+                    assert_eq!(root.connection.connected_for_test().me.name, "test");
                     let (socket, _) = live.ws.take().expect("the connection is opened");
                     socket.join();
                     assert_eq!(&server.routes()[..2], ["GET /api/health", "GET /api/me"]);
@@ -9933,11 +9734,16 @@ mod tests {
             unreachable!("the tests' window is connected")
         };
         let (connected_tx, connected_rx) = mpsc::channel();
-        let client = ws::Client::start(url, &live.connected.device, ws::Options::default(), move |event| {
-            if event == ws::Event::Connected {
-                connected_tx.send(event).ok();
-            }
-        })
+        let client = ws::Client::start(
+            url,
+            &root.connection.connected_for_test().device,
+            ws::Options::default(),
+            move |event| {
+                if event == ws::Event::Connected {
+                    connected_tx.send(event).ok();
+                }
+            },
+        )
         .unwrap();
         live.ws = Some((client, cx.spawn(async |_, _| {})));
         root.ws_event(connected_rx.recv_timeout(Duration::from_secs(5)).unwrap(), cx);
@@ -9958,7 +9764,7 @@ mod tests {
             let root = cx.weak_entity();
             cx.new(|cx| ComposerView::new(root, "", cx))
         };
-        let connected = Connected {
+        let connected = gasho_gpui::session::Connected {
             server: "http://127.0.0.1:0".into(),
             device: config::Device {
                 device_id: "dev".into(),
@@ -9971,7 +9777,6 @@ mod tests {
             },
         };
         let live = Live {
-            connected,
             link: Link::Online,
             machines: Machines::default(),
             reaction_records: reactions::Records::default(),
@@ -10022,6 +9827,7 @@ mod tests {
             download_agent: hub::download_agent(),
             path: Err("test".into()),
             screen: Screen::Connected(Box::new(live)),
+            connection: connection::Connection::online_for_test(connected),
             inputs,
             code: None,
             focus: cx.focus_handle(),
@@ -10046,7 +9852,6 @@ mod tests {
             message: None,
             notice: None,
             task: None,
-            retrying: None,
             working: None,
             working_tick: None,
             usage_tick: None,
@@ -10166,7 +9971,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -10245,7 +10050,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -10333,7 +10138,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -10499,7 +10304,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -10586,7 +10391,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -10915,7 +10720,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -11150,7 +10955,7 @@ mod tests {
                 };
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options {
                         poll: Duration::from_millis(10),
                         ..ws::Options::default()
@@ -12752,13 +12557,13 @@ mod tests {
                 root.ws_event(s1_status(2, "busy"), cx);
                 assert!(media_asked(root).is_empty());
                 // While the working server is away, nothing is read (gasho-web shows no picture then); back, it is.
-                root.ws_events(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
+                root.ws_events_for_test(vec![numbered_snapshot(false), s1_status(2, "busy")], cx);
                 assert!(media_asked(root).is_empty());
                 root.ws_event(numbered_snapshot(true), cx);
                 assert_eq!(media_asked(root), ["/a.png"]);
 
                 root.detail_mut().unwrap().media.make_mut().clear();
-                root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
+                root.ws_events_for_test(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -12834,7 +12639,7 @@ mod tests {
                     root.ws_event(event, cx);
                 }
             });
-            together.update(cx, |root, cx| root.ws_events(events(), cx));
+            together.update(cx, |root, cx| root.ws_events_for_test(events(), cx));
             let expected = state(one_by_one.read(cx));
             assert_eq!(state(together.read(cx)), expected);
             let uuids: Vec<_> = expected.0.iter().map(|e| e.uuid.as_str()).collect();

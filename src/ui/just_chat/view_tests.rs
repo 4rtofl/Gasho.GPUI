@@ -335,13 +335,10 @@ fn the_chats_outlive_a_lost_connection_and_not_a_sign_out(app: &mut TestAppConte
     assert_eq!(text(&field, cx), "調べもの");
 
     root.update(cx, |root, cx| {
-        let Screen::Connected(live) = &root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        let again = live.connected.clone();
+        let again = root.connection.connected_for_test().clone();
         root.ws_event(ws::Event::Unauthorized, cx);
         assert!(matches!(root.screen, Screen::Pair));
-        root.connected(again, cx);
+        root.register_for_test(again, cx);
         // Nothing is connected to.
         root.chat_live().unwrap().ws = None;
         let page = page(root, cx);

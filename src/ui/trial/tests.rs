@@ -384,7 +384,7 @@ fn gasho_opens_no_viewer_of_a_file() {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.connected.server = url;
+        root.connection.move_for_test(url);
         let detail = live.detail.as_mut().expect("the session is open");
         detail.transcript.entries = [
             json!({"uuid": "u", "role": "user", "blocks": [

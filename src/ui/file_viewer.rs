@@ -448,9 +448,10 @@ impl Root {
         };
         let (machine, _) = live.open_session()?;
         let detail = live.detail.as_ref().filter(|_| machine.connected)?;
+        let connected = self.connection.connected()?;
         Some(Remote {
-            server: live.connected.server.clone(),
-            device: live.connected.device.clone(),
+            server: connected.server.clone(),
+            device: connected.device.clone(),
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: path.to_owned(),

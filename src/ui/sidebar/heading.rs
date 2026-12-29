@@ -584,11 +584,12 @@ pub(in crate::ui) mod tests {
                 }
             }
         });
+        let device = root.connection.connected_for_test().device.clone();
         let live = live(root);
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {

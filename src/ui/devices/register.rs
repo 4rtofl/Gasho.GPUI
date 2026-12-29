@@ -158,7 +158,7 @@ impl Root {
 
 /// The registration (gasho-web's `RegisterDialog`): 「端末を登録」 and ✕, then the code or what is going on with it.
 pub(in crate::ui) fn render(
-    live: &Live,
+    server: &str,
     d: &RegisterDialog,
     focus: &DialogFocus,
     cx: &Context<Root>,
@@ -181,7 +181,7 @@ pub(in crate::ui) fn render(
             ))
             .into_any_element()
     } else if let Some(code) = &d.code {
-        let command = devices_cards::pair_command(&live.connected.server, &code.code);
+        let command = devices_cards::pair_command(server, &code.code);
         div()
             .mt_4()
             .flex()
