@@ -152,7 +152,7 @@ test("a file of translations that cannot be read fails, with its line", () => {
 test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/ui-kit/src/new.rs"]) {
+    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/protocol/src/new.rs", "crates/ui-kit/src/new.rs"]) {
       project.write(file, `fn save() {\n    button(${text})\n}\n`);
       only(project.problems(), `${file}:2`, "locales/ja/");
       project.write(file, "");
