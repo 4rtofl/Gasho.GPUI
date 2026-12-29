@@ -156,6 +156,7 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows and of macOS
     "licenses/noto-emoji-OFL.txt",
     "licenses/foxit-fonts-BSD.txt",
     "licenses/adobe-cmaps-BSD.txt",
+    "licenses/jpeg-encoder-IJG.txt",
   ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
   for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));
@@ -340,6 +341,15 @@ for (const [name, file] of [
     assert.throws(() => pack(root), /built from another source/);
   });
 }
+
+test("pack takes a program built before the tests alone changed", () => {
+  const root = source();
+  const before = sourceHash(root);
+  for (const file of ["crates/core/tests/suite/slash.rs", "crates/test-support/src/lib.rs"]) {
+    fs.appendFileSync(path.join(root, file), "// changed\n");
+    assert.equal(sourceHash(root), before, file);
+  }
+});
 
 test("a program built before apply wrote the version is refused; built after it, as both jobs of the release do, it is taken", () => {
   // The source of the tag says an older version than the tag (the version is written only to build it).

@@ -35,7 +35,7 @@ ael.Decision("connection_on_its_own_thread") {
     title = "接続は画面と別のスレッドで"
     statement = "/ws/client の接続は、デスクトップでは専用のスレッドで動き、届いたものをイベントとして画面に渡し、gpui を知らない。"
     description = "4rtofl/Gasho.GPUI#19（PR #20）で、ws::Client を専用スレッドとチャネルで作った。画面は cx.spawn でイベントを受け、接続はタスクと一緒に捨てる。"
-    rationale = "つなぎ直し・ping・送るものの待ち行列を、窓を開かない試験（tests/ws.rs）で、間隔を短くして確かめられる。画面の都合で接続が止まらない。"
+    rationale = "つなぎ直し・ping・送るものの待ち行列を、窓を開かない試験（crates/core/tests/suite/ws.rs）で、間隔を短くして確かめられる。画面の都合で接続が止まらない。"
     governs = [ref.component("hub_client"), ref.component("ui_support"), ref.component("platform"), ref.component("badge")]
     motivated_by = [ref.requirement("pair_and_stay_connected"), ref.invariant("no_stale_commands_after_reconnect")]
     rejected_alternatives = {
@@ -60,7 +60,7 @@ ael.Decision("state_without_io") {
     title = "状態は通信をしない"
     statement = "画面に出す状態と設定は、届いたメッセージを当てて値を求めるだけで、自分では gasho-hub と通信しない。"
     description = "4rtofl/Gasho.GPUI#19・#21（PR #20・#22）から、state.rs の Machines::apply・Transcript::apply_page のように、JSON を当てる形で作ってきた。Epic の Issue で決めたものではなく、今のコードと試験の形から書いた。理由は Epic の PR のレビューで確かめる。"
-    rationale = "tests/state.rs などが、ソケットも窓も使わずに JSON を当てて状態を確かめられる。通信は hub_client の一か所に集まる。"
+    rationale = "crates/core/tests/suite/state.rs などが、ソケットも窓も使わずに JSON を当てて状態を確かめられる。通信は hub_client の一か所に集まる。"
     governs = [ref.component("screen_state"), ref.component("local_config")]
     motivated_by = [ref.requirement("work_with_sessions")]
     rejected_alternatives = {
@@ -72,7 +72,7 @@ ael.Decision("pure_logic_apart") {
     title = "gasho-web と同じ計算を切り離す"
     statement = "gasho-web の lib の関数を写した計算は、状態・通信・OS・gpui に依らない関数として、画面に依らない crate の別のファイルに置く。"
     description = "1 つの Issue で決めたのではない。reply_visual（4rtofl/Gasho.Epic#647）、image_view（#222）、reply_image（#576）、api_account（#777）などが、gasho-web の lib/*.ts の写しとして同じ形をとってきた。理由は Epic の PR のレビューで確かめる。"
-    rationale = "gasho-web と同じ入力と答えを、tests/ の試験でそのまま比べられる。画面や状態の作りを変えても、写しの答えは変わらない。"
+    rationale = "gasho-web と同じ入力と答えを、crates/core/tests/ の試験でそのまま比べられる。画面や状態の作りを変えても、写しの答えは変わらない。"
     governs = [ref.component("pure_logic")]
     motivated_by = [ref.requirement("same_answers_as_gasho_web")]
     rejected_alternatives = {
@@ -92,7 +92,7 @@ ael.Decision("just_chat_crate_apart") {
 ael.Decision("core_without_gpui") {
     title = "画面に依らない部分は gpui を知らない crate に"
     statement = "アプリの画面に依らない部分は、gpui・gpui_platform・egpui に依らない crate gasho-gpui-core（crates/core）に置く。gpui を使うものは、根の crate gasho-gpui に置く。"
-    description = "4rtofl/Gasho.Epic#1729 で決めた。空の crate を足したのが 4rtofl/Gasho.GPUI#877、モジュールを動かしたのが 4rtofl/Gasho.GPUI#878。"
+    description = "4rtofl/Gasho.Epic#1729 で決めた。空の crate を足したのが 4rtofl/Gasho.GPUI#877、モジュールを動かしたのが 4rtofl/Gasho.GPUI#878、画面に依らない試験と偽の gasho-hub（component.test_support）を分けたのが 4rtofl/Gasho.GPUI#946。"
     rationale = "画面に依らない部分が画面と同じ package にあると、画面に依らない統合テストも 1 本ずつ gpui ごとリンクされ、試験のビルドが重くなる。core が gpui を 1 か所でも使うと、core の試験のすべてに gpui が戻る。"
     governs = [ref.component("core")]
     rejected_alternatives = {

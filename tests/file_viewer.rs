@@ -8,7 +8,7 @@
 
 #![cfg(feature = "canary")]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -192,6 +192,32 @@ fn answers_a_text_and_that_another_file_is_none() {
     }
 }
 
+// Conditions 1 and 5 of 4rtofl/Gasho.GPUI#729; what is read is tried in `src/ui/file_viewer/audio/tests.rs`.
+#[test]
+fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
+    for tone in [
+        &include_bytes!("fixtures/audio/tone.mp3")[..],
+        include_bytes!("fixtures/audio/tone.wav"),
+        include_bytes!("fixtures/audio/tone.m4a"),
+        include_bytes!("fixtures/audio/tone.flac"),
+    ] {
+        for (part, bytes, answer) in [
+            ("0", tone, r#"{"sound":{"rate":"#),
+            ("1", tone, r#"{"samples":["#),
+            ("0", &tone[..40], r#"{"refused":"viewer-sound-broken"}"#),
+        ] {
+            let read = read(&["audio", GIB, part], bytes);
+            assert!(read.status.success(), "{read:?}");
+            let said = String::from_utf8(read.stdout).unwrap();
+            assert!(
+                said.starts_with(answer),
+                "{}",
+                said.chars().take(80).collect::<String>()
+            );
+        }
+    }
+}
+
 #[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
@@ -316,7 +342,7 @@ fn pdf_that_says(entry: &str, width: u32, height: u32, contents: &str) -> Vec<u8
     file.replace(resources, &entry).into_bytes()
 }
 
-/// The app, with a PDF open to have its pages drawn.
+/// The app, with a file open to have its pages drawn.
 struct Drawer {
     app: Child,
     input: Option<ChildStdin>,
@@ -326,8 +352,12 @@ struct Drawer {
 impl Drawer {
     /// The app given the PDF `file`, and what it answers of it.
     fn open(file: &[u8]) -> (Self, Value) {
+        Self::open_as("pdf", file)
+    }
+
+    fn open_as(format: &str, file: &[u8]) -> (Self, Value) {
         let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
-            .args(["--read-file", "pdf", GIB])
+            .args(["--read-file", format, GIB])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -583,6 +613,243 @@ fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
         drawn_without_font("Japan1", "UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
         "whatever its encoding"
     );
+}
+
+// Condition 1 of 4rtofl/Gasho.GPUI#726.
+#[test]
+fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
+    let (mut drawer, opened) = Drawer::open_as("docx", include_bytes!("fixtures/word/report.docx"));
+    let letter = json!({"width": 612., "height": 792.});
+    assert_eq!(opened, json!({"Made": [letter, letter]}));
+    let made = drawer.answer();
+    let first = drawer.pixels(0, 2., [0, 0, 1224, 1584]);
+    // Each is in a color of its own, given by its blue, green and red: the rows from the first it is on to the last.
+    let rows = |what: &str, color: [u8; 3]| {
+        let on = |row: &Vec<[u8; 4]>| {
+            row.iter()
+                .any(|pixel| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40))
+        };
+        let from = first.iter().position(on).unwrap_or_else(|| panic!("no {what}"));
+        (what.to_owned(), from, first.iter().rposition(on).unwrap())
+    };
+    let drawn = [
+        rows("heading", [0, 0, 255]),
+        rows("list", [255, 0, 0]),
+        rows("table", [0, 192, 0]),
+        rows("picture", [255, 0, 255]),
+    ];
+    assert!(
+        drawn.is_sorted_by(|above, below| above.2 < below.1),
+        "one under the other: {drawn:?}"
+    );
+    let second = drawer.draw(1, 1., [0, 0, 612, 792]);
+    assert!(second.concat().iter().any(|dark| *dark > 128), "the second page");
+    drawer.close();
+    // Another process is given what the first made of it.
+    let (mut drawer, opened) = Drawer::open_as("docx", &made);
+    assert_eq!(opened, json!({"Ok": [letter, letter]}));
+    assert!(drawer.draw(1, 1., [0, 0, 612, 792]) == second, "the same page");
+    drawer.close();
+}
+
+// As Word on the web can save one.
+#[test]
+fn a_docx_with_numbers_in_the_names_of_its_parts_is_the_same() {
+    let file = include_bytes!("fixtures/word/report.docx");
+    let with_numbers = |parts: &[&str]| {
+        let mut file = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+        let mut numbered = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for at in 0..file.len() {
+            let part = file.by_index_raw(at).unwrap();
+            let mut name = part.name().unwrap().into_owned();
+            for own in parts {
+                name = name.replace(own, &own.replace('.', "2."));
+            }
+            numbered.raw_copy_file_rename(part, name).unwrap();
+        }
+        // One that is there under both names.
+        for name in ["word/comments.xml", "word/comments2.xml"] {
+            numbered
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            let none = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
+            numbered.write_all(none.as_bytes()).unwrap();
+        }
+        numbered.finish().unwrap().into_inner()
+    };
+    let numbered = with_numbers(&["document.xml", "styles.xml", "numbering.xml", "settings.xml"]);
+    let some = with_numbers(&["styles.xml", "numbering.xml"]);
+    let [page, same, too] = [&file[..], &numbered, &some].map(|file| {
+        let (mut drawer, opened) = Drawer::open_as("docx", file);
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(2), "{opened}");
+        drawer.answer();
+        let page = drawer.pixels(0, 1., [0, 0, 612, 792]);
+        drawer.close();
+        page
+    });
+    assert!(page == same);
+    assert!(page == too);
+}
+
+// Conditions 2 and 6. On a machine that has no Japanese font, as Linux in CI, a docx is drawn in the app's own.
+#[test]
+fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
+    for (format, file) in [
+        ("docx", &include_bytes!("fixtures/word/plain.docx")[..]),
+        ("doc", &include_bytes!("fixtures/word/plain.doc")[..]),
+    ] {
+        let (mut drawer, opened) = Drawer::open_as(format, file);
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{format}: {opened}");
+        drawer.answer();
+        let page = drawer.draw(0, 2., [0, 0, 1190, 1584]);
+        drawer.close();
+        // 日, 本 and 中, each on a line of its own, then the table.
+        let lines: Vec<&[Vec<u8>]> = page
+            .split(|row| row.iter().all(|dark| *dark <= 64))
+            .filter(|line| !line.is_empty())
+            .collect();
+        let [sun, book, middle, table, ..] = &lines[..] else {
+            panic!("{format}: {} lines", lines.len());
+        };
+        // How dark each column of a line is. A box in place of each character would be as dark, column by column.
+        let columns = |line: &[Vec<u8>]| -> Vec<u32> {
+            (0..1190)
+                .map(|x| line.iter().map(|row| u32::from(row[x])).sum())
+                .collect()
+        };
+        let differ = |one: &[Vec<u8>], other: &[Vec<u8>]| {
+            let (one, other) = (columns(one), columns(other));
+            let apart: u32 = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b)).sum();
+            apart * 5 > one.iter().sum::<u32>().max(other.iter().sum())
+        };
+        assert!(
+            differ(sun, book) && differ(book, middle) && differ(middle, sun),
+            "{format}: the same in place of each"
+        );
+        // The lines over, between and under the two rows of the table, 432 points wide.
+        let across: Vec<bool> = table
+            .iter()
+            .map(|row| row.iter().filter(|dark| **dark > 64).count() > 800)
+            .collect();
+        let lines = across.chunk_by(|a, b| a == b).filter(|rows| rows[0]).count();
+        assert_eq!(lines, 3, "{format}");
+    }
+}
+
+// Linux has none of Word's fonts of symbols, and Windows not all of them without Office: a letter would be drawn for
+// each. macOS has a Symbol of its own, in which docxide-pdf finds few of Word's.
+#[test]
+fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
+    let drawn = |[font, bullet]: [&str; 2], paragraph: &str| {
+        let namespace = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let body = format!("<w:document {namespace}><w:body><w:p>{paragraph}</w:p></w:body></w:document>");
+        let list = format!(
+            r#"<w:numbering {namespace}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
+            <w:numFmt w:val="bullet"/><w:lvlText w:val="&#x{bullet};"/><w:rPr><w:rFonts w:ascii="{font}"
+            w:hAnsi="{font}"/><w:sz w:val="80"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId
+            w:val="0"/></w:num></w:numbering>"#
+        );
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in [("word/document.xml", body), ("word/numbering.xml", list)] {
+            file.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        let (mut drawer, opened) = Drawer::open_as("docx", &file.finish().unwrap().into_inner());
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{opened}");
+        drawer.answer();
+        let page = drawer.draw(0, 2., [0, 0, 1000, 1000]).concat();
+        drawer.close();
+        page
+    };
+    let run = |fonts: &str, said: &str| {
+        drawn(
+            ["Symbol", "F0B7"],
+            &format!(r#"<w:r><w:rPr>{fonts}<w:sz w:val="80"/></w:rPr>{said}</w:r>"#),
+        )
+    };
+    let symbol = |font: &str, place: &str| run("", &format!(r#"<w:sym w:font="{font}" w:char="{place}"/>"#));
+    let letter = |letter: &str| {
+        let none = r#"<w:rFonts w:ascii="No Such Font" w:hAnsi="No Such Font"/>"#;
+        run(none, &format!("<w:t>{letter}</w:t>"))
+    };
+    // ●, ☑, ✓, α and →. The app's font has a square for what is at the place after each: a bell, a pair of scissors and a
+    // part of a tall bracket.
+    for (font, place, square, its_letter) in [
+        ("Wingdings", "F06C", "F025", "l"),
+        ("Wingdings 2", "F052", "F025", "R"),
+        ("Wingdings", "F0FC", "F025", "ü"),
+        ("Symbol", "F061", "F0E9", "a"),
+        ("Symbol", "F0AE", "F0E9", "®"),
+    ] {
+        let drawn = symbol(font, place);
+        assert!(dark(&drawn) > 200, "{} dark pixels for {place} of {font}", dark(&drawn));
+        assert!(drawn != letter(its_letter), "{its_letter} for {place} of {font}");
+        assert!(drawn != symbol(font, square), "a square for {place} of {font}");
+    }
+    let listed = |bullet: [&str; 2]| {
+        drawn(
+            bullet,
+            r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>.</w:t></w:r>"#,
+        )
+    };
+    // ● and •. An l has less than 500, 40 points large.
+    for (font, place, square, least) in [("Wingdings", "F06C", "F025", 1200), ("Symbol", "F0B7", "F0E9", 200)] {
+        let bullet = listed([font, place]);
+        assert!(
+            dark(&bullet) > least,
+            "{} dark pixels for {place} of {font}",
+            dark(&bullet)
+        );
+        assert!(bullet != listed([font, square]), "a square for {place} of {font}");
+    }
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_word_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+    let empty = "空のファイルです。";
+    let locked = "パスワードが付いているので、開けません。";
+    let word_95 = "ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。";
+    let docx = include_bytes!("fixtures/word/plain.docx");
+    let doc = include_bytes!("fixtures/word/plain.doc");
+    let locked_docx = include_bytes!("fixtures/word/locked.docx");
+    let at = |part: &[u8]| doc.windows(part.len()).position(|bytes| bytes == part).unwrap();
+    // What tells how the text is written is under a name Word does not look for.
+    let mut without_table = doc.to_vec();
+    without_table[at(b"1\0T\0a\0b\0l\0e\0")] = b'2';
+    // The version of the format, after what tells that it is of Word.
+    let mut of_word_95 = doc.to_vec();
+    of_word_95[at(b"\xEC\xA5\x01\x01") + 2..][..2].copy_from_slice(&[0x68, 0]);
+    // Of Word 2, with what tells that it has a password.
+    let mut locked_of_word_2 = vec![b' '; 512];
+    locked_of_word_2[..12].copy_from_slice(b"\xDB\xA5\x2D\0\0\0\x09\x04\0\0\0\x01");
+    let files: [(&str, &[u8], &str); 16] = [
+        ("docx", locked_docx, locked),
+        ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
+        ("docx", b"", empty),
+        ("docx", b"PK\x03\x04\x00\x00", broken),
+        ("docx", &docx[..docx.len() / 2], broken),
+        // The one named as the other.
+        ("docx", doc, broken),
+        ("doc", docx, broken),
+        ("doc", b"", empty),
+        ("doc", &doc[..1024], broken),
+        ("doc", locked_docx, locked),
+        // It ends after its text, and before what tells how that is written: a character would come out as two others.
+        ("doc", &doc[..15_000], broken),
+        ("doc", &doc[..18_000], broken),
+        ("doc", &without_table, broken),
+        ("doc", &of_word_95, word_95),
+        ("doc", &of_word_95[..18_000], broken),
+        ("doc", &locked_of_word_2, locked),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
+        drawer.close();
+    }
 }
 
 // Rather than another character in place of each, as if the text had it.
