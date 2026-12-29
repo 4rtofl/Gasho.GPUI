@@ -5,25 +5,30 @@
 //! The folders of the launcher and the clone dialog, as gasho-web's `lib/folders.ts` decides them: the names a new
 //! folder or a clone may have, where a clone goes, and the folders offered to start a session in.
 
+use std::borrow::Cow;
+
+use crate::i18n;
+
 /// Why `name` cannot be the name of a new folder, or `None`. A name, not a path: one folder at a time.
-pub fn folder_name_problem(name: &str) -> Option<&'static str> {
-    if name.is_empty() {
-        Some("フォルダーの名前を入れてください。")
+pub fn folder_name_problem(name: &str) -> Option<Cow<'static, str>> {
+    let problem = if name.is_empty() {
+        "clone-folder-name-empty"
     } else if name != name.trim() {
-        Some("フォルダーの名前の前後に空白は使えません。")
+        "clone-folder-name-spaces"
     } else if name == "." || name == ".." {
-        Some("この名前は使えません。")
+        "clone-folder-name-reserved"
     } else if name.contains('/') {
-        Some("フォルダーの名前に / は使えません。")
+        "clone-folder-name-slash"
     } else if name.chars().any(char::is_control) {
-        Some("フォルダーの名前に改行や制御文字は使えません。")
+        "clone-folder-name-control"
     } else if name.starts_with('-') {
-        Some("「-」で始まる名前は使えません。")
+        "clone-folder-name-dash"
     } else if name.len() > 255 {
-        Some("フォルダーの名前が長すぎます。")
+        "clone-folder-name-long"
     } else {
-        None
-    }
+        return None;
+    };
+    Some(i18n::text(problem))
 }
 
 fn segment(s: &str) -> bool {
@@ -63,15 +68,15 @@ fn repo_form(repo: &str) -> bool {
 }
 
 /// Why `repo` cannot be cloned with `gh repo clone`, or `None`.
-pub fn repo_problem(repo: &str) -> Option<&'static str> {
+pub fn repo_problem(repo: &str) -> Option<Cow<'static, str>> {
     if repo.trim().is_empty() {
-        return Some("clone するリポジトリを入れてください。");
+        return Some(i18n::text("clone-repo-empty"));
     }
     if repo.len() > 300 {
-        return Some("リポジトリの指定が長すぎます。");
+        return Some(i18n::text("clone-repo-long"));
     }
     if repo.starts_with('-') || !repo_form(repo) || repo.split(['/', ':']).any(|p| p == "." || p == "..") {
-        return Some("リポジトリは「owner/name」か、GitHub のリポジトリの URL で指定してください。");
+        return Some(i18n::text("clone-repo-form"));
     }
     None
 }
@@ -92,22 +97,22 @@ pub fn child_path(parent: &str, name: &str) -> String {
 }
 
 /// Why `repo` cannot be cloned into the folder `name` (empty: the repository's name) inside `parent`, or `None`.
-pub fn clone_problem(parent: &str, repo: &str, name: &str) -> Option<&'static str> {
+pub fn clone_problem(parent: &str, repo: &str, name: &str) -> Option<Cow<'static, str>> {
     if let Some(problem) = repo_problem(repo) {
         return Some(problem);
     }
     if parent.is_empty() {
-        return Some("clone 先のフォルダーを入れてください。");
+        return Some(i18n::text("clone-parent-empty"));
     }
     if !parent.starts_with('/') {
-        return Some("clone 先のフォルダーを絶対パスで入れてください。");
+        return Some(i18n::text("clone-parent-not-absolute"));
     }
     if !name.is_empty() {
         return folder_name_problem(name);
     }
     match repo_folder_name(repo) {
         Some(_) => None,
-        None => Some("フォルダーの名前を入れてください。"),
+        None => Some(i18n::text("clone-folder-name-empty")),
     }
 }
 

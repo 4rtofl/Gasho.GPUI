@@ -6,7 +6,10 @@
 //! the dialog opens over the page open, which stays where it is, with the name written and selected.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
+
 use gasho_gpui::dashboard::session_label;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult, QWEN};
 use gasho_gpui::worktree::name_problem;
 use gpui::{Context, Entity, SharedString, Window, div, prelude::*};
@@ -15,8 +18,8 @@ use super::super::info_tip::info_tip_at;
 use super::super::input::TextInput;
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, field_label, notice_box, pressable_button, primary,
-    secondary, session_actions_unavailable,
+    Control, Dialog, DialogFocus, Root, Screen, error_text, field_label, lost, notice_box, pressable_button, primary,
+    rename_label, secondary, session_actions_unavailable,
 };
 use crate::ui::SESSION_NAME;
 
@@ -37,7 +40,7 @@ pub struct SessionRename {
 impl SessionRename {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -45,8 +48,8 @@ impl SessionRename {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or("名前を変えられませんでした。");
-            self.error = Some(error.to_owned().into());
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("dialogs-session-not-renamed").into());
+            self.error = Some(error.into());
             return Some(false);
         }
         match &result.warning {
@@ -64,18 +67,14 @@ impl SessionRename {
     }
 }
 
-const TITLE: &str = "名前を変更";
-
 /// Where else renaming a session of `agent` changes its name (gasho-web's `NameDialog`).
-pub fn rename_says(agent: &str) -> &'static str {
-    match agent {
-        CODEX => "Gasho と Codex での名前を変えます。",
-        ANTIGRAVITY => "Gasho での名前を変えます。Antigravity の会話の題名は、そのまま残ります。",
-        QWEN => "Gasho での名前を変えます。Qwen Code の会話の題名は、そのまま残ります。",
-        _ => {
-            "Gasho と公式アプリでの名前を変えます。Claude Code には /rename で伝えます（作業中なら、作業が終わってから）。"
-        }
-    }
+pub fn rename_says(agent: &str) -> Cow<'static, str> {
+    i18n::text(match agent {
+        CODEX => "dialogs-session-rename-codex",
+        ANTIGRAVITY => "dialogs-session-rename-antigravity",
+        QWEN => "dialogs-session-rename-qwen",
+        _ => "dialogs-session-rename-claude",
+    })
 }
 
 pub(super) fn render(
@@ -88,13 +87,13 @@ pub(super) fn render(
         return div()
             .flex()
             .flex_col()
-            .child(super::tipped_title(TITLE, None))
+            .child(super::tipped_title(i18n::text("common-rename"), None))
             .child(
                 div()
                     .mt_2()
                     .tw_text_sm()
                     .text_color(MUTED_FG())
-                    .child("名前を変えました。"),
+                    .child(i18n::text("dialogs-session-renamed")),
             )
             .child(
                 notice_box(AMBER)
@@ -103,7 +102,7 @@ pub(super) fn render(
                     .child(notice.clone()),
             )
             .child(div().mt_5().flex().justify_end().child(pressable_button(
-                primary("session-rename-close", "閉じる", true),
+                primary("session-rename-close", i18n::text("common-close"), true),
                 focus.get(&Control::Cancel),
                 true,
                 cx,
@@ -113,9 +112,10 @@ pub(super) fn render(
     let busy = d.busy.is_some();
     let field = inputs[SESSION_NAME].read(cx);
     let ready = d.ready(field.text()) && !field.is_composing();
+    let title = i18n::text("common-rename");
     let tip = info_tip_at(
         "session-rename",
-        TITLE,
+        &title,
         rename_says(&d.agent),
         focus.get(&Control::Tip),
         cx,
@@ -124,13 +124,14 @@ pub(super) fn render(
     div()
         .flex()
         .flex_col()
-        .child(super::tipped_title(TITLE, Some(tip)))
+        .child(super::tipped_title(title, Some(tip)))
         .child(
             div()
                 .mt_4()
                 // `disabled:opacity-60`, while the name sent waits.
                 .child(
-                    field_label("名前").child(div().when(busy, |b| b.opacity(0.6)).child(inputs[SESSION_NAME].clone())),
+                    field_label(i18n::text("common-name"))
+                        .child(div().when(busy, |b| b.opacity(0.6)).child(inputs[SESSION_NAME].clone())),
                 ),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -141,22 +142,14 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("session-rename-cancel", "キャンセル", !busy),
+                    secondary("session-rename-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary(
-                        "session-rename-save",
-                        if busy {
-                            "変更しています…"
-                        } else {
-                            "変更する"
-                        },
-                        ready,
-                    ),
+                    primary("session-rename-save", rename_label(busy), ready),
                     focus.get(&Control::Confirm),
                     ready,
                     cx,

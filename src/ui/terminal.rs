@@ -10,8 +10,9 @@ use crate::ui::theme::{is_light, rgb};
 use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
+    i18n,
     plugin::{PluginInfo, installed_builtin, usable},
-    state::{ClientToHub, HubToClient, NOT_CONNECTED},
+    state::{ClientToHub, HubToClient, not_connected},
     terminal::{REQUEST_PREFIX, Size, Status, Terminal, relays_terminals},
 };
 use gpui::{
@@ -58,8 +59,8 @@ const FRAME_MIN_HEIGHT: f32 = 192.;
 const BLINK: Duration = Duration::from_millis(500);
 /// How often a drag past the screen scrolls it (xterm's `DRAG_SCROLL_INTERVAL`).
 const DRAG_SCROLL: Duration = Duration::from_millis(50);
-/// What the terminal says while the connection to gasho-hub comes back.
-const RECONNECTING: &str = "Gasho サーバーにつなぎ直しています…";
+/// The text of the terminal while the connection to gasho-hub comes back.
+const RECONNECTING: &str = "files-terminal-reconnecting";
 
 /// A terminal on the screen, as a view of its own: the one of a built-in plugin beside the conversation, or one in a
 /// plugin's view.
@@ -198,7 +199,7 @@ impl Panel {
                 cx.background_executor().timer(Duration::from_secs(20)).await;
                 this.update(cx, |panel, cx| {
                     if panel.terminal.pending(&request) {
-                        panel.terminal.fail("応答がありませんでした。".into());
+                        panel.terminal.fail(i18n::text("common-no-reply").into());
                         cx.notify();
                     }
                 })
@@ -456,10 +457,10 @@ impl Root {
 
     fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
-            return Some(NOT_CONNECTED.into());
+            return Some(not_connected().into());
         };
         if self.terminal_reconnecting(panel) {
-            return Some(RECONNECTING.into());
+            return Some(i18n::text(RECONNECTING).into());
         }
         let hub_supports_terminal = live
             .machines
@@ -468,7 +469,7 @@ impl Root {
             .and_then(|server| server.plugin_api.as_deref())
             .is_some_and(relays_terminals);
         if !hub_supports_terminal {
-            return Some("この gasho-hub はターミナルに対応していません。gasho-hub を更新してください。".into());
+            return Some(i18n::text("files-terminal-hub-old").into());
         }
         let info = match panel.api {
             Some(api) => installed_builtin(&live.machines.plugins, &panel.plugin, api),
@@ -479,23 +480,23 @@ impl Root {
             Err(error) => return Some(error.into()),
         };
         if !info.manifest.asks().iter().any(|permission| permission == "terminal") {
-            return Some(format!(
-                "{} には、ターミナルを開く権限がありません（gasho-plugin.json の permissions）。",
-                info.name()
+            return Some(i18n::text_with(
+                "files-terminal-not-permitted",
+                [("plugin", info.name().into())],
             ));
         }
         let (machine, session) = self.terminal_session(panel)?;
         let Some(machine) = live.machines.list.iter().find(|m| m.id == machine) else {
-            return Some("この working server のことが分かりません。".into());
+            return Some(i18n::text("files-terminal-server-unknown").into());
         };
         if !machine.connected {
-            return Some("working server がオフラインです。".into());
+            return Some(i18n::text("common-working-server-offline").into());
         }
         if !machine.can_terminal {
-            return Some("この working server の gasho-daemon は古いため、ターミナルを開けません。gasho-daemon を更新してください。".into());
+            return Some(i18n::text("files-terminal-daemon-old").into());
         }
         if !machine.sessions.iter().any(|s| s.session_id == session) {
-            return Some("このセッションは working server にありません。".into());
+            return Some(i18n::text("files-terminal-no-session").into());
         }
         None
     }
@@ -530,7 +531,7 @@ impl Root {
         {
             return live.send(message);
         }
-        Err(gasho_gpui::hub::Error::Other(NOT_CONNECTED.into()))
+        Err(gasho_gpui::hub::Error::Other(not_connected().into()))
     }
 
     pub(super) fn terminal_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
@@ -614,12 +615,10 @@ impl Root {
     }
 }
 
-const TITLE: &str = "ターミナル";
-
 /// The button that ends the shell, while one is open.
 fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
     open.then(|| {
-        quiet_button("terminal-end", "シェルを終了", true).on_click(cx.listener(|root, _, _, cx| {
+        quiet_button("terminal-end", i18n::text("files-terminal-end"), true).on_click(cx.listener(|root, _, _, cx| {
             if let Some(terminal) = (root.terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id()) {
                 root.send_terminal(&ClientToHub::TerminalEnd {
                     terminal: terminal.into(),
@@ -634,7 +633,7 @@ fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>
 pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
     let open = (root.terminal.as_ref()).is_some_and(|panel| panel.read(cx).terminal.id().is_some());
     Heading {
-        title: TITLE.into(),
+        title: i18n::text("files-terminal-title").into(),
         subtitle: None,
         actions: end_button(open, cx)
             .map(IntoElement::into_any_element)
@@ -692,7 +691,7 @@ impl Render for Panel {
         let opening = message.is_none()
             && !reconnecting
             && matches!(self.terminal.status, Status::Waiting | Status::Opening { .. });
-        let said = message.or_else(|| reconnecting.then(|| RECONNECTING.into()));
+        let said = message.or_else(|| reconnecting.then(|| i18n::text(RECONNECTING).into()));
         let shown = problem.is_none().then(|| {
             div()
                 .id("terminal-surface")
@@ -786,14 +785,14 @@ impl Render for Panel {
                                 .py_2()
                                 .tw_text_xs()
                                 .text_color(over_colors().1)
-                                .child("開いています…"),
+                                .child(i18n::text("files-terminal-opening")),
                         )
                     }),
             )
     }
 }
 
-/// "開き直す", after the shell ended (`rounded-md border border-white/30 px-2 py-0.5 hover:bg-white/10`).
+/// 「開き直す」, after the shell ended (`rounded-md border border-white/30 px-2 py-0.5 hover:bg-white/10`).
 fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
     div()
         .id("terminal-retry")
@@ -802,7 +801,7 @@ fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
         .border_color(alpha(0xffffff, 0x4d))
         .px_2()
         .py(px(2.))
-        .child("開き直す")
+        .child(i18n::text("files-terminal-reopen"))
         .on_click(cx.listener(|panel, _, window, cx| {
             panel.terminal.retry();
             window.focus(&panel.focus, cx);

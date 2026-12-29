@@ -14,7 +14,9 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
     prelude::*, px,
 };
+use std::borrow::Cow;
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{Launch, LaunchFlow, launch_account, launch_agent, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
 use gasho_gpui::state::{CLAUDE, CommandResult, MachineInfo, OTHER_AGENTS, agent_name};
@@ -66,7 +68,8 @@ pub(super) fn render(
     cx: &Context<Root>,
 ) -> AnyElement {
     let id = group.id.clone();
-    let badge = (group.folded && group.waiting > 0).then(|| format!("確認 {}", group.waiting));
+    let badge = (group.folded && group.waiting > 0)
+        .then(|| i18n::text_with("sidebar-group-waiting-count", [("count", i18n::plain(group.waiting))]));
     let row = SharedString::from(format!("group-{id}"));
     let stop = || state.stops.stop_in(row.clone(), &state.list_scroll, cx);
     if look.collapsed {
@@ -259,7 +262,8 @@ fn launch_button(
         .find(|m| m.id == target.machine_id)
         .filter(|m| m.connected && m.can_launch)?;
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
-    let title = launch_title(machine, default, &format!("{} で新しいセッションを起動", group.title));
+    let what = i18n::text_with("sidebar-launch-in", [("group", group.title.as_str().into())]);
+    let title = launch_title(machine, default, &what);
     let id = SharedString::from(format!("group-launch-{}", group.id));
     let launching = live.heading_launch.as_ref().is_some_and(|l| l.key == target.key);
     let mark = if launching {
@@ -331,7 +335,7 @@ fn launch_button(
 pub(in crate::ui) fn launch_menu_items(
     machine: &MachineInfo,
     key: &str,
-) -> (&'static str, Vec<LaunchItem>, Vec<String>) {
+) -> (Cow<'static, str>, Vec<LaunchItem>, Vec<String>) {
     let menu = launch_menu(machine);
     let with_accounts = menu.iter().any(|(_, _, accounts)| !accounts.is_empty());
     let mut items = Vec::new();
@@ -355,11 +359,11 @@ pub(in crate::ui) fn launch_menu_items(
         }));
         problems.extend(problem);
     }
-    let label = if with_accounts {
-        "エージェントとアカウントを選んで起動"
+    let label = i18n::text(if with_accounts {
+        "sidebar-launch-with-account"
     } else {
-        "エージェントを選んで起動"
-    };
+        "sidebar-launch-with-agent"
+    });
     (label, items, problems)
 }
 
@@ -442,7 +446,10 @@ impl Root {
             }
             _ if result.needs_trust => self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx),
             _ => {
-                let error = result.error.clone().unwrap_or_else(|| "起動できませんでした。".into());
+                let error = result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("sidebar-launch-failed").into());
                 self.open_failed_launch(launch, Some(error), vec![], cx)
             }
         }

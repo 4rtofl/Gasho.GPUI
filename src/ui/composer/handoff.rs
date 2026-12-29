@@ -6,7 +6,8 @@
 //! orchestration, 4rtofl/Gasho.Epic#1737, Gasho Canary's alone): what happened, and which model goes on. The model
 //! picked goes on in a session of its own, which opens; the one asked stays as it is.
 
-use gasho_gpui::state::{ClientToHub, CommandResult, RESULT_LOST, Transcript, display_name};
+use gasho_gpui::i18n;
+use gasho_gpui::state::{ClientToHub, CommandResult, Transcript, display_name, result_lost};
 use gasho_gpui::trial::orchestration::handoff::{Handoff, Limit};
 use gasho_gpui::trial::orchestration::settings::{self as kept, Known, ModelRef};
 use gpui::Stateful;
@@ -17,12 +18,6 @@ use super::super::settings::orchestration::agent_label;
 use super::super::{Live, Screen, ScrollFocus};
 use super::*;
 
-const ABOUT: &str = concat!(
-    "「引き継いで続行」を押すと、選んだモデルが新しい司令塔になり、工程の進み具合と、動いている作業を受け取って続けます。",
-    "この会話は残ります。"
-);
-const NONE_CAN: &str =
-    "いま引き継げるモデルがありません。どれも、使えないか、利用枠が残り少なくなっています。この会話は残ります。";
 /// How much of the window the models may take: the rest of them scroll…
 const MODELS: f32 = 0.2;
 /// …with this left in a low one for what is over the conversation, some lines of it, the rest of the card and the box to
@@ -89,7 +84,7 @@ impl Card {
 
     pub(in crate::ui) fn connection_lost(&mut self) {
         if matches!(self.step, Step::Sending { .. }) {
-            self.step = Step::Failed(RESULT_LOST.into());
+            self.step = Step::Failed(result_lost().into());
         }
     }
 
@@ -151,7 +146,7 @@ pub(in crate::ui) fn shown(machine: &MachineInfo, session: &SessionInfo, detail:
 }
 
 /// The name of the account `limit` is of, where its agent has more than one on `machine`.
-pub(in crate::ui) fn account_of<'a>(machine: &'a MachineInfo, limit: &Limit) -> Option<&'a str> {
+pub(in crate::ui) fn account_of<'a>(machine: &'a MachineInfo, limit: &Limit) -> Option<Cow<'a, str>> {
     let accounts = &machine.agent_accounts(&limit.agent)?.accounts;
     let account = (accounts.iter()).find(|account| Some(&account.id) == limit.account.as_ref())?;
     (accounts.len() > 1).then(|| super::super::accounts::account_name(account))
@@ -166,7 +161,7 @@ pub(in crate::ui) fn render(
 ) -> Option<AnyElement> {
     let handoff = asked(machine, session, detail)?;
     let limit = &handoff.limit;
-    let happened = limit.happened(account_of(machine, limit)) + &limit.resets(now_ms()).unwrap_or_default();
+    let happened = limit.happened(account_of(machine, limit).as_deref()) + &limit.resets(now_ms()).unwrap_or_default();
     let can = !handoff.candidates.is_empty();
     let said = |size: f32| div().text_size(px(size));
     let body = div()
@@ -189,7 +184,7 @@ pub(in crate::ui) fn render(
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("司令塔の引き継ぎ"),
+                        .child(i18n::text("orchestration-handoff")),
                 ),
         )
         .child(
@@ -211,7 +206,11 @@ pub(in crate::ui) fn render(
                     said(12.)
                         .debug_selector(|| "handoff-about".into())
                         .text_color(NEUTRAL_400())
-                        .child(if can { ABOUT } else { NONE_CAN }),
+                        .child(i18n::text(if can {
+                            "orchestration-handoff-about"
+                        } else {
+                            "orchestration-handoff-none"
+                        })),
                 ),
         )
         .when(can, |b| b.child(render_models(machine, handoff, detail, tall, cx)))
@@ -293,7 +292,7 @@ fn render_models(
                     )
                     .child(quiet(agent_label(of))),
             )
-            .when(i == 0, |b| b.child(quiet("おすすめ")));
+            .when(i == 0, |b| b.child(quiet(i18n::text("orchestration-handoff-best"))));
         (radios.option(i, row))
             .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
             .focus_ring(radios.focus(i))
@@ -341,13 +340,13 @@ fn render_foot(
     };
     let stop = |id: &str| (detail.over).stop_in(format!("{id}-{}", handoff.id), &detail.permission_scroll, cx);
     let keep_label = match (step, picked) {
-        (Step::Sending { hands_over: false, .. }, _) => "送信中…",
-        (_, Some(_)) => "切り替えない",
-        (_, None) => "閉じる",
+        (Step::Sending { hands_over: false, .. }, _) => "common-sending",
+        (_, Some(_)) => "orchestration-handoff-keep",
+        (_, None) => "common-close",
     };
     let go_label = match step {
-        Step::Sending { hands_over: true, .. } => "引き継いでいます…",
-        _ => "引き継いで続行",
+        Step::Sending { hands_over: true, .. } => "orchestration-handoff-going",
+        _ => "orchestration-handoff-go",
     };
     let staying = handoff.limit.staying(now_ms());
     let keep_look = if picked.is_some() { Look::Quiet } else { Look::Secondary };
@@ -369,9 +368,10 @@ fn render_foot(
                     .debug_selector(|| "handoff-error".into())
                     .text_color(DESTRUCTIVE())
                     .child(why.clone()),
-                (_, Some(_)) => said
-                    .text_color(NEUTRAL_500())
-                    .child(format!("「切り替えない」なら、{staying}")),
+                (_, Some(_)) => said.text_color(NEUTRAL_500()).child(i18n::text_with(
+                    "orchestration-not-switched",
+                    [("stays", staying.into())],
+                )),
                 (_, None) => said.text_color(NEUTRAL_500()).child(staying),
             }
         }))
@@ -384,7 +384,7 @@ fn render_foot(
                 .child(button(
                     &stop("handoff-keep"),
                     "handoff-keep",
-                    keep_label,
+                    i18n::text(keep_label),
                     keep_look,
                     answer(None),
                 ))
@@ -392,7 +392,7 @@ fn render_foot(
                     button(
                         &stop("handoff-go"),
                         "handoff-go",
-                        go_label,
+                        i18n::text(go_label),
                         Look::Primary,
                         answer(Some(to)),
                     )
@@ -404,7 +404,7 @@ fn render_foot(
 fn button(
     stop: &Stop,
     id: &'static str,
-    label: &'static str,
+    label: Cow<'static, str>,
     look: Look,
     act: Option<impl Fn(&mut Window, &mut App) + 'static>,
 ) -> Ringed<Hovered<Stateful<Div>>> {
@@ -487,13 +487,17 @@ impl Root {
         };
         let refused = (!result.ok).then(|| {
             let why = result.error.clone();
-            why.unwrap_or_else(|| "うまくいきませんでした。もう一度押してください。".to_owned())
+            why.unwrap_or_else(|| i18n::text("orchestration-handoff-failed").into())
         });
         if let Some(at) = (live.handoffs_left.iter()).position(|left| left.waiting() == Some(request_id)) {
             if let Step::Sending { name, .. } = live.handoffs_left.remove(at).card.step
                 && let Some(says) = refused.or_else(|| result.warning.clone())
             {
-                self.notice = Some(format!("「{name}」の引き継ぎ：{says}").into());
+                let notice = i18n::text_with(
+                    "orchestration-handoff-notice",
+                    [("session", name.into()), ("says", says.into())],
+                );
+                self.notice = Some(notice.into());
                 cx.notify();
             }
             return;

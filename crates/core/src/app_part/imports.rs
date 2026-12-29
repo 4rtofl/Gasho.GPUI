@@ -30,6 +30,7 @@ use gasho_wasm_host::wasmtime::{self, Result, StoreContextMut};
 use gasho_wasm_host::wasmtime_wasi::{WasiCtxView, WasiView};
 use serde_json::{Map, Value};
 
+use crate::i18n;
 use crate::state::ClientToHub;
 
 /// How long a call of the daemon part or the hub part is waited for: a little longer than gasho-hub waits (120 s).
@@ -37,9 +38,17 @@ pub const CALL_WAIT: Duration = Duration::from_secs(130);
 /// How long a shared value's saving is waited for.
 const SHARED_WAIT: Duration = Duration::from_secs(10);
 
-pub const NO_ANSWER: &str = "Gasho サーバーから答えがありませんでした。";
-pub const NOT_SENT: &str = "Gasho サーバーに送れませんでした。";
-const BAD_JSON: &str = "値が JSON ではありません。";
+pub fn no_answer() -> String {
+    i18n::text("plugins-call-no-answer").into()
+}
+
+pub fn not_sent() -> String {
+    i18n::text("plugins-call-not-sent").into()
+}
+
+fn bad_json() -> PluginError {
+    PluginError::User(i18n::text("plugins-call-bad-json").into())
+}
 
 /// What the app part reads of the working servers, as this app last heard of them.
 #[derive(Clone, Debug, Default)]
@@ -359,9 +368,16 @@ pub async fn call(
     options: CallOptions,
 ) -> std::result::Result<String, PluginError> {
     let Ok(params) = serde_json::from_str::<Value>(&params) else {
-        return Err(PluginError::User(BAD_JSON.into()));
+        return Err(bad_json());
     };
-    let written = || ctx.writes.contains(&method).then(|| format!("{}：{method}", ctx.name));
+    let written = || {
+        ctx.writes.contains(&method).then(|| {
+            i18n::text_with(
+                "plugins-log-call",
+                [("name", ctx.name.as_str().into()), ("method", method.as_str().into())],
+            )
+        })
+    };
     let summary = options.summary.or_else(written);
     let (request_id, answer) = ctx.waiting.ask();
     let sent = ctx.hub.send(ClientToHub::PluginRequest {
@@ -375,16 +391,16 @@ pub async fn call(
     });
     if let Err(why) = sent {
         ctx.waiting.forget(&request_id);
-        return Err(PluginError::User(if why.is_empty() { NOT_SENT.into() } else { why }));
+        return Err(PluginError::User(if why.is_empty() { not_sent() } else { why }));
     }
     let wait = (options.timeout_ms).map_or(CALL_WAIT, |ms| Duration::from_millis(ms.into()).min(CALL_WAIT));
     match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Ok(v))) => Ok(v.to_string()),
         Ok(Ok(Err(why))) => Err(PluginError::User(why)),
-        Ok(Err(_)) => Err(PluginError::User(NO_ANSWER.into())),
+        Ok(Err(_)) => Err(PluginError::User(no_answer())),
         Err(_) => {
             ctx.waiting.forget(&request_id);
-            Err(PluginError::User(NO_ANSWER.into()))
+            Err(PluginError::User(no_answer()))
         }
     }
 }
@@ -430,7 +446,7 @@ impl<T: Send + 'static> shared::HostWithStore<T> for PartData {
         let ctx = ctx_of(accessor);
         async move {
             let Ok(value) = serde_json::from_str::<Value>(&value) else {
-                return Ok(Err(PluginError::User(BAD_JSON.into())));
+                return Ok(Err(bad_json()));
             };
             let (request_id, answer) = ctx.waiting.ask();
             let sent = ctx.hub.send(ClientToHub::PluginShared {
@@ -441,7 +457,7 @@ impl<T: Send + 'static> shared::HostWithStore<T> for PartData {
             });
             if sent.is_err() {
                 ctx.waiting.forget(&request_id);
-                return Ok(Err(PluginError::User(NOT_SENT.into())));
+                return Ok(Err(PluginError::User(not_sent())));
             }
             let r = match tokio::time::timeout(SHARED_WAIT, answer).await {
                 Ok(Ok(Ok(_))) => {
@@ -451,7 +467,7 @@ impl<T: Send + 'static> shared::HostWithStore<T> for PartData {
                 Ok(Ok(Err(why))) => Err(PluginError::User(why)),
                 _ => {
                     ctx.waiting.forget(&request_id);
-                    Err(PluginError::User(NO_ANSWER.into()))
+                    Err(PluginError::User(no_answer()))
                 }
             };
             Ok(r)

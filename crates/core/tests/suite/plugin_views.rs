@@ -13,9 +13,9 @@
 use gasho_gpui_core::plugin::{PartKind, PluginInfo};
 use gasho_gpui_core::plugin_host::Ran;
 use gasho_gpui_core::plugin_views::{
-    AnswerPick, AppTries, DrawnOn, Events, Moves, NO_PART, Notice, NoticeButton, Renders, STARTING, ScreenAction,
-    Source, Told, Tone, Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on,
-    latest_reply, no_part, slot, sources,
+    AnswerPick, AppTries, DrawnOn, Events, Moves, Notice, NoticeButton, Renders, ScreenAction, Source, Told, Tone,
+    Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part,
+    no_part_runs, slot, sources, starting,
 };
 use gasho_gpui_core::state::MachineInfo;
 use serde_json::{Value, json};
@@ -229,7 +229,7 @@ fn a_session_s_view_is_drawn_on_its_own_working_server_alone() {
     assert!(why(&elsewhere, &machines(), Some("m1")).starts_with("m1 で"));
     // Of no working server's, none runs it.
     let nowhere = by_daemon(json!({}));
-    assert_eq!(why(&nowhere, &machines(), None), NO_PART);
+    assert_eq!(why(&nowhere, &machines(), None), no_part_runs());
 }
 
 /// 4rtofl/Gasho.Epic#1677：描く部分がまだ動いていない view は、起動しているあいだは「起動しています…」、失敗したときは
@@ -243,7 +243,7 @@ fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
         no_part(&i, &c.contribution, PartKind::Hub, &machines(), machine)
     };
     let hub = |state: Value| json!({"hub": state, "daemon": {}});
-    assert_eq!(why(hub(json!({"state": "stopped"})), json!(["hub"]), None), STARTING);
+    assert_eq!(why(hub(json!({"state": "stopped"})), json!(["hub"]), None), starting());
     assert_eq!(
         why(
             hub(json!({"state": "failed", "error": "落ちました"})),
@@ -256,20 +256,20 @@ fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
         why(hub(json!({"state": "failed"})), json!(["hub"]), None),
         "プラグインを動かせませんでした。"
     );
-    assert_eq!(why(hub(json!({"state": "off"})), json!(["hub"]), None), NO_PART);
+    assert_eq!(why(hub(json!({"state": "off"})), json!(["hub"]), None), no_part_runs());
     // The hub part's place is its own, whatever the daemon part does.
     let both = json!({"hub": {"state": "failed", "error": "落ちました"}, "daemon": {"m1": {"state": "stopped"}}});
     assert_eq!(why(both.clone(), json!(["hub"]), None), "落ちました");
     assert_eq!(
         why(both, json!(["hub", "daemon"]), None),
-        STARTING,
+        starting(),
         "another part may draw it soon"
     );
 
     // The daemon part, of no working server's: as it stands on any of them.
     let daemon =
         |m1: &str, m2: &str| json!({"daemon": {"m1": {"state": m1}, "m2": {"state": m2, "error": "m2 で落ちました"}}});
-    assert_eq!(why(daemon("stopped", "failed"), json!(["daemon"]), None), STARTING);
+    assert_eq!(why(daemon("stopped", "failed"), json!(["daemon"]), None), starting());
     assert_eq!(why(daemon("old", "failed"), json!(["daemon"]), None), "m2 で落ちました");
     assert_eq!(why(daemon("offline", "old"), json!(["daemon"]), None), OLD_DAEMON);
     assert_eq!(why(daemon("old", "running"), json!(["daemon"]), Some("m1")), OLD_DAEMON);
@@ -280,7 +280,7 @@ fn a_view_with_no_part_running_yet_says_that_one_starts_or_why_it_failed() {
     // For a working server: as it stands there alone, with its name.
     assert_eq!(
         why(daemon("stopped", "failed"), json!(["daemon"]), Some("m1")),
-        STARTING
+        starting()
     );
     assert_eq!(
         why(daemon("stopped", "failed"), json!(["daemon"]), Some("m2")),

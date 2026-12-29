@@ -222,7 +222,7 @@ fn shell_mode_rejects_attachments_and_send_validation() {
     q.add_incoming(vec![mk_nodedup("note.txt", b"hi".to_vec())], vec![], false);
     assert_eq!(
         validate_send("!ls", &q, false),
-        Err("シェルのコマンドには、ファイルを添付できません。添付を外してください。")
+        Err("シェルのコマンドには、ファイルを添付できません。添付を外してください。".into())
     );
     // Attachments-only message is valid in normal mode.
     assert_eq!(validate_send("   ", &q, false), Ok(()));
