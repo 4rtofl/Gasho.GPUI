@@ -259,7 +259,7 @@ impl Drawing {
             .justify_between()
             .gap(px(8.))
             .px(px(4.))
-            .tw_text_xs()
+            .tw_text_xs_by(self.scale)
             .font_weight(FontWeight::MEDIUM)
             .text_color(MUTED_FG())
             .child(

@@ -5692,6 +5692,66 @@ impl Root {
             suggested,
         } = file;
         let agent = self.download_agent.clone();
+        let (from_machine, from_session) = (machine.clone(), session_id.clone());
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move {
+                hub::download_media(&agent, &server, &device, &from_machine, &from_session, &path, &dest).await
+            },
+            cx,
+        );
+    }
+
+    /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
+    /// file is known by while it is saved.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    fn save_as(
+        &mut self,
+        path: String,
+        suggested: String,
+        save: impl FnOnce(&std::path::Path) -> Result<u64, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let op_id = self.next_op_id();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if detail.saving_file.is_some() {
+            return;
+        }
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        detail.saving_file = Some((op_id, path));
+        detail.error = None;
+        detail.notice = None;
+        cx.notify();
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move { save(&dest) },
+            cx,
+        );
+    }
+
+    /// Asks where to keep a file in the OS's dialog, first called `suggested`, and has `work` write it there, as the
+    /// save `op_id` of the session `session_id` on `machine`.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_as<F>(
+        &mut self,
+        op_id: u64,
+        machine: String,
+        session_id: String,
+        suggested: String,
+        work: impl FnOnce(PathBuf) -> F + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: std::future::Future<Output = Result<u64, hub::Error>> + Send + 'static,
+    {
         let dir = default_download_dir();
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -5714,9 +5774,8 @@ impl Root {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
                             && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                            && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
-                            detail.saving_file = None;
                             let error = ("error", e.to_string().into());
                             detail.error = Some(i18n::text_with("app-save-where-failed", [error]).into());
                             trial::told_of_file(detail, &path);
@@ -5727,29 +5786,12 @@ impl Root {
                     return;
                 }
             };
-            let dest_for_work = picked.clone();
-            let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
-            let download = cx.background_executor().spawn(async move {
-                hub::download_media(
-                    &agent,
-                    &server,
-                    &device,
-                    &machine_for_work,
-                    &session_for_work,
-                    &path_for_work,
-                    &dest_for_work,
-                )
-                .await
-            });
-            let result = download.await;
+            let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&machine, &session_id)
-                    && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                    && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
-                    detail.saving_file = None;
                     match result {
                         Ok(_) => {
                             detail.error = None;
@@ -6075,6 +6117,9 @@ impl Render for Root {
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
+        let mut dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = match (&live.route, &live.detail, alone) {
             // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
@@ -6093,9 +6138,8 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown()
-                        && !self.sidebar.narrow
-                        && self.dock_layout(main_width).is_none(),
+                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    under_tabs: dock.take_if(|_| window_controls::shown()),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -6177,9 +6221,11 @@ impl Render for Root {
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
         #[cfg(not(feature = "just-chat"))]
         let chat_stopped = None::<gpui::Empty>;
-        let dock = self
-            .dock_layout(main_width)
-            .map(|layout| self.parts.docked(layout, main_width));
+        // The page of a session not shown has no row of tabs to have it under.
+        let dock = match (dock, self.dock_layout(main_width)) {
+            (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
+            (dock, _) => dock,
+        };
         // One over the page keeps the mouse for itself.
         let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()
@@ -7598,12 +7644,12 @@ impl Root {
             "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
-            "escape" if viewing => self.close_viewer(cx),
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
+            "escape" if viewing => self.close_viewed(cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
+            "left" if viewing => self.step_viewer(-1, cx),
+            "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -9281,6 +9327,15 @@ impl Root {
     /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
     fn viewer_shown(&self) -> bool {
         !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    }
+
+    /// Closes the image or the file seen over the window: one opened from another file there goes back to that file.
+    fn close_viewed(&mut self, cx: &mut Context<Self>) {
+        if self.detail_mut().is_some_and(trial::close_inner_file) {
+            cx.notify();
+        } else {
+            self.close_viewer(cx);
+        }
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {

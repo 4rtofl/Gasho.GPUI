@@ -49,6 +49,7 @@ settings-theme-words = nasin kule kule
 settings-text-size = suli pi sitelen toki
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = ni li sitelen toki lon tenpo pali. sitelen lon poki sitelen li ante ala. nasin ni li lon ilo ni taso.
+settings-text-size-description-plugins = ni li suli pi sitelen toki lon tenpo pali, li suli pi sitelen lon ilo sin. sitelen pi poki sitelen en nena li ante ala. nasin ni li lon ilo ni taso.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(nanpa wan)
 settings-text-size-reset = o tawa nanpa wan

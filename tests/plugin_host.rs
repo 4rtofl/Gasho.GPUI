@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What this app tells the plugins since plugin API 2.2, what they keep on this device, and the pictures of a tree
-// (src/plugin_host.rs): 4rtofl/Gasho.GPUI#861's completion conditions 2, 4 and 9.
+// (crates/core/src/plugin_host.rs): 4rtofl/Gasho.GPUI#861's completion conditions 2, 4 and 9.
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]

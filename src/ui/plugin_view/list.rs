@@ -5,7 +5,7 @@
 //! The sessions in the categories of a plugin (`sessionCategories`), which the sidebar of Gasho Canary lists in place of
 //! the worktrees (4rtofl/Gasho.GPUI#845), as gasho-web's `useSessionListMode`: the tree its hub part gives of them is
 //! asked for with `plugin.view.contributions`, again as the part says it changed, and kept while the connection is down.
-//! What the sidebar draws of it is in `ui/sidebar/plugin_list.rs`, and what it is made of in `src/session_list.rs`.
+//! What the sidebar draws of it is in `ui/sidebar/plugin_list.rs`, and what it is made of in `crates/core/src/session_list.rs`.
 //!
 //! A session dropped in another category is told to the part, and shows there until the part gives the tree it made of it:
 //! that tree says where it is.

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-### Why an answer from a server did not come whole, or at all (src/http.rs, src/http/native.rs). Each also follows what
+### Why an answer from a server did not come whole, or at all (crates/core/src/http.rs, crates/core/src/http/native.rs). Each also follows what
 ### could not be done and a colon.
 
 # The connection was closed.

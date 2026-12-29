@@ -318,8 +318,8 @@ fn gasho_canary_has_the_trial_features() {
 }
 
 /// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
-/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
-/// tried in `file_viewer/tests.rs`.)
+/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing.
+/// (Gasho Canary's Viewer is tried in `file_viewer/tests.rs`.)
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_opens_no_viewer_of_a_file() {
@@ -384,6 +384,18 @@ fn gasho_opens_no_viewer_of_a_file() {
     redraw(&root, cx);
     assert!(!viewing(&root, cx));
     assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+
+    // A PDF that is all text shows it.
+    root.update(cx, |root, cx| {
+        root.open_file("a.pdf".into(), cx);
+        let file = json!({"path": "a.pdf", "size": 4, "mtime": 1, "text": "%PDF", "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-file-text"));
     assert!(!drawn(cx, "panel-file-viewer"));
     assert_eq!(hub.routes(), Vec::<String>::new());
 }
