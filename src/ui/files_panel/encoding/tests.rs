@@ -11,7 +11,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::super::Write;
+use super::super::NewFile;
 use super::{CHOICES, label, taken, unshown};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
@@ -215,9 +215,9 @@ fn a_file_made_anew_is_read_in_no_encoding_picked_before() {
         root.open_folder(String::new(), cx);
         let folder = root.dock.read(cx).files.key(true).expect("the folder").clone();
         let path = "a.txt".to_owned();
-        let write = Write::Create { folder, path };
+        let new = NewFile { folder, path };
         root.dock
-            .update(cx, |dock, _| dock.files.writes.insert("make".into(), write));
+            .update(cx, |dock, _| dock.files.new_files.insert("make".into(), new));
         let made = json!({"ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}});
         root.panel_file_result("make", &serde_json::from_value(made).unwrap(), cx);
     });

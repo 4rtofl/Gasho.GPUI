@@ -67,14 +67,13 @@ fn editing_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str,
         let files = &root.dock.read(cx).files;
         let key = key(session_id, path);
         let draft = files.drafts.get(&key)?;
-        let unsaved = draft.dirty(cx);
         Some(Editing {
             text: draft.input.read(cx).text().to_owned(),
-            unsaved,
-            saving: files.saving(&key),
-            refused: draft.conflict,
-            error: draft.error.clone(),
-            saved: draft.saved_at.is_some() && !unsaved && draft.error.is_none(),
+            unsaved: draft.state.unsaved(),
+            saving: draft.state.saving(),
+            refused: draft.state.conflict(None).is_some(),
+            error: draft.state.error().map(str::to_owned),
+            saved: draft.state.saved_at().is_some(),
         })
     })
 }
@@ -344,6 +343,21 @@ fn a_save_that_failed_says_why_and_is_sent_again_over_the_same_version() {
         };
         assert_eq!(editing(&root, cx, NOTES), Some(failed));
     }
+}
+
+#[test]
+fn a_save_that_cannot_be_sent_says_why_and_is_not_waited_for() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _next) = notes(&mut app, "after");
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.ws = None;
+    });
+    save(&root, cx);
+    let draft = editing(&root, cx, NOTES).expect("the draft");
+    assert!(draft.error.is_some() && draft.unsaved && !draft.saving, "{draft:?}");
 }
 
 // gasho-daemon before the one that says what it wrote.
