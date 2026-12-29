@@ -32,6 +32,7 @@ fn the_default_build_is_gasho() {
     assert_eq!(edition::NAME, "Gasho");
     assert_eq!(edition::APP_ID, "gasho-gpui");
     assert_eq!(edition::BUNDLE_ID, "org.4rtofl.gasho-gpui");
+    assert_eq!(edition::TOAST_ACTIVATOR, 0x939e9d7a_4ed2_4587_a0cd_b6ca23f1317a);
     assert_eq!(app_icon::APP_ID, edition::APP_ID);
     assert_eq!(
         config_files(),
@@ -52,6 +53,7 @@ fn the_canary_build_is_gasho_canary() {
     assert_eq!(edition::NAME, "Gasho Canary");
     assert_eq!(edition::APP_ID, "gasho-gpui-canary");
     assert_eq!(edition::BUNDLE_ID, "org.4rtofl.gasho-gpui-canary");
+    assert_eq!(edition::TOAST_ACTIVATOR, 0x9c3fc8ae_ebc6_4aca_b800_00956b71a743);
     assert_eq!(app_icon::APP_ID, edition::APP_ID);
     assert_eq!(
         config_files(),

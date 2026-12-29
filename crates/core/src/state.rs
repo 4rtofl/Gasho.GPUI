@@ -20,9 +20,9 @@ use web_time::Instant;
 use crate::automation::{Automation, AutomationRun};
 #[cfg(feature = "canary")]
 use crate::browser;
-use crate::bulk_update::version_key;
 use crate::i18n;
 use crate::plugin::{PluginCatalog, PluginInfo};
+use crate::version::version_key;
 use crate::worktree::{self, WorktreeEntry};
 
 /// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
@@ -2802,6 +2802,16 @@ pub struct TranscriptEntry {
     /// Not of the shape this app reads: kept without its blocks, so that its row says it cannot be shown.
     #[serde(skip)]
     pub unreadable: bool,
+}
+
+impl TranscriptEntry {
+    /// Whether the person said it: not the results of the agent's tool calls, which are the user's too, nor what Claude
+    /// told a subagent (a user's entry of its sidechain).
+    pub fn sent_by_person(&self) -> bool {
+        self.role == TranscriptRole::User
+            && !self.is_sidechain
+            && !(self.blocks.iter()).all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
+    }
 }
 
 /// A turn of a conversation: one instruction of the person's, and what came of it until the next (Gasho.Hub's
