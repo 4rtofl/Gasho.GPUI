@@ -13,11 +13,11 @@
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_host::Ran;
 use gasho_gpui::plugin_views::{
-    AnswerPick, AppTries, DrawnOn, Events, Moves, Notice, NoticeButton, Renders, ScreenAction, Source, Told, Tone,
-    Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part,
-    no_part_runs, slot, sources, starting,
+    AnswerPick, AppTries, DrawnOn, Events, HeaderItem, Moves, Notice, NoticeButton, Renders, ScreenAction, Source,
+    Told, Tone, Unanswered, ViewAttachment, ViewFor, ViewKey, ViewOpen, ViewParts, contributed, drawn_on, header_items,
+    latest_reply, no_part, no_part_runs, slot, sources, starting,
 };
-use gasho_gpui::state::MachineInfo;
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use serde_json::{Value, json};
 
 fn info(extra: Value) -> PluginInfo {
@@ -942,6 +942,228 @@ fn a_plugin_for_plugin_api_2_1_has_nothing_of_2_2() {
     }
     assert_eq!(slot("sessionHeader"), Some("session-header"));
     assert_eq!(slot("worktreeTabs"), Some("worktree-tabs"));
+}
+
+/// The plugin `id`, shown as `name`, for the plugin API 2 `api`, with `contributes`; its daemon part runs on m1.
+fn grouping(id: &str, name: &str, api: &str, contributes: Value) -> PluginInfo {
+    info(json!({"id": id, "daemon": {"m1": {"state": "running", "wasm": true}},
+        "manifest": {"id": id, "name": name, "version": "1.0.0", "api": api,
+            "wasm": {"api": api, "daemon": "daemon.wasm", "contributes": contributes}}}))
+}
+
+/// What the header over a session of m1, of which `more`, has of `plugins`: a panel as "plugin/id", a group as
+/// "id:label[its panels]", each with its order.
+fn header_of(plugins: &[PluginInfo], more: Value) -> Vec<String> {
+    let mut session = json!({"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true, "startedAt": 1});
+    session
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let session: SessionInfo = serde_json::from_value(session).unwrap();
+    header_items(plugins, &machines(), &Ran::default(), "m1", &session)
+        .into_iter()
+        .map(|item| {
+            let order = item.order();
+            match item {
+                HeaderItem::Panel(of) => format!("{}/{} {order}", of.plugin, of.contribution.id),
+                HeaderItem::Group(group) => {
+                    let panels: Vec<_> = (group.panels.iter())
+                        .map(|of| format!("{}/{}", of.plugin, of.contribution.id))
+                        .collect();
+                    format!("{}:{}[{}] {order}", group.id, group.label, panels.join(" "))
+                }
+            }
+        })
+        .collect()
+}
+
+/// 4rtofl/Gasho.GPUI#1069 (2): a group two plugins declare is one, with the panels of both, and is as the first of them by
+/// name says, however gasho-hub lists them.
+#[test]
+fn a_group_two_plugins_declare_is_one_as_the_first_by_name_says() {
+    let of = |id: &str, name: &str, order: u32| {
+        let declared = json!({"id": "github", "label": format!("{name} の"), "icon": format!("{id}-icon"),
+            "title": format!("{name} を開く"), "order": order});
+        grouping(
+            id,
+            name,
+            "2.3",
+            json!({"sessionPanelGroups": [declared], "sessionPanel": [{"id": "list", "label": "一覧", "group": "github"}]}),
+        )
+    };
+    // By their names, not by their ids: in lower case, as their buttons go.
+    let (first, second) = (of("z", "alpha", 700), of("a", "Bravo", 100));
+    for plugins in [[first.clone(), second.clone()], [second, first]] {
+        assert_eq!(header_of(&plugins, json!({})), ["github:alpha の[z/list a/list] 700"]);
+        let session: SessionInfo =
+            serde_json::from_value(json!({"sessionId": "s1", "cwd": "/repo", "status": "idle"})).unwrap();
+        let items = header_items(&plugins, &machines(), &Ran::default(), "m1", &session);
+        let [HeaderItem::Group(group)] = items.as_slice() else {
+            panic!("{items:?}")
+        };
+        assert_eq!(
+            (group.icon.as_deref(), group.title.as_deref()),
+            (Some("z-icon"), Some("alpha を開く"))
+        );
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1069 (3): a panel of a group no plugin declares is on its own; so is one of a group whose
+/// declaration is not of its shape, or whose plugin is turned off.
+#[test]
+fn a_panel_of_a_group_not_declared_is_on_its_own() {
+    let of = |groups: Value| {
+        grouping(
+            "kit",
+            "Kit",
+            "2.3",
+            json!({"sessionPanelGroups": groups, "sessionPanel": [
+                {"id": "a", "label": "A", "group": "github"}, {"id": "b", "label": "B", "group": "github"},
+                {"id": "c", "label": "C", "group": 5}]}),
+        )
+    };
+    let alone = ["kit/a 500", "kit/b 500", "kit/c 500"];
+    for groups in [
+        json!([]),
+        json!({"id": "github", "label": "GitHub"}),
+        json!([{"id": "other", "label": "GitHub"}]),
+        json!([{"id": "github"}, {"id": "github", "label": 5}, {"label": "GitHub"}, null]),
+    ] {
+        assert_eq!(header_of(&[of(groups.clone())], json!({})), alone, "{groups}");
+    }
+    let declared = json!([{"id": "github", "label": "GitHub", "icon": 5, "title": [], "order": "1"}]);
+    assert_eq!(
+        header_of(&[of(declared.clone())], json!({})),
+        ["github:GitHub[kit/a kit/b] 500", "kit/c 500"]
+    );
+    let mut off = grouping("off", "Off", "2.3", json!({"sessionPanelGroups": declared}));
+    off.enabled = false;
+    assert_eq!(header_of(&[of(json!([])), off], json!({})), alone);
+}
+
+/// 4rtofl/Gasho.GPUI#1069 (4): a group with one panel over the session is that panel, at its own order; with none, it is
+/// nothing. Those left out are the panels for another repository or agent, with no label, or not on the working server.
+#[test]
+fn a_group_of_one_panel_over_the_session_is_that_panel() {
+    let github = json!({"owner": "4rtofl", "repo": "demo", "name": "demo", "url": "https://github.com/4rtofl/demo"});
+    let git = grouping(
+        "git",
+        "Git",
+        "2.3",
+        json!({"sessionPanelGroups": [{"id": "github", "label": "GitHub", "order": 50}], "sessionPanel": [
+            {"id": "issues", "label": "Issues", "order": 300, "when": "github", "group": "github"},
+            {"id": "claude", "label": "Claude", "order": 310, "agents": ["claude"], "group": "github"},
+            {"id": "item", "group": "github"}]}),
+    );
+    let mut elsewhere = grouping(
+        "elsewhere",
+        "Elsewhere",
+        "2.3",
+        json!({"sessionPanel": [{"id": "away", "label": "Away", "group": "github"}]}),
+    );
+    elsewhere.daemon = serde_json::from_value(json!({"m2": {"state": "running", "wasm": true}})).unwrap();
+    let plugins = [git, elsewhere];
+    for (more, expected) in [
+        (
+            json!({"github": github}),
+            vec!["github:GitHub[git/issues git/claude] 50"],
+        ),
+        (json!({}), vec!["git/claude 310"]),
+        (json!({"github": github, "agent": "codex"}), vec!["git/issues 300"]),
+        (json!({"agent": "codex"}), vec![]),
+    ] {
+        assert_eq!(header_of(&plugins, more.clone()), expected, "{more}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1069 (5): the panels of a group go by their order, then by their plugins' names; the group is at its
+/// order, or, with none, at the least of those of its panels over the session.
+#[test]
+fn a_group_is_at_its_order_and_its_panels_go_by_theirs() {
+    let of = |groups: Value| {
+        [
+            grouping(
+                "github",
+                "GitHub",
+                "2.3",
+                json!({"sessionPanel": [
+                    {"id": "projects", "label": "Projects", "order": 340, "group": "github"},
+                    {"id": "actions", "label": "Actions", "order": 320, "group": "github"},
+                    {"id": "gone", "label": "Gone", "order": 1, "agents": ["codex"], "group": "github"},
+                    {"id": "early", "label": "Early", "order": 100},
+                    {"id": "late", "label": "Late", "order": 330}]}),
+            ),
+            grouping(
+                "git",
+                "Git",
+                "2.3",
+                json!({"sessionPanelGroups": groups, "sessionPanel": [
+                    {"id": "pulls", "label": "Pull requests", "order": 320, "group": "github"},
+                    {"id": "plain", "label": "Plain"}]}),
+            ),
+        ]
+    };
+    let group = "github:GitHub[git/pulls github/actions github/projects]";
+    assert_eq!(
+        header_of(&of(json!([{"id": "github", "label": "GitHub"}])), json!({})),
+        [
+            "github/early 100".to_owned(),
+            format!("{group} 320"),
+            "github/late 330".to_owned(),
+            "git/plain 500".to_owned()
+        ]
+    );
+    for (order, at) in [(50, 0), (400, 2), (900, 3)] {
+        let groups = json!([{"id": "github", "label": "GitHub", "order": order}]);
+        let items = header_of(&of(groups), json!({}));
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[at], format!("{group} {order}"));
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1069 (6): what a plugin for a plugin API before 2.3 writes of groups is as if it was not written: it
+/// puts no panel of its own in one, nor declares one for the others.
+#[test]
+fn a_plugin_before_plugin_api_2_3_has_no_groups() {
+    let of = |id: &str, api: &str, groups: Value| {
+        grouping(
+            id,
+            id,
+            api,
+            json!({"sessionPanelGroups": groups, "sessionPanel": [
+                {"id": "a", "label": "A", "order": 1, "group": "github"},
+                {"id": "b", "label": "B", "order": 2, "group": "github"}]}),
+        )
+    };
+    let declared = || json!([{"id": "github", "label": "GitHub"}]);
+    let old = of("old", "2.2", declared());
+    assert_eq!(
+        contributed(std::slice::from_ref(&old), "sessionPanel", true)[0]
+            .contribution
+            .group,
+        None
+    );
+    assert_eq!(
+        header_of(&[old.clone(), of("p", "2.3", json!([]))], json!({})),
+        ["old/a 1", "p/a 1", "old/b 2", "p/b 2"]
+    );
+    // One another plugin declares takes none of them in either.
+    assert_eq!(
+        header_of(&[old, of("p", "2.3", declared())], json!({})),
+        ["old/a 1", "github:GitHub[p/a p/b] 1", "old/b 2"]
+    );
+    // Before 2.2 there is no order: they are at the end.
+    assert_eq!(
+        header_of(&[of("older", "2.1", declared())], json!({})),
+        ["older/a inf", "older/b inf"]
+    );
+    for api in ["2.3", "2.10"] {
+        assert_eq!(
+            header_of(&[of("new", api, declared())], json!({})),
+            ["github:GitHub[new/a new/b] 1"],
+            "{api}"
+        );
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#852 (2): the tabs of a worktree in a plugin's tree, whatever holds them.

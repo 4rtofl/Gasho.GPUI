@@ -885,14 +885,15 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
 }
 
 // 4rtofl/Gasho.GPUI#852 (9): a plugin whose screens are all of plugin API 2 names that alone. It is added and updated as
-// far as this Gasho draws them, and the card of one for a later one says that this Gasho cannot use it.
+// far as this Gasho draws them, and the card of one for a later one says that this Gasho cannot use it. That is up to 2.3
+// (4rtofl/Gasho.GPUI#1069 (1)).
 #[test]
 fn a_plugin_for_plugin_api_2_can_be_used_up_to_the_one_drawn_here() {
     let (major, minor) = WASM_API.split_once('.').unwrap();
     let minor: u32 = minor.parse().unwrap();
-    assert_eq!((major, minor), ("2", 2));
+    assert_eq!((major, minor), ("2", 3));
     let later = format!("2.{}", minor + 1);
-    for api in ["2.0", "2.1", WASM_API] {
+    for api in ["2.0", "2.1", "2.2", WASM_API] {
         assert!(api_supported(api), "{api}");
     }
     for api in [later.as_str(), "2.10", "2", "2.", "2.2.0", "2.x", "3.0"] {
