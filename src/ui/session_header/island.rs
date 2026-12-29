@@ -56,6 +56,11 @@ const FOLDS_AFTER: Duration = Duration::from_millis(250);
 const GATHERED_UNDER: f32 = 700.;
 /// …and where it is as narrow as this, the branch has less room.
 const NARROW: f32 = 560.;
+/// Where it is narrower than this, a panel lying over most of it, the open island has 「…」 and its 「×」 alone: the name would
+/// have less than 60px beside the files and them…
+const BARE_UNDER: f32 = 270.;
+/// …and this stays clear at each side of it.
+const BARE_BESIDE: f32 = 4.;
 /// The gap between its buttons.
 const GAP: f32 = 4.;
 /// How much wider than an icon's the button of a group is, for its chevron.
@@ -233,20 +238,44 @@ pub(in crate::ui) fn focused(root: &Root, window: &Window, cx: &App) -> bool {
     root.island.on && root.island.focus.contains_focused(window, cx)
 }
 
-/// Whether the plugins' buttons are gathered where the conversation is `room` wide: where it is narrow, or the open island
-/// would not hold them all. `added`: the plugins have something of their own in the header; `worded`: the state is told in
-/// words.
-fn gathers(buttons: &[HeaderButton], added: bool, worded: bool, several: bool, room: f32) -> bool {
-    let files = |button: &HeaderButton| matches!(button, HeaderButton::Files { .. });
-    if !added && buttons.iter().all(files) {
-        return false;
+/// What of its own the open island has beside 「…」.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holds {
+    /// All: there is no 「…」.
+    All,
+    /// The plugins' buttons are gathered under 「…」.
+    Gathered,
+    /// All but its 「×」 is.
+    Bare,
+}
+
+impl Holds {
+    /// What stays clear at each side of the island.
+    fn beside(self) -> f32 {
+        if self == Self::Bare { BARE_BESIDE } else { BESIDE }
     }
-    let holds = name_width(room)
-        + if worded { WORDS } else { 0. }
-        + if several { SIZE + GAP } else { 0. }
-        + buttons.iter().map(button_width).sum::<f32>()
-        + END;
-    room < GATHERED_UNDER || FRAME + holds > room - BESIDE * 2.
+}
+
+/// What the island holds where the conversation is `room` wide: the plugins' buttons are gathered where it is narrow, or
+/// the open island would not hold them all. `added`: the plugins have something of their own in the header; `worded`: the
+/// state is told in words.
+fn holds(buttons: &[HeaderButton], added: bool, worded: bool, several: bool, room: f32) -> Holds {
+    let files = |button: &HeaderButton| matches!(button, HeaderButton::Files { .. });
+    let state = if worded { WORDS } else { 0. };
+    let branches = if several { SIZE + GAP } else { 0. };
+    let beside_name = state + branches;
+    if room < BARE_UNDER + beside_name {
+        return Holds::Bare;
+    }
+    if !added && buttons.iter().all(files) {
+        return Holds::All;
+    }
+    let wide = name_width(room) + beside_name + buttons.iter().map(button_width).sum::<f32>() + END;
+    if room < GATHERED_UNDER || FRAME + wide > room - BESIDE * 2. {
+        Holds::Gathered
+    } else {
+        Holds::All
+    }
 }
 
 fn button_width(button: &HeaderButton) -> f32 {
@@ -266,22 +295,25 @@ impl Root {
         main - self.dock_layout(main).map_or(0., |dock| dock.width)
     }
 
-    /// Whether the header is an island whose 「…」 has the plugins' buttons.
-    pub(super) fn gathered(&self, cx: &App) -> bool {
+    /// What the header holds as an island, over an open session.
+    fn island_holds(&self, cx: &App) -> Option<Holds> {
         let Screen::Connected(live) = &self.screen else {
-            return false;
+            return None;
         };
-        let Some((machine, session)) = live.open_session().filter(|_| self.island.on) else {
-            return false;
-        };
+        let (machine, session) = live.open_session().filter(|_| self.island.on)?;
         let worded = super::state(live, machine, session, &self.island.moving).is_some();
-        gathers(
+        Some(holds(
             &buttons(live, machine, session, &self.panel),
             !plugin_view::header(live, cx).is_empty(),
             worded,
             session.repos.len() > 1,
             self.island_room(),
-        )
+        ))
+    }
+
+    /// Whether the header is an island whose 「…」 has the plugins' buttons.
+    pub(super) fn gathered(&self, cx: &App) -> bool {
+        matches!(self.island_holds(cx), Some(Holds::Gathered | Holds::Bare))
     }
 
     /// The list the island is, if one: none once what it is of is gone.
@@ -339,6 +371,9 @@ impl Root {
             return None;
         };
         let (machine, session) = live.open_session()?;
+        if self.island_holds(cx) == Some(Holds::Bare) {
+            return Some(MORE);
+        }
         let place = Place::of(live, machine, session);
         Some(match (&place.repo, &place.branch) {
             (Repo::Several, _) => REPOS,
@@ -361,8 +396,8 @@ impl Root {
     /// Closes the island's list, back to the open island: the keys, where they were in the list, go to what opened it.
     fn leave_header_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let opened_by = match self.popover {
-            Some(Popover::Repos) => Some(REPOS),
-            Some(Popover::HeaderMore) => Some(MORE),
+            Some(Popover::Repos) if self.island_holds(cx) != Some(Holds::Bare) => Some(REPOS),
+            Some(Popover::Repos | Popover::HeaderMore) => Some(MORE),
             _ => None,
         };
         let by_keys = focused(self, window, cx) && by_keyboard(cx);
@@ -427,22 +462,27 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     };
     let room = root.island_room();
     let over = &root.island.moving;
-    let gathered = root.gathered(cx);
-    let (kept, under_more): (Vec<_>, Vec<_>) = buttons(live, machine, session, &root.panel)
-        .into_iter()
-        .partition(|button| !gathered || matches!(button, HeaderButton::Files { .. }));
+    let holds = root.island_holds(cx).unwrap_or(Holds::All);
+    let (kept, under_more): (Vec<_>, Vec<_>) =
+        buttons(live, machine, session, &root.panel)
+            .into_iter()
+            .partition(|button| match holds {
+                Holds::All => true,
+                Holds::Gathered => matches!(button, HeaderButton::Files { .. }),
+                Holds::Bare => false,
+            });
     let island = DynamicIsland::new("header-island")
         .state(root.island_shown(cx))
         .on_state_change(cx.listener(|root, to: &DynamicIslandState, window, cx| root.island_to(*to, window, cx)))
         .avatar_content(avatar(live, machine, session, over))
-        .expanded_content(open(root, live, (machine, session), kept, gathered, room, cx));
+        .expanded_content(open(root, live, (machine, session), kept, holds, room, cx));
     // A finger does not leave: its 「×」 alone folds it there.
     let island = if touch::on() {
         island
     } else {
         island.expand_on_hover(FOLDS_AFTER)
     };
-    let most = room - BESIDE * 2.;
+    let most = room - holds.beside() * 2.;
     let island = match root.island.listed {
         Some(List::Group) => match root.open_group() {
             Some(group) => {
@@ -474,12 +514,21 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
             let added = plugin_view::header(live, cx);
             // What it has around its buttons, and 「戻る」 with the line after it.
             let around = 2. + 12. + RING * 2. + SIZE + GAP + 5. + GAP;
-            let wide = if added.is_empty() {
+            let whereabouts = if holds == Holds::Bare {
+                let place = Place::of(live, machine, session);
+                whereabouts(root, &place, session, name_width(room), cx)
+            } else {
+                Vec::new()
+            };
+            let wide = if added.is_empty() && whereabouts.is_empty() {
                 around + under_more.iter().map(button_width).sum::<f32>()
             } else {
                 LIST
             };
-            island.list_content(px(wide.min(LIST).min(most)), more(root, live, under_more, added, cx))
+            island.list_content(
+                px(wide.min(LIST).min(most)),
+                more(root, live, whereabouts, under_more, added, cx),
+            )
         }
         None => island,
     };
@@ -601,26 +650,34 @@ fn button(
 }
 
 /// What the open island holds after the agent's mark: where the session is, its state where that is told in words, the
-/// buttons and what the plugins put in the header themselves (「…」 for them where they are `gathered`), and its 「×」.
+/// buttons and what the plugins put in the header themselves (「…」 for what it does not have of them, as it `holds`), and
+/// its 「×」.
 fn open(
     root: &Root,
     live: &Live,
     (machine, session): (&MachineInfo, &SessionInfo),
     kept: Vec<HeaderButton>,
-    gathered: bool,
+    holds: Holds,
     room: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let stops = &root.tab_sort.stops;
     let header = &live.plugin_views.header;
     let place = Place::of(live, machine, session);
-    let state = super::state(live, machine, session, &root.island.moving);
+    let bare = holds == Holds::Bare;
+    // The dot at the agent's mark tells it too.
+    let state = super::state(live, machine, session, &root.island.moving).filter(|_| !bare);
+    let whereabouts = if bare {
+        Vec::new()
+    } else {
+        whereabouts(root, &place, session, name_width(room), cx)
+    };
     let kept = kept.into_iter().map(|button| {
         let open = matches!(&button, HeaderButton::Group(group)
             if root.popover == Some(Popover::PanelGroup) && header.group.as_deref() == Some(group.id.as_str()));
         draw_button(button, open, Look::Island, stops, header, cx)
     });
-    let more = gathered.then(|| {
+    let more = (holds != Holds::All).then(|| {
         button(
             MORE,
             ("ellipsis", ICON),
@@ -631,10 +688,10 @@ fn open(
             |root, window, cx| root.toggle_header_list(Popover::HeaderMore, Some(BACK.into()), window, cx),
         )
     });
-    let added = if gathered {
-        Vec::new()
-    } else {
+    let added = if holds == Holds::All {
         plugin_view::header(live, cx)
+    } else {
+        Vec::new()
     };
     let close = button(
         CLOSE,
@@ -648,17 +705,19 @@ fn open(
     div()
         .id("island-open")
         .min_w_0()
-        .max_w(px(room - BESIDE * 2. - FRAME))
+        .max_w(px(room - holds.beside() * 2. - FRAME))
         .flex()
         .items_center()
         .gap(px(GAP))
-        .children(whereabouts(root, &place, session, name_width(room), cx))
+        .children(whereabouts)
         .children(state.map(|state| div().debug_selector(|| "header-state".into()).flex_none().child(state)))
         .child(
             div()
                 .id("header-buttons")
                 .debug_selector(|| "header-buttons".into())
-                .min_w_0()
+                // Of the plugins' own, there may be more than there is room for. The app's buttons have theirs: the name
+                // gives way.
+                .map(|b| if added.is_empty() { b.flex_none() } else { b.min_w_0() })
                 .p(px(RING))
                 .flex()
                 .items_center()
@@ -669,7 +728,7 @@ fn open(
                 .children(more)
                 .children(added),
         )
-        .child(line())
+        .when(!bare, |b| b.child(line()))
         .child(close)
 }
 
@@ -716,7 +775,10 @@ fn whereabouts(root: &Root, place: &Place, session: &SessionInfo, most: f32, cx:
                     graph_open,
                     stops,
                     cx,
-                    |root, _, cx| root.open_graph(None, cx),
+                    |root, _, cx| {
+                        root.leave_gathered();
+                        root.open_graph(None, cx);
+                    },
                 ),
             ]
         }
@@ -726,7 +788,10 @@ fn whereabouts(root: &Root, place: &Place, session: &SessionInfo, most: f32, cx:
                 .when(graph_open, |b| b.underline())
                 .hover_now(|b| b.underline());
             let repo = repo.clone();
-            let graph = act(cx, move |root, _, cx| root.open_graph(repo.clone(), cx));
+            let graph = act(cx, move |root, _, cx| {
+                root.leave_gathered();
+                root.open_graph(repo.clone(), cx);
+            });
             vec![stops.stop(GRAPH, cx).button(control, Some(graph)).into_any_element()]
         }
         (Repo::One { name, url }, _) => {
@@ -736,7 +801,11 @@ fn whereabouts(root: &Root, place: &Place, session: &SessionInfo, most: f32, cx:
                     let control = named("meta-repo", name, does("tabs-repo-on-github"))
                         .cursor_pointer()
                         .hover_now(|b| b.underline());
-                    let opens = act(cx, move |_, _, cx| cx.open_url(&url));
+                    let opens = act(cx, move |root, _, cx| {
+                        root.leave_gathered();
+                        cx.open_url(&url);
+                        cx.notify();
+                    });
                     vec![
                         stops
                             .stop("meta-repo", cx)
@@ -773,10 +842,12 @@ fn repos(session: &SessionInfo, stops: &Stops, cx: &Context<Root>) -> impl IntoE
         .children(rows)
 }
 
-/// 「戻る」, the plugins' buttons gathered, on as many lines as they take, and what the plugins put in the header.
+/// 「戻る」, where the session is (`whereabouts`) and the buttons the island does not have beside 「…」, on as many lines as
+/// they take, and what the plugins put in the header.
 fn more(
     root: &Root,
     live: &Live,
+    whereabouts: Vec<AnyElement>,
     gathered: Vec<HeaderButton>,
     added: Vec<AnyElement>,
     cx: &Context<Root>,
@@ -805,6 +876,7 @@ fn more(
         .gap(px(GAP))
         .child(back)
         .child(line())
+        .children(whereabouts)
         .children(buttons)
         .children(added)
 }
