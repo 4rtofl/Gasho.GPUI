@@ -298,7 +298,7 @@ fn the_lists_of_the_header_are_over_the_instruction_being_read(app: &mut TestApp
     let repos = json!([{"path": "/repo/a", "branch": "main"}, {"path": "/repo/b", "branch": "main"}]);
     tells(&root, m1(json!({"repos": repos})), cx);
     has(&root, plugins(), cx);
-    cx.simulate_resize(size(px(800.), px(900.)));
+    cx.simulate_resize(size(px(770.), px(900.)));
     root.update(cx, |root, _| root.detail_mut().unwrap().scroll_to_bottom());
     settle(&root, cx);
     let pill = bounds("sent-prompts-pill", cx).expect("it is said").center();

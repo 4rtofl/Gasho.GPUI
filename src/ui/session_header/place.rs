@@ -16,6 +16,7 @@ use super::super::icons::icon;
 use super::super::session_tabs::{agent_mark, other_account, repo_list};
 use super::super::theme::*;
 use super::super::{Live, Popover, Root, tooltip};
+use super::LIST_PRIORITY;
 
 /// Where a session is.
 pub(in crate::ui) struct Place {
@@ -199,6 +200,9 @@ fn part(id: &'static str, says: String) -> gpui::Stateful<Div> {
         .tooltip(tooltip::text(says))
 }
 
+/// From the top of the name to 6px over where the lists of the header open, at its foot.
+const UNDER: f32 = 26.;
+
 /// "複数のリポジトリ…", and while it is open, the list of them under it.
 fn repos(session: &SessionInfo, open: bool, says: String, cx: &Context<Root>) -> impl IntoElement + use<> {
     let button = part("meta-repos", says)
@@ -212,5 +216,5 @@ fn repos(session: &SessionInfo, open: bool, says: String, cx: &Context<Root>) ->
         .min_w_0()
         .flex()
         .child(button)
-        .when(open, |b| b.child(repo_list(&session.repos, 20., cx)))
+        .when(open, |b| b.child(repo_list(&session.repos, UNDER, LIST_PRIORITY, cx)))
 }

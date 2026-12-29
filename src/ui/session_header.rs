@@ -36,6 +36,9 @@ pub(super) use group::State;
 use place::{Place, Shown};
 
 const HEIGHT: f32 = 44.;
+/// Where the lists of the header are drawn among what is deferred: over the instruction being read, at the top of the
+/// conversation, which is deferred with the popovers (1) and after them. The dialogs, deferred later still, are over them.
+const LIST_PRIORITY: usize = super::dialogs::MODAL_PRIORITY;
 /// How wide the row is at least to have when the session was last used and its cost, and the repository's name.
 const USED_FROM: f32 = 700.;
 const REPO_FROM: f32 = 560.;

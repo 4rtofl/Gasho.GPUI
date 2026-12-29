@@ -2162,12 +2162,17 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
                 .child(i18n::text("tabs-repos")),
         )
-        .when(open, |b| b.child(repo_list(repos, 16., cx)))
+        .when(open, |b| b.child(repo_list(repos, 16., 1, cx)))
 }
 
 /// The repositories in the session's folder, 6px under what opened them, `under` px high: picking one opens it on
-/// GitHub.
-pub(super) fn repo_list(repos: &[SessionRepo], under: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// GitHub. It is drawn at `priority` among what is deferred.
+pub(super) fn repo_list(
+    repos: &[SessionRepo],
+    under: f32,
+    priority: usize,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let text = |repo: &SessionRepo, muted: bool| {
         let detail = [
             repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
@@ -2273,7 +2278,7 @@ pub(super) fn repo_list(repos: &[SessionRepo], under: f32, cx: &Context<Root>) -
             ),
         8.,
     ))
-    .with_priority(1)
+    .with_priority(priority)
 }
 
 #[cfg(all(test, target_os = "linux"))]

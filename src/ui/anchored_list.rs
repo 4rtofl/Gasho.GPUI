@@ -110,6 +110,7 @@ pub(super) struct AnchoredList {
     scroll: ScrollHandle,
     rows: Vec<AnyElement>,
     look: Look,
+    priority: usize,
     on_out: Option<OnOut>,
 }
 
@@ -123,12 +124,20 @@ impl AnchoredList {
             scroll: scroll.clone(),
             rows,
             look: Look::AT_REST,
+            priority: 1,
             on_out: None,
         }
     }
 
     pub(super) fn look(mut self, look: Look) -> Self {
         self.look = look;
+        self
+    }
+
+    /// Where it is drawn among what is deferred, rather than with the popovers (1).
+    #[cfg(feature = "canary")]
+    pub(super) fn priority(mut self, priority: usize) -> Self {
+        self.priority = priority;
         self
     }
 
@@ -192,7 +201,7 @@ impl RenderOnce for AnchoredList {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         canvas(
             move |button, window, cx| {
-                let (side, nearer) = (self.side, px(self.look.nearer));
+                let (side, nearer, priority) = (self.side, px(self.look.nearer), self.priority);
                 // In what is seen of the window, from whose corner its room is measured.
                 let seen = super::touch::visible(window);
                 let button = Bounds::new(button.origin - seen.origin, button.size);
@@ -212,7 +221,7 @@ impl RenderOnce for AnchoredList {
                 } else {
                     button.bottom() + GAP - nearer
                 };
-                window.defer_draw(list, point(room.left, top) + seen.origin, 1, None);
+                window.defer_draw(list, point(room.left, top) + seen.origin, priority, None);
             },
             |_, (), _, _| {},
         )

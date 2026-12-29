@@ -17,6 +17,7 @@ use super::super::icons::icon;
 use super::super::pickers::menu_item;
 use super::super::theme::*;
 use super::super::{Popover, Root, Screen, SidePanel, tooltip, touch};
+use super::LIST_PRIORITY;
 use super::buttons::{GroupButton, HeaderButton, PanelButton, buttons};
 
 /// How wide the list is, its border too.
@@ -45,6 +46,7 @@ pub(in crate::ui) fn list(
         .map(|(i, panel)| row(panel, i, active == Some(i), on).into_any_element())
         .collect();
     let list = AnchoredList::new("panel-group-menu", Side::Roomier, WIDTH, scroll, rows)
+        .priority(LIST_PRIORITY)
         .on_mouse_down_out(on.listener(|root: &mut Root, _, _, cx| root.dismiss_popover(cx)));
     // It goes by the left edge of what it is in.
     div().absolute().top_0().right_0().h_full().w(px(WIDTH)).child(list)
