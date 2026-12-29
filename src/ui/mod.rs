@@ -51,7 +51,6 @@ mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
 mod input;
-#[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
 mod lazy_rows;
@@ -77,6 +76,7 @@ mod question_bubble;
 mod radios;
 mod range;
 mod reactions;
+mod reading;
 mod reconnect;
 mod ref_card;
 mod registered_again;
@@ -92,6 +92,8 @@ mod screens;
 mod scrollbar;
 mod search_bar;
 mod select;
+#[cfg(feature = "canary")]
+mod session_header;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -112,13 +114,11 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../tests/common/mod.rs"]
-mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
+pub mod traffic_lights;
 mod trail;
 mod trial;
 mod unanswered;
@@ -155,7 +155,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model;
-use gasho_gpui::notify;
+use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
@@ -181,6 +181,8 @@ use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui_test_support as test_hub;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px,
@@ -287,7 +289,6 @@ pub enum Route {
     Plugins,
     /// The automations of the working servers, shown in the sidebar.
     Automations,
-    #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
     /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
@@ -581,7 +582,6 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
-    #[cfg(feature = "just-chat")]
     Chat,
     Go(Route),
     /// The Reactions screen, at the one opened last (gasho-web's `go({ name: "automations" })`).
@@ -628,7 +628,6 @@ struct Live {
     /// What was sent of the Senjus and is not answered yet (the trial feature senju).
     senju: screens::SenjuOps,
     route: Route,
-    #[cfg(feature = "just-chat")]
     chat: just_chat::ChatPage,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
@@ -931,7 +930,7 @@ fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
-    format!("{what}: {}", why_failed(result)).into()
+    format!("{what}: {}", i18n::apart(&why_failed(result))).into()
 }
 
 /// Why what `result` answers failed, as gasho-hub said it.
@@ -957,6 +956,37 @@ pub enum Popover {
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
     Plus,
+    /// The panels of a group of plugins' buttons, from its button in the header.
+    #[cfg(feature = "canary")]
+    PanelGroup,
+    /// The plugins' buttons gathered in the header as an island, from its 「…」.
+    #[cfg(feature = "canary")]
+    HeaderMore,
+}
+
+impl Popover {
+    /// Whether it took the keys from the message box as it opened, for the window's own ([`Root::key_down`]).
+    fn takes_keys(self) -> bool {
+        match self {
+            Self::SentPrompts | Self::EffortSlider | Self::Model | Self::Effort | Self::Tools | Self::Plus => true,
+            #[cfg(feature = "canary")]
+            Self::PanelGroup => true,
+            #[cfg(feature = "canary")]
+            Self::HeaderMore => false,
+            Self::History | Self::Usage | Self::Repos => false,
+        }
+    }
+
+    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
+    /// goes through.
+    fn holds_tab(self) -> bool {
+        match self {
+            Self::Usage => false,
+            #[cfg(feature = "canary")]
+            Self::HeaderMore => false,
+            _ => true,
+        }
+    }
 }
 
 /// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
@@ -1684,13 +1714,15 @@ impl Detail {
     }
 
     /// Scrolls the transcript to the message sent at `row`, as gasho-web's `scrollToSent`: smoothly, or at once where
-    /// the OS asks for less motion. Nothing scrolls when it is there already.
-    fn scroll_to_sent(&mut self, row: usize, now: Instant, reduced: bool) {
+    /// the OS asks for less motion. Nothing scrolls when it is there already. `covered`: how much of the transcript's top
+    /// is under the header.
+    fn scroll_to_sent(&mut self, row: usize, covered: Pixels, now: Instant, reduced: bool) {
         let Some(bounds) = self.scroll.bounds_for_item(row) else {
             return;
         };
         let offset = self.scroll.offset();
-        let to = detail::sent_offset(bounds.top() - self.scroll.bounds().top(), self.scroll.max_offset().y);
+        let top = bounds.top() - self.scroll.bounds().top() - covered;
+        let to = detail::sent_offset(top, self.scroll.max_offset().y);
         if (to - offset.y).abs() < px(1.) {
             return;
         }
@@ -1829,12 +1861,11 @@ impl Live {
     /// Whether Chat is offered (the sidebar's item, the palette's, and opening it): Just Chat is installed and
     /// enabled, as gasho-web shows an enabled plugin's sidebar items. Its page tells why a working server cannot start
     /// one.
-    #[cfg(feature = "just-chat")]
     fn has_chat(&self) -> bool {
         gasho_gpui::plugin::installed_builtin(
             &self.machines.plugins,
-            gasho_gpui_just_chat::JustChat::ID,
-            gasho_gpui_just_chat::JustChat::API,
+            gasho_gpui::just_chat::JustChat::ID,
+            gasho_gpui::just_chat::JustChat::API,
         )
         .is_ok()
     }
@@ -2722,6 +2753,9 @@ pub struct Root {
     /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only where the trial feature ctrl-enter-send is Gasho's
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
+    /// The header over a session as an island, and whether it is one (header-island).
+    #[cfg(feature = "canary")]
+    island: session_header::Island,
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
@@ -2757,6 +2791,8 @@ impl Root {
         theme::set_egpui_theme(cx);
         #[cfg(feature = "canary")]
         let picked_theme = settings::themes::picked(saved.as_ref());
+        #[cfg(feature = "canary")]
+        let island = session_header::Island::new(settings::island::chosen(saved.as_ref()), cx);
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2979,6 +3015,8 @@ impl Root {
             chat_text_size,
             notify,
             ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            island,
             #[cfg(feature = "canary")]
             picked_theme,
             #[cfg(feature = "canary")]
@@ -3257,7 +3295,6 @@ impl Root {
             reaction_records: reactions::Records::default(),
             senju: screens::SenjuOps::default(),
             route: Route::Home,
-            #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
             ws: None,
             detail: None,
@@ -3372,7 +3409,6 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
-        #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         if after.restore {
             self.restore_selected(cx);
@@ -3492,7 +3528,6 @@ impl Root {
                 self.accounts.connection_lost();
                 self.automations.connection_lost();
                 self.reactions_connection_lost();
-                #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
             }
             ws::Event::Message(message) => {
@@ -3530,7 +3565,6 @@ impl Root {
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
-                #[cfg(feature = "just-chat")]
                 let chat_answer = live.chat.hub_message(&message, snapshot);
                 let restore = snapshot && std::mem::take(&mut self.restoring);
                 after.restore |= restore;
@@ -3791,10 +3825,8 @@ impl Root {
                     self.worktree_history_result(&request_id, &result, cx);
                     self.reactions_result(&request_id, &result, cx);
                     self.pin_result(&request_id, &result, cx);
-                    #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
-                #[cfg(feature = "just-chat")]
                 if let Some((id, result)) = chat_answer {
                     self.chat_plugin_result(&id, result, cx);
                 }
@@ -3857,7 +3889,6 @@ impl Root {
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
-                #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
                     // The name being changed too, unlike under an image, gives the keys to the Viewer.
                     if live.detail.as_ref().is_some_and(trial::viewing_file) {
@@ -4104,7 +4135,6 @@ impl Root {
                         window.focus(&self.focus(INPUT, cx), cx);
                     }
                 }
-                #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
@@ -4651,10 +4681,7 @@ impl Root {
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
         let input_request = request_id.clone();
         // Just Chat's box sends as a plugin's does in gasho-web (`sendFromPlugin`), which the operations log names.
-        #[cfg(feature = "just-chat")]
-        let via = (live.route == Route::JustChat).then(|| gasho_gpui_just_chat::JustChat::ID.to_owned());
-        #[cfg(not(feature = "just-chat"))]
-        let via = None;
+        let via = (live.route == Route::JustChat).then(|| gasho_gpui::just_chat::JustChat::ID.to_owned());
         // Up to 10 MB of files, encoded where the screen does not wait for them.
         let sent = live.send_with(move || ClientToHub::SessionInput {
             request_id: input_request,
@@ -5292,7 +5319,6 @@ impl Root {
         let shown = match live.route {
             Route::Session { .. } => true,
             Route::Automations => self.reactions.conversation_visible(live, self.sidebar.narrow),
-            #[cfg(feature = "just-chat")]
             Route::JustChat => live.chat.conversation_visible(live),
             _ => false,
         };
@@ -5581,8 +5607,8 @@ impl Root {
 
     /// A press in the conversation starts picking its text there (a word with two clicks, a paragraph with three), or
     /// with Shift, moves the pick's end there. The terminal gives up the focus to the window, as to a page's text
-    /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
-    /// may have just taken it (a field, a link).
+    /// pressed, for Ctrl+C to copy what is picked and not to interrupt, and a table in the file panel, for it not to
+    /// copy its cell; what else has it keeps it, as what is pressed may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if trial::press_beside_plugin_views(self, event.click_count, cx) {
             return;
@@ -5596,7 +5622,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window) || trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5636,7 +5662,10 @@ impl Root {
             return;
         }
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
-            trial::picked_of_viewed_file(self)
+            trial::picked_of_viewed_file(self, cx)
+        } else if trial::file_text_focused(self, window) {
+            // The table in the file panel copies the cell picked in it.
+            None
         } else {
             self.picked_text(cx)
         };
@@ -5952,6 +5981,7 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        trial::header_drawn(self);
         trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
@@ -5969,7 +5999,6 @@ impl Render for Root {
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
         self.sync_name_fields(cx);
-        #[cfg(feature = "just-chat")]
         self.sync_chat_name(cx);
         self.blur_waiting_fields(window, cx);
         self.sync_dialog_focus(cx);
@@ -6050,25 +6079,16 @@ impl Render for Root {
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
+            && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
             && !trial::file_encoding_focused(self, window, cx)
-            && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
+            && !trial::file_text_focused(self, window)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
-            && !(matches!(
-                self.popover,
-                Some(
-                    Popover::SentPrompts
-                        | Popover::EffortSlider
-                        | Popover::Model
-                        | Popover::Effort
-                        | Popover::Tools
-                        | Popover::Plus
-                )
-            ) && self.focus.is_focused(window))
+            && !(self.popover.is_some_and(Popover::takes_keys) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
             // The window has them for the card of what is asked.
@@ -6125,6 +6145,19 @@ impl Render for Root {
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
         trial::candidates_sorting_frame(self, window, cx);
+        // Before the places the window is dragged by: on macOS they are the app's too.
+        traffic_lights::lay(self, window);
+        if let Screen::Connected(live) = &self.screen {
+            // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
+            let tabs_first = matches!(
+                live.route,
+                Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
+            );
+            let chat_stopped = just_chat::stopped(live).is_some();
+            // What is told over the page is at the window's top in its place.
+            let told_over = live.protocol.is_some() || live.list_unread || self.notice.is_some() || chat_stopped;
+            traffic_lights::new_page(tabs_first, told_over);
+        }
         window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
@@ -6194,6 +6227,8 @@ impl Render for Root {
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
+                    #[cfg(feature = "canary")]
+                    island: self.island.spot(),
                 };
                 let transcript = self.parts.transcript();
                 let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
@@ -6238,7 +6273,6 @@ impl Render for Root {
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
             }
-            #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
@@ -6248,11 +6282,8 @@ impl Render for Root {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
-        #[cfg(feature = "just-chat")]
         let chat_stopped =
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
-        #[cfg(not(feature = "just-chat"))]
-        let chat_stopped = None::<gpui::Empty>;
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -6280,6 +6311,8 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .children(chat_stopped)
+            // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
+            .children(traffic_lights::band())
             .when(self.sidebar.narrow, |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -6365,7 +6398,18 @@ impl Render for Root {
                     .h_full()
                     .flex_none()
                     .flex()
-                    .child(sidebar::render(self, live, self.accounts.shown(), cx))
+                    .map(|b| match traffic_lights::corner() {
+                        // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
+                        Some(corner) => b.flex_col().child(corner).child(
+                            div()
+                                .debug_selector(|| "sidebar-beside".into())
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                        ),
+                        None => b.child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                    })
                     .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
                         b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
                     }),
@@ -6404,11 +6448,13 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Settings | Route::Accounts => {
-            Some(None)
-        }
-        #[cfg(feature = "just-chat")]
-        Route::JustChat => Some(None),
+        Route::Home
+        | Route::Devices
+        | Route::Plugins
+        | Route::Automations
+        | Route::JustChat
+        | Route::Settings
+        | Route::Accounts => Some(None),
         #[cfg(feature = "canary")]
         Route::Plugin(_) => Some(None),
     }
@@ -6473,25 +6519,25 @@ impl Root {
     fn on_notification_clicked(
         notification: &GashoNotification,
         cx: &mut Context<Self>,
-    ) -> impl FnOnce() + Send + 'static {
-        let (clicked, click) = async_channel::bounded::<()>(1);
+    ) -> impl FnOnce(Press) + Send + 'static {
+        let (clicked, click) = async_channel::bounded(1);
         let (id, machine, session_id) = (
             notification.id.clone(),
             notification.machine.clone(),
             notification.session_id.clone(),
         );
         cx.spawn(async move |this, cx| {
-            if click.recv().await.is_ok() {
+            if let Ok(press) = click.recv().await {
                 this.update(cx, |this, cx| {
-                    cx.activate(true);
+                    desktop_notices::bring_to_front(desktop_notices::BY_WINDOW, &press, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();
             }
         })
         .detach();
-        move || {
-            clicked.try_send(()).ok();
+        move |press| {
+            clicked.try_send(press).ok();
         }
     }
 }
@@ -7003,6 +7049,8 @@ impl Root {
             notify: &self.notify,
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
+            island: &self.island,
+            #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
             #[cfg(feature = "canary")]
             language: &self.language,
@@ -7056,7 +7104,6 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        #[cfg(feature = "just-chat")]
         if route == Route::JustChat {
             live.chat.enter();
         }
@@ -7106,7 +7153,6 @@ impl Root {
         if self.select_open() {
             self.keep_sidebar();
         }
-        #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         cx.notify();
     }
@@ -7325,7 +7371,6 @@ impl Root {
     fn open_sidebar_item(&mut self, open: Command, cx: &mut Context<Self>) {
         match open {
             Command::Go(route) => self.pick_page(route, cx),
-            #[cfg(feature = "just-chat")]
             Command::Chat => {
                 self.close_drawer(cx);
                 self.open_chat(cx);
@@ -7444,8 +7489,10 @@ impl Root {
                         session,
                         &self.parts.root_motion,
                     ),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
-                        .into_any_element(),
+                    toggle: (!trial::header_stays(self)).then(|| {
+                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
+                            .into_any_element()
+                    }),
                 }
             }
             _ => sidebar::TopBar::Logo,
@@ -7677,11 +7724,11 @@ impl Root {
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewed(cx),
+            // Before the images: a table takes ← and → too.
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
+            "left" | "right" if viewing => self.step_viewer(reading::step(&keystroke.key), cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -7691,11 +7738,12 @@ impl Root {
                     && self.panel_image_focused(window)
                     && self.panel_image_has_others() =>
             {
-                self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);
+                self.step_panel_image(reading::step(&keystroke.key), cx);
             }
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
+            "escape" if trial::escape_header(self, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             // The bubble over the conversation closes, and the agent goes on.
             "escape" if trial::escape_plugin_views(self, window, cx) => {}
@@ -7709,7 +7757,6 @@ impl Root {
                     && !m.platform
                     && self.popover == Some(Popover::EffortSlider)
                     && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
-            #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.escape_settings_field(window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
@@ -7772,9 +7819,8 @@ impl Root {
                     && self.card_key(keystroke.key.as_str(), window, cx) => {}
             // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
             "left" | "right"
-                if !m.modified()
-                    && !self.keys_owned()
-                    && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
+                if !m.modified() && !self.keys_owned() && self.flip_page(reading::step(&keystroke.key), window, cx) => {
+            }
             "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
                 && !viewing
@@ -7827,12 +7873,11 @@ impl Root {
         cx.notify();
     }
 
-    #[cfg(feature = "just-chat")]
     fn open_chat(&mut self, cx: &mut Context<Self>) {
         if matches!(&self.screen, Screen::Connected(live) if live.has_chat())
             && let Some(plugin) = builtin_plugins::REGISTERED
                 .iter()
-                .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+                .find(|plugin| plugin.id() == gasho_gpui::just_chat::JustChat::ID)
             && let Some(route) = plugin.route()
         {
             self.go(route, cx);
@@ -7894,7 +7939,6 @@ impl Root {
             Command::Launch => self.new_session(LaunchPlacement::Modal, cx),
             Command::Repos => trial::register_repos(self, window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
-            #[cfg(feature = "just-chat")]
             Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Reactions => self.open_reactions(cx),
@@ -8042,15 +8086,15 @@ impl Root {
                 Some(branch) => i18n::text_with("app-palette-branch", [("branch", branch.as_str().into())]),
                 None => i18n::text_with("app-palette-folder", [("folder", w.label.as_str().into())]),
             });
-            let description = [
-                w.repo.as_deref(),
-                several.then_some(w.machine_name.as_str()),
-                origin.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
+            let description = i18n::in_a_row(
+                [
+                    w.repo.as_deref(),
+                    several.then_some(w.machine_name.as_str()),
+                    origin.as_deref(),
+                ]
+                .into_iter()
+                .flatten(),
+            );
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
@@ -8075,7 +8119,7 @@ impl Root {
                     .then_with(|| a.session_id.cmp(&b.session_id))
             });
             let description = if several {
-                format!("{} · {}", w.title(), w.machine_name)
+                i18n::in_a_row([w.title(), &w.machine_name])
             } else {
                 w.title().to_owned()
             };
@@ -8722,7 +8766,7 @@ impl Root {
         };
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
-        let selected = match event.keystroke.key.as_str() {
+        let selected = match reading::along(&event.keystroke.key) {
             // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
@@ -8848,7 +8892,9 @@ impl Root {
     }
 
     fn header_open(&self) -> bool {
-        if self.roomy() {
+        if trial::header_stays(self) {
+            true
+        } else if self.roomy() {
             self.header.roomy
         } else {
             self.header.small
@@ -8891,6 +8937,8 @@ impl Root {
                 | Popover::SentPrompts
                 | Popover::Repos
                 | Popover::Plus => {}
+                #[cfg(feature = "canary")]
+                Popover::PanelGroup | Popover::HeaderMore => {}
             }
         }
         cx.notify();
@@ -9463,8 +9511,9 @@ impl Root {
     /// Scrolls the transcript to the message sent at its `row`, and closes the list of them.
     fn pick_sent_prompt(&mut self, row: usize, cx: &mut Context<Self>) {
         let reduced = anim::motion_reduced(cx);
+        let covered = px(trial::header_over_conversation(self));
         if let Some(detail) = self.detail_mut() {
-            detail.scroll_to_sent(row, cx.background_executor().now(), reduced);
+            detail.scroll_to_sent(row, covered, cx.background_executor().now(), reduced);
         }
         self.close_popover(cx);
     }
@@ -10066,6 +10115,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            island_header: false,
                             language: None,
                             plugin_kept: Default::default(),
                             #[cfg(feature = "canary")]
@@ -10297,7 +10347,6 @@ mod tests {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
             },
-            #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
             ws: None,
             // Read with its turns asked for, which came without: the conversation as a whole until a test gives it
@@ -10430,6 +10479,8 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            island: session_header::Island::new(false, cx),
             #[cfg(feature = "canary")]
             picked_theme: None,
             // On an OS in Japanese.

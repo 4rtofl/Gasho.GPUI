@@ -508,7 +508,7 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
         )
 }
 
-#[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     // The card is sidebar-items', Gasho Canary's: Gasho has one test of these, without the helpers of the others.
     #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]

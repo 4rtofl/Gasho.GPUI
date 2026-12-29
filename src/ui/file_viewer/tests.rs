@@ -3,14 +3,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708, in the modules named `pages`; those of #727 are on the
-//! files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#709, on a workbook; and those of #746, on
-//! a mail, with `mail/tests.rs`.
+//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
+//! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
+//! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
+//! of #746, on a mail, with `mail/tests.rs`.
 
 use std::path::Path;
 
 use gasho_gpui::i18n;
 
+use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::formats::{Contents, Format, Reads, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
@@ -290,6 +292,9 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+    // A table may be longer than a text shown as one.
+    assert!(format_for("a.csv", MAX_BYTES).is_ok());
+    assert!(format_for("a.tsv", MAX_BYTES).is_ok());
 }
 
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
@@ -297,7 +302,7 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
-    for name in ["notes.txt", "server.LOG", "data.csv", "main.rs"] {
+    for name in ["notes.txt", "server.LOG", "data.json", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
             assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
@@ -318,6 +323,29 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
     };
     for size in [json.max_bytes + 1, MAX_BYTES + 1] {
         assert_eq!(too_large(&json, "a.json", size), "10MB まで", "{size}");
+    }
+}
+
+// The panel shows it, as it does a text of any other name.
+#[test]
+fn a_text_that_tells_of_pdfs_is_a_pdf_by_its_name_alone() {
+    for (name, is_one) in [("a.pdf", true), ("a.doc", false), ("a.docx", false), ("a.txt", false)] {
+        let format = Format::of(name).unwrap();
+        assert_eq!(format.is_in("PDF は %PDF-1.7 で始まる"), is_one, "{name}");
+    }
+}
+
+#[test]
+fn a_sound_is_read_as_one_whatever_the_case_of_its_name() {
+    for (name, id) in [
+        ("a.mp3", "audio"),
+        ("a.wav", "audio"),
+        ("a.m4a", "audio"),
+        ("録音.FLAC", "audio"),
+        ("a.mp3.txt", "text"),
+        ("mp3", "text"),
+    ] {
+        assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
     }
 }
 
@@ -354,6 +382,1013 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("server.log.1"), "ファイル");
     assert_eq!(kind("server.log.2026-12-26"), "ファイル");
     assert_eq!(kind("a.7z"), "7Z ファイル");
+}
+
+/// The text of each paragraph of `body` that has any (`doc::body`).
+fn said(body: &str) -> Vec<String> {
+    body.split("</w:p>")
+        .map(|paragraph| {
+            let parts = paragraph.split('<').filter_map(|part| part.split_once('>'));
+            parts.map(|(_, text)| text).collect()
+        })
+        .filter(|text: &String| !text.is_empty())
+        .collect()
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
+    let body = super::doc::body(&document, None);
+    assert_eq!(
+        said(&body),
+        [
+            "日",
+            "本",
+            "中",
+            "品目",
+            "金額",
+            "りんご",
+            "赤",
+            "120 円",
+            "見出し",
+            "1.一つめ",
+            "2.二つめ",
+            "残る文字 &lt;&amp;&gt; ",
+        ]
+    );
+    assert_eq!(body.matches("<w:tr>").count(), 2);
+    assert_eq!(
+        body.matches(r#"<w:gridSpan w:val="2"/>"#).count(),
+        1,
+        "品目 is over two columns"
+    );
+}
+
+#[test]
+fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/japanese.doc")).unwrap();
+    let body = super::doc::body(&document, None);
+    assert_eq!(
+        said(&body),
+        [
+            "①一つめ",
+            "②二つめ",
+            "(ア)一つめ",
+            "(イ)二つめ",
+            "イ.一つめ",
+            "ロ.二つめ",
+            "第九条一つめ",
+            "第十条二つめ",
+            "九、一つめ",
+            "一〇、二つめ",
+            "１．一つめ",
+            "２．二つめ",
+            // 가 and 나, which the app's font does not have.
+            "1.一つめ",
+            "2.二つめ",
+            "イ-1その下",
+            "漢字(かんじ)を読む",
+            "済み✓",
+            "105H2消した",
+            "次のページ",
+            "章",
+            "次の節",
+        ]
+    );
+    let said = |text: &str| format!("</w:rPr>{}{text}</w:t>", super::doc::TEXT);
+    for part in [
+        &format!(r#"<w:vertAlign w:val="superscript"/>{}"#, said("5")),
+        &format!(r#"<w:vertAlign w:val="subscript"/>{}"#, said("2")),
+    ] {
+        assert_eq!(body.matches(part).count(), 1, "{part}");
+    }
+    let struck = body.split("<w:strike/>").nth(1).expect("消した is struck through");
+    assert!(struck[..struck.find("</w:r>").unwrap()].ends_with(&said("消した")));
+    for page in ["次のページ", "章", "次の節"] {
+        let before = &body[..body.find(page).unwrap()];
+        let paragraph = &before[before.rfind("<w:p>").unwrap()..];
+        assert!(
+            paragraph.contains("<w:pageBreakBefore/>"),
+            "{page} is at the top of one"
+        );
+    }
+    assert_eq!(body.matches("<w:pageBreakBefore/>").count(), 3);
+}
+
+/// What Word writes in a doc and LibreOffice, which wrote those of `tests/fixtures/word`, does not.
+mod doc {
+    use docboss_model::{
+        AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Hyperlink, Inline, Level, Media,
+        NumberFormat, NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent,
+        RunProperties, Section, SectionBreak, Table, TableCell, TableRow, VerticalAlign, VerticalMerge,
+    };
+
+    use super::super::doc::body;
+    use super::super::word;
+    use super::said;
+
+    fn run(content: RunContent) -> Inline {
+        Inline::Run(Run {
+            content: vec![content],
+            ..Run::default()
+        })
+    }
+
+    fn text(text: &str) -> Inline {
+        run(RunContent::Text(text.into()))
+    }
+
+    fn paragraph(inlines: Vec<Inline>) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines,
+            ..Paragraph::default()
+        })
+    }
+
+    /// The body of a doc of these sections, each on a page of its own.
+    fn body_of(sections: Vec<Vec<Block>>) -> String {
+        let mut document = Document::default();
+        for blocks in sections {
+            let mut section = Section::default();
+            section.properties.start = SectionBreak::NextPage;
+            section.blocks = blocks;
+            document.sections.push(section);
+        }
+        body(&document, None)
+    }
+
+    /// The level `level` of a list, with `text` before each of its paragraphs: the number, in the format `format`, where
+    /// it has `%1` for the first level.
+    fn level(level: u8, format: NumberFormat, text: &str) -> Level {
+        Level {
+            level,
+            format,
+            text: text.into(),
+            ..Level::default()
+        }
+    }
+
+    /// The paragraph `said`, at the level `level` of the list as `num_id` has it.
+    fn item(num_id: i64, level: u8, said: &str) -> Paragraph {
+        let mut item = Paragraph {
+            inlines: vec![text(said)],
+            ..Paragraph::default()
+        };
+        item.properties.numbering = Some(NumberingRef { num_id, level });
+        item
+    }
+
+    /// The list, as the paragraphs refer to it by `num_id`.
+    fn instance(num_id: i64) -> NumberingInstance {
+        NumberingInstance {
+            num_id,
+            abstract_id: 7,
+            ..NumberingInstance::default()
+        }
+    }
+
+    /// The body of a doc of `items`, with a list of these levels.
+    fn listed(levels: Vec<Level>, instances: Vec<NumberingInstance>, items: Vec<Paragraph>) -> String {
+        with_list(levels, instances, items.into_iter().map(Block::Paragraph).collect())
+    }
+
+    /// The body of a doc of `blocks`, with a list of these levels.
+    fn with_list(levels: Vec<Level>, instances: Vec<NumberingInstance>, blocks: Vec<Block>) -> String {
+        let mut document = Document::default();
+        document.numbering.abstracts = vec![AbstractNumbering { id: 7, levels }];
+        document.numbering.instances = instances;
+        document.sections.push(Section {
+            blocks,
+            ..Section::default()
+        });
+        body(&document, None)
+    }
+
+    /// `said` in a run of these properties.
+    fn text_of(properties: RunProperties, said: &str) -> Inline {
+        Inline::Run(Run {
+            properties,
+            content: vec![RunContent::Text(said.into())],
+        })
+    }
+
+    /// A table of these rows of cells, each as wide as told and with its text, on columns as wide as `grid`.
+    fn table(grid: &[i32], rows: &[&[(i32, &str)]]) -> Block {
+        let cell = |&(width, said): &(i32, &str)| {
+            let mut cell = TableCell::default();
+            cell.properties.width = Some(width);
+            cell.blocks = vec![paragraph(vec![text(said)])];
+            cell
+        };
+        let row = |cells: &&[(i32, &str)]| TableRow {
+            cells: cells.iter().map(cell).collect(),
+            ..TableRow::default()
+        };
+        Block::Table(Table {
+            grid: grid.to_vec(),
+            rows: rows.iter().map(row).collect(),
+            ..Table::default()
+        })
+    }
+
+    #[test]
+    fn the_text_of_the_shapes_in_a_group_is_kept() {
+        let shape = |said: &str| Drawing {
+            text_box: vec![paragraph(vec![text(said)])],
+            ..Drawing::default()
+        };
+        let group = |drawings: Vec<Drawing>| Drawing {
+            members: drawings
+                .into_iter()
+                .map(|drawing| GroupMember { x: 0, y: 0, drawing })
+                .collect(),
+            ..Drawing::default()
+        };
+        let drawn = group(vec![shape("申請"), group(vec![shape("承認")]), shape("発注")]);
+        let body = body_of(vec![vec![paragraph(vec![
+            text("流れ"),
+            run(RunContent::Drawing(drawn.into())),
+        ])]]);
+        assert_eq!(said(&body), ["流れ", "申請", "承認", "発注"]);
+    }
+
+    #[test]
+    fn what_a_field_without_a_result_draws_is_kept() {
+        for (instruction, drawn) in [
+            (
+                r#" EQ \* jc2 \* "Font:ＭＳ 明朝" \* hps10 \o\ad(\s\up 9(とう),東)"#,
+                "東(とう)",
+            ),
+            (r"eq \o\ac(○,印)", "印"),
+            (r"EQ \f(1,2)", "1/2"),
+            (r"EQ \o\ac(□,\f(a\,b,c))", "a,b/c"),
+            // Two rows of characters in one line.
+            (r"EQ \o(\s\up 8(株式),\s\do 3(会社))", "株式会社"),
+            (" MACROBUTTON NoMacro [ここをクリック] ", "[ここをクリック]"),
+            ("GOTOBUTTON 図1 図 1 を見る", "図 1 を見る"),
+            (r#" SYMBOL 183 \f "Symbol" \s 10 \h "#, "•"),
+            (r"SYMBOL 0xFC \f Wingdings", "✓"),
+            // None that is drawn.
+            (" PAGE ", ""),
+            ("EQUAL(1)", ""),
+            (" MACROBUTTON NoMacro", ""),
+            ("SYMBOL", ""),
+            ("", ""),
+            // Of a broken file.
+            (r"EQ \o\ad(\s\up 9(とう", "とう"),
+            (r"EQ \", ""),
+        ] {
+            let field = Inline::Field(Field {
+                instruction: instruction.into(),
+                result: Vec::new(),
+            });
+            let body = body_of(vec![vec![paragraph(vec![field, text("。")])]]);
+            assert_eq!(said(&body), [format!("{drawn}。")], "{instruction}");
+        }
+        let nested = format!("EQ {}", r"\s(".repeat(100_000));
+        let field = Inline::Field(Field {
+            instruction: nested,
+            result: Vec::new(),
+        });
+        body_of(vec![vec![paragraph(vec![field])]]);
+    }
+
+    #[test]
+    fn a_list_starts_again_where_the_doc_starts_it() {
+        let again = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            ..instance(2)
+        };
+        let mut own = level(0, NumberFormat::Decimal, "(%1)");
+        own.start = 5;
+        // With a level of its own, the start is in that.
+        let changed = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            level_overrides: vec![own],
+            ..instance(3)
+        };
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1.")],
+            vec![instance(1), again, changed],
+            vec![
+                item(1, 0, "起票"),
+                item(1, 0, "実装"),
+                item(2, 0, "確認"),
+                item(2, 0, "公開"),
+                item(1, 0, "続き"),
+                item(3, 0, "付録"),
+                item(3, 0, "索引"),
+            ],
+        );
+        assert_eq!(
+            said(&body),
+            ["1.起票", "2.実装", "1.確認", "2.公開", "3.続き", "(5)付録", "(6)索引"]
+        );
+    }
+
+    // Word shows the first of the cells alone.
+    #[test]
+    fn a_number_in_a_cell_joined_to_the_one_over_it_is_not_counted() {
+        let row = |merge: Option<VerticalMerge>| {
+            let mut cell = TableCell::default();
+            cell.properties.vertical_merge = merge;
+            cell.blocks = vec![Block::Paragraph(item(1, 0, "。"))];
+            TableRow {
+                cells: vec![cell],
+                ..TableRow::default()
+            }
+        };
+        let (first, under) = (Some(VerticalMerge::Restart), Some(VerticalMerge::Continue));
+        let table = Block::Table(Table {
+            grid: vec![1000],
+            rows: [None, first, under, None].map(row).into(),
+            ..Table::default()
+        });
+        let levels = vec![level(0, NumberFormat::Decimal, "%1")];
+        let body = with_list(levels, vec![instance(1)], vec![table]);
+        assert_eq!(said(&body), ["1。", "2。", "3。"]);
+        assert_eq!(body.matches("<w:vMerge/></w:tcPr><w:p/></w:tc>").count(), 1);
+    }
+
+    #[test]
+    fn a_number_goes_on_under_the_next_heading_where_the_doc_has_it_go_on() {
+        let mut article = level(1, NumberFormat::Decimal, "第%2条");
+        article.restart_after = Some(0);
+        // Not after an article, but after a chapter.
+        let mut note = level(3, NumberFormat::Decimal, "注%4");
+        note.restart_after = Some(1);
+        let levels = vec![
+            level(0, NumberFormat::Decimal, "第%1章"),
+            article,
+            level(2, NumberFormat::Decimal, "%3"),
+            note,
+        ];
+        let items = [0, 1, 2, 2, 3, 1, 2, 3, 0, 1, 2, 3].map(|level| item(1, level, "。"));
+        assert_eq!(
+            said(&listed(levels, vec![instance(1)], items.into())),
+            [
+                "第1章。",
+                "第1条。",
+                "1。",
+                "2。",
+                "注1。",
+                "第2条。",
+                "1。",
+                "注2。",
+                "第2章。",
+                "第3条。",
+                "1。",
+                "注1。"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_number_looks_as_the_text_after_it() {
+        let mut small = level(1, NumberFormat::Decimal, "%2)");
+        small.run.size = Some(18);
+        let items = [0, 1].map(|level| {
+            let mut heading = item(1, level, "概要");
+            heading.mark.bold = Some(true);
+            heading.mark.size = Some(32);
+            heading
+        });
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1."), small],
+            vec![instance(1)],
+            items.into(),
+        );
+        for number in [
+            r#"<w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">1.</w:t>"#,
+            r#"<w:rPr><w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">1)</w:t>"#,
+        ] {
+            assert!(body.contains(number), "{number} in {body}");
+        }
+    }
+
+    // Not every machine has the fonts of symbols.
+    #[test]
+    fn a_symbol_and_a_bullet_are_characters_that_other_fonts_have() {
+        for (font, character, drawn) in [
+            ("Wingdings", 0xF0FC, "✓"),
+            ("Wingdings", 0xF0E0, "→"),
+            ("Wingdings", 0xF083, "③"),
+            ("Wingdings", 0xF080, "⓪"),
+            ("Wingdings", 0xF078, "☒"),
+            ("Wingdings", 0xF0F3, "↔"),
+            ("Wingdings 2", 0xF0D1, "✗"),
+            ("Symbol", 0xF061, "α"),
+            ("Symbol", 0xF0A3, "≤"),
+            ("Wingdings 2", 0xF052, "☑"),
+            ("Webdings", 0xF061, "✓"),
+        ] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: character,
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert_eq!(said(&body), [drawn], "{character:X} of {font}");
+        }
+        // The upper part of a tall bracket, and a font whose symbols no other has.
+        for (font, character) in [("Symbol", "F0E9"), ("Webdings", "F021")] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: u32::from_str_radix(character, 16).unwrap(),
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert!(body.contains(&format!(r#"<w:sym w:font="{font}" w:char="{character}"/>"#)));
+        }
+        // As docboss-doc tells them: some it has made characters, whatever the font.
+        for (font, bullet, drawn) in [
+            ("Wingdings", "\u{F06C}", "●"),
+            ("Wingdings", "\u{F06E}", "■"),
+            ("Wingdings", "\u{F075}", "◆"),
+            ("Wingdings", "◦", "□"),
+            ("Wingdings", "▪", "□"),
+            ("Wingdings", "•", "▪"),
+            ("Wingdings", "➢", "➢"),
+            ("Wingdings", "✓", "✓"),
+            ("Symbol", "•", "•"),
+            ("Symbol", "▪", "♦"),
+            ("Wingdings 2", "▪", "▣"),
+            ("Wingdings 3", "❖", "◁"),
+            ("Arial", "▪", "▪"),
+            ("Webdings", "\u{F061}", "✓"),
+            ("ＭＳ 明朝", "\u{F021}", "•"),
+            ("Wingdings", "\u{E021}", "•"),
+            ("ＭＳ 明朝", "・", "・"),
+            // As Word 95 has them.
+            ("Wingdings", "§", "▪"),
+            ("Wingdings", "l", "●"),
+            ("Symbol", "·", "•"),
+            ("ＭＳ 明朝", "§", "§"),
+            // Its last two digits are those of ✗ in Wingdings.
+            ("Wingdings", "・", "・"),
+        ] {
+            let mut level = level(0, NumberFormat::Bullet, bullet);
+            level.run.fonts.ascii = Some(font.into());
+            let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // One that no other font has is that of the font itself, as in a text.
+        for (font, bullet, place) in [
+            ("Webdings", "\u{F021}", "F021"),
+            ("Wingdings", "*", "F02A"),
+            ("Webdings", "➢", "F0D8"),
+        ] {
+            let mut level = level(0, NumberFormat::Bullet, bullet);
+            level.run.fonts.ascii = Some(font.into());
+            let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
+            let drawn = format!(r#"<w:sym w:font="{font}" w:char="{place}"/>"#);
+            assert!(body.contains(&drawn), "{bullet:?} of {font}: {body}");
+        }
+        // Before Word 97 they were at the places of letters. Some of those are typed in Japanese, in the font for that.
+        for (font, text, drawn) in [
+            ("Symbol", "m", "μ"),
+            ("Symbol", "a×b\u{A0}c", "α×β\u{A0}χ"),
+            ("Symbol", "§¨´¶", "§¨´¶"),
+            ("Wingdings", "§¨", "§¨"),
+            ("Wingdings", "\u{FC}", "✓"),
+            ("ＭＳ 明朝", "m", "m"),
+        ] {
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
+            assert_eq!(said(&body), [drawn], "{text} of {font}");
+        }
+        // Word 95 opens in other languages alone. docboss-doc has read each byte of it as one of a text in its language:
+        // FE, which is ☑ in Wingdings, as ş in Turkish.
+        for (font, code_page, text, drawn) in [
+            ("Symbol", 1252, "3\u{A0}´\u{A0}5", "3\u{A0}×\u{A0}5"),
+            ("Symbol", 1251, "ґ", "×"),
+            ("Wingdings", 1252, "Ÿ", "•"),
+            ("Wingdings", 1251, "€", "⑧"),
+            ("Wingdings", 1254, "ş", "☑"),
+            ("Wingdings", 1257, "Ų", "➢"),
+            // One that the language has none for: which it was is lost.
+            ("Wingdings", 1253, "\u{FFFD}", "\u{FFFD}"),
+            ("Arial", 1251, "Ÿґ§", "Ÿґ§"),
+        ] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, text)])],
+                ..Section::default()
+            });
+            assert_eq!(said(&body(&document, Some(code_page))), [drawn], "{text} of {font}");
+        }
+        // An envelope, which no other font has: Word has it from 97 on where the letter is not.
+        for code_page in [Some(1252), None] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some("Wingdings".into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, "l* l")])],
+                ..Section::default()
+            });
+            let body = body(&document, code_page);
+            assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F02A"/>"#), "{body}");
+            assert_eq!(said(&body), ["● ●"]);
+        }
+        // No number, but what is written in its place.
+        let body = listed(
+            vec![level(0, NumberFormat::None, "注）")],
+            vec![instance(1)],
+            vec![item(1, 0, "火気厳禁")],
+        );
+        assert_eq!(said(&body), ["注）火気厳禁"]);
+    }
+
+    #[test]
+    fn a_word_with_its_ruby_does_not_look_as_a_note_before_it() {
+        let note = RunProperties {
+            bold: Some(true),
+            size: Some(32),
+            strike: Some(true),
+            vertical_align: Some(VerticalAlign::Superscript),
+            ..RunProperties::default()
+        };
+        let ruby = Inline::Field(Field {
+            instruction: r"EQ \o\ad(\s\up 9(とう),東)".into(),
+            result: Vec::new(),
+        });
+        let body = body_of(vec![vec![paragraph(vec![text_of(note, "注1"), ruby])]]);
+        assert_eq!(said(&body), ["注1東(とう)"]);
+        let word = r#"<w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">東(とう)</w:t></w:r>"#;
+        assert!(body.contains(word), "{body}");
+    }
+
+    // docboss-doc does not tell of the one it has taken.
+    #[test]
+    fn the_code_page_of_a_doc_before_word_97_is_the_one_its_text_was_read_in() {
+        let every = (1_u16..0x40).map(|language| 0x0400 | language).chain([0x0804]);
+        for (language, letters) in every.flat_map(|language| [(language, 100), (language, 0)]) {
+            let text: Vec<u8> = match language {
+                // Chinese, Japanese and Korean, with another character for the same two bytes in each.
+                0x0404 | 0x0804 | 0x0411 | 0x0412 => vec![0xB0, 0xA1],
+                _ => [vec![b'a'; letters], (0xC0..=0xFF).collect()].concat(),
+            };
+            // As Word 2 has it: the version of the format, the language, and where the text starts and ends.
+            let mut file = vec![0; 32];
+            file[..4].copy_from_slice(b"\xDB\xA5\x2D\0");
+            file[6..8].copy_from_slice(&language.to_le_bytes());
+            file[24] = 32;
+            file[28] = 32 + text.len() as u8;
+            file.extend(&text);
+            let document = docboss_doc::read(&file).unwrap();
+            let (read, _) = docboss_cfb::codepage::decode(word::code_page(language, &document), &text);
+            assert_eq!(said(&body(&document, None)), [read], "{language:X}");
+        }
+    }
+
+    // docboss-doc has each byte of it for a character, whatever the language.
+    #[test]
+    fn what_is_around_a_number_and_a_bullet_before_word_97_are_in_the_language_of_the_doc() {
+        let labelled = |code_page: u32, format: NumberFormat, font: Option<&str>, text: &str| {
+            let mut level = level(0, format, text);
+            level.run.fonts.ascii = font.map(Into::into);
+            let mut document = Document::default();
+            document.numbering.abstracts = vec![AbstractNumbering {
+                id: 7,
+                levels: vec![level],
+            }];
+            document.numbering.instances = vec![instance(1)];
+            document.sections.push(Section {
+                blocks: vec![Block::Paragraph(item(1, 0, ""))],
+                ..Section::default()
+            });
+            body(&document, Some(code_page))
+        };
+        for (code_page, text, drawn) in [
+            (1251, "Ãëàâà %1", "Глава 1"),
+            (1251, "\u{B9} %1.", "№ 1."),
+            (1252, "\u{96} %1", "– 1"),
+            // Two bytes for each.
+            (932, "\u{91}\u{E6}%1\u{8F}\u{CD}", "第1章"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Decimal, None, text);
+            assert_eq!(said(&body), [drawn]);
+        }
+        for (code_page, font, bullet, drawn) in [
+            (1252, "Arial", "\u{95}", "•"),
+            (1252, "Wingdings", "\u{9F}", "•"),
+            (1257, "Wingdings", "\u{D8}", "➢"),
+            (1251, "Symbol", "\u{B7}", "•"),
+            (932, "Wingdings", "\u{A7}", "▪"),
+            // As docboss-doc has one that the doc has no character of.
+            (1252, "Wingdings", "•", "•"),
+            (1252, "Symbol", "•", "•"),
+            // Of two bytes, docboss-doc has the first alone.
+            (932, "ＭＳ 明朝", "\u{81}", "•"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Bullet, Some(font), bullet);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // One that no other font has, at the place of a letter that is at another in the languages of the Baltic.
+        let body = labelled(1257, NumberFormat::Bullet, Some("Wingdings"), "\u{C6}");
+        assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F0C6"/>"#), "{body}");
+    }
+
+    // Word has the weight and the size of Thai where it has those of what goes from right to left.
+    #[test]
+    fn a_text_of_thai_is_as_large_as_in_word() {
+        let thai = RunProperties {
+            complex_script: Some(true),
+            bold: Some(true),
+            size: Some(24),
+            size_complex: Some(32),
+            ..RunProperties::default()
+        };
+        let body = body_of(vec![vec![paragraph(vec![text_of(thai, "ภาษาไทย")])]]);
+        let drawn = r#"<w:rPr><w:cs/><w:szCs w:val="32"/></w:rPr><w:t xml:space="preserve">ภาษาไทย</w:t>"#;
+        assert!(body.contains(drawn), "{body}");
+    }
+
+    #[test]
+    fn what_word_draws_nothing_for_is_not_in_the_text_of_a_doc() {
+        let hidden = "\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}";
+        assert_eq!(
+            said(&body_of(vec![vec![paragraph(vec![text(hidden)])]])),
+            ["C:\\報告と葛城"]
+        );
+    }
+
+    // docxide-pdf puts the words of a line, and the columns of a table, in the order this tells it.
+    #[test]
+    fn what_goes_from_right_to_left_is_said_to() {
+        // Word has the weight and the size of such a text apart from those of any other.
+        let hebrew = RunProperties {
+            right_to_left: Some(true),
+            bold_complex: Some(true),
+            size: Some(20),
+            size_complex: Some(28),
+            ..RunProperties::default()
+        };
+        let latin = RunProperties {
+            right_to_left: None,
+            ..hebrew.clone()
+        };
+        let mut title = Paragraph {
+            inlines: vec![text_of(hebrew, "דוח"), text_of(latin, "Gasho")],
+            ..Paragraph::default()
+        };
+        title.properties.bidi = Some(true);
+        let rows: [&[(i32, &str)]; 2] = [&[(1000, "א"), (2000, "ב"), (3000, "ג")], &[(1000, "ד"), (2000, "ה")]];
+        let Block::Table(mut table) = table(&[1000, 2000, 3000], &rows) else {
+            unreachable!()
+        };
+        table.properties.bidi_visual = true;
+        let body = body_of(vec![vec![Block::Paragraph(title), Block::Table(table)]]);
+        for part in [
+            "<w:p><w:pPr><w:bidi/></w:pPr>",
+            r#"<w:rPr><w:rtl/><w:bCs/><w:szCs w:val="28"/></w:rPr><w:t xml:space="preserve">דוח</w:t>"#,
+            r#"<w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">Gasho</w:t>"#,
+            "<w:tbl><w:tblPr><w:bidiVisual/>",
+        ] {
+            assert!(body.contains(part), "{part} in {body}");
+        }
+        // It turns the cells around alone: how many columns are left of them is told as they are seen.
+        let before = body.split(r#"<w:gridBefore w:val=""#).skip(1);
+        assert_eq!(before.map(|row| &row[..1]).collect::<Vec<_>>(), ["0", "1"]);
+    }
+
+    // As docboss-doc has one of Word 2.
+    #[test]
+    fn a_tab_within_a_text_is_kept() {
+        let body = body_of(vec![vec![paragraph(vec![text("品名\t金額")])]]);
+        assert_eq!(said(&body), ["品名\t金額"]);
+    }
+
+    #[test]
+    fn a_doc_of_pictures_alone_is_said_to_have_no_text() {
+        let mut document = Document::default();
+        document.sections.push(Section::default());
+        assert!(word::body_of(&document, None).is_ok(), "nothing is in it, as in Word");
+        document.media.push(Media {
+            name: "media/image1.png".into(),
+            content_type: "image/png".into(),
+            data: Vec::new().into(),
+        });
+        assert_eq!(word::body_of(&document, None), Err("viewer-word-no-text"));
+        document.sections[0].blocks = vec![paragraph(vec![text("図 1")])];
+        assert!(word::body_of(&document, None).is_ok());
+    }
+
+    #[test]
+    fn a_row_that_starts_more_to_the_right_is_under_its_own_columns() {
+        let body = body_of(vec![vec![table(
+            &[1000, 2000, 1500],
+            &[
+                &[(1000, "品目"), (2000, "金額"), (1500, "備考")],
+                &[(2000, "合計"), (1500, "税込")],
+                &[(1000, "以上")],
+            ],
+        )]]);
+        let before: Vec<&str> = body
+            .split(r#"<w:gridBefore w:val=""#)
+            .skip(1)
+            .map(|row| &row[..1])
+            .collect();
+        assert_eq!(before, ["0", "1", "0"]);
+        assert!(body.contains(r#"<w:tcW w:w="2000" w:type="dxa"/><w:gridSpan w:val="1"/></w:tcPr>"#));
+        let sum = &body[..body.find("合計").unwrap()];
+        let wide = sum.rfind("<w:tcW").unwrap();
+        assert!(sum[wide..].starts_with(r#"<w:tcW w:w="2000""#), "{}", &sum[wide..]);
+    }
+
+    #[test]
+    fn a_paragraph_that_was_deleted_or_is_hidden_has_no_line_left() {
+        let deleted = Inline::Revision(Revision {
+            kind: RevisionKind::Deletion,
+            author: None,
+            date: None,
+            inlines: vec![text("消した")],
+        });
+        let hidden = RunProperties {
+            vanish: Some(true),
+            ..RunProperties::default()
+        };
+        let hidden = Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Run(Run {
+                properties: hidden.clone(),
+                content: vec![RunContent::Text("隠した".into())],
+            })],
+            mark: hidden,
+            ..Paragraph::default()
+        });
+        let body = body_of(vec![vec![
+            paragraph(vec![text("前")]),
+            paragraph(vec![deleted.clone()]),
+            hidden.clone(),
+            paragraph(Vec::new()),
+            paragraph(vec![deleted.clone(), text("後")]),
+        ]]);
+        assert_eq!(body.matches("<w:p>").count(), 3, "with the empty one: {body}");
+        assert_eq!(said(&body), ["前", "後"]);
+        // As a line of a table of contents that was made again.
+        let link = Inline::Hyperlink(Hyperlink {
+            inlines: vec![deleted.clone()],
+            ..Hyperlink::default()
+        });
+        let page = Inline::Field(Field {
+            instruction: "PAGEREF _Toc1".into(),
+            result: vec![deleted.clone()],
+        });
+        let mut line = item(1, 0, "");
+        line.inlines = vec![link, page];
+        let levels = vec![level(0, NumberFormat::Decimal, "%1.")];
+        let body = listed(levels, vec![instance(1)], vec![line, item(1, 0, "残した")]);
+        assert_eq!(said(&body), ["1.残した"]);
+        assert_eq!(body.matches("<w:p>").count(), 1, "{body}");
+        // A cell has one paragraph at least.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![hidden];
+        }
+        assert!(body_of(vec![vec![only]]).contains("</w:tcPr><w:p/></w:tc>"));
+    }
+
+    #[test]
+    fn a_page_of_a_doc_ends_where_it_does_in_word() {
+        let page = || run(RunContent::Break(Break::Page));
+        let line = || run(RunContent::Break(Break::Line));
+        let body = body_of(vec![
+            vec![paragraph(vec![text("表紙"), line(), page(), text("目次")])],
+            vec![table(&[1000], &[&[(1000, "表")]]), paragraph(vec![text("本文")])],
+        ]);
+        assert_eq!(body.matches(r#"<w:br w:type="page"/>"#).count(), 1);
+        assert_eq!(body.matches("<w:br/>").count(), 1);
+        assert!(body.contains("<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p><w:tbl>"));
+        assert_eq!(
+            body.matches("<w:pageBreakBefore/>").count(),
+            1,
+            "本文 is under the table"
+        );
+        // docxide-pdf ends no page within a cell, and would have the two on one line.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![paragraph(vec![text("前"), page(), text("後")])];
+        }
+        let body = body_of(vec![vec![only, paragraph(vec![text("表紙"), page()])]]);
+        let (cell, after) = body.split_once("</w:tbl>").unwrap();
+        assert!(
+            cell.contains("<w:br/>") && !cell.contains(r#"<w:br w:type="page"/>"#),
+            "{cell}"
+        );
+        assert!(after.contains(r#"<w:br w:type="page"/>"#), "{after}");
+    }
+}
+
+fn family_of(font: &[u8]) -> String {
+    let face = ttf_parser::Face::parse(font, 0).unwrap();
+    let mut names = face.names().into_iter();
+    let family = names.find(|name| name.name_id == ttf_parser::name_id::FAMILY);
+    family.unwrap().to_string().unwrap()
+}
+
+// The machine's own fonts of those names have characters the app's has not, as ☑: docxide-pdf takes the app's before
+// them.
+#[test]
+fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
+    let folder = std::env::temp_dir().join(format!("gasho-last-resort-{}", std::process::id()));
+    let within = folder.join("truetype");
+    std::fs::create_dir_all(&within).unwrap();
+    let folders = [folder.join("none"), folder.clone()];
+    let families = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
+        fonts.iter().map(|font| family_of(font)).collect()
+    };
+    let all = [
+        // Regular and bold.
+        "Arial Unicode MS",
+        "Arial Unicode MS",
+        // For ☐, ➢ and the like.
+        "Noto Sans Symbols 2",
+        "Symbol",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "Webdings",
+    ];
+    assert_eq!(families(&[]), all);
+    let without = |taken: &[&str]| -> Vec<&str> { all.into_iter().filter(|family| !taken.contains(family)).collect() };
+    for (file, taken) in [
+        ("Arial Unicode.ttf", &["Arial Unicode MS"][..]),
+        ("ARIALUNI.TTF", &["Arial Unicode MS"]),
+        ("Symbol.ttf", &["Symbol"]),
+        ("Wingdings.ttf", &["Wingdings"]),
+        ("wingding.ttf", &["Wingdings"]),
+        ("Wingdings 2.ttf", &["Wingdings 2"]),
+        ("WINGDNG2.TTF", &["Wingdings 2"]),
+        ("WINGDNG3.TTF", &["Wingdings 3"]),
+        ("webdings.ttf", &["Webdings"]),
+    ] {
+        for folder in [&folder, &within] {
+            std::fs::write(folder.join(file), "").unwrap();
+            assert_eq!(families(&[]), without(taken), "{file}");
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+    }
+    // Its symbols go under the name of one that the machine has not. Those that look as ones it has not itself are for a
+    // machine without the two fonts that have them all.
+    for (file, family, stands_in) in [
+        ("Liberation.ttf", "Noto Sans Symbols 2", true),
+        ("Arial Unicode.ttf", "Noto Sans Symbols 2", false),
+        ("DejaVuSans.ttf", "Noto Sans Symbols 2", false),
+        ("NotoSansSymbols2-Regular.ttf", "Segoe UI Emoji", true),
+    ] {
+        std::fs::write(within.join(file), "").unwrap();
+        let fonts = super::office::last_resort(&folders, &[]);
+        let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
+        let font = ttf_parser::Face::parse(font, 0).unwrap();
+        for symbol in "ℑ℘ℜ⇑⇓∗∼≒⋅☐☑☒☹☺➢".chars() {
+            assert_eq!(font.glyph_index(symbol).is_some(), stands_in, "{symbol} beside {file}");
+        }
+        // Few fonts of the machine have these.
+        for symbol in "⚠⬆₿⓫".chars() {
+            assert!(font.glyph_index(symbol).is_some(), "{symbol} beside {file}");
+        }
+        // Japanese is for the fonts of it.
+        assert_eq!(font.glyph_index('葛'), None);
+        std::fs::remove_file(within.join(file)).unwrap();
+    }
+    // Those that the file has in it, which docxide-pdf takes after them, and for a bold symbol only if it is bold: one of
+    // the app's that is, it takes for no other.
+    let bold = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
+        let bold = fonts
+            .iter()
+            .filter(|font| ttf_parser::Face::parse(font, 0).unwrap().is_bold());
+        bold.map(|font| family_of(font)).collect()
+    };
+    let noto = families(&["Noto Sans Symbols 2".to_owned()]);
+    assert!(noto.iter().all(|family| family != "Noto Sans Symbols 2"), "{noto:?}");
+    let embedded = ["Wingdings".to_owned(), "webdings".to_owned()];
+    assert_eq!(families(&embedded), all);
+    assert_eq!(bold(&embedded), ["Arial Unicode MS", "Wingdings", "Webdings"]);
+    assert_eq!(bold(&[]), ["Arial Unicode MS"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    // Apple's own Symbol has none where Word looks for them, and docxide-pdf takes it before the one in the file.
+    let fonts = super::office::last_resort(&["/System/Library/Fonts".into()], &["Symbol".to_owned()]);
+    let symbol = fonts.iter().find(|font| family_of(font) == "Symbol").unwrap();
+    assert!(!ttf_parser::Face::parse(symbol, 0).unwrap().is_bold());
+}
+
+#[test]
+fn the_fonts_in_a_docx_are_told_by_their_names() {
+    use std::io::{Cursor, Write as _};
+
+    let docx = |fonts: &str| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        file.start_file("word/fontTable.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            file,
+            r#"<?xml version="1.0"?><w:fonts xmlns:w="a" xmlns:r="b">{fonts}</w:fonts>"#
+        )
+        .unwrap();
+        file.finish().unwrap().into_inner()
+    };
+    let fonts = docx(
+        r#"<w:font w:name="Arial"><w:family w:val="swiss"/></w:font><w:font w:name="Wingdings"><w:charset w:val="02"/>
+        <w:embedRegular r:id="rId1" w:fontKey="{0}"/></w:font><w:font w:name="Symbol"/>"#,
+    );
+    assert_eq!(super::word::embedded(&fonts), ["Wingdings"]);
+    assert!(super::word::embedded(&docx("")).is_empty());
+    assert!(super::word::embedded(b"no zip").is_empty());
+}
+
+// Arial draws a line for some, as for the one before a path that Windows has copied, and few fonts have the others.
+#[test]
+fn what_word_draws_nothing_for_is_taken_out_of_a_docx() {
+    use std::io::{Cursor, Read as _, Write as _};
+
+    let docx = |parts: &[(&str, &str)]| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in parts {
+            file.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        file.finish().unwrap().into_inner()
+    };
+    let text = "<w:t>\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}、⚠\u{FE0F}\u{2066}注意\u{2069}</w:t>";
+    let image = "\u{202A}\u{FE0F}";
+    let of_word_on_the_web = docx(&[("word/document2.xml", text), ("word/media/image1.png", image)]);
+    let readied = super::word::readied(&of_word_on_the_web).unwrap().unwrap();
+    let mut readied = zip::ZipArchive::new(Cursor::new(readied)).unwrap();
+    for (name, holds) in [
+        ("word/document.xml", "<w:t>C:\\報告と葛城、⚠注意</w:t>"),
+        ("word/media/image1.png", image),
+    ] {
+        let mut part = String::new();
+        readied.by_name(name).unwrap().read_to_string(&mut part).unwrap();
+        assert_eq!(part, holds, "{name}");
+    }
+    // Most have none: they are read as they are.
+    let plain = docx(&[
+        ("word/document.xml", "<w:t>葛城</w:t>"),
+        ("word/media/image1.png", image),
+    ]);
+    assert!(super::word::readied(&plain).unwrap().is_none());
+}
+
+// docxide-pdf would take the letter at the same place of another font.
+#[test]
+fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
+    let own = ttf_parser::Face::parse(GEN_INTERFACE_JP_FILES[0], 0).unwrap();
+    let fonts = super::office::last_resort(&[], &[]);
+    for (family, place, drawn) in [
+        ("Symbol", '\u{F061}', 'α'),
+        ("Symbol", 'a', 'α'),
+        ("Symbol", '\u{F0B7}', '•'),
+        ("Wingdings", '\u{F06C}', '●'),
+        ("Wingdings", '§', '▪'),
+        ("Wingdings", '\u{F0D8}', '►'),
+        // The app's font has no ☑, and □ would be one that is not checked.
+        ("Wingdings", '\u{F0FE}', '✓'),
+        ("Wingdings 2", '\u{F052}', '✓'),
+        // The boxes that go with an empty one, F06F and F0A3.
+        ("Wingdings", '\u{F078}', '✗'),
+        ("Wingdings 2", '\u{F0A8}', '▣'),
+        ("Wingdings 2", '\u{F0A3}', '□'),
+        // As they are typed, for a machine that has no font with them.
+        ("Noto Sans Symbols 2", '☐', '□'),
+        ("Noto Sans Symbols 2", '☑', '✓'),
+        ("Noto Sans Symbols 2", '☒', '✗'),
+        ("Noto Sans Symbols 2", '➢', '►'),
+        ("Noto Sans Symbols 2", '⋅', '·'),
+        ("Noto Sans Symbols 2", '≒', '≈'),
+        ("Noto Sans Symbols 2", '⇑', '□'),
+        ("Wingdings 3", '\u{F07D}', '▶'),
+        ("Webdings", '\u{F061}', '✓'),
+        // What Word writes for `:)`.
+        ("Wingdings", '\u{F04A}', '㋡'),
+        // A bell, a spider and ⇑, which it has not. What it draws of itself for one is as ☒.
+        ("Wingdings", '\u{F025}', '□'),
+        ("Wingdings", '%', '□'),
+        ("Webdings", '\u{F021}', '□'),
+        ("Symbol", '\u{F0DD}', '□'),
+    ] {
+        let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
+        let glyph = ttf_parser::Face::parse(font, 0).unwrap().glyph_index(place);
+        assert!(glyph.is_some());
+        assert_eq!(glyph, own.glyph_index(drawn), "{place:?} of {family}");
+    }
+    // Each that a doc has written in place of one of its own is drawn, whatever fonts the machine has.
+    let others = fonts
+        .iter()
+        .find(|font| family_of(font) == "Noto Sans Symbols 2")
+        .unwrap();
+    let others = ttf_parser::Face::parse(others, 0).unwrap();
+    for family in ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"] {
+        for known in (0xF020..=0xF0FF).filter_map(|place| super::office::in_unicode(family, place)) {
+            let glyph = own.glyph_index(known).or_else(|| others.glyph_index(known));
+            assert!(glyph.is_some(), "{known} of {family}");
+        }
+    }
 }
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
@@ -693,6 +1728,31 @@ mod pages {
         assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
     }
 
+    // Making a PDF of a file again can take longer than a page gone past is waited for.
+    #[test]
+    fn a_process_started_after_the_first_is_given_what_that_made_of_the_file() {
+        // Given anything but `made`, it answers that, and crashes at the second page.
+        let script = r#"read -r size
+            [ "$(head -c "$size")" = made ] && as=Ok || as=Made
+            opened='{"'$as'":[{"width":1,"height":1}]}'
+            printf '%s\n%s' ${#opened} "$opened"
+            [ $as = Made ] && printf '4\nmade'
+            while read -r page rest; do
+                [ $as = Made ] && [ "$page" = 1 ] && kill -SEGV $$
+                printf '4\nabcd'
+            done"#;
+        let command = move || {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let (mut pages, sizes) = open(command, b"docx".to_vec(), WITHIN, Arc::default()).unwrap();
+        assert_eq!(sizes.len(), 1);
+        for page in [0, 1, 0] {
+            assert_eq!(draw(&mut pages, page, WITHIN, false), Ok(b"abcd".to_vec()));
+        }
+    }
+
     // One that has drawn nothing yet crashes for the page itself, which can take long before it does.
     #[test]
     fn a_page_that_crashes_the_process_as_the_first_it_draws_is_not_tried_again() {
@@ -724,8 +1784,8 @@ mod pages {
 }
 
 #[cfg(target_os = "linux")]
-mod window {
-    use std::cell::Cell;
+pub(in crate::ui) mod window {
+    use std::cell::{Cell, RefCell};
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -742,7 +1802,8 @@ mod window {
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
-    use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::parts::{painted_boxes, run_until, window_for_test};
+    use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
         at, press_and_let_go, session, settle, tab, tab_to, tab_until,
     };
@@ -752,8 +1813,12 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::formats::Contents;
+    use super::super::output::DEVICE;
+    use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
+    use super::super::sound::TICK;
+    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -825,12 +1890,32 @@ mod window {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
-            root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-            cx.run_until_parked();
+            draw_as_it_is(root, cx);
+            hub_answered(root, cx);
         }
+    }
+
+    /// [`redraw`], whatever gasho-hub is yet to answer.
+    fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
+    fn asks_hub(root: &Root) -> bool {
+        let Some(viewing) = root.detail_ref().map(|detail| &detail.file_viewing) else {
+            return false;
+        };
+        let of_viewer = |viewer: &FileViewer| viewer.opening || matches!(viewer.stage, Stage::Reading);
+        viewing.open.iter().chain(&viewing.under).any(of_viewer)
+            || (viewing.panel.as_ref()).is_some_and(|panel| matches!(panel.at, PanelFileAt::Checking { .. }))
     }
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -902,6 +1987,11 @@ mod window {
 
     /// The `click_count`th click at `position`, of those one after another there.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        press_at(cx, position, click_count);
+        redraw(root, cx);
+    }
+
+    fn press_at(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -915,7 +2005,6 @@ mod window {
             modifiers: Modifiers::none(),
             click_count,
         });
-        redraw(root, cx);
     }
 
     /// The Viewer open on the file the person sent, `name`, whose text is `text`, and the gasho-hub it is read from.
@@ -1032,6 +2121,36 @@ mod window {
         assert!(cx.did_prompt_for_new_path());
     }
 
+    // 4rtofl/Gasho.Epic#1859: a gasho-hub that stands still holds none of the threads the app does all else on, neither as
+    // it is asked how large a file is, nor as the file is read or saved.
+    #[test]
+    fn a_file_that_waits_for_gasho_hub_does_not_hold_the_app_s_executor() {
+        let (let_go, go) = std::sync::mpsc::channel::<()>();
+        let hub = Server::start(move |_| {
+            // At most: an executor that is held is seen, and the test ends.
+            go.recv_timeout(Duration::from_secs(3)).ok();
+            reply(200, "PK")
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let answered = |cx: &mut VisualTestContext, requests: usize| {
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| asks_hub(root)), "still asked");
+            (0..requests).for_each(|_| let_go.send(()).unwrap());
+            redraw(&root, cx);
+        };
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        answered(cx, 2);
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        root.update(cx, |root, cx| root.open_viewed_file_elsewhere(cx));
+        answered(cx, 1);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(std::fs::read(&file).unwrap(), b"PK");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
@@ -1146,6 +2265,7 @@ mod window {
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "space");
+        hub_answered(&root, cx);
         settle(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -1444,7 +2564,7 @@ mod window {
 
         click(&root, cx, "file-viewer-text");
         palette(cx);
-        let focused = |root: &Root, window: &Window| text_focused(root.detail_ref().unwrap(), window);
+        let focused = |root: &Root, window: &Window| text_focused(root, window);
         assert!(
             cx.update(|window, cx| focused(root.read(cx), window)),
             "the text pressed"
@@ -1537,7 +2657,7 @@ mod window {
         assert!(drawn(cx, "file-viewer-text"), "the next file opens");
     }
 
-    // Condition 7: what reads the file stops at this flag (`reading`, and `tests/hub.rs`).
+    // Condition 7: what reads the file stops at this flag (`reading`, and `crates/core/tests/suite/hub.rs`).
     #[test]
     fn closing_the_viewer_stops_what_reads_the_file() {
         let hub = hub(&[("a.zip", "PK")]);
@@ -1919,6 +3039,460 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    /// A process that reads a sound of ten seconds, as `audio.rs` answers one: 8,000 frames a second, all at a quarter
+    /// of the loudest.
+    fn ten_seconds() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"sound":{"rate":8000,"frames":80000,"peaks":[64,64,64,64]}}'
+            else
+                awk 'BEGIN {
+                    printf "{\"samples\":[8192"
+                    for (i = 1; i < 160000; i++) printf ",8192"
+                    printf "]}"
+                }'
+            fi"#)
+    }
+
+    thread_local! {
+        /// The sound given to the device of a test, and what tells it to stop.
+        static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+    }
+
+    fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+        PLAYED.set(Some((playback, stop)));
+        Ok(())
+    }
+
+    /// The device, which holds 80ms of the sound, is given `seconds` more of it: how loud they are. The window then has
+    /// the time to look at where it is.
+    fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
+        let mut out = vec![0.; (seconds * 8000.) as usize * 2];
+        PLAYED.with_borrow(|played| {
+            let (playback, _) = played.as_ref().expect("the device was given a sound");
+            lock(playback).fill(&mut out, 2, 8000, 640);
+        });
+        for _ in 0..2 {
+            cx.executor().advance_clock(TICK);
+            redraw(root, cx);
+        }
+        out.iter().fold(0_f32, |loudest, side| loudest.max(side.abs()))
+    }
+
+    fn stopped() -> bool {
+        PLAYED.with_borrow(|played| {
+            let (playback, stop) = played.as_ref().expect("the device was given a sound");
+            stop.load(Ordering::Relaxed) && !lock(playback).playing
+        })
+    }
+
+    /// The window with the sound of ten seconds open in the Viewer.
+    fn with_sound<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        DEVICE.set(Some(device));
+        let (root, cx) = window(app, hub, ten_seconds);
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    /// Presses the waveform `along` of the way.
+    fn press_wave(root: &Entity<Root>, cx: &mut VisualTestContext, along: f32) {
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let at = point(wave.left() + wave.size.width * along, wave.center().y);
+        cx.simulate_click(at, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    // Conditions 1 and 2 of #729. What is read of each format is tried in `audio/tests.rs`, and what a device plays in
+    // `playback/tests.rs`.
+    #[test]
+    fn a_sound_shows_its_length_and_its_waveform_and_plays_pauses_and_goes_where_it_is_pressed() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        assert!(drawn(cx, "file-viewer-facts MP3 ファイル · 3 B"));
+        assert!(drawn(cx, "file-viewer-wave"));
+        assert!(drawn(cx, "player-time 0:00 / 0:10"));
+
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 2.1), 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+
+        click(&root, cx, "player-play");
+        assert!(stopped());
+        assert_eq!(hear(&root, cx, 2.), 0., "paused");
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+
+        press_wave(&root, cx, 0.55);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+        assert_eq!(hear(&root, cx, 1.), 0., "still paused");
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"), "from where it was pressed");
+
+        assert_eq!(hear(&root, cx, 10.), 0.25);
+        assert!(drawn(cx, "player-time 0:10 / 0:10"));
+        assert!(!stopped(), "the device is still to play the end of it");
+        assert_eq!(hear(&root, cx, 0.02), 0.);
+        assert!(stopped(), "it ends");
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+    }
+
+    #[test]
+    fn a_sound_plays_as_fast_and_as_loud_as_is_picked() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        click(&root, cx, "player-speed 2×");
+        hear(&root, cx, 2.1);
+        assert!(drawn(cx, "player-time 0:04 / 0:10"));
+
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        cx.simulate_click(point(volume.left() + px(2.), volume.center().y), Modifiers::none());
+        redraw(&root, cx);
+        // What was made ready at the volume before is not in it.
+        assert_eq!(hear(&root, cx, 1.), 0.);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"));
+    }
+
+    // The pointer goes past the ends of the waveform, and over the volume under it.
+    #[test]
+    fn a_waveform_dragged_along_is_followed_outside_it_and_nothing_else_is_moved() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        let thumb = cx.debug_bounds("player-volume-thumb").expect("the volume is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        for (to, time) in [
+            (point(wave.left() - px(10.), wave.center().y), "player-time 0:00 / 0:10"),
+            (point(wave.center().x, wave.top() - px(40.)), "player-time 0:05 / 0:10"),
+            (
+                point(wave.right() + px(10.), wave.center().y),
+                "player-time 0:10 / 0:10",
+            ),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            redraw(&root, cx);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
+
+        // Let go of outside it, it is followed no more, not even by a press that began elsewhere.
+        let middle = point(wave.center().x, wave.top() - px(40.));
+        cx.simulate_mouse_move(middle, left, Modifiers::none());
+        cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(wave.origin, left, Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+
+        // Nor does one move the volume.
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
+    }
+
+    #[test]
+    fn a_sound_dragged_along_as_it_plays_goes_on_where_it_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        // Held where it is, or past its end, it does not stop, nor go on.
+        for (to, time) in [
+            (wave.center(), "player-time 0:05 / 0:10"),
+            (
+                wave.center() + point(wave.size.width, px(0.)),
+                "player-time 0:10 / 0:10",
+            ),
+            (wave.center(), "player-time 0:05 / 0:10"),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            assert_eq!(hear(&root, cx, 1.), 0.);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_up(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"));
+
+        // Let go of where the window is not told, it goes on once the pointer is back.
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(hear(&root, cx, 0.5), 0.);
+        cx.simulate_mouse_move(wave.center(), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 0.5), 0.25);
+
+        // The volume is followed past its ends too, and the sound plays all along.
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        cx.simulate_mouse_down(volume.center(), MouseButton::Left, Modifiers::none());
+        for (away, loud) in [(-200., 0.), (200., 0.25)] {
+            cx.simulate_mouse_move(volume.center() + point(px(away), px(0.)), left, Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(hear(&root, cx, 0.5), loud, "{away}");
+        }
+        close(&root, cx);
+    }
+
+    // The mouse opened it, and pressed nothing in it: none of its controls has the keys.
+    #[test]
+    fn space_plays_a_sound_as_it_opens() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
+        cx.simulate_keystrokes("right");
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:05 / 0:10"));
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..3 {
+            cx.simulate_keystrokes("space");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "it is not closed");
+            assert_eq!(hear(&root, cx, 0.2), 0.25);
+        }
+        close(&root, cx);
+    }
+
+    #[test]
+    fn the_keys_play_and_move_a_sound_once_it_is_pressed() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        for (key, time) in [
+            ("right", "player-time 0:07 / 0:10"),
+            ("right", "player-time 0:10 / 0:10"),
+            ("left", "player-time 0:05 / 0:10"),
+        ] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            assert!(drawn(cx, time), "{time}");
+        }
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped());
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "Esc closes it all the same");
+    }
+
+    // As the Viewer's own buttons: Tab comes to each control of the sound, in the order they are drawn, and the keys press
+    // what it comes to. The mouse leaves the keys to the sound.
+    #[test]
+    fn tab_comes_to_the_controls_of_a_sound_and_the_keys_press_them() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        assert_eq!(
+            tooltip::said_over(cx, "player-play").map(|(said, _)| said),
+            Some("再生".to_owned())
+        );
+        for control in ["viewer:close", "viewer:play"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space presses it once");
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:volume");
+        press_and_let_go(&root, cx, "home");
+        press_and_let_go(&root, cx, "space");
+        // What the device had yet to play as it was paused is played again.
+        assert_eq!(hear(&root, cx, 1.2), 0.);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"), "it plays, with no volume");
+
+        for speed in ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:speed {speed}"));
+        }
+        press_and_let_go(&root, cx, "enter");
+        hear(&root, cx, 2.1);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"), "twice as fast");
+        for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
+        cx.simulate_keystrokes("left");
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "player-time 0:01 / 0:10"),
+            "what the keys are on does not take it"
+        );
+
+        click(&root, cx, "player-speed 1×");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space pauses it after the mouse has pressed a speed");
+
+        // The volume takes the keys as the mouse presses it, but Space is not one of its own.
+        click(&root, cx, "player-volume");
+        assert_eq!(at(&root, cx), "viewer:volume");
+        press_and_let_go(&root, cx, "space");
+        assert!(!stopped());
+        close(&root, cx);
+    }
+
+    // What sets a button off in the other themes is as white in this one as what the button is on.
+    #[test]
+    fn the_speed_picked_is_set_off_from_the_others_in_the_light_theme() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        redraw(&root, cx);
+        // It has faded in by then.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let boxes = painted_boxes(cx);
+        let picked = cx.debug_bounds("player-speed 1×").expect("the speeds are drawn");
+        let ground = boxes.iter().find(|b| {
+            (b.bounds.left() - picked.left()).abs() < px(1.)
+                && (b.bounds.size.width - picked.size.width).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        });
+        let ground = ground
+            .unwrap_or_else(|| panic!("{picked:?} has a ground in {boxes:?}"))
+            .ground;
+        assert_eq!(ground >> 8, theme::to_hex(theme::HIGHLIGHT()));
+        close(&root, cx);
+    }
+
+    thread_local! {
+        /// How many processes were started to read the sound of ten minutes.
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A process that reads a sound of ten minutes, each of whose parts is 22 seconds.
+    fn ten_minutes() -> Command {
+        READ.set(READ.get() + 1);
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"sound":{"rate":48000,"frames":28800000,"peaks":[64]}}'
+            else
+                printf '{"samples":[0,0]}'
+            fi"#)
+    }
+
+    // A key held down comes thirty times a second, and takes it five seconds on each time.
+    #[test]
+    fn a_sound_taken_along_by_a_key_held_down_is_read_where_the_key_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, ten_minutes);
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "player-play");
+        assert_eq!(READ.get(), 3, "how long it is, the part it is in and the next one");
+        for _ in 0..60 {
+            cx.simulate_keystrokes("right");
+            cx.executor().advance_clock(Duration::from_millis(33));
+            redraw(&root, cx);
+        }
+        assert!(drawn(cx, "player-time 5:00 / 10:00"));
+        assert_eq!(READ.get(), 3, "none of those it passes");
+        for _ in 0..5 {
+            cx.executor().advance_clock(TICK);
+            redraw(&root, cx);
+        }
+        assert_eq!(READ.get(), 5, "the part it is in and the next one");
+        close(&root, cx);
+    }
+
+    // Condition 3 of #729.
+    #[test]
+    fn closing_the_viewer_stops_the_sound() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert!(!stopped());
+        close(&root, cx);
+        assert!(stopped());
+        assert_eq!(hear(&root, cx, 1.), 0.);
+    }
+
+    // Condition 4 of #729.
+    #[test]
+    fn a_sound_no_device_plays_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+        click(&root, cx, "player-play");
+        let said = "file-viewer-sound-said 再生できません。音を出す機器が見つかりません。";
+        assert!(drawn(cx, said));
+        assert!(drawn(cx, "file-viewer-wave") && drawn(cx, "player-time 0:00 / 0:10"));
+
+        // Once there is one, it plays.
+        DEVICE.set(Some(device));
+        click(&root, cx, "player-play");
+        assert!(!drawn(cx, said));
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
+
+        // The device is taken away.
+        PLAYED.with_borrow(|played| lock(&played.as_ref().unwrap().0).fail("外れました。".into()));
+        hear(&root, cx, 1.);
+        assert!(stopped());
+        assert!(drawn(cx, "file-viewer-sound-said 再生できません。外れました。"));
+        assert!(drawn(cx, "player-time 0:01 / 0:10"), "it stays where it was");
+        close(&root, cx);
+    }
+
+    // Condition 5 of #729.
+    #[test]
+    fn a_broken_sound_says_so_and_the_app_goes_on() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-sound-broken"}'"#)
+        });
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said この音声は再生できません。ファイルが壊れているか、対応していない形式です。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        // One whose first part is read, and whose next one is not.
+        READER.set(Some(ten_seconds));
+        DEVICE.set(Some(device));
+        sent(&root, cx, "/repo/a.mp3");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click(&root, cx, "player-play");
+        assert!(drawn(
+            cx,
+            "file-viewer-sound-said 再生できません。音を読み取る処理が、途中で止まりました。"
+        ));
+        assert!(stopped());
+        close(&root, cx);
     }
 
     /// A process that reads any archive as one of the same files, and takes them out: `$1` is then `take`, and `$0` is
@@ -2370,12 +3944,12 @@ mod window {
                 let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
                 std::mem::replace(&mut viewer.stage, stage)
             });
-            redraw(&root, cx);
+            draw_as_it_is(&root, cx);
             before
         };
         let list = show(cx, Stage::Reading);
         assert!(!drawn(cx, "file-viewer-archive"));
-        press(&root, cx, row.center(), 1);
+        press_at(cx, row.center(), 1);
         show(cx, list);
         press(&root, cx, row.center(), 2);
         assert!(drawn(cx, "file-viewer-archive"));
@@ -3213,6 +4787,42 @@ mod window {
         redraw(root, cx);
     }
 
+    #[test]
+    fn a_sheet_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (_, cx) = opened(&mut app, &hub, two_sheets);
+        let [row, a, b] = ["file-viewer-row 2", "file-viewer-column A", "file-viewer-column B"]
+            .map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(row < a && a < b, "{row:?} {a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_csv_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let (path, text) = fruit().into_iter().next().unwrap();
+        read_in_panel(&root, cx, path, &text);
+        let [name, count] = ["file-viewer-heading 品名", "file-viewer-heading 個数"]
+            .map(|heading| cx.debug_bounds(heading).unwrap().left());
+        assert!(name < count, "{name:?} {count:?}");
+    }
+
+    #[test]
+    fn a_sound_goes_from_left_to_right_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+        let [play, volume] = ["player-play", "player-volume"].map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(play < volume, "{play:?} {volume:?}");
+    }
+
     // Conditions 1 and 5 of #709. What is read of an xlsx and an xls is tried in `excel/tests.rs`.
     #[test]
     fn a_workbook_shows_its_first_sheet_and_the_one_whose_tab_is_pressed() {
@@ -3294,8 +4904,8 @@ mod window {
         // The keys go on from the cell picked, and the table scrolls to the one they come to.
         cx.simulate_keystrokes("pagedown pagedown down");
         redraw(&root, cx);
-        let row = 1 + root.update(cx, |root, _| {
-            root.viewed_table().expect("the table is read").place().0.0
+        let row = 1 + root.read_with(cx, |root, cx| {
+            root.viewed_table().expect("the table is read").read(cx).place().0.0
         });
         assert!((20..200).contains(&row), "two pages down: {row}");
         for shown in ["cell", "picked"] {
@@ -3309,7 +4919,8 @@ mod window {
         scroll(cx, -24. * 50_000.);
         root.update(cx, |root, _| root.palette = Some(0));
         redraw(&root, cx);
-        let place = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.viewed_table().unwrap().place().1);
+        let place =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.viewed_table().unwrap().read(cx).place().1);
         let before = place(cx);
         assert!(before.y < px(-24. * 50_000.), "{before:?}");
         for _ in 0..40 {
@@ -3600,7 +5211,7 @@ mod window {
         let (root, cx) = opened(&mut app, &hub, two_sheets);
         click(&root, cx, "file-viewer-cell B2 ¥1,980");
         click_tab(&root, cx, false);
-        root.update(cx, |root, _| root.viewed_sheets().unwrap().let_go(0));
+        root.update(cx, |root, cx| root.viewed_sheets().unwrap().let_go(0, cx));
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-cell A1 second"), "not the one shown");
         READER.set(Some(|| sh("kill -SEGV $$")));
@@ -3650,6 +5261,589 @@ mod window {
         press_and_let_go(&root, cx, "home");
         settle(&root, cx);
         assert!(tabs(cx).left() >= px(0.), "{:?}", tabs(cx));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#731, whose values are tried in `csv/tests.rs` and `sort/tests.rs`.
+
+    const FRUIT: &str = "品名,個数\nりんご,10\nみかん,9\nなし,\nぶどう,1200\n";
+
+    /// [`FRUIT`] as a CSV and as a TSV.
+    fn fruit() -> [(&'static str, String); 2] {
+        [("a.csv", FRUIT.to_owned()), ("a.tsv", FRUIT.replace(',', "\t"))]
+    }
+
+    /// A process that answers what the app reads `text` into.
+    fn reads(read: fn(Vec<u8>, usize) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into(), 0)).unwrap());
+        command
+    }
+
+    /// The panel has read `text`, the text of the file at `path` opened in it.
+    fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(root, cx);
+    }
+
+    /// The numbers of the rows of [`FRUIT`] drawn, from the top one down.
+    fn rows_drawn(cx: &mut VisualTestContext) -> Vec<usize> {
+        let mut rows = Vec::new();
+        for (row, selector) in [
+            (1, "file-viewer-row 1"),
+            (2, "file-viewer-row 2"),
+            (3, "file-viewer-row 3"),
+            (4, "file-viewer-row 4"),
+            (5, "file-viewer-row 5"),
+        ] {
+            if let Some(at) = cx.debug_bounds(selector) {
+                rows.push((f32::from(at.top()), row));
+            }
+        }
+        rows.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    // Conditions 1 and 7. The text edited in the panel is tried in `files_panel.rs`.
+    #[test]
+    fn a_csv_in_the_file_panel_is_a_table_or_the_text_as_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            for part in [
+                "panel-file-view",
+                "file-viewer-heading 品名",
+                "file-viewer-heading 個数",
+                "file-viewer-cell B2 10",
+            ] {
+                assert!(drawn(cx, part), "{path}: {part}");
+            }
+            assert!(!drawn(cx, "panel-file-text"), "{path}");
+            click(&root, cx, "file-source-1");
+            assert!(drawn(cx, "panel-file-text"), "{path}");
+            assert!(!drawn(cx, "file-viewer-table"), "{path}");
+            click(&root, cx, "file-source-0");
+            assert!(drawn(cx, "file-viewer-table"), "{path}");
+        }
+        read_in_panel(&root, cx, "notes.txt", FRUIT);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no CSV");
+        assert!(!drawn(cx, "file-source-0"));
+        assert_eq!(hub.routes(), Vec::<String>::new(), "the panel has the text already");
+    }
+
+    // Condition 1, of a file of the conversation.
+    #[test]
+    fn a_csv_of_the_conversation_opens_as_a_table_or_its_text() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        attached(&root, cx, "a.csv");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "file-viewer-heading 個数"));
+        assert!(drawn(cx, "file-viewer-cell B5 1200"));
+        assert!(!drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "file-viewer-table"));
+        click(&root, cx, "file-source-0");
+        assert!(drawn(cx, "file-viewer-table"));
+        close(&root, cx);
+    }
+
+    // Conditions 3, 4 and 7.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_in_the_order_of_its_column() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [2, 3, 4, 5], "{path}: the first is the heading");
+            click(&root, cx, "file-viewer-cell B2 10");
+            for order in [[3, 2, 5, 4], [5, 2, 3, 4], [2, 3, 4, 5]] {
+                click(&root, cx, "file-viewer-heading 個数");
+                assert_eq!(rows_drawn(cx), order, "{path}");
+                // The cell picked goes with its row.
+                assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"), "{path}: {order:?}");
+            }
+            click(&root, cx, "file-viewer-heading 個数");
+            click(&root, cx, "file-viewer-cell A5 ぶどう");
+            assert!(drawn(cx, "file-viewer-picked 5 行め · 品名 ぶどう"), "{path}");
+            cx.simulate_keystrokes("ctrl-c");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                Some("ぶどう"),
+                "{path}"
+            );
+            // Read again as it was, it is left in the order it is in.
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [3, 2, 5, 4], "{path}");
+        }
+    }
+
+    /// A window with the message box, which the keys go back to from a part of the panel that does not keep them.
+    fn beside_the_box<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        READER.set(Some(no_text));
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        (root, cx)
+    }
+
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_cell_of_the_panel_over_the_conversation_pressed_after_a_key_has_the_table_not_ringed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let ringed = |cx: &mut VisualTestContext| {
+            assert_eq!(at(&root, cx), "files:table");
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the table has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        click(&root, cx, "file-viewer-cell B2 10");
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        assert!(ringed(cx), "moved in by a key");
+        click(&root, cx, "file-viewer-cell B2 10");
+        assert!(!ringed(cx), "pressed by the mouse");
+    }
+
+    // Condition 4, by the keys. Tab comes to one of the headings, that of the cell picked.
+    #[test]
+    fn a_heading_is_come_to_and_pressed_by_the_keys_alone() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for control in ["viewer:close", "viewer:table", "viewer:picked", "viewer:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(at(&root, cx), "viewer:heading", "the arrows go along the headings");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"));
+        for (key, order) in [("enter", [3, 2, 5, 4]), ("space", [5, 2, 3, 4])] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(rows_drawn(cx), order, "{key}");
+        }
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(at(&root, cx), "viewer:table", "the others go to the cells");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.); 2],
+            "nothing is under it in its box, as the tabs are under a sheet"
+        );
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:show-drawn");
+    }
+
+    // The window has the keys then, and no part of the Viewer.
+    #[test]
+    fn the_arrows_go_from_cell_to_cell_as_soon_as_the_mouse_opened_the_file() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        for (key, picked) in [
+            ("right", "file-viewer-picked 2 行め · 個数 10"),
+            ("down", "file-viewer-picked 3 行め · 品名 みかん"),
+        ] {
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, picked), "{key}");
+            assert_eq!(at(&root, cx), "viewer:table", "{key}");
+            close(&root, cx);
+        }
+    }
+
+    // Its bar keeps the press from it, and the Viewer took the focus off it before.
+    #[test]
+    fn the_keys_scroll_the_text_of_the_cell_whose_scrollbar_was_pressed() {
+        const LINES: &str = "品名,個数\n\"1\n2\n3\n4\n5\n6\",10\nみかん,9\n";
+        let hub = hub(&[("a.csv", LINES)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, LINES));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        for focused in ["viewer:picked", "viewer:table"] {
+            tab_until(&root, cx, |at| at == focused);
+            let thumb = thumbs_on("file-viewer-picked-text").expect("more lines than there is room for")[0];
+            cx.simulate_click(thumb.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:picked", "from {focused}");
+            press_and_let_go(&root, cx, "end");
+            assert_eq!((first - top(cx)).round(), 80., "from {focused}");
+            press_and_let_go(&root, cx, "home");
+            assert_eq!(top(cx), first, "from {focused}");
+        }
+    }
+
+    // The column may have been scrolled away since its cell was picked.
+    #[test]
+    fn the_heading_the_keys_come_to_is_scrolled_into_view() {
+        let row = |cell: &str| (0..60).map(|i| format!("{cell}{i}")).collect::<Vec<_>>().join(",");
+        let text = format!("{}\n{}\n", row("列"), row("値"));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &text);
+        click(&root, cx, "file-viewer-cell A2 値0");
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-cell A2 値0"));
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "files:heading");
+        assert!(drawn(cx, "file-viewer-cell A2 値0"));
+        let heading = cx.debug_bounds("file-viewer-heading 列0").unwrap();
+        assert!(heading.left() >= table.left(), "{heading:?} in {table:?}");
+    }
+
+    // The cell picked goes with its row as the rows are put in order, away from those in view.
+    #[test]
+    fn going_along_the_headings_leaves_the_rows_in_view_where_they_are() {
+        let rows: String = (1..=90).map(|i| format!("{i},{i}\n")).collect();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n{rows}"));
+        click(&root, cx, "file-viewer-cell A2 1");
+        for control in ["files:picked", "files:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-cell B91 90")
+            .expect("the largest is first");
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · b 1"));
+        assert_eq!(cx.debug_bounds("file-viewer-cell B91 90"), Some(first));
+        press_and_let_go(&root, cx, "up");
+        assert!(
+            drawn(cx, "file-viewer-cell B3 2"),
+            "to the cells, the one picked is in view"
+        );
+    }
+
+    // The rest of a file is in the value whose quote is not closed.
+    #[test]
+    fn a_very_long_value_is_shown_up_to_as_much_as_excel_has_in_a_cell_and_copied_whole() {
+        let long = "x".repeat(40_000);
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n\"{long}"));
+        let shown = format!("file-viewer-picked 2 行め · a {}…", &long[..32_767]);
+        assert!(drawn(cx, shown.leak()));
+        let cell = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(36.));
+        cx.simulate_click(cell, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(copied(cx), Some(long));
+    }
+
+    // A question answered in a form is a heading of the CSV of its answers.
+    #[test]
+    fn a_name_too_long_for_its_column_is_said_whole_by_its_tooltip() {
+        const QUESTION: &str = "今後取り上げてほしいことを、できるだけくわしく教えてください（いくつでも書けます）。";
+        let hub = hub(&[("a.csv", "a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let long = "と".repeat(2000);
+            reads(csv::read, &format!("{QUESTION},短い,{long}\n1,2\n"))
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for (name, said) in [(QUESTION, Some(QUESTION)), ("短い", None)] {
+            let heading = format!("file-viewer-heading {name}").leak();
+            let tip = tooltip::said_over(cx, heading).map(|(said, _)| said);
+            assert_eq!(tip.as_deref(), said, "{name}");
+        }
+        // As much of a very long one as there is room for in a window.
+        let heading = format!("file-viewer-heading {}", "と".repeat(2000)).leak();
+        let (tip, bounds) = tooltip::said_over(cx, heading).expect("it is cut in its column");
+        assert_eq!(tip, "と".repeat(1000) + "…");
+        assert!(bounds.size.height < px(480.), "{bounds:?}");
+    }
+
+    // The rest of the only row there is to see.
+    #[test]
+    fn a_csv_cut_in_a_row_says_that_the_row_has_more() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"table":{"headed":true,"rows":["\177n","\302\2001"],"widths":[390],"merged":[],'
+                printf '"cut":true,"cutInRow":true}}'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-cut 大きいので、2 行めの途中まで表示しています。"
+        ));
+    }
+
+    #[test]
+    fn the_cells_stay_where_they_are_as_one_under_a_name_of_many_lines_is_picked() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "a,\"質問\n複数可\n必須\n4\n5\"\n1,2\n");
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top();
+        let before = top(cx);
+        click(&root, cx, "file-viewer-cell B2 2");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 質問 複数可 必須 4 5 2"));
+        assert_eq!(top(cx), before);
+    }
+
+    // Tab leaves what was picked of the conversation picked, as a press in the table does not.
+    #[test]
+    fn a_cell_of_the_panel_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        let pick = |cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: word,
+                modifiers: Modifiers::none(),
+                click_count: 3,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        };
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+        tab_until(&root, cx, |at| at == "files:table");
+        assert_eq!(copied(cx).as_deref(), Some("りんご"));
+        // Pressed after the table, it is what is copied.
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+    }
+
+    /// A CSV of more rows than there is room for.
+    fn numbers() -> String {
+        let rows: String = (1..=90).map(|i| format!("{i}\n")).collect();
+        format!("n\n{rows}")
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_table_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        let tops = |cx: &mut VisualTestContext, row: &'static str| {
+            ["panel-file-view", row]
+                .map(|selector| f32::from(cx.debug_bounds(selector).expect("it is drawn").top()).round())
+        };
+        let wheel = |cx: &mut VisualTestContext, by: f32| {
+            let position = cx.debug_bounds("file-viewer-table").expect("it is drawn").center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+        };
+        let row = "file-viewer-row 6";
+        let [panel, at] = tops(cx, row);
+        wheel(cx, -48.);
+        assert_eq!(tops(cx, row), [panel, at - 48.], "the table alone");
+        wheel(cx, 48.);
+        assert_eq!(tops(cx, row), [panel, at]);
+        wheel(cx, -10_000.);
+        // The last row is still under the window.
+        assert_eq!(
+            tops(cx, "file-viewer-row 85")[0],
+            panel,
+            "the table alone up to its end"
+        );
+        wheel(cx, -100.);
+        assert!(tops(cx, "file-viewer-row 91")[0] < panel, "from its end on, the panel");
+    }
+
+    #[test]
+    fn the_cell_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-cell A2 1");
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        for _ in 0..40 {
+            press_and_let_go(&root, cx, "pagedown");
+        }
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx.debug_bounds("file-viewer-row 91").expect("the last row is drawn");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
+    }
+
+    // A program goes on writing it, or it is edited, while it is read in the panel.
+    #[test]
+    fn a_csv_read_again_with_more_in_it_is_in_the_order_and_at_the_cell_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-cell A89 88");
+        let position = cx.debug_bounds("file-viewer-table").unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top() + px(24.);
+        assert_eq!(cx.debug_bounds("file-viewer-cell A89 88").unwrap().top(), top(cx));
+
+        read_in_panel(&root, cx, "a.csv", &(numbers() + "91\n"));
+        assert!(drawn(cx, "file-viewer-picked 89 行め · n 88"));
+        assert_eq!(
+            cx.debug_bounds("file-viewer-cell A90 89").unwrap().top(),
+            top(cx),
+            "scrolled as far, with 91 and 90 above"
+        );
+        // Fewer rows and columns than before.
+        read_in_panel(&root, cx, "a.csv", "n\n1\n2\n");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · n 1"), "the last one shown");
+
+        // Another cell, as its row is gone, is read from its first line.
+        let long = "\"1\n2\n3\n4\n5\n6\"\n";
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}{long}"));
+        let second = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(60.));
+        cx.simulate_click(second, Modifiers::none());
+        redraw(&root, cx);
+        let text = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-picked-text").unwrap().top();
+        let first = text(cx);
+        let position = point(
+            cx.debug_bounds("file-viewer-table").unwrap().center().x,
+            first + px(20.),
+        );
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(text(cx), first - px(40.));
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}"));
+        assert_eq!(text(cx), first);
+
+        // Another file is as it is in itself.
+        read_in_panel(&root, cx, "b.csv", FRUIT);
+        assert_eq!(rows_drawn(cx), [2, 3, 4, 5]);
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 品名 りんご"));
+    }
+
+    // Conditions 3 and 5.
+    #[test]
+    fn of_a_long_csv_only_the_rows_near_those_in_view_are_drawn_under_its_heading() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"table\":{\"headed\":true,\"rows\":[\"\177n\""
+                    for (i = 1; i <= 100000; i++) printf ",\"\302\200%d\"", i
+                    printf "],\"widths\":[390],\"merged\":[],\"cut\":false}}"
+                }'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A101 100"));
+        let heading = cx.debug_bounds("file-viewer-heading n").unwrap();
+
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * 50_000.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A50002 50001"));
+        assert!(!drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A50102 50101"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n").unwrap(), heading, "it stays");
+
+        // From the largest, which are shown at once wherever the table was scrolled to.
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        let largest = cx.debug_bounds("file-viewer-cell A100001 100000").expect("it is first");
+        assert_eq!(largest.top(), heading.bottom());
+        assert!(!drawn(cx, "file-viewer-cell A99901 99900"));
+    }
+
+    // Past what is shown as a text, a CSV is a table alone, whatever was picked before.
+    #[test]
+    fn a_csv_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = Server::start(|_| reply(200, &"a,b\n".repeat(300_000)));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        root.update(cx, |root, _| root.files.source = true);
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-table"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    #[test]
+    fn a_csv_of_a_heading_alone_shows_it_and_picks_nothing() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "品名,個数\n");
+        click(&root, cx, "file-viewer-heading 個数");
+        assert!(drawn(cx, "file-viewer-heading 品名"));
+        assert_eq!(rows_drawn(cx), Vec::<usize>::new());
+        assert!(!drawn(cx, "file-viewer-picked 2 行め · 品名 "));
     }
 
     #[test]
@@ -4341,8 +6535,13 @@ mod window {
             // Asked for too, and not told of yet.
             root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
         });
-        redraw(&root, cx);
+        run_until(cx, |_| !hub.routes().is_empty());
         assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        // gasho-hub answers one at a time: what it was asked before this has its answer.
+        gasho_gpui::http::block_on(gasho_gpui::hub::shuts_out(&gasho_gpui::hub::agent(), &hub.url));
+        for _ in 0..3 {
+            draw_as_it_is(&root, cx);
+        }
         assert!(!drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }
@@ -4925,6 +7124,23 @@ mod window {
                 "the others are drawn"
             );
             close(&root, cx);
+        }
+
+        // Condition 2 of 4rtofl/Gasho.GPUI#726.
+        #[test]
+        fn only_a_doc_is_said_not_to_look_as_it_does_in_word() {
+            let hub = hub(&[("a.doc", "DOC"), ("a.docx", "DOCX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("word", 1, 0));
+            let note = "file-viewer-note 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。";
+            for (file, said) in [("/repo/a.doc", true), ("/repo/a.docx", false)] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                assert!(drawn(cx, "file-viewer-page 1"), "{file}");
+                assert_eq!(drawn(cx, note), said, "{file}");
+                close(&root, cx);
+            }
+            asked("word");
         }
     }
 }

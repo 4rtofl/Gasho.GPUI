@@ -2,16 +2,18 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! [`super`] with ureq. A request waits where it is polled: callers poll it off the window's thread.
+//! [`super`] with ureq, which waits on a thread of its own ([`super::worker`]) for the head of an answer and for its body.
 
 use std::io::{self, Read};
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
+use super::worker::{self, answer};
 use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
 use crate::i18n;
 
@@ -48,21 +50,43 @@ impl Agent {
     }
 }
 
+/// Reads some of a body, on the thread that has it.
+type BodyRead = Box<dyn FnOnce(&mut ureq::Body) + Send>;
+
 impl Request<'_> {
+    /// One thread sends the request and keeps the body until the [`Response`] is dropped, so that what is left of the
+    /// request's time is never spent waiting for another thread.
     pub(super) async fn perform(self) -> Result<Response, SendError> {
-        let mut request = ureq::http::Request::builder().method(self.method).uri(&self.url);
-        for (name, value) in &self.headers {
-            request = request.header(*name, value);
-        }
-        let sent = match &self.body {
-            // `Agent::run` sends the body of a DELETE too, which gasho-hub asks for.
-            Some(body) => run(&self, request.body(body.as_str())),
-            None => run(&self, request.body(())),
-        };
-        sent.map(Response).map_err(|e| match e {
-            ureq::Error::Io(e) if closed(&e) => SendError(connection_cut().into_owned()),
-            e => SendError(e.to_string()),
-        })
+        let agent = self.agent.0.clone();
+        let (method, url, headers, body) = (self.method, self.url, self.headers, self.body);
+        let (follow, total) = (self.follow, self.total);
+        let (reads, asked) = mpsc::channel::<BodyRead>();
+        let (tell, told) = answer();
+        worker::start(Box::new(move || {
+            let mut body_left = None;
+            tell.of(|| {
+                let mut request = ureq::http::Request::builder().method(method).uri(url);
+                for (name, value) in headers {
+                    request = request.header(name, value);
+                }
+                let sent = match body {
+                    // `Agent::run` sends the body of a DELETE too, which gasho-hub asks for.
+                    Some(body) => run(&agent, request.body(body), follow, total),
+                    None => run(&agent, request.body(()), follow, total),
+                };
+                let sent = sent.map_err(|e| match e {
+                    ureq::Error::Io(e) if closed(&e) => SendError(connection_cut().into_owned()),
+                    e => SendError(e.to_string()),
+                })?;
+                let (head, body) = sent.into_parts();
+                body_left = Some(body);
+                Ok(head)
+            });
+            if let Some(mut body) = body_left {
+                asked.into_iter().for_each(|read| read(&mut body));
+            }
+        }));
+        told.await.map(|head| Response { head, reads })
     }
 }
 
@@ -73,63 +97,86 @@ fn closed(e: &io::Error) -> bool {
 }
 
 fn run<B: ureq::AsSendBody>(
-    asked: &Request<'_>,
+    agent: &ureq::Agent,
     request: ureq::http::Result<ureq::http::Request<B>>,
+    follow: bool,
+    total: Option<Duration>,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    let agent = &asked.agent.0;
     let configured = agent
         .configure_request(request?)
-        .max_redirects(if asked.follow { MAX_REDIRECTS } else { 0 })
-        .timeout_global(asked.total)
+        .max_redirects(if follow { MAX_REDIRECTS } else { 0 })
+        .timeout_global(total)
         .build();
     agent.run(configured)
 }
 
-/// An answer, its body still to read.
-pub struct Response(ureq::http::Response<ureq::Body>);
+/// An answer, its body still to read. It keeps a thread until it is dropped.
+pub struct Response {
+    head: ureq::http::response::Parts,
+    reads: Sender<BodyRead>,
+}
 
 impl Response {
     pub fn status(&self) -> u16 {
-        self.0.status().as_u16()
+        self.head.status.as_u16()
     }
 
     /// What the status is called in HTTP ("Not Found"), empty for one it does not name.
     pub fn reason(&self) -> &'static str {
-        self.0.status().canonical_reason().unwrap_or_default()
+        self.head.status.canonical_reason().unwrap_or_default()
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.0.headers().get(name)?.to_str().ok()
+        self.head.headers.get(name)?.to_str().ok()
     }
 
     pub fn headers<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
-        self.0.headers().get_all(name).iter().filter_map(|v| v.to_str().ok())
+        self.head.headers.get_all(name).iter().filter_map(|v| v.to_str().ok())
     }
 
-    pub fn read_to_string(&mut self) -> Result<String, String> {
-        self.0.body_mut().read_to_string().map_err(|e| e.to_string())
+    /// The body as text.
+    pub(crate) async fn text(&mut self) -> Result<String, String> {
+        self.read(|body| body.read_to_string().map_err(|e| e.to_string())).await
     }
 
     /// The body's bytes, `max` of them at most: the rest is not read. Given up with an error once `stop` is set.
-    pub fn read_up_to(&mut self, max: u64, stop: &AtomicBool) -> Result<Vec<u8>, String> {
-        let mut bytes = Vec::new();
-        let body = Stoppable {
-            inner: self.reader(),
-            stop,
-        };
-        let read = body.take(max).read_to_end(&mut bytes);
-        read.map(|_| bytes).map_err(|e| e.to_string())
+    pub(crate) async fn bytes_up_to(&mut self, max: u64, stop: &Arc<AtomicBool>) -> Result<Vec<u8>, String> {
+        let stop = stop.clone();
+        self.read(move |body| {
+            let mut bytes = Vec::new();
+            let body = Stoppable {
+                inner: Told(body.as_reader()),
+                stop: &stop,
+            };
+            let read = body.take(max).read_to_end(&mut bytes);
+            read.map(|_| bytes).map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// The body's bytes, an error once they are more than `limit`.
-    pub fn read_to_limit(&mut self, limit: u64) -> Result<Vec<u8>, String> {
-        let body = self.0.body_mut().with_config().limit(limit);
-        body.read_to_vec().map_err(|e| e.to_string())
+    pub(crate) async fn bytes_to_limit(&mut self, limit: u64) -> Result<Vec<u8>, String> {
+        self.read(move |body| {
+            let body = body.with_config().limit(limit);
+            body.read_to_vec().map_err(|e| e.to_string())
+        })
+        .await
     }
 
-    /// The body as it comes, of any length.
-    pub fn reader(&mut self) -> impl Read + '_ {
-        Told(self.0.body_mut().as_reader())
+    /// What `take` makes of the body as it comes, of any length. It may wait: it has the request's thread.
+    pub(crate) async fn stream<T: Send + 'static>(
+        &mut self,
+        take: impl FnOnce(&mut dyn Read) -> T + Send + 'static,
+    ) -> T {
+        self.read(move |body| take(&mut Told(body.as_reader()))).await
+    }
+
+    async fn read<T: Send + 'static>(&mut self, read: impl FnOnce(&mut ureq::Body) -> T + Send + 'static) -> T {
+        let (tell, told) = answer();
+        self.reads
+            .send(Box::new(move |body| tell.of(|| read(body))))
+            .expect("the request's thread takes reads until the answer is dropped");
+        told.await
     }
 }
 

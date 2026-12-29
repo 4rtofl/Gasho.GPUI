@@ -10,7 +10,7 @@ use egpui::{
     EarningsSource, FunnelChart, FunnelStage, GoodWhen, HeatDay, InteractiveAreaChart, StatCard, TrafficCard,
     TrafficChannel, TrafficPoint, TrafficRange,
 };
-use gasho_gpui::dashboard::civil_from_days;
+use gasho_gpui::calendar::{civil_from_days, weekday};
 use gasho_gpui::i18n::{self, JAPANESE, dates};
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
@@ -454,9 +454,8 @@ fn day_of(ms: f64) -> (i64, i64, i64) {
 fn axis_date(ms: f64, len: usize, narrow: bool) -> String {
     let (_, m, d) = day_of(ms);
     if len <= 10 {
-        // The first of January 1970 was a Thursday.
         let day = (ms / 86_400_000.).floor() as i64;
-        dates::weekday((day + 4).rem_euclid(7) as usize)
+        dates::weekday(weekday(day))
     } else if narrow {
         format!("{m}/{d}")
     } else if len <= 60 {

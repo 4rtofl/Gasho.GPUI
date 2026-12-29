@@ -19,6 +19,7 @@ use std::rc::Rc;
 use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
 use egpui::{NotificationFocus, NotificationStack};
 use gasho_gpui::bulk_update::daemon_update_to;
+use gasho_gpui::calendar::day_and_minute;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
     self, MemoryLevel, OperationRow, SCREEN_OPERATIONS_ICON, StatusSummary, TokenTrend, Trend, compact, home_order,
@@ -34,13 +35,12 @@ use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
     GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, TokenDay,
 };
-use gasho_gpui::usage::relative_time;
+use gasho_gpui::usage::{now_ms as now, relative_time};
 use gasho_gpui::worktree::basename;
 use gpui::{
     AnyElement, App, Context, CursorStyle, FocusHandle, Font, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
     Pixels, Point, Rgba, SharedString, TextRun, Window, div, prelude::*, px, relative,
 };
-use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;
@@ -49,6 +49,7 @@ use super::heatmap::activity_heatmap;
 use super::icons::icon;
 use super::info_tip::{InfoTip, info_tip_at};
 use super::pages;
+use super::reading;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -384,13 +385,7 @@ pub(super) fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&
 
 /// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
 fn local_hour(at: f64, offset: i64) -> i64 {
-    ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60) / 60
-}
-
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0., |d| d.as_millis() as f64)
+    day_and_minute(at, offset).1 / 60
 }
 
 /// The home's content width when the right of the window is `main` wide, in a window `narrow` or not.
@@ -1125,11 +1120,7 @@ fn session_card(
         .as_ref()
         .map_or_else(|| basename(&s.cwd).to_owned(), |g| format!("{}/{}", g.owner, g.name));
     let branch = s.git_branch.clone().filter(|b| !(b == "HEAD" && s.github.is_none()));
-    let place = [Some(repo), branch, Some(machine.name.clone())]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let place = i18n::in_a_row([Some(repo), branch, Some(machine.name.clone())].into_iter().flatten());
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_ON_GRAY();
@@ -1450,7 +1441,7 @@ impl Root {
         let Some(index) = self.home_tiles.ids.iter().position(|&tile| tile == id) else {
             return;
         };
-        let to = match key.key.as_str() {
+        let to = match reading::along(&key.key) {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
             "home" => Some(0),
@@ -3420,6 +3411,7 @@ pub(super) mod tile_sort_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

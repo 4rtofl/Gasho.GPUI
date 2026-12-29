@@ -577,7 +577,6 @@ fn the_working_server_shown_stays_the_page_s_with_none_picked(app: &mut TestAppC
 }
 
 /// 4rtofl/Gasho.GPUI#843 (9): while this app's own Chat is there, the page of the plugin just-chat has no item.
-#[cfg(feature = "just-chat")]
 #[gpui::test]
 fn just_chat_has_one_item(app: &mut TestAppContext) {
     let chat = |api: &str| {
@@ -585,7 +584,7 @@ fn just_chat_has_one_item(app: &mut TestAppContext) {
             "name": "Just Chat", "version": "2.0.0", "api": api, "wasm": {"api": "2.0", "hub": "hub.wasm",
                 "contributes": {"page": [{"id": "chat", "label": "Chat"}]}}}}])
     };
-    let (root, cx, _) = with(app, chat(gasho_gpui_just_chat::JustChat::API));
+    let (root, cx, _) = with(app, chat(gasho_gpui::just_chat::JustChat::API));
     let chats = |cx: &mut VisualTestContext| {
         root.update(cx, |root, _| {
             let mut chats = items::first(live(root));

@@ -29,19 +29,21 @@ import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } fr
 
 export const PACKAGE = "gasho-gpui";
 /** The packages with the version of [workspace.package], which Cargo.lock has once for each. */
-const VERSIONED = [PACKAGE, "gasho-gpui-core"];
+const VERSIONED = [PACKAGE, "gasho-gpui-core", "gasho-gpui-primitives"];
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
 /**
  * The licenses of what the program carries (the fonts of src/ui/fonts.rs, Noto Emoji's 🙏 of assets/icon, the Windows
- * exe's icon, and the fonts and the CMaps Gasho Canary draws PDFs with), from assets/ to the same path in each archive.
+ * exe's icon, and what Gasho Canary draws PDFs with, the fonts and the CMaps, and writes a Word file's pictures with),
+ * from assets/ to the same path in each archive.
  */
 export const LICENSES = [
   "licenses/gen-interface-jp-OFL.txt",
   "licenses/noto-emoji-OFL.txt",
   "licenses/foxit-fonts-BSD.txt",
   "licenses/adobe-cmaps-BSD.txt",
+  "licenses/jpeg-encoder-IJG.txt",
 ];
 
 /** What the archive of `platform` has, in its order. */

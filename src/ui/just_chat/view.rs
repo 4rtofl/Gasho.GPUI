@@ -562,7 +562,7 @@ fn chat_view(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .child(format!("{name} · {}", chat.options.agent.label())),
+                                .child(i18n::in_a_row([name, chat.options.agent.label()])),
                         ),
                 ),
         )
@@ -786,6 +786,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
         focus_within: !detail.left_box,
         panel: &root.panel,
+        #[cfg(feature = "canary")]
+        island: None,
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
@@ -799,6 +801,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         cards: None,
         wide,
         ends: Default::default(),
+        covered: 0.,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()

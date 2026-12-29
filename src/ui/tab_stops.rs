@@ -142,9 +142,10 @@ pub(super) trait KeyedExt: ParentElement + Styled + IntoElement + 'static {
 
 impl<E: ParentElement + Styled + IntoElement + 'static> KeyedExt for E {}
 
-/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn.
-#[derive(Default)]
-pub(super) struct Stops(RefCell<HashMap<SharedString, Stop>>);
+/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn. A clone has the same
+/// ones, for a part of the screen that draws itself.
+#[derive(Clone, Default)]
+pub(super) struct Stops(Rc<RefCell<HashMap<SharedString, Stop>>>);
 
 impl Stops {
     /// The focus of the control `id`.
@@ -543,7 +544,6 @@ impl Root {
 
     /// The controls of the Chat page, while it is open.
     pub(super) fn chat_stops(&self) -> Option<&Stops> {
-        #[cfg(feature = "just-chat")]
         if let Screen::Connected(live) = &self.screen
             && live.route == Route::JustChat
         {
@@ -855,8 +855,11 @@ impl Root {
             || live.detail.as_ref().is_some_and(|detail| detail.viewing())
             || self.palette.is_some()
             || self.menu.is_some()
-            // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.
-            || self.popover.is_some_and(|popover| popover != Popover::Usage)
+            // A list open over it has the keys, as Radix's menu keeps Tab.
+            || self.popover.is_some_and(|popover| {
+                // The rows of the repositories are buttons Tab goes through in the header that is always there.
+                popover.holds_tab() && !(popover == Popover::Repos && trial::header_stays(self))
+            })
             || self.modal_open()
             || self.sidebar_menu_open()
             || self.sidebar.drawer

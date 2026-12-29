@@ -11,9 +11,6 @@
 /// Whether this crate is built as Gasho Canary's (the feature `canary`).
 pub const CANARY: bool = cfg!(feature = "canary");
 
-/// Whether this crate is built with Just Chat (the feature `just-chat`).
-pub const JUST_CHAT: bool = cfg!(feature = "just-chat");
-
 pub mod api_account;
 #[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
@@ -23,8 +20,9 @@ pub mod app_icon;
 pub mod app_part;
 pub mod attachment;
 pub mod automation;
+pub mod base64;
 pub mod bulk_update;
-#[cfg(feature = "just-chat")]
+pub mod calendar;
 pub mod chat_availability;
 pub mod cloneable;
 pub mod config;
@@ -33,6 +31,7 @@ pub mod devices_cards;
 pub mod digits;
 pub mod edition;
 pub mod emoji;
+pub mod file_router;
 pub mod file_text;
 pub mod folders;
 pub mod github_refs;
@@ -41,6 +40,7 @@ pub mod http;
 pub mod hub;
 pub mod i18n;
 pub mod image_view;
+pub mod just_chat;
 pub mod launch;
 pub mod local_time;
 pub mod markdown;
@@ -88,6 +88,7 @@ pub mod turns;
 #[cfg(feature = "canary")]
 pub mod unified_diff;
 pub mod usage;
+pub mod version;
 #[cfg(target_family = "wasm")]
 pub mod web_host;
 pub mod work_steps;

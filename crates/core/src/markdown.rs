@@ -132,7 +132,7 @@ pub(crate) fn caught<T>(read: impl FnOnce() -> T + std::panic::UnwindSafe) -> Op
 /// `text` as react-markdown with remark-gfm and remark-breaks reads it, or as it is written where markdown-rs panics on
 /// it.
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
-    caught(|| read(text, html)).unwrap_or_else(|| vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])])
+    caught(|| read(text, html)).unwrap_or_else(|| as_written(text))
 }
 
 fn read(text: &str, html: Html) -> Vec<Block> {
@@ -143,7 +143,7 @@ fn read(text: &str, html: Html) -> Vec<Block> {
             chunk.iter().fold(true, |plain, b| plain & (!b.is_ascii() | b.is_ascii_alphanumeric()))
         })
     {
-        return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+        return as_written(text);
     }
     if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
         && lang.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -769,6 +769,11 @@ pub fn js_space(c: char) -> bool {
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
+}
+
+/// What ends a line for JavaScript's `.`, which matches anything else.
+pub(crate) fn js_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
 /// Whether an image of `blocks` is the one at `url`.

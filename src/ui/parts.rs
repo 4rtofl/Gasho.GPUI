@@ -37,12 +37,13 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
+use super::reading;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, window_controls,
+    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -76,6 +77,17 @@ impl<T> Deref for Versioned<T> {
 pub(super) struct Part {
     root: WeakEntity<Root>,
     draw: fn(&mut Root, &mut Window, &mut Context<Root>) -> AnyElement,
+}
+
+impl Part {
+    /// One of a feature with its own parts.
+    #[cfg(feature = "canary")]
+    pub(super) fn new(
+        root: WeakEntity<Root>,
+        draw: fn(&mut Root, &mut Window, &mut Context<Root>) -> AnyElement,
+    ) -> Self {
+        Self { root, draw }
+    }
 }
 
 impl Render for Part {
@@ -399,10 +411,14 @@ struct Looked {
 impl Shell {
     /// The window's view, opened after the update `back`, if one did not go through.
     pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            root: cx.new(|cx| Root::new(back, window, cx)),
-            typed: None,
-        }
+        let root = cx.new(|cx| Root::new(back, window, cx));
+        Self::over(root, window)
+    }
+
+    /// The view of `window` over `root`, from the side that the language in use is read from.
+    fn over(root: Entity<Root>, window: &mut Window) -> Self {
+        window.set_layout_direction(reading::direction());
+        Self { root, typed: None }
     }
 }
 
@@ -518,6 +534,8 @@ impl Shell {
     /// All the window shows, in `el`, which is as large as what is seen of it.
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
+        // On macOS: where the window's three buttons lie over it, and where it is dragged by.
+        let lights = traffic_lights::lay(root, window);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -529,6 +547,7 @@ impl Shell {
                 under: parts.under_root().into_any_element(),
             })
             .child(parts.over_root.clone())
+            .children(super::trial::header_layer(root))
             .child(parts.dock_over_root())
             .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
@@ -538,6 +557,19 @@ impl Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(lights.is_some(), |b| {
+                // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
+                b.when(lights == Some(traffic_lights::Place::Top), |b| {
+                    b.child(
+                        traffic_lights::row("window-drag-top", traffic_lights::ROW)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0(),
+                    )
+                })
+                .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
+            })
             .when(window_controls::shown(), |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
@@ -700,6 +732,8 @@ struct ConversationKey {
     /// What the cards of Claude's replies say of the session, and what they keep of their own.
     cards: Option<reply_card::CardsOf>,
     reply_cards: u64,
+    /// How much of its top is under the header.
+    covered: f32,
 }
 
 impl Root {
@@ -751,6 +785,7 @@ impl Root {
             pages: live.shown_turns().is_some(),
             cards: reply_card::cards_of(live),
             reply_cards: detail.reply_cards.version(),
+            covered: super::trial::header_over_conversation(self),
         })
     }
 
@@ -758,6 +793,7 @@ impl Root {
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
         super::trial::follow_subtasks(self, cx);
+        super::trial::follow_header(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -813,6 +849,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
         ends: super::trial::conversation_ends(root),
+        covered: super::trial::header_over_conversation(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
@@ -896,6 +933,12 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
+    /// Draws again what is open over the window, and nothing else of it.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn redraw_overlays(&self, cx: &mut Context<Self>) {
+        self.parts.overlays.update(cx, |_, cx| cx.notify());
+    }
+
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
@@ -920,10 +963,13 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
-    let (shell, cx) = app.add_window_view(|_, cx| Shell {
-        root: cx.new(root),
-        typed: None,
-    });
+    // A screen may ask the server (none is there), and the thread of the request (`http::on_worker`) wakes the app's: gpui
+    // fails a test for that, unless parking was allowed once. Whether it is allowed now stays as the test says.
+    if !app.dispatcher.scheduler().parking_allowed() {
+        app.executor().allow_parking();
+        app.executor().forbid_parking();
+    }
+    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {
@@ -935,6 +981,20 @@ pub(super) fn window_for_test(
         })
     });
     (root, cx)
+}
+
+/// Runs the app until `done`, which waits for another thread: the app's executor alone does not know of it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn run_until(cx: &mut gpui::VisualTestContext, mut done: impl FnMut(&mut gpui::VisualTestContext) -> bool) {
+    let start = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "still waiting");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The pointer the window shows once the mouse is moved to `at`: the arrow where nothing asks for another.
@@ -1483,10 +1543,14 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
         let (over_root, over_popovers) = moving(&root, cx);
-        // Its row in the sidebar, its tab and the header over the conversation.
+        // Its row in the sidebar, its tab and, in Gasho, the header over the conversation.
         let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        for id in [row.as_str(), "tab-ping-s1", "header-ping"] {
-            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        for (id, pings) in [
+            (row.as_str(), true),
+            ("tab-ping-s1", true),
+            ("header-ping", !cfg!(feature = "canary")),
+        ] {
+            assert_eq!(over_root.iter().any(|laid| laid == id), pings, "{id} in {over_root:?}");
         }
         assert_eq!(over_popovers, Vec::<String>::new());
 
@@ -1507,7 +1571,8 @@ mod tests {
             })
         };
         for (status, hibernation, pings) in [
-            ("busy", None, true),
+            // Gasho Canary's header leaves its dot to its tab (4rtofl/Gasho.GPUI#1070).
+            ("busy", None, !cfg!(feature = "canary")),
             // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
             ("waiting", None, false),
             ("idle", Some("resuming"), true),
@@ -3053,6 +3118,53 @@ mod tests {
         cx.simulate_keystrokes("right");
         assert_eq!(dock_now(&root, cx).size.width, px(612.));
         assert_eq!(kept(&path).panel_width, Some(612));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the sidebar on the right, the panel on the left, and the edge between each and the
+    // conversation dragged as the mouse goes.
+    #[test]
+    fn the_sidebar_is_on_the_right_where_the_language_is_read_from_the_right() {
+        use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+        use_language_on_this_thread(&ARABIC);
+        let path = config_path();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1600., |root| {
+            serving(root, idle());
+            root.path = Ok(path.clone());
+        });
+        let none = gpui::Modifiers::none();
+        let dock = dock_now(&root, cx);
+        let (logo, conversation) = (
+            cx.debug_bounds("sidebar-logo").expect("drawn"),
+            cx.debug_bounds("conversation").expect("drawn"),
+        );
+        assert!(logo.left() > conversation.right(), "{logo:?} {conversation:?}");
+        assert_eq!(dock.left(), px(0.));
+        assert!(dock.right() <= conversation.left(), "{dock:?} {conversation:?}");
+
+        let sidebar = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.width);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        assert!(
+            edge.x > conversation.right() - px(8.) && edge.x < logo.left(),
+            "{edge:?}"
+        );
+        let was = sidebar(cx);
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(40.), px(0.)), MouseButton::Left, none);
+        assert_eq!(sidebar(cx), was + 40.);
+        dock_now(&root, cx);
+        let edge = cx.debug_bounds("sidebar-resize").expect("drawn").center();
+        cx.simulate_click(edge, none);
+        cx.simulate_keystrokes("right");
+        assert_eq!(sidebar(cx), was + 32.);
+
+        let edge = cx.debug_bounds("dock-resize").expect("drawn").center();
+        cx.simulate_mouse_down(edge, MouseButton::Left, none);
+        cx.simulate_mouse_move(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(edge - point(px(30.), px(0.)), MouseButton::Left, none);
+        assert_eq!(dock_now(&root, cx).size.width, dock.size.width - px(30.));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
