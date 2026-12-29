@@ -1488,10 +1488,14 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
         let (over_root, over_popovers) = moving(&root, cx);
-        // Its row in the sidebar, its tab and the header over the conversation.
+        // Its row in the sidebar, its tab and, in Gasho, the header over the conversation.
         let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        for id in [row.as_str(), "tab-ping-s1", "header-ping"] {
-            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        for (id, pings) in [
+            (row.as_str(), true),
+            ("tab-ping-s1", true),
+            ("header-ping", !cfg!(feature = "canary")),
+        ] {
+            assert_eq!(over_root.iter().any(|laid| laid == id), pings, "{id} in {over_root:?}");
         }
         assert_eq!(over_popovers, Vec::<String>::new());
 
@@ -1512,7 +1516,8 @@ mod tests {
             })
         };
         for (status, hibernation, pings) in [
-            ("busy", None, true),
+            // Gasho Canary's header leaves its dot to its tab (4rtofl/Gasho.GPUI#1070).
+            ("busy", None, !cfg!(feature = "canary")),
             // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
             ("waiting", None, false),
             ("idle", Some("resuming"), true),
