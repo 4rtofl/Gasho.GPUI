@@ -12,6 +12,7 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::mail::{self, Mail};
 use super::table::Table;
 use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, excel};
 
@@ -30,6 +31,7 @@ pub(super) enum Contents {
     Samples(Vec<i16>),
     /// The files an archive holds.
     Archive(Listing),
+    Mail(Mail),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
@@ -98,6 +100,13 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(excel::read),
     },
     Format {
+        id: "mail",
+        takes: |name| has_extension(name, &["eml", "msg"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(mail::read),
+    },
+    Format {
         id: "text",
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
@@ -112,6 +121,7 @@ static FORMATS: &[Format] = &[
 pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     match format.id {
         "archive" => archive::take(bytes, part, to),
+        "mail" => mail::take(bytes, part, to),
         _ => Err(NOT_SHOWN),
     }
 }
@@ -135,6 +145,12 @@ pub(super) fn is_text_name(name: &str) -> bool {
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| (format.takes)(name))
+    }
+
+    /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
+    /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    pub(super) fn opens_over_text(name: &str) -> bool {
+        has_extension(name, &["eml"])
     }
 
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.

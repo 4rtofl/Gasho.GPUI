@@ -13,6 +13,7 @@ use crate::state::{CLAUDE, CatalogModel, MachineInfo, Machines, OTHER_AGENTS, QW
 
 pub mod handoff;
 pub mod settings;
+pub mod subtasks;
 
 /// Whether an orchestrator can be of `agent`: not of Qwen Code, which work can still be given to.
 pub fn orchestrates(agent: &str) -> bool {
