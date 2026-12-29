@@ -261,18 +261,20 @@ impl Root {
         }
     }
 
-    /// Whether the dialog that asks whether to update this app is open.
+    /// Whether a dialog that asks whether to update this app is open.
     fn app_update_asked(&self) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        matches!(
-            &live.dialog,
-            Some(Dialog::DeviceUpdate(UpdateDialog {
-                ask: UpdateAsk::App(_),
-                ..
-            }))
-        )
+        match &live.dialog {
+            Some(Dialog::DeviceUpdate(UpdateDialog { ask, .. })) => match ask {
+                UpdateAsk::App(_) => true,
+                // Gasho Canary's 「すべて更新」 asks of this app with the rest.
+                UpdateAsk::Together(ask) => trial::update_together_asks_app(ask),
+                UpdateAsk::One(_) | UpdateAsk::All(_) => false,
+            },
+            _ => false,
+        }
     }
 
     /// Downloads the version offered, or the one that failed again.

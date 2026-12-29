@@ -89,6 +89,8 @@ together-rolled-back = { $from } が起動しなかったので、{ $to } に自
 together-timed-out = { $version } への更新が10分たっても終わらないので、待つのをやめました。
 # { $error }: why, a sentence of its own, or nothing.
 together-not-started = { $version } への更新を始められませんでした。{ $error }
+# { $version }: the one offered now, another than the one the dialog named. After together-not-started.
+together-app-changed = { $version } が出ています。もう一度、更新してください。
 together-not-answered = 応答がありませんでした。
 together-gone = 登録が取り消されたので、更新できませんでした。
 

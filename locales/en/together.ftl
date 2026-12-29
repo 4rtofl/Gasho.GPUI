@@ -104,6 +104,8 @@ together-rolled-back = { $from } didn’t start, so it went back to { $to } auto
 together-timed-out = The update to { $version } didn’t finish in 10 minutes, so Gasho stopped waiting.
 # { $error }: why, a sentence of its own, or nothing.
 together-not-started = Couldn’t start the update to { $version }. { $error }
+# { $version }: the one offered now, another than the one the dialog named. After together-not-started.
+together-app-changed = { $version } is out now. Update again.
 together-not-answered = There was no response.
 together-gone = Couldn’t update it because its registration was revoked.
 

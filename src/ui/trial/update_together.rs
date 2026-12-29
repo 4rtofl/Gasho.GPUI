@@ -183,10 +183,22 @@ pub(in crate::ui) fn ask_update_together(root: &mut Root, window: &Window, cx: &
 
 /// What the dialog asks as an item of a card's 「…」 is picked: a Senju's update is asked here.
 pub(in crate::ui) fn update_ask(root: &Root, target: UpdateTarget) -> UpdateAsk {
+    // As the cards tell them apart (`card_items`): a working server by its id, else a Senju. Not by the list of
+    // those 「すべて更新」 updates, which leaves out a Senju that went back from that version: its card offers the
+    // update again, and that is a `senju.update` too.
     let senju = match (&root.screen, &target.machine) {
-        (Screen::Connected(live), Some(id)) if !target.back => (together::senju_targets(&live.machines))
-            .into_iter()
-            .find(|senju| senju.kind == Kind::Senju(id.clone()) && senju.to == target.version),
+        (Screen::Connected(live), Some(id)) if !target.back && !live.machines.list.iter().any(|m| m.id == *id) => {
+            (screens::shown_senju(live)
+                .into_iter()
+                .flatten()
+                .find(|senju| senju.id == *id))
+            .map(|senju| Target {
+                kind: Kind::Senju(id.clone()),
+                name: senju.name.clone(),
+                from: senju.version.clone(),
+                to: target.version.clone(),
+            })
+        }
         _ => None,
     };
     match senju {
@@ -336,12 +348,25 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
     let starts_app = (root.devices.together.active.as_mut())
         .is_some_and(|active| active.run.has_app() && !std::mem::replace(&mut active.app_started, true));
     if starts_app {
-        root.devices.together.hold_app = true;
-        root.start_update(cx);
-        if root.app_stand().is_none() {
-            root.devices.together.hold_app = false;
+        // The version the dialog named, and no other: should another be offered by now, it is not downloaded in its
+        // place, and the person is asked about it anew.
+        let asked = (root.devices.together.active.as_ref())
+            .and_then(|active| active.run.targets().into_iter().find(|target| target.kind == Kind::App))
+            .map(|app| app.to);
+        let offered = root.app_update_offered();
+        if let (Some(found), true) = (&offered, offered != asked) {
+            let why = i18n::text_with("together-app-changed", [("version", found.as_str().into())]);
             if let Some(active) = &mut root.devices.together.active {
-                active.run.send_failed(&Kind::App, "");
+                active.run.send_failed(&Kind::App, &why);
+            }
+        } else {
+            root.devices.together.hold_app = true;
+            root.start_update(cx);
+            if root.app_stand().is_none() {
+                root.devices.together.hold_app = false;
+                if let Some(active) = &mut root.devices.together.active {
+                    active.run.send_failed(&Kind::App, "");
+                }
             }
         }
     }
@@ -408,6 +433,12 @@ pub(in crate::ui) fn update_together_result(
     }
     update_together_step(root, cx);
     true
+}
+
+/// Whether the dialog asks of this app among others: the version it names stays the one offered meanwhile.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(in crate::ui) fn update_together_asks_app(ask: &TogetherAsk) -> bool {
+    ask.targets.iter().any(|target| target.kind == Kind::App)
 }
 
 /// Whether this app, downloaded and checked just now, waits for a run rather than opening again by itself.
