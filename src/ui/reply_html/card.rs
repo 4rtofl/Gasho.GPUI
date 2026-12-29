@@ -74,7 +74,7 @@ pub(super) fn ends_with_page(card: &Card) -> bool {
 /// The shadow and the line around the way to the rest of the page.
 pub(super) fn pill_shadow() -> Vec<BoxShadow> {
     with_ring(
-        vec![css_shadow(0., 8., 20., 0., hsla(0., 0., 0., 0.4))],
+        vec![css_shadow(0., 8., 20., 0., shadow(hsla(0., 0., 0., 0.4)))],
         1.,
         border_hover(),
     )
