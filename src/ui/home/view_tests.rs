@@ -11,10 +11,11 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::super::detail::layer_tests::Written;
 use super::super::dialogs::Control;
 use super::super::input::TextInput;
 use super::super::parts::{drawn, window_for_test};
-use super::super::tests::root_for_test;
+use super::super::tests::{hub_event, root_for_test};
 use super::super::{CLONE_AS, CLONE_REPO, FOLDER, LAUNCH_FIELDS, LAUNCH_NAME, Tool};
 use super::tile_sort_tests::config_file;
 use super::*;
@@ -407,6 +408,43 @@ fn the_home_shows_what_the_window_s_state_comes_to(app: &mut TestAppContext) {
     });
     cx.run_until_parked();
     at(cx, "home-card-new");
+}
+
+// How long ago a session last did something is counted as the home is drawn: an update of another session's from
+// gasho-hub is enough to have it said anew.
+#[test]
+fn an_update_from_the_hub_says_the_home_s_times_anew() {
+    let written = std::sync::Arc::new(Written::default());
+    let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+    let (root, cx) = home(&mut app);
+    // Told of 3 seconds before what is said of it changes.
+    let last = now() - 42_000.;
+    let update = |status: &str| {
+        hub_event(json!({"type": "machine", "machine": {
+            "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "0.11.0",
+            "folders": ["/a", "/b"], "sessions": [
+                {"sessionId": "s0", "cwd": "/repo", "managed": true, "status": "idle", "lastActivityAt": last},
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": status}
+            ]
+        }}))
+    };
+    let first = relative_time(last, now());
+    root.update(cx, |root, cx| root.ws_event(update("idle"), cx));
+    cx.run_until_parked();
+    assert!(written.drew(&first), "{first} is said");
+
+    let later = loop {
+        let said = relative_time(last, now());
+        if said != first {
+            break said;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    cx.run_until_parked();
+    assert!(!written.drew(&later), "nothing had the home drawn again yet");
+    root.update(cx, |root, cx| root.ws_event(update("waiting"), cx));
+    cx.run_until_parked();
+    assert!(written.drew(&later), "{later} is said");
 }
 
 // The connection lost, the home stays as it is, with its form.
