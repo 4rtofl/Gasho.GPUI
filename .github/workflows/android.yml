@@ -38,4 +38,4 @@ jobs:
           export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
           export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
           export AR_aarch64_linux_android="$bin/llvm-ar"
-          cargo clippy --lib --locked --features canary --target aarch64-linux-android -- -D warnings
+          cargo clippy -p gasho-gpui -p gasho-gpui-core --lib --locked --features canary --target aarch64-linux-android -- -D warnings

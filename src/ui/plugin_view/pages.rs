@@ -11,15 +11,17 @@
 //! ([`Root::sync_plugin_pages`]): opened as it comes to them, closed as it leaves them. [`Root`] keeps the room of a page
 //! and of its panel, and the views' layer ([`super::Layer`]) draws in it what the page is, scrolled as one.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::Layout;
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, WeakEntity, Window,
-    canvas, div, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, WeakEntity,
+    Window, canvas, div, point, prelude::*, px, size,
 };
 
 use super::super::dialogs::{Dialog, OverDetail, PluginButtonAsk};
@@ -83,13 +85,13 @@ impl At {
     }
 
     /// What it says of a contribution the plugin has not.
-    fn none(self) -> &'static str {
-        match self {
-            Self::Page => "このページはありません。",
-            Self::Panel => "このパネルはありません。",
-            Self::Settings => "設定の画面はありません。",
-            Self::Tile(_) => "このタイルはありません。",
-        }
+    fn none(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Page => "plugins-no-page",
+            Self::Panel => "plugins-no-panel",
+            Self::Settings => "plugins-no-settings",
+            Self::Tile(_) => "plugins-no-tile",
+        })
     }
 }
 
@@ -192,6 +194,12 @@ impl Placed {
         Head::of(self.alone()?, look, cx)
     }
 
+    /// What heads it as a page, in the bar over it, where the bar goes on over the panel beside it too, to the window's
+    /// buttons ([`window_controls`]): [`render`] then draws it, and not the page's room ([`in_rooms`]).
+    fn bar_over_panel(&self, narrow: bool, cx: &App) -> Option<Head> {
+        (window_controls::shown() && !narrow && self.full()).then(|| self.heading(Look::Bar, cx))?
+    }
+
     /// Its view, if there is one alone, and not one on each working server.
     fn alone(&self) -> Option<&Entity<PluginView>> {
         match self.views.as_slice() {
@@ -206,7 +214,7 @@ impl Placed {
     }
 
     /// The select of the working server, the views and what is over them, or why there are none.
-    pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> gpui::Div {
+    pub(super) fn body(&self, at: At, root: &WeakEntity<Root>, cx: &App) -> Div {
         let of_alone = |is: fn(&PluginView) -> bool| self.alone().is_some_and(|view| is(view.read(cx)));
         let (fills, edges) = (of_alone(PluginView::fills), of_alone(PluginView::edges));
         let picker = self.picks().then(|| {
@@ -371,10 +379,10 @@ fn plan(live: &Live, at: At, of: &Of, stays: [Option<&str>; 2]) -> Plan {
         ..Plan::default()
     };
     let Some(info) = info else {
-        return none("このプラグインは、Gasho サーバーに入っていません。".into());
+        return none(i18n::text("plugins-not-on-server").into());
     };
     if !info.enabled {
-        return none(format!("{name} は無効になっています。"));
+        return none(i18n::text_with("plugins-part-disabled", [("name", name.into())]));
     }
     let mut items = plugin_views::contributed(std::slice::from_ref(info), at.place(), true);
     items.retain(|item| of.id.as_ref().is_none_or(|id| *id == item.contribution.id));
@@ -744,9 +752,23 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
             .flex_col()
             .bg(BACKGROUND())
     };
+    let bar = (pages.page.as_ref()).and_then(|placed| placed.bar_over_panel(root.sidebar.narrow, cx));
+    let at_top = bar.is_none();
     let within = div().relative().flex_1().min_w_0().min_h_0().h_full().flex();
+    let under_bar = |within: Div| match bar {
+        None => within.into_any_element(),
+        Some(head) => div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(page_bar(head).pr(px(window_controls::WIDTH + 16.)))
+            .child(within)
+            .into_any_element(),
+    };
     if !has_panel {
-        return within.child(page()).into_any_element();
+        return under_bar(within.child(page()));
     }
     // In the page's place, its heading is in the top bar ([`panel_bar`]).
     if root.sidebar.narrow {
@@ -757,9 +779,12 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
         return within.child(alone).into_any_element();
     }
     let dock = root.dock_in(width);
-    let heading = panel_heading(live, false, cx).beside_closing(cx.listener(|root, _, _, cx| {
-        root.close_page_panel(cx);
-    }));
+    let heading = panel_heading(live, false, cx).beside_closing(
+        at_top,
+        cx.listener(|root, _, _, cx| {
+            root.close_page_panel(cx);
+        }),
+    );
     let panel = panel()
         .w(px(dock.width))
         .flex_none()
@@ -775,7 +800,20 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
         .child(heading)
         .child(div().flex_1().min_h_0().w_full().children(room(At::Panel)))
         .child(resize_edge::render(resize_edge::Pane::Panel, root, window, cx));
-    within.child(page()).child(panel).into_any_element()
+    under_bar(within.child(page()).child(panel))
+}
+
+/// The bar over a page as wide as the screen, which `head` heads.
+fn page_bar(head: impl IntoElement) -> Div {
+    window_controls::page()
+        .debug_selector(|| "plugin-page-bar".into())
+        .flex_none()
+        .w_full()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(border())
+        .child(head)
 }
 
 fn panel_heading(live: &Live, alone: bool, cx: &App) -> Heading {
@@ -800,7 +838,7 @@ pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar
         let back = cx.listener(|root, _, _, cx| {
             root.close_page_panel(cx);
         });
-        panel_heading(live, true, cx).in_top_bar_back("戻る", back)
+        panel_heading(live, true, cx).in_top_bar_back(i18n::text("common-back"), back)
     })
 }
 
@@ -822,6 +860,8 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
         let view = placed.alone();
         let fills = view.is_some_and(|view| view.read(cx).fills());
         let edges = view.is_some_and(|view| view.read(cx).edges());
+        // Over the page and its panel, the bar is not in the page's room.
+        let bar_over = at == At::Page && placed.bar_over_panel(narrow, cx).is_some();
         let mut bar = None;
         let content = if at == At::Page {
             let full = placed.full();
@@ -830,7 +870,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             // The label of one as wide as the screen shows only where its view leaves nothing else to see.
             let title = match head {
                 Some(head) if full => {
-                    bar = Some(head);
+                    bar = (!bar_over).then(|| page_bar(head));
                     None
                 }
                 Some(head) => Some(head),
@@ -887,17 +927,6 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 .handle(&placed.scroll)
                 .into_any_element()
         };
-        let bar = bar.map(|head| {
-            window_controls::page()
-                .debug_selector(|| "plugin-page-bar".into())
-                .flex_none()
-                .w_full()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(border())
-                .child(head)
-        });
         let shown = div()
             .size_full()
             .flex()
@@ -905,7 +934,8 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             .children(bar)
             .child(area)
             .children(
-                (at == At::Page)
+                // Under the bar, it is not at the window's top, which [`Root`] tells what is empty of.
+                (at == At::Page && !bar_over)
                     .then(|| window_controls::top("plugin-page-drag", 0.))
                     .flatten(),
             )
@@ -985,7 +1015,10 @@ impl Root {
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.
 pub(in crate::ui) fn settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
     let placed = live.plugin_views.pages.settings.as_ref()?;
-    let heading = div().tw_text_xs().text_color(MUTED_FG()).child("設定");
+    let heading = div()
+        .tw_text_xs()
+        .text_color(MUTED_FG())
+        .child(i18n::text("settings-title"));
     let settings = div()
         .debug_selector(|| At::Settings.id().into())
         .w_full()
@@ -1024,7 +1057,7 @@ pub(in crate::ui) fn sidebar_items(live: &Live) -> Vec<Item> {
             Some(Item {
                 id,
                 page: id,
-                label,
+                label: label.into(),
                 icon: (item.contribution.icon.as_deref().and_then(named)).unwrap_or("puzzle"),
                 open: Command::Go(Route::Plugin(PagePlace {
                     plugin: item.plugin,

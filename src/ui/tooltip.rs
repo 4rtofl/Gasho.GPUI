@@ -95,9 +95,9 @@ pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window
     said(label.into(), false)
 }
 
-/// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files, and not on
-/// the web.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+/// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files, and neither
+/// on the web nor on Android.
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(in crate::ui) fn text_on_viewer(
     label: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {

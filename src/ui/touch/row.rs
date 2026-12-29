@@ -5,6 +5,7 @@
 //! The row of the buttons under the message, which has no room for all of them on an iPhone (4rtofl/Gasho.GPUI#829):
 //! the names on them are cut there, the model's first of all, for none of them to run under the button that sends.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -51,7 +52,7 @@ impl Name {
 /// A word on a button which is said whole, or not at all where a [`Row`] leaves it no room.
 #[derive(IntoElement)]
 pub(in crate::ui) struct Word {
-    pub(in crate::ui) text: &'static str,
+    pub(in crate::ui) text: Cow<'static, str>,
     pub(in crate::ui) name: Name,
     /// How wide it is, about.
     pub(in crate::ui) whole: f32,
@@ -62,7 +63,7 @@ impl RenderOnce for Word {
         if self.name.0.get() < px(self.whole) {
             gpui::Empty.into_any_element()
         } else {
-            self.text.into_any_element()
+            SharedString::from(self.text).into_any_element()
         }
     }
 }

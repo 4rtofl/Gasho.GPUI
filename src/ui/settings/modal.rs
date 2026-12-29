@@ -10,6 +10,7 @@
 //!
 //! [`trial::SETTINGS_MODAL`]: super::super::trial::SETTINGS_MODAL
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent,
     MouseUpEvent, Point, Window, canvas, deferred, div, prelude::*, px, rgba, transparent_black,
@@ -227,7 +228,8 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
             Some(row) => {
                 let list = act(cx, |this, _, cx| this.settings_list(cx));
                 let focus = page.settings.stops.get("settings-to-list", cx);
-                let back = nav::back("settings-to-list", "設定", &focus, list).into_any_element();
+                let back =
+                    nav::back("settings-to-list", i18n::text("settings-title").into(), &focus, list).into_any_element();
                 (back, holds(&page, row.id, cx))
             }
             None => (
@@ -313,6 +315,10 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
         .when(!full && window_controls::shown(), |b| {
             b.py(px(window_controls::HEIGHT + 8.))
         })
+        // …and of the three buttons of macOS, at the window's top left.
+        .when(!full && crate::ui::traffic_lights::over_window(), |b| {
+            b.py(px(crate::ui::traffic_lights::ROW + 8.))
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -369,7 +375,10 @@ fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
 }
 
 fn title() -> Div {
-    div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).child("設定")
+    div()
+        .tw_text_lg()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(i18n::text("settings-title"))
 }
 
 /// The top of what stays as the rest scrolls: `front`, and the button that closes them at its right end.
@@ -401,6 +410,10 @@ fn bar(front: Option<AnyElement>, page: &Page, cx: &Context<Root>) -> Div {
         // Left of the window's buttons, which are drawn over all the rest.
         .when(page.narrow && window_controls::shown(), |b| {
             b.pr(px(window_controls::WIDTH))
+        })
+        // Right of the three buttons of macOS.
+        .when(page.narrow && crate::ui::traffic_lights::over_window(), |b| {
+            b.pl(px(crate::ui::traffic_lights::ROOM))
         })
 }
 

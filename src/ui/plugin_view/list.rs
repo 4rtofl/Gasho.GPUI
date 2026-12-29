@@ -5,7 +5,7 @@
 //! The sessions in the categories of a plugin (`sessionCategories`), which the sidebar of Gasho Canary lists in place of
 //! the worktrees (4rtofl/Gasho.GPUI#845), as gasho-web's `useSessionListMode`: the tree its hub part gives of them is
 //! asked for with `plugin.view.contributions`, again as the part says it changed, and kept while the connection is down.
-//! What the sidebar draws of it is in `ui/sidebar/plugin_list.rs`, and what it is made of in `src/session_list.rs`.
+//! What the sidebar draws of it is in `ui/sidebar/plugin_list.rs`, and what it is made of in `crates/core/src/session_list.rs`.
 //!
 //! A session dropped in another category is told to the part, and shows there until the part gives the tree it made of it:
 //! that tree says where it is.
@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{PluginList, ShownList};
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_views::{self, Renders, ViewKey, ViewOpen};
 use gasho_gpui::session_list::{self, Category, Mode, PLACE, Said};
@@ -395,7 +396,7 @@ impl Root {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
-                    (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
+                    (None, None) => Err(gasho_gpui::plugin_tree::bad_tree()),
                 };
                 self.session_list_said(request_id, tree, cx)
             }
@@ -522,7 +523,13 @@ impl Root {
                     .flat_map(|m| m.sessions.iter().map(move |s| (m, s)))
                     .find(|(m, s)| worktree::key(&m.id, &s.session_id) == moved.key)
                     .map_or(moved.key, |(_, s)| display_name(s));
-                self.tell_move_error(format!("「{name}」を移せませんでした（{why}）。"), cx);
+                self.tell_move_error(
+                    i18n::text_with(
+                        "plugins-list-not-moved",
+                        [("session", name.into()), ("why", why.into())],
+                    ),
+                    cx,
+                );
             }
         }
         cx.notify();

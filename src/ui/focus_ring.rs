@@ -79,7 +79,7 @@ struct Down {
 impl Global for Down {}
 
 /// Whether the key the window is being told of was pressed before, and is only kept down.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(super) fn kept_down(cx: &App) -> bool {
     cx.try_global::<Down>().is_some_and(|down| down.kept)
 }

@@ -5,6 +5,7 @@
 //! No wasm-plugins, in Gasho.
 
 use egpui::SidebarLook;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
@@ -328,5 +329,5 @@ pub(in crate::ui) fn hides_session_tabs(_: &Live) -> bool {
 }
 
 pub(in crate::ui) fn no_session(_: &Live, _: Option<&MachineInfo>, _: &TabSort, _: &Context<Root>) -> Vec<AnyElement> {
-    vec![super::NO_SESSION.into_any_element()]
+    vec![i18n::text(super::NO_SESSION).into_any_element()]
 }

@@ -28,14 +28,23 @@ import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP } from "./app.ts";
 import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 
 export const PACKAGE = "gasho-gpui";
+/** The packages with the version of [workspace.package], which Cargo.lock has once for each. */
+const VERSIONED = [PACKAGE, "gasho-gpui-core"];
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
 /**
- * The licenses of what the program carries (the fonts of src/ui/fonts.rs, and Noto Emoji's 🙏 of assets/icon, the
- * Windows exe's icon), from assets/ to the same path in each archive.
+ * The licenses of what the program carries (the fonts of src/ui/fonts.rs, Noto Emoji's 🙏 of assets/icon, the Windows
+ * exe's icon, and what Gasho Canary draws PDFs with, the fonts and the CMaps, and writes a Word file's pictures with),
+ * from assets/ to the same path in each archive.
  */
-export const LICENSES = ["licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"];
+export const LICENSES = [
+  "licenses/gen-interface-jp-OFL.txt",
+  "licenses/noto-emoji-OFL.txt",
+  "licenses/foxit-fonts-BSD.txt",
+  "licenses/adobe-cmaps-BSD.txt",
+  "licenses/jpeg-encoder-IJG.txt",
+];
 
 /** What the archive of `platform` has, in its order. */
 export function archiveEntries(platform: string): string[] {
@@ -69,7 +78,7 @@ function workspacePackageTable(text: string): [number, number] {
 
 // LF or CRLF (a checkout on Windows): the line ends are matched, and kept as they are.
 const TOML_VERSION_RE = /^version = "([^"]*)"(?=\r?$)/m;
-const LOCK_VERSION_RE = new RegExp(`^(\\[\\[package\\]\\]\\r?\\nname = "${PACKAGE}"\\r?\\nversion = ")([^"]*)(?="\\r?$)`, "m");
+const lockVersionRe = (name: string) => new RegExp(`^(\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = ")([^"]*)(?="\\r?$)`, "m");
 
 /** The version in the [workspace.package] table of the text of Cargo.toml. */
 export function readCargoVersion(text: string): string {
@@ -87,10 +96,13 @@ export function writeCargoVersion(text: string, version: string): string {
   return text.slice(0, start) + table.replace(TOML_VERSION_RE, `version = "${version}"`) + text.slice(end);
 }
 
-/** Cargo.lock with `version` for the package gasho-gpui, and nothing else changed (no other crate). */
+/** Cargo.lock with `version` for the packages of VERSIONED, and nothing else changed (no other crate). */
 export function writeLockVersion(text: string, version: string): string {
-  if (!LOCK_VERSION_RE.test(text)) throw new Error(`${CARGO_LOCK} has no package ${PACKAGE}`);
-  return text.replace(LOCK_VERSION_RE, (_, head: string) => head + version);
+  return VERSIONED.reduce((lock, name) => {
+    const re = lockVersionRe(name);
+    if (!re.test(lock)) throw new Error(`${CARGO_LOCK} has no package ${name}`);
+    return lock.replace(re, (_, head: string) => head + version);
+  }, text);
 }
 
 export function gpuiVersion(root = ROOT): string {

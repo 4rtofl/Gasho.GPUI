@@ -7,10 +7,10 @@
 
 #![cfg(target_os = "linux")]
 
-mod common;
-
 use std::process::Command;
 use std::time::Duration;
+
+use gasho_gpui_test_support::temp_dir;
 
 /// Set for the run of the test below that starts the app, which the test reads from outside: the app runs until its
 /// process ends.
@@ -32,7 +32,7 @@ fn another_crate_starts_the_screens_on_the_application_it_gives() {
         panic!("the app ended before its window was open");
     }
     // Nothing of this machine's is read nor written: the settings, the icon and the entry of the desktop.
-    let home = common::temp_dir("app");
+    let home = temp_dir("app");
     let run = Command::new(std::env::current_exe().unwrap())
         .args([
             "another_crate_starts_the_screens_on_the_application_it_gives",

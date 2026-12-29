@@ -10,7 +10,7 @@ Gasho Canary の画面は、Android のアプリからも使えます。Android 
 
 Android のアプリにしかできないこと（端末の名前、設定の保存、通知、バッジ）は、lib が殻に頼みます。lib は、gpui-mobile にも JNI にも依りません。ページで動くアプリの [web-host.md](web-host.md) と同じ役の約束です。
 
-この文書と `src/android_host.rs` を、アプリ（Gasho.GPUI）と殻（Gasho.Android）の約束の正とします。変えるときは、両方のリポジトリの作業の Issue に書いてからにします。Rust の trait なので、版の番号は持ちません。殻が参照する rev を上げたときに、合わなければ組めません。
+この文書と `crates/core/src/android_host.rs` を、アプリ（Gasho.GPUI）と殻（Gasho.Android）の約束の正とします。変えるときは、両方のリポジトリの作業の Issue に書いてからにします。Rust の trait なので、版の番号は持ちません。殻が参照する rev を上げたときに、合わなければ組めません。
 
 ## 始まり方
 
@@ -73,12 +73,12 @@ pub type Opened = Box<dyn Fn(String) + Send + Sync>;
 
 ## 殻を通さないもの
 
-- 通信（HTTP と WebSocket）は、デスクトップと同じく、lib が自分でします（`src/http/native.rs`・`src/ws/native.rs`）。殻の `AndroidManifest.xml` には `INTERNET` の権限が要ります
+- 通信（HTTP と WebSocket）は、デスクトップと同じく、lib が自分でします（`crates/core/src/http/native.rs`・`crates/core/src/ws/native.rs`）。殻の `AndroidManifest.xml` には `INTERNET` の権限が要ります
 - クリップボード・リンク・ファイルの選択・キーボードは、gpui の platform（gpui-mobile）に頼みます
 
 ## Android では組まないもの
 
-自分の更新（`self_update`）とその画面（`src/ui/app_update.rs`）、デスクトップのエントリーとアイコン（`app_icon`）、窓のボタン（`src/ui/window_controls.rs`）、プラグインのアプリで動く部分（`app_part`。wasmtime）は、Android 向けでは組みません。プラグインの画面は、ページと同じく、daemon の部分か hub の部分で描きます。
+自分の更新（`self_update`）とその画面（`src/ui/app_update.rs`）、デスクトップのエントリーとアイコン（`app_icon`）、窓のボタン（`src/ui/window_controls.rs`）、画像のほかのファイルを開く Viewer（`src/ui/file_viewer.rs`。自分の実行ファイルを別のプロセスで起動して読む）、プラグインのアプリで動く部分（`app_part`。wasmtime）は、Android 向けでは組みません。プラグインの画面は、ページと同じく、daemon の部分か hub の部分で描きます。
 
 ## 端末のトークン
 

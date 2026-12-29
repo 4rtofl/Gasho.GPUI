@@ -18,12 +18,17 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
+use super::super::fonts::laid_out;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
 #[cfg(not(feature = "canary"))]
 use super::super::settings::Category;
+#[cfg(not(feature = "canary"))]
+use super::super::test_hub::ws_hub;
 use super::super::tests::root_for_test;
+#[cfg(not(feature = "canary"))]
+use super::super::tests::{connect_for_test, hub_event};
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, language_at_start, ws};
@@ -35,7 +40,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
         "features": ["model", "effort", "ultracode", "fast", "files"],
         "canPinSessions": true, "canSwitchAccount": true, "canPickAccount": true, "canScheduleMessages": true,
-        "canReactions": true, "canAutomations": true, "automations": [],
+        "canReactions": true, "canAutomations": true, "automations": [], "canReadFileEncodings": true,
         "accounts": {"claude": {"accounts": [
             {"id": "home", "status": "available", "email": "home@example.com", "default": true},
             {"id": "work", "status": "available", "email": "work@example.com", "default": false}
@@ -65,6 +70,41 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
 
 fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
+}
+
+/// Gasho: condition 6 of 4rtofl/Gasho.GPUI#696. A file is asked for in no encoding, and what is not UTF-8 is not shown,
+/// as before (Gasho Canary's: files_panel/encoding/tests.rs).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_asks_for_a_file_in_no_encoding() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        connect_for_test(root, &url, cx);
+        root.open_file("a.csv".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.csv"})
+    );
+    for (told, edited) in [(json!({"binary": true}), false), (json!({"text": "日本語"}), true)] {
+        let mut file = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": true});
+        file.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+        let event =
+            hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
+        assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
+    }
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.svg"})
+    );
 }
 
 /// The ids of the items the open session's 「＋」 has.
@@ -317,8 +357,8 @@ fn gasho_canary_has_the_trial_features() {
 }
 
 /// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
-/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
-/// tried in `file_viewer/tests.rs`.)
+/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing.
+/// (Gasho Canary's Viewer is tried in `file_viewer/tests.rs`.)
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_opens_no_viewer_of_a_file() {
@@ -383,6 +423,18 @@ fn gasho_opens_no_viewer_of_a_file() {
     redraw(&root, cx);
     assert!(!viewing(&root, cx));
     assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+
+    // A PDF that is all text shows it.
+    root.update(cx, |root, cx| {
+        root.open_file("a.pdf".into(), cx);
+        let file = json!({"path": "a.pdf", "size": 4, "mtime": 1, "text": "%PDF", "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-file-text"));
     assert!(!drawn(cx, "panel-file-viewer"));
     assert_eq!(hub.routes(), Vec::<String>::new());
 }
@@ -563,4 +615,58 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
     pick_register_in_palette(&root, cx);
     assert!(drawn(cx, "repo-add-panel"));
     assert!(!closes_dialog(&root, cx, |_| true));
+}
+
+/// How many colors the code block of a reply and a line of a file are drawn in, both of Rust.
+fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
+    let colors = |text: &str| {
+        let pieces = laid_out::drawn(text).unwrap_or_else(|| panic!("{text:?} is drawn"));
+        let mut colors: Vec<_> = pieces.iter().map(|(_, color)| *color).collect();
+        colors.dedup();
+        // None of its own: all in the window's.
+        colors.len().max(1)
+    };
+    let code = "// a note\nlet name = \"text\";";
+    let entry = json!({
+        "uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": format!("```rust\n{code}\n```")}]
+    });
+    let file = json!({
+        "path": "a.rs", "size": code.len(), "mtime": 0, "writable": true, "hash": "h1", "text": code
+    });
+    laid_out::take();
+    root.update(cx, |root, cx| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let entries = vec![serde_json::from_value(entry).expect("an entry")];
+        assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
+        transcript.loaded = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let block = colors(code);
+    root.update(cx, |root, cx| {
+        root.open_file("a.rs".into(), cx);
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (block, colors("let name = \"text\";"))
+}
+
+/// Gasho: a code is in one color in the conversation and in the files panel (code-highlight).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_code_in_one_color() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    assert_eq!(colors_of_code(&root, cx), (1, 1));
+}
+
+/// Gasho Canary: its comment, its keyword and its string have colors of their own.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_shows_a_code_in_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    // The comment, `let`, ` name = `, the string and `;`; without the comment in the file's line.
+    assert_eq!(colors_of_code(&root, cx), (5, 4));
 }

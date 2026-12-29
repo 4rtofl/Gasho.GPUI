@@ -89,7 +89,8 @@ pub struct Chat {
 }
 
 impl Chat {
-    pub fn title<'a>(&'a self, session_title: Option<&'a str>, session_name: Option<&'a str>) -> &'a str {
+    /// Its name, of its own or its session's: none while it has none.
+    pub fn title<'a>(&'a self, session_title: Option<&'a str>, session_name: Option<&'a str>) -> Option<&'a str> {
         self.title
             .as_deref()
             .into_iter()
@@ -97,7 +98,6 @@ impl Chat {
             .chain(session_name.filter(|name| !name.ends_with("-gasho")))
             .map(str::trim)
             .find(|name| !name.is_empty())
-            .unwrap_or("新しいチャット")
     }
 }
 
@@ -130,7 +130,8 @@ pub enum Phase {
     Opening,
     Waiting(Instant),
     Open,
-    OpenFailed(String),
+    /// Why, or none where the session resumed did not come.
+    OpenFailed(Option<String>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -167,7 +168,7 @@ impl Conversation {
             Phase::Unopened | Phase::Open | Phase::Waiting(_) => match chat.session_id.as_deref() {
                 None => Next::Launch,
                 Some(_) if self.attempted_resume => {
-                    self.phase = Phase::OpenFailed("再開したセッションが見つかりません。".into());
+                    self.phase = Phase::OpenFailed(None);
                     Next::Hold
                 }
                 Some(id) => {
@@ -183,7 +184,7 @@ impl Conversation {
         self.phase = match result {
             Ok(()) => Phase::Waiting(now + FRESH_FOR),
             Err(error) if self.phase == Phase::Starting => Phase::StartFailed(error),
-            Err(error) => Phase::OpenFailed(error),
+            Err(error) => Phase::OpenFailed(Some(error)),
         };
     }
 }

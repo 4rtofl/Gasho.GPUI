@@ -85,11 +85,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_host::{Away, Ran};
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
-use gasho_gpui::state::{ClientToHub, HubToClient, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Window};
 use serde_json::{Value, json};
 
@@ -106,13 +107,13 @@ pub(super) use view::{PluginView, fitted, room};
 
 /// The most views gasho-hub keeps of a connection.
 const MOST: usize = 200;
-/// Why a view past [`MOST`] is not drawn.
-const TOO_MANY: &str = "開いているプラグインの画面が多すぎます。ほかの画面を閉じてください。";
+/// Why a view past [`MOST`] is not drawn, by its id.
+const TOO_MANY: &str = "plugins-view-too-many";
 /// How long gasho-hub may take to answer for a tree (it cuts one at 15 s), and for an event (63 s).
 const TREE_WAIT: Duration = Duration::from_secs(20);
 const EVENT_WAIT: Duration = Duration::from_secs(75);
-/// Why a part did not answer in time.
-const NO_ANSWER: &str = "時間がかかりすぎたので止めました。";
+/// Why a part did not answer in time, by its id.
+const NO_ANSWER: &str = "plugins-view-timed-out";
 
 /// What was asked of gasho-hub for the view of an instance: a render or an event, by its number.
 enum Asked {
@@ -508,7 +509,7 @@ impl Root {
                         .map(plugin_views::not_connected);
                     (sources, why.filter(|why| said.as_ref() != Some(why)))
                 }
-                None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
+                None => (Vec::new(), Some(plugin_views::no_part_runs())),
             }
         };
         let files = info.and_then(|info| info.hash.clone());
@@ -522,8 +523,8 @@ impl Root {
             };
             let stopped = match away {
                 Some(Away::Offline) => None,
-                Some(Away::Starting) => Some(plugin_views::STARTING.to_owned()),
-                Some(Away::Old) => Some(plugin_views::OLD_DAEMON.to_owned()),
+                Some(Away::Starting) => Some(plugin_views::starting()),
+                Some(Away::Old) => Some(plugin_views::old_daemon()),
                 None => why,
             };
             view.update(cx, |view, cx| {
@@ -580,7 +581,7 @@ impl Root {
             .filter(|other| other.asked && !other.is_added() && other.parts.current() != Some(&Source::App))
             .count();
         if !view.read(cx).asked && source != Source::App && kept >= MOST {
-            view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
+            view.update(cx, |view, cx| view.trouble(i18n::text(TOO_MANY).into(), cx));
             return;
         }
         let session = told::session_key(live, &view.read(cx).open.view_for);
@@ -653,10 +654,10 @@ impl Root {
                     .and_then(|live| live.plugin_views.asked.remove(&request_id));
                 match asked {
                     Some(Asked::Render(instance, n)) => {
-                        root.plugin_tree_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_tree_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     Some(Asked::Event(instance, n)) => {
-                        root.plugin_event_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_event_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     None => {}
                 }
@@ -972,7 +973,7 @@ impl Root {
             }
         }
         for plugin in plugins {
-            self.plugin_failed_once(&plugin, RESULT_LOST, cx);
+            self.plugin_failed_once(&plugin, &result_lost(), cx);
         }
     }
 
@@ -1058,7 +1059,7 @@ impl Root {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
-                    (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
+                    (None, None) => Err(gasho_gpui::plugin_tree::bad_tree()),
                 };
                 self.plugin_tree_said(&instance, n, tree, cx);
             }

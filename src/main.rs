@@ -17,7 +17,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(feature = "canary")]
     app::read_if_asked();
     // `gasho-gpui wasm-check <app.wasm>` in Gasho Canary: runs a component as an app part and says what it drew, with
-    // no window (src/trial's `wasm_check`). Gasho has no such command, and starts as ever.
+    // no window (crates/core/src/trial's `wasm_check`). Gasho has no such command, and starts as ever.
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = gasho_gpui::trial::wasm_check(&args) {
         return ExitCode::from(u8::try_from(code).unwrap_or(1));

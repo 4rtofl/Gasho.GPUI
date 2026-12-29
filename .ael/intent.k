@@ -57,7 +57,7 @@ ael.Constraint("three_platforms") {
     category = "platform"
     statement = "アプリは macOS（Apple シリコン）・Linux（x86_64）・Windows（x86_64）で build し、試験し、動かす。"
     description = "CI の clippy・test（linux-x64）、darwin-arm64、windows-x64 がそれぞれを確かめる（4rtofl/Gasho.GPUI#1）。"
-    scope = [ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Constraint("builds_for_wasm32") {
@@ -65,7 +65,7 @@ ael.Constraint("builds_for_wasm32") {
     category = "platform"
     statement = "Gasho Canary（feature canary）は、wasm32-unknown-unknown でも、警告なしで組める。"
     description = "CI の Wasm（.github/workflows/wasm.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828）。"
-    scope = [ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Constraint("builds_for_android") {
@@ -73,7 +73,7 @@ ael.Constraint("builds_for_android") {
     category = "platform"
     statement = "Gasho Canary（feature canary）のライブラリは、aarch64-linux-android でも、警告なしで組める。"
     description = "CI の Android（.github/workflows/android.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902）。"
-    scope = [ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Invariant("android_asks_the_shell") {
@@ -85,8 +85,8 @@ ael.Invariant("android_asks_the_shell") {
 
 impl.Bind(ref.invariant("android_asks_the_shell")) {
     verified_by = [
-        impl.symbol("a_notification_is_shown_by_the_host_asked_once", file = "src/android_host/tests.rs", purpose = "通知を 1 つ出すと、偽のホストが 1 回だけ呼ばれ、出せたかどうかが画面に返ることを確かめる。")
-        impl.symbol("the_settings_saved_are_read_back_through_the_host", file = "src/android_host/tests.rs", purpose = "保存した設定が、偽のホストを通して同じ中身で返り、保存に失敗したときは前の中身が残ることを確かめる。")
+        impl.symbol("a_notification_is_shown_by_the_host_asked_once", file = "crates/core/src/android_host/tests.rs", purpose = "通知を 1 つ出すと、偽のホストが 1 回だけ呼ばれ、出せたかどうかが画面に返ることを確かめる。")
+        impl.symbol("the_settings_saved_are_read_back_through_the_host", file = "crates/core/src/android_host/tests.rs", purpose = "保存した設定が、偽のホストを通して同じ中身で返り、保存に失敗したときは前の中身が残ることを確かめる。")
     ]
     unverified = [impl.Gap {reason = "試験は Linux などの上で、Android の分かれ目のモジュールを直に呼ぶ。Android 向けのビルドがそのモジュールを選ぶことは、CI の Android（.github/workflows/android.yml）で組めることだけで確かめる。"}]
 }
@@ -112,9 +112,9 @@ ael.Invariant("stop_when_unauthorized") {
 
 impl.Bind(ref.invariant("stop_when_unauthorized")) {
     verified_by = [
-        impl.symbol("stops_at_close_4401", file = "tests/ws.rs", purpose = "close 4401 のあと Unauthorized が届き、300ms のあいだ次の接続が来ないことを確かめる。")
-        impl.symbol("stops_at_401_from_the_handshake", file = "tests/ws.rs", purpose = "ハンドシェイクの 401 で Unauthorized が届き、1 秒のうちにスレッドが終わり、/ws/client を 1 回しか聞かないことを確かめる。")
-        impl.symbol("stops_at_close_4401_and_at_401_from_the_handshake", file = "src/ws/link/tests.rs", purpose = "wasm32 のつなぎ直しの決まりが、close 4401 と 401 のどちらでも Unauthorized を知らせ、そのあと何もしないことを確かめる。")
+        impl.symbol("stops_at_close_4401", file = "crates/core/tests/suite/ws.rs", purpose = "close 4401 のあと Unauthorized が届き、300ms のあいだ次の接続が来ないことを確かめる。")
+        impl.symbol("stops_at_401_from_the_handshake", file = "crates/core/tests/suite/ws.rs", purpose = "ハンドシェイクの 401 で Unauthorized が届き、1 秒のうちにスレッドが終わり、/ws/client を 1 回しか聞かないことを確かめる。")
+        impl.symbol("stops_at_close_4401_and_at_401_from_the_handshake", file = "crates/core/src/ws/link/tests.rs", purpose = "wasm32 のつなぎ直しの決まりが、close 4401 と 401 のどちらでも Unauthorized を知らせ、そのあと何もしないことを確かめる。")
     ]
     unverified = [impl.Gap {reason = "画面が Unauthorized を受けて登録の画面に戻ることは、ライブラリの試験では確かめていない。"}]
 }
@@ -128,8 +128,8 @@ ael.Invariant("no_stale_commands_after_reconnect") {
 
 impl.Bind(ref.invariant("no_stale_commands_after_reconnect")) {
     verified_by = [
-        impl.symbol("a_command_queued_on_a_lost_connection_is_not_sent_on_the_next", file = "tests/ws.rs", purpose = "pong を待つあいだに積んだ入力が、切れた接続にも次の接続にも出ず、再接続待ちの send が Err になることを確かめる。")
-        impl.symbol("what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next", file = "src/ws/link/tests.rs", purpose = "wasm32 で、終わった接続に積んだものを、次の接続が取らないことを確かめる。")
+        impl.symbol("a_command_queued_on_a_lost_connection_is_not_sent_on_the_next", file = "crates/core/tests/suite/ws.rs", purpose = "pong を待つあいだに積んだ入力が、切れた接続にも次の接続にも出ず、再接続待ちの send が Err になることを確かめる。")
+        impl.symbol("what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next", file = "crates/core/src/ws/link/tests.rs", purpose = "wasm32 で、終わった接続に積んだものを、次の接続が取らないことを確かめる。")
     ]
 }
 
@@ -142,7 +142,7 @@ ael.Invariant("well_known_asked_once") {
 
 impl.Bind(ref.invariant("well_known_asked_once")) {
     verified_by = [
-        impl.symbol("follows_the_well_known_once", file = "tests/hub.rs", purpose = "互いを指す 2 つの gasho-web で、2 つめの well-known を聞かずにエラーになることを確かめる。")
+        impl.symbol("follows_the_well_known_once", file = "crates/core/tests/suite/hub.rs", purpose = "互いを指す 2 つの gasho-web で、2 つめの well-known を聞かずにエラーになることを確かめる。")
     ]
 }
 
@@ -156,7 +156,7 @@ ael.Invariant("config_readable_only_by_the_user") {
 
 impl.Bind(ref.invariant("config_readable_only_by_the_user")) {
     verified_by = [
-        impl.symbol("only_the_user_can_read_it", file = "tests/config.rs", purpose = "保存したファイルが 0600、フォルダーが 0700 になり、0644 にしたあと保存し直すと 0600 に戻ることを確かめる。")
+        impl.symbol("only_the_user_can_read_it", file = "crates/core/tests/suite/config.rs", purpose = "保存したファイルが 0600、フォルダーが 0700 になり、0644 にしたあと保存し直すと 0600 に戻ることを確かめる。")
     ]
     unverified = [impl.Gap {reason = "Windows（%APPDATA%）では、ファイルの権限を変えず、試験も無い。wasm32 では、ページの gashoHost に渡すまでで、しまい方はホスト（Gasho.iOS）が守る。Android でも、殻（Gasho.Android）に渡すまでで、しまい方は殻が守る（docs/android-host.md）。"}]
 }

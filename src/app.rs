@@ -13,13 +13,13 @@ use crate::ui;
 pub use crate::ui::Back;
 
 /// Reads a file and ends the process, when the program was started for that rather than to show its window.
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub fn read_if_asked() {
     ui::file_viewer::read_if_asked();
 }
 
 /// Takes away the files saved before for other apps to open and no longer used, while the app starts.
-#[cfg(feature = "canary")]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub fn clear_unused_files() {
     ui::file_viewer::clear_unused_files();
 }
@@ -29,7 +29,7 @@ pub fn clear_unused_files() {
 pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static) {
     app.with_assets(ui::icons::Icons).run(move |cx: &mut App| {
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page and Android none.
-        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
+        #[cfg(target_os = "macos")]
         crate::app_icon::show();
         ui::fonts::load(cx);
         let opening = cx.open_window(window_options(cx), move |window, cx| {
@@ -38,7 +38,11 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
             // The frame asked for here draws the first screen: at the one after it, the screen is drawn.
             #[cfg(target_family = "wasm")]
             window.on_next_frame(|window, _| window.on_next_frame(|_, _| crate::web_host::ready()));
-            cx.new(|cx| ui::Shell::new(back, window, cx))
+            let shell = cx.new(|cx| ui::Shell::new(back, window, cx));
+            // Its entry on Linux says what the app is in the language that the shell read from the settings.
+            #[cfg(target_os = "linux")]
+            crate::app_icon::show();
+            shell
         });
         cx.spawn(async move |cx| {
             opening.await.expect("open the window");
@@ -51,19 +55,17 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
 
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn window_options(cx: &App) -> WindowOptions {
-    use gpui::{Bounds, TitlebarOptions, WindowBounds, px, size};
+    use gpui::{Bounds, WindowBounds, px, size};
 
     let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
         app_id: Some(crate::edition::APP_ID.into()),
-        titlebar: Some(TitlebarOptions {
-            title: Some(crate::edition::NAME.into()),
-            // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`).
-            appears_transparent: ui::window_controls::hides_system_titlebar(),
-            ..Default::default()
-        }),
+        // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`). On macOS the system's
+        // is hidden too, its three buttons over the app, which moves the window itself (`ui::traffic_lights`).
+        titlebar: Some(ui::traffic_lights::titlebar(crate::edition::NAME.into())),
+        app_owns_titlebar_drag: ui::traffic_lights::owns_titlebar_drag(),
         ..Default::default()
     }
 }
