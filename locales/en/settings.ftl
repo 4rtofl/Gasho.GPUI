@@ -46,6 +46,10 @@ settings-theme-plugin-note = You can pick a theme in Settings, under “Display�
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = theme color scheme colors
 
+settings-island-header = Show the header as a Dynamic Island
+settings-island-header-description = The header of a session floats over the conversation as a Dynamic Island. It stays folded, and opens when you point at it. This setting is for this device only.
+settings-island-header-not-saved = Couldn’t save the header setting. { $error }
+
 settings-text-size = Conversation text size
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.

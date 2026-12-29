@@ -3411,6 +3411,7 @@ pub(super) mod tile_sort_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

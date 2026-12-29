@@ -139,6 +139,7 @@ fn conversation(
         }),
         wide: false,
         ends: Default::default(),
+        covered: 0.,
     };
     let clock = Clock::new(now_ms());
     let transcript = render_transcript_area(live, detail, &view, &clock, cx);

@@ -67,3 +67,9 @@ tabs-branches = ブランチ…
 tabs-branches-tip = ブランチグラフを開き、リポジトリを切り替えて見る
 tabs-branch-tip = ブランチグラフを開く
 tabs-branch-on-github = GitHub で開く
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = プラグインのパネル
+tabs-island-close = ヘッダーをたたむ

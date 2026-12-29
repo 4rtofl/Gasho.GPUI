@@ -2175,66 +2175,12 @@ pub(super) fn repo_list(
     priority: usize,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let text = |repo: &SessionRepo, muted: bool| {
-        let detail = i18n::in_a_row(
-            [
-                repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
-                repo.branch.clone(),
-            ]
-            .into_iter()
-            .flatten(),
-        );
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if muted { MUTED_FG() } else { FOREGROUND() })
-                    .child(repo.path.clone()),
-            )
-            .when(!detail.is_empty(), |b| {
-                b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
-            })
-    };
-    let rows = repos.iter().enumerate().map(|(i, repo)| {
-        let row = div().flex().items_center().gap_2().px_2().py(px(6.));
-        match repo
-            .github
-            .as_ref()
-            .map(|g| g.url.clone())
-            .filter(|url| !url.is_empty())
-        {
-            Some(url) => row
-                .id(("repo-pick", i))
-                .debug_selector(move || format!("repo-pick-{i}"))
-                .rounded(px(RADIUS_LG))
-                .cursor_pointer()
-                .hover_now(|b| b.bg(HIGHLIGHT()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.open_url(&url);
-                    this.close_popover(cx);
-                }))
-                .child(text(repo, false))
-                .child(icon("external-link", 14., MUTED_FG()))
-                .into_any_element(),
-            None => row
-                .id(("repo-pick", i))
-                .debug_selector(move || format!("repo-pick-{i}"))
-                .tooltip(tooltip::text(i18n::text("tabs-repo-without-github-tip")))
-                .child(text(repo, true))
-                .child(
-                    div()
-                        .flex_none()
-                        .tw_text_xs()
-                        .text_color(MUTED_FG())
-                        .child(i18n::text("tabs-repo-without-github")),
-                )
-                .into_any_element(),
-        }
+    let rows = repo_rows(repos, |row, _, url| {
+        row.on_click(cx.listener(move |this, _, _, cx| {
+            cx.open_url(&url);
+            this.close_popover(cx);
+        }))
+        .into_any_element()
     });
     deferred(touch::fit(
         div()
@@ -2281,6 +2227,74 @@ pub(super) fn repo_list(
         8.,
     ))
     .with_priority(priority)
+}
+
+/// A row for each of the repositories: one on GitHub, of its place in the list and its page, is what `opens` makes of
+/// it; the others tell they are not there.
+pub(super) fn repo_rows(
+    repos: &[SessionRepo],
+    opens: impl Fn(Hovered<Stateful<gpui::Div>>, usize, String) -> AnyElement,
+) -> Vec<AnyElement> {
+    let text = |repo: &SessionRepo, muted: bool| {
+        let detail = i18n::in_a_row(
+            [
+                repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
+                repo.branch.clone(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if muted { MUTED_FG() } else { FOREGROUND() })
+                    .child(repo.path.clone()),
+            )
+            .when(!detail.is_empty(), |b| {
+                b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
+            })
+    };
+    let row = |(i, repo): (usize, &SessionRepo)| {
+        let row = div().flex().items_center().gap_2().px_2().py(px(6.));
+        match repo
+            .github
+            .as_ref()
+            .map(|g| g.url.clone())
+            .filter(|url| !url.is_empty())
+        {
+            Some(url) => {
+                let row = row
+                    .id(("repo-pick", i))
+                    .debug_selector(move || format!("repo-pick-{i}"))
+                    .rounded(px(RADIUS_LG))
+                    .cursor_pointer()
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
+                    .child(text(repo, false))
+                    .child(icon("external-link", 14., MUTED_FG()));
+                opens(row, i, url)
+            }
+            None => row
+                .id(("repo-pick", i))
+                .debug_selector(move || format!("repo-pick-{i}"))
+                .tooltip(tooltip::text(i18n::text("tabs-repo-without-github-tip")))
+                .child(text(repo, true))
+                .child(
+                    div()
+                        .flex_none()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("tabs-repo-without-github")),
+                )
+                .into_any_element(),
+        }
+    };
+    repos.iter().enumerate().map(row).collect()
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -2889,6 +2903,7 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -4237,6 +4252,7 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
