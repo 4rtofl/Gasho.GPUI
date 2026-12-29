@@ -79,6 +79,21 @@ pub(super) fn in_front(one_window: bool, window_active: bool, cx: &App) -> bool 
     }
 }
 
+/// Whether the app runs on Windows.
+pub(super) const ON_WINDOWS: bool = cfg!(target_os = "windows");
+
+/// Brings the app to the front, as a notification is pressed. On Windows that is its window: gpui_platform_windows
+/// 0.3.0 does nothing for the app, and has the window restored where it is minimized.
+pub(super) fn bring_to_front(on_windows: bool, cx: &mut App) {
+    if !on_windows {
+        cx.activate(true);
+        return;
+    }
+    for window in cx.windows() {
+        window.update(cx, |_, window, _| window.activate_window()).ok();
+    }
+}
+
 /// The ids of the notifications known as `message` comes, for [`Root::show_missed`]: none unless it is the snapshot of
 /// a connection made again. The first of a sign-in tells what came before the app was there to miss it.
 pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {
@@ -184,7 +199,7 @@ mod tests {
     use std::rc::Rc;
 
     use gasho_gpui::hub::Error;
-    use gpui::{AppContext, Entity, TestAppContext};
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
@@ -293,6 +308,41 @@ mod tests {
         cx.run_until_parked();
         assert!(!in_front(app, true, false), "the page is not seen");
         assert!(in_front(app, false, false));
+    }
+
+    // gpui's `App::activate` does nothing on Windows (4rtofl/Gasho.GPUI#1050).
+    #[gpui::test]
+    fn a_notification_pressed_opens_its_session_and_on_windows_the_window_itself_comes_to_the_front(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = window_for_test(app, |cx| root_for_test("", "", cx));
+        cx.deactivate_window();
+        let pressed = Rc::new(RefCell::new(None));
+        root.update(cx, |_, cx| {
+            let show: Show = Box::new({
+                let pressed = pressed.clone();
+                move |_, clicked| *pressed.borrow_mut() = Some(clicked)
+            });
+            let told = serde_json::from_value(told("n1", "s1", false)).unwrap();
+            Root::show_notification(&show, &told, &Machines::default(), cx);
+        });
+        pressed.take().expect("it is shown")();
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "s1"));
+        });
+
+        let in_front = |cx: &mut VisualTestContext, on_windows| {
+            // Away from the window, as the press comes: the one being updated cannot be brought.
+            cx.cx.update(|cx| bring_to_front(on_windows, cx));
+            cx.run_until_parked();
+            cx.cx.update(|cx| super::in_front(false, false, cx))
+        };
+        assert!(!in_front(cx, false), "the OS is asked for the app alone, as before");
+        assert!(in_front(cx, true));
     }
 
     // The registration of an app removed and installed again is still in the phone's Keychain, and what it was allowed is

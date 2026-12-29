@@ -150,3 +150,10 @@ viewer-sheet-not-read = このシートは読めませんでした。「別の�
 viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
 # Under a table too large to show whole. { $count }: the rows shown, from the first.
 viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = 大きいので、{ $count } 行めの途中まで表示しています。
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = { $row } 行め · { $column }

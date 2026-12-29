@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Listing};
 use super::mail::{self, Mail};
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, excel, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, word};
+
+/// The largest text shown as one, as gasho-daemon reads one for the file panel.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +40,8 @@ pub(super) enum Contents {
         names: Vec<String>,
         table: Table,
     },
+    /// The rows of a CSV, the first of them their heading.
+    Table(Table),
     /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
     /// process that reads it does not know the language of the window.
     Refused(String),
@@ -114,6 +119,20 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(excel::read),
     },
     Format {
+        id: "csv",
+        takes: |name| has_extension(name, &["csv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read),
+    },
+    Format {
+        id: "tsv",
+        takes: |name| has_extension(name, &["tsv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read_tabs),
+    },
+    Format {
         id: "mail",
         takes: |name| has_extension(name, &["eml", "msg"]),
         max_bytes: MAX_BYTES,
@@ -123,8 +142,7 @@ static FORMATS: &[Format] = &[
     Format {
         id: "text",
         takes: |_| true,
-        // As gasho-daemon reads one for the file panel.
-        max_bytes: 1024 * 1024,
+        max_bytes: MAX_TEXT as u64,
         too_large: "viewer-not-shown-large",
         reads: Reads::Whole(|bytes, _| text(bytes)),
     },

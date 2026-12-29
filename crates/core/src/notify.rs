@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "windows")))]
 use std::sync::mpsc;
 
 use crate::config::Notify;
@@ -18,6 +18,10 @@ use crate::state::{GashoNotification, Machines, SessionInfo};
 pub(crate) mod android;
 #[cfg(target_os = "android")]
 pub use android::Desktop;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use self::windows::{Desktop, register};
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -157,17 +161,17 @@ type Clicked = Box<dyn FnOnce() + Send>;
 /// a notification over them is shown all the same, and its click opens nothing.
 ///
 /// On Linux, a session's takes the place of its last one while that is still waited on. notify-rust 4.19.0 has no way to
-/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself): there they pile up.
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "windows")))]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
 /// The name of the threads that wait for a click.
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "windows")))]
 const CLICK_THREAD: &str = "notice-click";
 
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "windows")))]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
@@ -218,7 +222,7 @@ impl Desktop {
                 };
                 #[cfg(all(unix, not(target_os = "macos")))]
                 on_screen.wait(notice.tag, handle, slot, clicked);
-                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 {
                     let told = told.clone();
                     let waiting = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn(move || {
@@ -229,11 +233,8 @@ impl Desktop {
                             }
                         });
                         // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
-                        // main run loop, which gpui runs: that it could not be sent is known here too. Windows's was
-                        // sent before.
-                        if cfg!(target_os = "macos")
-                            && let Err(e) = waited
-                        {
+                        // main run loop, which gpui runs: that it could not be sent is known here too.
+                        if let Err(e) = waited {
                             told(Err(e.to_string()));
                         }
                     });
@@ -277,7 +278,7 @@ impl Desktop {
 }
 
 /// How many threads may wait for a click at once.
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "windows")))]
 mod slots {
     use std::sync::Arc;
 

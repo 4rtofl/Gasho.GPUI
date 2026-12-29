@@ -1443,7 +1443,7 @@ fn sent_entry(item: &Item, entries: &[TranscriptEntry]) -> bool {
         return false;
     };
     let entry = &entries[*entry];
-    !entry.unreadable && !entry.interrupted && sent_by_person(entry)
+    !entry.unreadable && !entry.interrupted && entry.sent_by_person()
 }
 
 fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
@@ -2279,17 +2279,6 @@ fn sidechain_label(scale: f32) -> impl IntoElement {
         .child(i18n::text("conversation-subagent"))
 }
 
-/// Whether an entry is what the person sent, shown in a bubble of their own: not the results of Claude's tool calls,
-/// nor what Claude told a subagent (a user's entry of its sidechain).
-fn sent_by_person(entry: &TranscriptEntry) -> bool {
-    entry.role == TranscriptRole::User
-        && !entry.is_sidechain
-        && !entry
-            .blocks
-            .iter()
-            .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
-}
-
 /// The time of day an entry was recorded (gasho-web's `clockTime`).
 pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
     entry.ts.as_deref().and_then(parse_iso).map(|at| clock.time_of_day(at))
@@ -2399,7 +2388,7 @@ fn render_entry(
                 _ => div().into_any_element(),
             },
         });
-    if sent_by_person(entry) {
+    if entry.sent_by_person() {
         return div()
             // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
             // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.

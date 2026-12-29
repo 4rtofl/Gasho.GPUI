@@ -31,6 +31,8 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page and Android none.
         #[cfg(target_os = "macos")]
         crate::app_icon::show();
+        #[cfg(target_os = "windows")]
+        crate::notify::register();
         ui::fonts::load(cx);
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.

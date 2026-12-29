@@ -6,6 +6,8 @@
 
 use std::borrow::Cow;
 
+pub use crate::base64::decode as decode_base64;
+
 use crate::i18n;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,35 +133,4 @@ pub fn is_markdown(path: &str) -> bool {
 pub fn is_svg(path: &str) -> bool {
     path.rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
-}
-
-/// Standard base64 (RFC 4648), accepting either padded or unpadded input.
-pub fn decode_base64(data: &str) -> Option<Vec<u8>> {
-    let encoded = data.trim_end_matches('=');
-    let remainder = encoded.len() % 4;
-    let padding = data.len() - encoded.len();
-    if remainder == 1 || (padding > 0 && (remainder == 0 || padding != 4 - remainder)) {
-        return None;
-    }
-
-    let mut decoded = Vec::with_capacity(encoded.len() / 4 * 3 + remainder.saturating_sub(1));
-    let (mut value, mut bits) = (0u16, 0);
-    for byte in encoded.bytes() {
-        let digit = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        value = (value << 6) | u16::from(digit);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            decoded.push((value >> bits) as u8);
-            value &= (1 << bits) - 1;
-        }
-    }
-    (value == 0).then_some(decoded)
 }
