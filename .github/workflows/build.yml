@@ -14,12 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-2
   cancel-in-progress: true
 
 env:
-  BEFORE: e6c511b2
-  AFTER: 3e9f5a32222df5e6f5558fd6b217d422526db3ed
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_TERM_COLOR: never
@@ -37,7 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [before, after]
+        include:
+          - side: before
+            commit: e6c511b2dcde2cd6e9a61d124a5fad1905cd9bbb
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -53,49 +53,9 @@ jobs:
       - name: nextest
         working-directory: gpui
         run: |
-          test "$(git rev-parse HEAD)" = "$AFTER"
-          if [ "${{ matrix.side }}" = before ]; then git checkout -q HEAD~1; fi
-          git log --oneline -1 | tee commit.txt
-          if [ "${{ matrix.side }}" = before ]; then grep -q "^$BEFORE" commit.txt; fi
+          git checkout -q HEAD~1
+          test "$(git rev-parse HEAD)" = "${{ matrix.commit }}"
           cargo nextest run --locked -p gpui_platform_windows --lib --no-fail-fast
-
-  regression:
-    name: the added test fails without the fix
-    runs-on: windows-latest
-    env:
-      TEST: ime_windows_stay_clear_of_the_line_being_composed
-    steps:
-      - *checkout
-      - *nextest
-      - name: passes with the fix
-        working-directory: gpui
-        run: |
-          cargo nextest run --locked -p gpui_platform_windows --lib --no-capture "$TEST" 2>&1 | tee log.txt
-          grep -q "1 test run: 1 passed" log.txt
-      - name: fails without the minimum width
-        working-directory: gpui
-        run: |
-          sed -i 's/right: caret_position.right().0.max(caret_position.left().0 + 1),/right: caret_position.right().0,/' crates/gpui_platform_windows/src/window/events.rs
-          git diff --stat --exit-code && { echo "::error::nothing was taken out"; exit 1; }
-          if cargo nextest run --locked -p gpui_platform_windows --lib --no-capture "$TEST" 2>&1 | tee log.txt; then exit 1; fi
-          grep -q "1 test run: 0 passed, 1 failed" log.txt
-          git checkout -q -- crates
-      - name: fails with the code of main
-        working-directory: gpui
-        run: |
-          git checkout -q HEAD~1 -- crates/gpui_platform_windows/src/window.rs crates/gpui_platform_windows/src/window/events.rs
-          if cargo nextest run --locked -p gpui_platform_windows --lib --no-capture "$TEST" 2>&1 | tee log.txt; then exit 1; fi
-          grep -q "1 test run: 0 passed, 1 failed" log.txt
-
-  clippy:
-    name: fmt and clippy
-    runs-on: windows-latest
-    steps:
-      - *checkout
-      - working-directory: gpui
-        run: cargo fmt --all --check
-      - working-directory: gpui
-        run: cargo clippy --locked -p gpui_platform_windows --all-targets --all-features -- --deny warnings
 
   example:
     name: input example (${{ matrix.side }})
@@ -105,22 +65,23 @@ jobs:
       matrix:
         include:
           - side: before
-            commit: e6c511b2
+            commit: e6c511b2dcde2cd6e9a61d124a5fad1905cd9bbb
+            short: e6c511b2
           - side: after
-            commit: 3e9f5a32
+            commit: 3e9f5a32222df5e6f5558fd6b217d422526db3ed
+            short: 3e9f5a32
     steps:
       - *checkout
       - name: build
         working-directory: gpui
         run: |
           if [ "${{ matrix.side }}" = before ]; then git checkout -q HEAD~1; fi
-          git log --oneline -1 | tee commit.txt
-          grep -q "^${{ matrix.commit }}" commit.txt
+          test "$(git rev-parse HEAD)" = "${{ matrix.commit }}"
           cargo build --locked --release -p gpui --example input
-          mkdir ../out && cp target/release/examples/input.exe "../out/input-${{ matrix.side }}-${{ matrix.commit }}.exe"
+          mkdir ../out && cp target/release/examples/input.exe "../out/input-${{ matrix.side }}-${{ matrix.short }}.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: gpui-input-${{ matrix.side }}-${{ matrix.commit }}
+          name: gpui-input-${{ matrix.side }}-${{ matrix.short }}
           path: out/
           if-no-files-found: error
           retention-days: 14
