@@ -221,6 +221,7 @@ pub(super) struct Files {
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
     shown: Option<Shown>,
+    pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
@@ -247,7 +248,7 @@ pub(super) struct Files {
     focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
-    pick: Pick,
+    pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
@@ -458,6 +459,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -2157,7 +2159,7 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    let text = reading::left_to_right(text_view(files, shown, cx));
+    let text = reading::left_to_right(text_view(files, path, shown, cx));
     let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
     match trial::panel_file_button(detail, path, &stop, cx) {
         Some(button) => div()
@@ -2184,7 +2186,7 @@ pub(super) fn gutter_width(lines: usize) -> f32 {
 
 /// The text with its line numbers, which stay in place while long lines scroll sideways (gasho-web's `TextView`); its
 /// text is picked out with the mouse and copied, and its numbers are not copied with it.
-fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
+fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
     let lines = shown.lines();
@@ -2217,13 +2219,14 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
+    files.colors.draw(path, &shown.text, cx);
     let follow = follow_pick(|root| Some((&mut root.files.pick, &root.files.scroll)), cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
-                .child(files.pick.piece(0, shown.text.clone()))
+                .child(files.colors.lines_from(0, files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }
@@ -2248,11 +2251,13 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             .flex()
             .flex_col()
             .children(lines.lines.iter().enumerate().map(|(i, line)| {
-                div()
-                    .flex()
-                    .min_h(px(LINE_HEIGHT))
-                    .child(line_number(i, gutter))
-                    .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
+                div().flex().min_h(px(LINE_HEIGHT)).child(line_number(i, gutter)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_4()
+                        .child(files.colors.lines_from(i, files.pick.piece(i, line.clone()))),
+                )
             }))
             .child(follow)
             .into_any_element();
@@ -2355,7 +2360,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
                 .min_h(px(LINE_HEIGHT))
                 .when(numbered, |b| b.pr_4())
                 .when(!numbered, |b| b.px_3())
-                .child(pick.piece(i, line))
+                .child(root.files.colors.lines_from(i, pick.piece(i, line)))
                 .into_any_element(),
         )
     })
