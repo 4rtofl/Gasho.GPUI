@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、それを再輸出し、gpui の要るモジュールを足す
+# Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、画面の部品の土台の crate
+# `gasho-gpui-primitives`（crates/primitives）、その 2 つを再輸出し、gpui の要るモジュールを足す
 # ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、窓を描くバイナリ（src/main.rs と src/ui/）、
 # 配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
 
@@ -14,9 +15,12 @@ import ael.ref
 
 ael.Component("library") {
     title = "アプリのライブラリ"
-    statement = "画面に依らない crate（component.core）を元の名前のまま再輸出し、gpui の要るモジュールを足して、画面と試験が使う 1 つのライブラリにする。"
+    statement = "画面に依らない crate（component.core）と、画面の部品の土台の crate（component.primitives）を元の名前のまま再輸出し、gpui の要るモジュールを足して、画面と試験が使う 1 つのライブラリにする。"
     description = "Cargo の package `gasho-gpui` のライブラリ（src/gasho_gpui.rs）。バイナリの ui からは `gasho_gpui::…` で使う。src/lib.rs の名前にしないわけは、Cargo.toml の [lib] に書いた。"
-    uses = [ael.Use(ref.component("core_crate")) {purpose = "モジュールを再輸出する。feature canary が gasho-gpui-core と同じかを、組むときに確かめる。"}]
+    uses = [
+        ael.Use(ref.component("core_crate")) {purpose = "モジュールを再輸出する。feature canary が gasho-gpui-core と同じかを、組むときに確かめる。"}
+        ael.Use(ref.component("primitives_crate")) {purpose = "motion と text_edit を再輸出する。"}
+    ]
 }
 
 impl.Bind(ref.component("library")) {
@@ -41,6 +45,7 @@ ael.Component("core") {
     satisfies = [ref.requirement("work_with_sessions")]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
+        ael.Forbid(ref.component("primitives")) {per = [ref.decision("core_without_gpui")]}
     ]
 }
 
@@ -58,6 +63,33 @@ ael.Component("core_crate") {
 
 impl.Bind(ref.component("core_crate")) {
     packages = ["gasho_gpui_core"]
+}
+
+ael.Component("primitives") {
+    title = "画面の部品の土台の crate"
+    statement = "動きの曲線や入力欄の編集のような、画面の部品の土台になる計算を、gasho-hub も画面の状態も知らない、いちばん下の層の crate として持つ。"
+    description = "Cargo の package `gasho-gpui-primitives`（crates/primitives）。モジュールは、子の component が持つ。gpui は使ってよい。core の禁止は、子に受け継がれる。"
+    forbids = [
+        ael.Forbid(ref.component("core")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("library")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("ui")) {per = [ref.decision("primitives_below_core")]}
+    ]
+}
+
+# core と同じく、crates/primitives/** をまとめて持たせない。
+impl.Bind(ref.component("primitives")) {
+    owns = [impl.glob("crates/primitives/src/lib.rs", purpose = "モジュールを並べるだけの crate の根")]
+}
+
+ael.Component("primitives_crate") {
+    title = "画面の部品の土台の crate の名前"
+    statement = "package 名 gasho-gpui-primitives で名指しする import を、ディレクトリ primitives の component に結ぶための外の component。"
+    parent = ref.component("primitives")
+    external = True
+}
+
+impl.Bind(ref.component("primitives_crate")) {
+    packages = ["gasho_gpui_primitives"]
 }
 
 ael.Component("test_support") {
@@ -266,19 +298,16 @@ impl.Bind(ref.component("image_view")) {
 ael.Component("ui_support") {
     title = "画面の部品の計算"
     statement = "gasho-web と同じ動きの曲線と、入力欄の編集を、gpui の型に合わせて窓を開かずに試せる形で持つ。"
-    description = "src/motion.rs はイージングとばね、src/text_edit.rs は IME が話す UTF-16 の位置での編集。"
-    parent = ref.component("library")
-    uses = [
-        ael.Use(ref.component("gpui")) {purpose = "Animation のイージングと EntityInputHandler の型に合わせる。"}
-        ael.Use(ref.component("pure_logic")) {purpose = "ファイルの文字の表し方を使う。"}
-    ]
+    description = "crates/primitives/src/motion.rs はイージングとばね、crates/primitives/src/text_edit.rs は IME が話す UTF-16 の位置での編集。"
+    parent = ref.component("primitives")
+    uses = [ael.Use(ref.component("gpui")) {purpose = "Animation のイージングと EntityInputHandler の型に合わせる。"}]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("connection_on_its_own_thread")]}
     ]
 }
 
 impl.Bind(ref.component("ui_support")) {
-    owns = [impl.glob("src/motion.rs"), impl.glob("src/text_edit.rs")]
+    owns = [impl.glob("crates/primitives/src/motion.rs"), impl.glob("crates/primitives/src/text_edit.rs")]
 }
 
 ael.Component("texts") {

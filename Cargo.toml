@@ -21,12 +21,13 @@ async-channel = "2"
 egpui = "0.3.9"
 # What the app does apart from its screens (crates/core). Its features are the root's below.
 gasho-gpui-core = { path = "crates/core" }
+# What the screens' parts are built on (crates/primitives).
+gasho-gpui-primitives = { path = "crates/primitives" }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
-# Japanese as Chromium's, and the characters a field's keys go over and delete (src/text_edit.rs): the version and the
-# data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
+# Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
 markdown = "1.0.0"
@@ -186,7 +187,7 @@ canary = [
 ]
 
 [workspace]
-members = ["crates/core", "crates/test-support"]
+members = ["crates/core", "crates/primitives", "crates/test-support"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]
