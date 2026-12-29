@@ -585,9 +585,9 @@ fn ground() -> Rgba {
 fn avatar(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> impl IntoElement + use<> {
     let dot = session_status_dot(machine, session, &Unread::of(&live.machines));
     let ringed = matches!(dot, StatusDot::Dot { .. });
-    let agent = match mark_of(session.agent(), 14.) {
+    let agent = match mark_of(session.agent(), 13.) {
         Some(mark) => mark.into_any_element(),
-        None => icon("bot", 14., MUTED_FG()).into_any_element(),
+        None => icon("bot", 13., MUTED_FG()).into_any_element(),
     };
     div()
         .relative()
@@ -597,12 +597,12 @@ fn avatar(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slot
         .justify_center()
         .child(agent)
         .child(
-            // 7px, 2px out of the mark's circle, in a ring of 2px.
+            // 7px, in a ring of 2px, which is 1px out of the mark's circle.
             div()
                 .debug_selector(|| "island-state".into())
                 .absolute()
-                .right(px(-4.))
-                .bottom(px(-4.))
+                .right(px(-1.))
+                .bottom(px(-1.))
                 .size(px(11.))
                 .flex()
                 .items_center()
