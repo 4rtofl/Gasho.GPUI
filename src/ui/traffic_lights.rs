@@ -177,7 +177,9 @@ pub(super) fn lay(root: &Root, window: &Window) -> Option<Place> {
     PLACE.set(place);
     if let Some(place) = place {
         let at = position(place.row());
+        // gpui (0.3.0) has it on macOS alone.
         if PUT.replace(Some(at)) != Some(at) {
+            #[cfg(target_os = "macos")]
             window.set_traffic_light_position(at);
         }
     }
