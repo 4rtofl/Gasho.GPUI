@@ -612,9 +612,9 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
     assert_eq!(left(&root, cx), (0, 0));
 }
 
-// 5: while the card of what Claude asks is in the place of the message box, no comment is sent either.
+// 5: while what Claude asks is over the message box, no comment is sent: it is to be answered first.
 #[test]
-fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() {
+fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box() {
     let mut app = TestAppContext::single();
     let waiting = json!({"sessions": [
         {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting", "startedAt": 1,
@@ -649,8 +649,13 @@ fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() 
     pick(&root, cx, &hub, "b", (100., 170.));
     write(&root, cx, "二つ目");
     not_sent(&root, cx, 2);
-    // 指示を書く: the message box is back, and sends.
-    root.update(cx, |root, _| root.detail_mut().unwrap().paging.put_card_aside("p1"));
+    // Once it is answered, they go.
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list[0].sessions[0].permission_requests.clear();
+    });
     post_all(&root, cx);
     assert!(hub()["text"].as_str().unwrap().contains("> 二つ目"));
 }

@@ -24,7 +24,20 @@ pub(super) struct Trail {
     forward: Vec<Place>,
 }
 
+impl Place {
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    pub(super) fn new(route: Route, panel: SidePanel) -> Self {
+        Self { route, panel }
+    }
+}
+
 impl Trail {
+    /// Whether `place` is the one left last.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    fn left_last(&self, place: &Place) -> bool {
+        self.back.last() == Some(place)
+    }
+
     fn towards(&mut self, way: Way) -> &mut Vec<Place> {
         match way {
             Way::Back => &mut self.back,
@@ -108,6 +121,16 @@ impl Root {
         }
     }
 
+    /// Back over the trail to `place`, if it is the one left last: whether it was.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    pub(super) fn return_to(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
+        let last = matches!(&self.screen, Screen::Connected(live) if live.trail.left_last(place));
+        if last {
+            self.travel(Way::Back, cx);
+        }
+        last
+    }
+
     /// Back to the place left last, or forward to the one gone back from last.
     pub(super) fn travel(&mut self, way: Way, cx: &mut Context<Self>) {
         let Some(from) = self.place() else {
@@ -133,6 +156,21 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_left_last_is_told_from_the_rest() {
+        let at = |route: Route| Place {
+            route,
+            panel: SidePanel::None,
+        };
+        let trail = Trail {
+            back: vec![at(Route::Home), at(Route::Plugins)],
+            forward: vec![at(Route::Settings)],
+        };
+        assert!(trail.left_last(&at(Route::Plugins)));
+        assert!(!trail.left_last(&at(Route::Home)) && !trail.left_last(&at(Route::Settings)));
+        assert!(!Trail::default().left_last(&at(Route::Home)));
+    }
 
     #[test]
     fn a_browser_s_keys_go_back_and_forward() {

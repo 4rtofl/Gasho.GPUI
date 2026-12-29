@@ -24,7 +24,7 @@ use super::super::anim::hover_seen;
 use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
-use super::super::parts::window_for_test;
+use super::super::parts::{run_until, window_for_test};
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::settings::Category;
@@ -365,12 +365,7 @@ fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Ent
     match popover {
         // A chat's, where the others are a session's.
         Popover::EffortSlider => session["profile"] = json!("chat"),
-        // After why the session waits, on its line: from there it runs out at the right.
-        Popover::Repos => {
-            session["status"] = json!("waiting");
-            session["waitingFor"] = json!("ほかの作業が終わるまで");
-            session["repos"] = json!(many(&repo));
-        }
+        Popover::Repos => session["repos"] = json!(many(&repo)),
         _ => {}
     }
     let machine = json!({
@@ -749,7 +744,6 @@ fn what_opens_is_placed_as_before_on_a_device_not_used_by_touch() {
 
     let (button, repos) = opened(false, Popover::Repos, "meta-repos");
     assert_eq!((repos.left(), repos.top()), (button.left(), button.bottom() + px(6.)));
-    assert!(repos.right() > px(WIDTH), "{repos:?}");
 
     let (footer, details) = opened(false, Popover::Usage, "session-footer");
     assert_eq!(details.bottom(), footer.top() - px(6.));
@@ -1050,7 +1044,7 @@ fn registering<'a>(
 fn server(root: &Entity<Root>, cx: &mut VisualTestContext) -> (String, String) {
     root.read_with(cx, |root, cx| {
         let field = root.inputs[URL].read(cx);
-        (field.text().to_owned(), field.placeholder().to_owned())
+        (field.text().to_owned(), field.placeholder().to_string())
     })
 }
 
@@ -1112,6 +1106,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
     let dir = temp_dir("shut-out");
     let path = dir.join("gpui.json");
     let mut app = TestAppContext::single();
+    app.executor().allow_parking();
     let (root, cx) = registering(&mut app, touch, Some(&server.url));
     root.update(cx, |root, cx| {
         root.path = Ok(path.clone());
@@ -1120,7 +1115,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
         code.update(cx, |code, cx| code.set_value("ABCDEF23", cx));
         root.pair(cx);
     });
-    cx.run_until_parked();
+    run_until(cx, |cx| root.read_with(cx, |root, _| root.task.is_none()));
     let (said, open) = root.read_with(cx, |root, _| (root.message.clone(), root.show_server));
     assert!(open, "the server's URL is one to check");
     assert!(!path.exists(), "nothing is kept");

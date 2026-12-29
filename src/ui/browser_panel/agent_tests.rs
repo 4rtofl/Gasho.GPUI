@@ -602,7 +602,7 @@ fn the_card_goes_as_another_device_answers() {
     assert!(!drawn(cx, "site-card"));
 }
 
-// The card has the message box's place: no comment is sent past it.
+// The card over the message box is to be answered first: no comment is sent past it.
 #[test]
 fn comments_wait_while_a_site_is_asked_about() {
     let mut app = TestAppContext::single();
@@ -610,7 +610,10 @@ fn comments_wait_while_a_site_is_asked_about() {
     root.update(cx, |root, _| {
         root.detail_mut().unwrap().transcript.turns = Some(Vec::new());
         assert!(root.comments_sendable("一つ目").is_err());
-        root.detail_mut().unwrap().paging.put_card_aside("p1");
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list[0].sessions[0].permission_requests.clear();
         assert!(root.comments_sendable("一つ目").is_ok());
     });
 }

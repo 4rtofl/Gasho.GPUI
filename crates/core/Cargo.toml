@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-gpui-core"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "What Gasho's native app does apart from its screens, without GPUI"
+license = "MPL-2.0"
+
+# No gpui, gpui_platform nor egpui, not even in the tests: one use brings gpui back into every test of this crate
+# (4rtofl/Gasho.Epic#1729).
+[dependencies]
+# The texts of the screens in each language (src/i18n.rs, locales/): Project Fluent's files, with the forms a number
+# gives a text in each language.
+fluent-bundle = "0.16"
+# What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
+# crate already brings in Cargo.lock, through idna.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
+# they come: the version gpui 0.3.0 already brings in Cargo.lock.
+indexmap = "2.14"
+# With the fix of the root's [patch.crates-io.markdown] (../../Cargo.toml).
+markdown = "1.0.0"
+# Writes the images that go with the comments on a page's elements (src/browser/shot.rs): the version gpui 0.3.0 already
+# brings in Cargo.lock. Gasho Canary's alone (the trial feature integrated-browser).
+png = { version = "0.18", optional = true }
+serde = { version = "1", features = ["derive"] }
+# The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
+# order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# The language the OS is set to (src/i18n.rs): the version gpui 0.3.0 already brings in Cargo.lock.
+sys-locale = "0.3"
+url = "2.5"
+vt100 = "0.18.1"
+# GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
+web-time = "1.1"
+
+# What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
+# WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
+# sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
+flate2 = "1.1"
+# The app parts' stores take what is asked of them and answer over channels, and wait on both at once
+# (src/app_part.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the app parts.
+futures = { version = "0.3", optional = true }
+# The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
+# what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
+# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
+# wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
+gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
+notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
+# The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
+# already brings in Cargo.lock.
+polling = "3.12"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+# The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
+# and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
+# alone.
+tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = "3"
+webpki-roots = "1"
+# Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+
+# The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
+# Cargo.lock. `http` names a status as ureq's does.
+[target.'cfg(target_family = "wasm")'.dependencies]
+async-channel = "2"
+http = "1"
+js-sys = "0.3"
+# The browser's language, for the language the OS is set to (src/i18n.rs): sys-locale returns none on the web without `js`.
+sys-locale = { version = "0.3", features = ["js"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["MediaQueryList", "Window", "console"] }
+
+# Whether the OS asks for less motion (src/reduced_motion.rs), read by the crates gpui 0.3.0 already reads the OS with,
+# at its versions and features: gpui reads nothing of it.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
+# Also the Dock's icon (src/app_icon.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = ["Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+
+# The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
+# Windows, `windows` above with `Win32_System_Time`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gasho-gpui-test-support = { path = "../test-support" }
+
+[dependencies.gasho-gpui-just-chat]
+path = "../../plugins/just-chat"
+optional = true
+
+# The root's of the same names, which turn these on (../../Cargo.toml). The root does not build with others.
+[features]
+default = ["just-chat"]
+just-chat = ["dep:gasho-gpui-just-chat"]
+# wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:png", "dep:tokio"]

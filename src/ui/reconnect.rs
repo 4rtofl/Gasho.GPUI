@@ -103,13 +103,13 @@ mod tests {
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
 
-    use gasho_gpui::state::{HubToClient, NOT_CONNECTED, RESULT_LOST};
+    use gasho_gpui::state::{HubToClient, not_connected, result_lost};
     use gasho_gpui::ws;
     use gpui::{Entity, SharedString, TestAppContext, VisualTestContext, prelude::*};
     use serde_json::json;
     use tungstenite::Message;
 
-    use super::super::parts::window_for_test;
+    use super::super::parts::{run_until, window_for_test};
     use super::super::test_hub::{Reply, Request, Server, closed_url, health, not_found, temp_dir};
     use super::super::tests::root_for_test;
     use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Tool, auth};
@@ -141,13 +141,22 @@ mod tests {
             root
         });
         root.update(cx, |root, cx| root.connect(cx));
-        cx.run_until_parked();
+        tried(&root, cx);
         (root, cx, dir)
     }
 
-    fn advance(cx: &mut VisualTestContext, by: Duration) {
+    /// Waits for what the server asked last says, if one is being asked.
+    fn tried(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| {
+                root.task.is_none() && root.retrying.as_ref().is_none_or(|r| r.waiting)
+            })
+        });
+    }
+
+    fn advance(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
         cx.executor().advance_clock(by);
-        cx.run_until_parked();
+        tried(root, cx);
     }
 
     /// Whether the screen says that the server does not answer, or (`false`) the app is connected.
@@ -175,13 +184,13 @@ mod tests {
         let url = closed_url();
         let (root, cx, dir) = started(app, &url);
         assert!(unreachable(&root, cx));
-        advance(cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
         assert!(unreachable(&root, cx), "still down");
 
         let server = Server::start_at(&url, answers);
-        advance(cx, RETRY_EVERY - Duration::from_millis(1));
+        advance(&root, cx, RETRY_EVERY - Duration::from_millis(1));
         assert_eq!(server.routes(), [""; 0], "not before its time");
-        advance(cx, Duration::from_millis(1));
+        advance(&root, cx, Duration::from_millis(1));
         assert!(!unreachable(&root, cx), "with nothing pressed");
         assert_eq!(server.routes()[..2], ["GET /api/health", "GET /api/me"]);
         end(&root, cx, dir);
@@ -193,14 +202,14 @@ mod tests {
         let (root, cx, dir) = started(app, &url);
         let [saved, other] = [Server::start_at(&url, answers), Server::start(answers)];
         root.update(cx, |root, cx| root.set_value(URL, &other.url, cx));
-        advance(cx, RETRY_EVERY);
-        advance(cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
         assert!(unreachable(&root, cx));
         assert_eq!(root.read_with(cx, |root, cx| root.value(URL, cx)), other.url);
         assert_eq!((saved.routes().len(), other.routes().len()), (0, 0));
 
         root.update(cx, |root, cx| root.retry(cx));
-        cx.run_until_parked();
+        tried(&root, cx);
         assert!(!unreachable(&root, cx));
         assert_eq!(saved.routes().len(), 0);
         assert_eq!(other.routes()[..2], ["GET /api/health", "GET /api/me"]);
@@ -212,10 +221,10 @@ mod tests {
         let url = closed_url();
         let (root, cx, dir) = started(app, &url);
         root.update(cx, |root, cx| root.set_value(URL, "http://", cx));
-        advance(cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
         let server = Server::start_at(&url, answers);
         root.update(cx, |root, cx| root.set_value(URL, &url, cx));
-        advance(cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
         assert!(!unreachable(&root, cx));
         assert_eq!(server.routes()[..2], ["GET /api/health", "GET /api/me"]);
         end(&root, cx, dir);
@@ -227,8 +236,8 @@ mod tests {
         let (root, cx, dir) = started(app, &url);
         root.update(cx, |root, cx| root.back_to_pair(cx));
         let server = Server::start_at(&url, answers);
-        advance(cx, RETRY_EVERY);
-        advance(cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
+        advance(&root, cx, RETRY_EVERY);
         assert!(root.read_with(cx, |root, _| matches!(root.screen, Screen::Pair)));
         assert_eq!(server.routes().len(), 0);
         end(&root, cx, dir);
@@ -243,7 +252,7 @@ mod tests {
         cx.run_until_parked();
         assert!(unreachable(&root, cx));
         root.update(cx, |root, cx| root.window_activation_changed(true, cx));
-        cx.run_until_parked();
+        tried(&root, cx);
         assert!(!unreachable(&root, cx), "before the 5 seconds are over");
         assert_eq!(server.routes()[..2], ["GET /api/health", "GET /api/me"]);
         end(&root, cx, dir);
@@ -300,6 +309,7 @@ mod tests {
     /// 「登録する」 pressed with a code and a name for the server at `url`: what it says, and whether the server's URL
     /// is open.
     fn registered(app: &mut TestAppContext, url: &str) -> (Option<SharedString>, bool) {
+        app.executor().allow_parking();
         let dir = temp_dir("register");
         let path = dir.join("gpui.json");
         let (root, cx) = window_for_test(app, |cx| {
@@ -318,7 +328,7 @@ mod tests {
                 root.pair(cx);
             })
         });
-        cx.run_until_parked();
+        tried(&root, cx);
         let said = root.read_with(cx, |root, _| (root.message.clone(), root.show_server));
         std::fs::remove_dir_all(dir).unwrap();
         said
@@ -399,7 +409,7 @@ mod tests {
             }),
         ];
         for (name, press) in presses {
-            assert_eq!(said_offline(app, *press).as_deref(), Some(NOT_CONNECTED), "{name}");
+            assert_eq!(said_offline(app, *press).as_deref(), Some(&*not_connected()), "{name}");
         }
     }
 
@@ -429,13 +439,13 @@ mod tests {
                 ("resume", &live.worktree_history.error),
                 ("folder", &live.launcher.as_ref().expect("it stays open").error),
             ] {
-                assert_eq!(error.as_deref(), Some(RESULT_LOST), "{name}");
+                assert_eq!(error.as_deref(), Some(&*result_lost()), "{name}");
             }
 
             detail.transcript.start = 50;
             detail.loading = Some(Loading::Older);
             detail.connection_lost();
-            assert_eq!(detail.older_error.as_deref(), Some(RESULT_LOST));
+            assert_eq!(detail.older_error.as_deref(), Some(&*result_lost()));
         });
     }
 }

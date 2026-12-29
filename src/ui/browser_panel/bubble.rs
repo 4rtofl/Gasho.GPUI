@@ -9,6 +9,7 @@ use std::f32::consts::SQRT_2;
 
 use gasho_gpui::browser::comments::Comment;
 use gasho_gpui::browser::{Rect, same_page};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, PathBuilder, SharedString, canvas, div, point, prelude::*, px};
 
 use super::super::Root;
@@ -154,7 +155,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
     )
 }
 
-/// The edge of an element of the page.
+/// The edge of an element of the page, in the same color in every theme: the page has its own.
 fn edge(rect: Rect) -> Div {
     let bounds = bounds_of(rect);
     div()
@@ -164,7 +165,7 @@ fn edge(rect: Rect) -> Div {
         .w(bounds.size.width)
         .h(bounds.size.height)
         .border(px(1.5))
-        .border_color(rgb(SKY_400))
+        .border_color(SKY_400.on_dark())
         .bg(alpha(SKY_400, 0x24))
         .rounded(px(3.))
 }
@@ -213,9 +214,9 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
         .map(|bubble| bubble.id.clone())
         .unwrap_or_default();
     let label = match (now, edits) {
-        (true, _) => "投稿",
-        (false, true) => "保存",
-        (false, false) => "追加",
+        (true, _) => "browser-comment-post",
+        (false, true) => "common-save",
+        (false, false) => "browser-comment-put",
     };
     div()
         .id("browser-bubble")
@@ -267,7 +268,7 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                         .cursor_pointer()
                         .tw_text_xs()
                         .child(switch("browser-bubble-switch", now, true))
-                        .child("即時投稿")
+                        .child(i18n::text("browser-comment-post-now"))
                         .on_click(cx.listener(|root, _, _, cx| root.toggle_post_now(cx))),
                 )
                 .child(div().flex_1())
@@ -277,7 +278,7 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                             "browser-bubble-delete",
                             "trash-2",
                             (28., 14., RADIUS_MD),
-                            "消す",
+                            i18n::text("browser-comment-delete"),
                             false,
                             true,
                         )
@@ -285,7 +286,7 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                     )
                 })
                 .child(
-                    button("browser-bubble-add", label, can)
+                    button("browser-bubble-add", i18n::text(label), can)
                         .debug_selector(|| "browser-bubble-add".into())
                         .h(px(28.))
                         .rounded(px(RADIUS_LG))

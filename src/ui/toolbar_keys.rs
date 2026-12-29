@@ -119,6 +119,7 @@ impl Root {
             || self.files.stops.focused(window)
             || self.chat_stops().is_some_and(|chat| chat.focused(window))
             || (self.reactions_open() && self.automations.stops.focused(window))
+            || (trial::settings_modal_open(self) && self.settings.focused(window))
         {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
@@ -230,7 +231,8 @@ impl Root {
         }
         // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
         let offers = super::composer::offers_background(live, live.shown_turns().is_some());
-        if super::composer::background_toggle(machine, session, offers) {
+        let subtasks = super::trial::subtasks_at_work(live);
+        if super::composer::background_toggle(machine, session, subtasks, offers) {
             stops.push(Stop::Background);
         }
         let (stop, ready) = super::composer::send_ready(machine, session, detail, text);

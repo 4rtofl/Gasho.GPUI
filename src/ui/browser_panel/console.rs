@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use gasho_gpui::browser::Request;
 use gasho_gpui::browser::console::{Entry, Level, Read, text};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, ScrollHandle, Task, div, prelude::*, px};
 
 use super::super::Root;
@@ -187,7 +188,7 @@ impl Root {
 pub(super) fn console_button(root: &Root, has_page: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     let errors = root.console_errors();
     let title = if errors > 0 {
-        format!("Console（エラー {errors} 件）")
+        i18n::text_with("browser-console-errors", [("count", errors.into())])
     } else {
         "Console".into()
     };
@@ -252,7 +253,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
     let rows: Vec<AnyElement> = if let Some(error) = &console.error {
         vec![said(error.clone())]
     } else if !can {
-        vec![said("まだ何も出ていません。".into())]
+        vec![said(i18n::text("browser-console-empty").into())]
     } else {
         (console.entries.iter().enumerate())
             .map(|(i, entry)| render_entry(i, entry).into_any_element())
@@ -303,11 +304,18 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
                         })
                         .hover_now(move |b| if can { b.bg(SURFACE_RAISED()) } else { b })
                         .child(icon("paperclip", 12., FOREGROUND()))
-                        .child("会話に添付"),
+                        .child(i18n::text("browser-console-attach")),
                 )
                 .child(
-                    tool("browser-console-close", "x", small, "閉じる", false, true)
-                        .on_click(cx.listener(|root, _, _, cx| root.toggle_console(cx))),
+                    tool(
+                        "browser-console-close",
+                        "x",
+                        small,
+                        i18n::text("common-close"),
+                        false,
+                        true,
+                    )
+                    .on_click(cx.listener(|root, _, _, cx| root.toggle_console(cx))),
                 ),
         )
         .child(

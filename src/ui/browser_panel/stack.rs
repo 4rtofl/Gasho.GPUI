@@ -9,6 +9,7 @@
 
 use gasho_gpui::browser::comments::Comment;
 use gasho_gpui::browser::{address, same_page};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use super::super::anchored_list::{AnchoredList, Side};
@@ -37,9 +38,9 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
     let open = root.browser.menu == Some(BarMenu::Comments);
     let count = root.comments_shown().len();
     let title = if picking {
-        "終える（Esc）"
+        i18n::text("browser-comment-end")
     } else {
-        "コメントを追加"
+        i18n::text("browser-comment-add")
     };
     let half = |id: &'static str| {
         div()
@@ -78,7 +79,7 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
                         .when(picking || !wide, |b| b.tooltip(tooltip::text(title)))
                         .hover_now(move |b| if has_page { b.bg(SURFACE_RAISED()) } else { b })
                         .child(icon("message-circle", 14., FOREGROUND()))
-                        .when(wide, |b| b.child("コメントを追加")),
+                        .when(wide, |b| b.child(i18n::text("browser-comment-add"))),
                 )
                 .child(
                     half("browser-comment-more")
@@ -117,7 +118,8 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
         .when(open, |b| b.child(div().absolute().inset_0().child(menu(root, cx))))
 }
 
-pub(super) fn menu_row(id: &'static str, label: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+pub(super) fn menu_row(id: &'static str, label: impl Into<SharedString>, enabled: bool) -> Hovered<Stateful<Div>> {
+    let label: SharedString = label.into();
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -138,16 +140,16 @@ pub(super) fn menu_row(id: &'static str, label: &'static str, enabled: bool) -> 
 
 fn menu(root: &Root, cx: &Context<Root>) -> impl IntoElement + use<> {
     let stack = if root.browser.comments.shown {
-        "コメントスタックを閉じる"
+        "browser-comments-hide"
     } else {
-        "コメントスタックを表示"
+        "browser-comments-show"
     };
     let can = root.can_post_comments();
     let rows = vec![
-        menu_row("browser-comment-stack", stack, true)
+        menu_row("browser-comment-stack", i18n::text(stack), true)
             .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx)))
             .into_any_element(),
-        menu_row("browser-comment-post-all", "コメントをすべて投稿する", can)
+        menu_row("browser-comment-post-all", i18n::text("browser-comments-post-all"), can)
             .when(can, |b| {
                 b.on_click(cx.listener(|root, _, _, cx| root.post_all_comments(cx)))
             })
@@ -208,10 +210,20 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
                 .border_color(border())
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(format!("{} 件", comments.len()))
+                .child(i18n::text_with(
+                    "browser-comments-count",
+                    [("count", comments.len().into())],
+                ))
                 .child(
-                    tool("browser-stack-close", "x", (28., 14., RADIUS_MD), "閉じる", false, true)
-                        .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx))),
+                    tool(
+                        "browser-stack-close",
+                        "x",
+                        (28., 14., RADIUS_MD),
+                        i18n::text("common-close"),
+                        false,
+                        true,
+                    )
+                    .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx))),
                 ),
         )
         .child(
@@ -229,7 +241,7 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
                                 .text_size(px(13.))
                                 .line_height(px(20.))
                                 .text_color(MUTED_FG())
-                                .child("コメントはありません。"),
+                                .child(i18n::text("browser-comments-none")),
                         )
                     }))
                     .scrollbars()
@@ -239,7 +251,7 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
         .when(!empty, |b| {
             b.child(
                 div().flex_none().p_2().border_t_1().border_color(border()).child(
-                    button("browser-stack-post", "すべて投稿する", can)
+                    button("browser-stack-post", i18n::text("browser-comments-post-all-now"), can)
                         .debug_selector(|| "browser-stack-post".into())
                         .w_full()
                         .rounded(px(RADIUS_LG))
@@ -311,7 +323,11 @@ fn render_row(root: &Root, count: usize, comment: &Comment, here: bool, cx: &Con
                         .child(comment.text.clone()),
                 )
                 .when(comment.is_unknown(), |b| {
-                    b.child(line(11., 16.).text_color(rgb(AMBER_400)).child("送れたか分かりません"))
+                    b.child(
+                        line(11., 16.)
+                            .text_color(rgb(AMBER_400))
+                            .child(i18n::text("browser-comment-maybe-sent")),
+                    )
                 }),
         )
         .when(!on_its_way, |b| {
@@ -326,7 +342,7 @@ fn render_row(root: &Root, count: usize, comment: &Comment, here: bool, cx: &Con
                     .justify_center()
                     .rounded(px(RADIUS_MD))
                     .opacity(0.)
-                    .tooltip(tooltip::text("消す"))
+                    .tooltip(tooltip::text(i18n::text("browser-comment-delete")))
                     .on_click(cx.listener(move |root, _, _, cx| {
                         cx.stop_propagation();
                         root.delete_comment(&deleted, cx);

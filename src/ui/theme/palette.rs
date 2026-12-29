@@ -6,7 +6,8 @@
 //! `.dark`) and the steps of Tailwind CSS's neutral gray (`--color-neutral-*`), read as the screen is drawn. Each is
 //! Gasho's own until a theme plugin is enabled, as gasho-web's `plugins/theme.ts` sets the enabled theme's values over
 //! its own CSS variables. Gasho Canary's are those of the theme picked in its settings instead (`theme/builtin.rs`). The
-//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`].
+//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`],
+//! which Light alone draws in others ([`super::Shade`]).
 //!
 //! The functions keep the names of the constants they took the place of, so that `FOREGROUND()` reads as the
 //! `text-foreground` it is.
@@ -16,6 +17,8 @@ use std::collections::BTreeMap;
 #[cfg(any(test, not(feature = "canary")))]
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 use gpui::{Rgba, rgba};
+
+use crate::ui::trial;
 
 macro_rules! variables {
     ($($slot:ident = $name:literal, $default:literal;)*) => {
@@ -61,15 +64,35 @@ variables! {
     Neutral800 = "neutral-800", 0x262626ff;
     Neutral900 = "neutral-900", 0x171717ff;
     Neutral950 = "neutral-950", 0x0a0a0aff;
+    // Of a code (code-highlight), Gasho.GPUI's own: a gray between neutral-400 and neutral-500, and Tailwind's
+    // emerald-300, violet-300, amber-300, blue-300, cyan-200 and red-300, the last and the first again for the lines of a
+    // diff.
+    CodeComment = "code-comment", 0x949494ff;
+    CodeString = "code-string", 0x5ee9b5ff;
+    CodeKeyword = "code-keyword", 0xc4b4ffff;
+    CodeConstant = "code-constant", 0xffd230ff;
+    CodeFunction = "code-function", 0x8ec5ffff;
+    CodeType = "code-type", 0xa2f4fdff;
+    CodeTag = "code-tag", 0xffa2a2ff;
+    CodeDeleted = "code-deleted", 0xffa2a2ff;
+    CodeInserted = "code-inserted", 0x5ee9b5ff;
 }
 
 const COUNT: usize = NAMES.len();
 
-/// The color of each of a theme's variables.
+/// The color of each of a theme's variables, and whether the theme is a light one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) struct ThemeColors([u32; COUNT]);
+pub(in crate::ui) struct ThemeColors {
+    colors: [u32; COUNT],
+    light: bool,
+}
 
 impl ThemeColors {
+    const GASHO: Self = Self {
+        colors: DEFAULTS,
+        light: false,
+    };
+
     /// Those of the theme's `values` (by name, as a theme plugin's manifest has them) over Gasho's own colors, which
     /// those it leaves out keep, as gasho-web sets the values of the enabled theme over its own CSS variables. The names
     /// it does not know and the values it cannot read as a color leave Gasho's own.
@@ -82,21 +105,24 @@ impl ThemeColors {
                 colors[i] = color;
             }
         }
-        Self(colors)
+        Self {
+            colors,
+            light: trial::is_light(values),
+        }
     }
 
     pub(in crate::ui) fn get(self, var: Var) -> Rgba {
-        rgba(self.0[var as usize])
+        rgba(self.colors[var as usize])
     }
 }
 
 // The colors in use. The app draws on one thread, and reads them there: they are the process's. Each test has its own
 // (its own thread), so that one that sets a theme does not change the colors another draws with.
 #[cfg(not(test))]
-static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors(DEFAULTS));
+static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors::GASHO);
 #[cfg(test)]
 thread_local! {
-    static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors(DEFAULTS)) };
+    static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors::GASHO) };
 }
 
 fn in_use() -> ThemeColors {
@@ -119,6 +145,11 @@ fn put(colors: ThemeColors) {
 /// The color of `var` now.
 pub(in crate::ui) fn color(var: Var) -> Rgba {
     in_use().get(var)
+}
+
+/// Whether the theme drawn with is a light one.
+pub(in crate::ui) fn is_light() -> bool {
+    in_use().light
 }
 
 /// The values of the theme to use of `plugins`, by name, as gasho-web's `enabledThemes(plugins)[0]`
@@ -278,9 +309,14 @@ fn pack(r: f64, g: f64, b: f64, alpha: f64) -> u32 {
         .fold(0, |packed, &x| (packed << 8) | (x.clamp(0., 1.) * 255.).round() as u32)
 }
 
-/// What a color can be given as: a constant of Tailwind's palette (0xRRGGBB) or one of a theme's.
+/// What a color can be given as: a constant (0xRRGGBB, or a [`super::Shade`]) or one of a theme's.
 pub trait Tint: Copy + 'static {
     fn tint(self) -> Rgba;
+
+    /// The color to lay translucent over a ground ([`super::alpha`]).
+    fn wash(self) -> Rgba {
+        self.tint()
+    }
 }
 
 impl Tint for u32 {
@@ -368,6 +404,65 @@ colors! {
     NEUTRAL_DOT = Neutral500;
     /// A state not known, as while its working server is offline (neutral-700).
     UNKNOWN_DOT = Neutral700;
+    CODE_COMMENT = CodeComment;
+    CODE_STRING = CodeString;
+    CODE_KEYWORD = CodeKeyword;
+    /// Numbers, `true` and `null`, and what is escaped in a string.
+    CODE_CONSTANT = CodeConstant;
+    CODE_FUNCTION = CodeFunction;
+    CODE_TYPE = CodeType;
+    /// The names of tags, of attributes and of keys.
+    CODE_TAG = CodeTag;
+    /// The lines a diff removes, and those it adds.
+    CODE_DELETED = CodeDeleted;
+    CODE_INSERTED = CodeInserted;
+}
+
+/// The ground that sets a row, a chip or a button off from the surface it is on: `--surface-raised`, and in Light, where
+/// that is as white as the surface, `--surface-hover`.
+#[allow(non_snake_case)]
+pub fn HIGHLIGHT() -> Rgba {
+    color(if is_light() {
+        Var::SurfaceHover
+    } else {
+        Var::SurfaceRaised
+    })
+}
+
+/// `--destructive` of words on a red ground, which in Light has too little contrast there: red-700.
+#[allow(non_snake_case)]
+pub fn DESTRUCTIVE_ON_RED() -> Rgba {
+    if is_light() {
+        super::RED_400.tint()
+    } else {
+        DESTRUCTIVE()
+    }
+}
+
+/// [`MUTED_FG`] of words on a ground set off from the screen's, always or under the pointer: [`HIGHLIGHT`], neutral-800
+/// or -900, an [`overlay`](super::overlay), a wash of a color. In Light it has 4.5:1 on white and `--surface` alone, and
+/// is neutral-400 here.
+#[allow(non_snake_case)]
+pub fn MUTED_ON_GRAY() -> Rgba {
+    if is_light() { NEUTRAL_400() } else { MUTED_FG() }
+}
+
+/// [`SUBTLE_FG`] of words on such a ground, as [`MUTED_ON_GRAY`].
+#[allow(non_snake_case)]
+pub fn SUBTLE_ON_GRAY() -> Rgba {
+    if is_light() { NEUTRAL_400() } else { SUBTLE_FG() }
+}
+
+/// [`FOREGROUND`] on a ground that is dark in every theme.
+#[allow(non_snake_case)]
+pub fn FOREGROUND_ON_DARK() -> Rgba {
+    if is_light() { gpui::rgb(0xfafafa) } else { FOREGROUND() }
+}
+
+/// [`MUTED_FG`] on a ground that is dark in every theme.
+#[allow(non_snake_case)]
+pub fn MUTED_ON_DARK() -> Rgba {
+    if is_light() { gpui::rgb(0xa1a1a1) } else { MUTED_FG() }
 }
 
 /// `--border`: white at 10%.
