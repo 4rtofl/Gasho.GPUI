@@ -122,15 +122,6 @@ egpui 0.3.9 は `std::time::Instant` を使い、wasm32 では動きません。
 3. 録画をコマ送りし、前の範囲が追加される直前と直後を比べます。会話欄の上端付近で見えていた同じ発言が、追加された最初のフレームから会話欄の上端に対して同じ高さにあることを確かめます。前の範囲が追加されたことは、そのあとさらに上へスクロールして確かめられます。
 4. ページの境目にツールの呼び出しと結果がまたがる会話でも繰り返します。先頭に見えていた結果が、追加された呼び出しと同じ行にまとまる場合は、その後ろで追加の前後両方に見えている最初の行の高さを比べます。
 
-## CI の重い job の上限
-
-GitHub Actions で同時に動く job は、組織 4rtofl の全体で 20 件までで、空きを待つ job は先着順に始まります。長くかかる job が 20 件をすべて使うと、数秒で終わる job やほかのリポジトリの job も待つので、`ci.yml` の重い job には、同時に動く数の上限を置いています（[4rtofl/Gasho.Epic#1799](https://github.com/4rtofl/Gasho.Epic/issues/1799)）。
-
-- 上限は、`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` のそれぞれで 4 件（合わせて 12 件）です。CI のすべての実行（PR と main への push）を合わせて数えます
-- 上限を超えた job は、取り消されずに `pending`（画面では、同じ group の job を待つ表示）で待ちます。ランナーは使いません。前の job が終わると始まります
-- PR に新しく push すると、古い実行は、待っている job も含めて取り消されます
-- 上限は、`ci.yml` の job `linux` の `concurrency`（`&heavy`）の 1 か所で決めます。job `other` は、同じものを `*heavy` で使います。実行の番号（`github.run_number`）の末尾の数字で group を選び、1 つの group では 1 件ずつ動くので、group の数が上限になります。数を変えるときは、`scripts/ci-workflow.test.ts` の `WINDOWS_CAP` と `LINUX_CAP` も合わせます
-
 ## 画面の文
 
 画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`crates/core/src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
