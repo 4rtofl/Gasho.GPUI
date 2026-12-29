@@ -10,7 +10,8 @@
 //! changed it: one is opened as its place comes to show, and closed as it no longer does. A place whose plugin is gone,
 //! or turned off, is left.
 //!
-//! What opens them is a list ([`Opener`]) worked out from the plugins, which the buttons and the tabs are drawn from.
+//! What opens them is a list ([`Opener`]) worked out from the plugins, which the tabs are drawn from. The buttons over a
+//! session are the header's (`ui/session_header/buttons.rs`).
 
 use std::collections::BTreeMap;
 
@@ -18,7 +19,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::palette::fold;
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, on_machine, over_session, slot};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::SessionInfo;
 use gasho_gpui::worktree;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
 
@@ -28,13 +29,13 @@ use super::super::focus_ring;
 use super::super::icons::icon;
 use super::super::plugin_tree_view::named;
 use super::super::session_tabs::{self, TabSort};
-use super::super::tab_stops::{Stops, act, round_until};
+use super::super::tab_stops::{act, round_until};
 use super::super::theme::*;
-use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, touch, window_controls};
+use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
 use super::head;
 use super::origin::view_for_now;
 use super::view::{PluginView, Within, room};
-use super::{Views, added, plugin};
+use super::{Views, plugin};
 
 /// The padding of a view in its place (gasho-web's `p-4`).
 const PADDING: f32 = 16.;
@@ -129,10 +130,6 @@ struct Opener {
     title: Option<String>,
     /// A count or a short word after its label.
     badge: Option<String>,
-    /// The other panel that shows it as pressed, while it is open.
-    opens: Option<String>,
-    /// Its place among the items over a session; last, with none.
-    order: f64,
 }
 
 /// What opens the views of `place` on the working server `machine`: those with a label, by their plugins' names; over
@@ -156,8 +153,6 @@ fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo
                     icon: of.icon,
                     title: of.title,
                     badge: None,
-                    opens: of.opens,
-                    order: of.order.unwrap_or(f64::INFINITY),
                 };
                 (name, opener)
             })
@@ -165,14 +160,6 @@ fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo
         .collect();
     openers.sort_by(|(a, _), (b, _)| a.cmp(b));
     openers.into_iter().map(|(_, opener)| opener).collect()
-}
-
-impl Opener {
-    /// Whether the panel open is the one it opens, or the one it is lit for besides.
-    fn lit(&self, panel: &SidePanel) -> bool {
-        matches!(panel, SidePanel::Plugin(open) if open.plugin == self.at.plugin
-            && (open.id == self.at.id || self.opens.as_ref() == Some(&open.id)))
-    }
 }
 
 /// Whether `item` is of `machine` ([`on_machine`]).
@@ -334,7 +321,7 @@ impl Root {
 /// The panel opened and closed.
 impl Root {
     /// The button over the session: opens its panel, or closes it.
-    fn toggle_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn toggle_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
         if matches!(&self.panel, SidePanel::Plugin(open) if *open == at) {
             self.close_panel(cx);
         } else if self.panel == SidePanel::None {
@@ -370,7 +357,7 @@ impl Root {
     }
 
     /// The keys go to the panel open, as it is drawn.
-    pub(super) fn keys_to_plugin_panel(&mut self) {
+    pub(in crate::ui) fn keys_to_plugin_panel(&mut self) {
         let opened_for = self.wanted(Kind::Panel).map(|(_, view_for)| view_for);
         if let Some(live) = self.live_mut() {
             let places = &mut live.plugin_views.places;
@@ -520,78 +507,6 @@ impl Root {
     }
 }
 
-/// The plugins' items over `session` of `machine`, each at its order among the rest of the header: the buttons that open
-/// their panels, of which `panel` is the one open, and, last, what they add to the header themselves. Those of a group
-/// (`plugin_views::header_items`) are each on its own all the same.
-pub(in crate::ui) fn buttons(
-    live: &Live,
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    panel: &SidePanel,
-    stops: &Stops,
-    cx: &Context<Root>,
-) -> Vec<(f64, AnyElement)> {
-    // As what the session is in beside them: on a device used by touch, one longer than the window is cut at its edge.
-    let cut = touch::on();
-    let button = |opener: Opener| {
-        let lit = opener.lit(panel);
-        let Opener {
-            at,
-            label,
-            icon: name,
-            title,
-            order,
-            ..
-        } = opener;
-        let id = SharedString::from(format!("meta-plugin-{}-{}", at.plugin, at.id));
-        let color = if lit { FOREGROUND() } else { MUTED_FG() };
-        let mark = name
-            .as_deref()
-            .and_then(named)
-            .map(|name| icon(name, 14., color).group_hover_now(id.clone(), |icon| icon.text_color(FOREGROUND())));
-        let control = div()
-            .id(id.clone())
-            .debug_selector({
-                let id = id.clone();
-                move || id.to_string()
-            })
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .when(lit, |b| b.text_color(FOREGROUND()))
-            .when_some(title, |b, title| b.tooltip(tooltip::text(title)))
-            .hover_group(id.clone())
-            .hover_now(|b| b.text_color(FOREGROUND()).underline())
-            .children(mark)
-            .map(|b| {
-                if cut {
-                    b.max_w_full().child(div().min_w_0().truncate().child(label))
-                } else {
-                    b.child(label)
-                }
-            });
-        let press = act(cx, move |this, _, cx| this.toggle_plugin_panel(at.clone(), cx));
-        (
-            order,
-            stops.stop(id, cx).button(control, Some(press)).into_any_element(),
-        )
-    };
-    let mut openers = openers(live, Kind::Panel.place(), &machine.id, Some(session));
-    openers.sort_by(|a, b| a.order.total_cmp(&b.order));
-    let added = added::header(live, cx).into_iter().map(|item| (f64::INFINITY, item));
-    openers.into_iter().map(button).chain(added).collect()
-}
-
-/// The ids of the panels whose buttons over `session` are lit while `panel` is open.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn lit(live: &Live, machine: &MachineInfo, session: &SessionInfo, panel: &SidePanel) -> Vec<String> {
-    let mut openers = openers(live, Kind::Panel.place(), &machine.id, Some(session));
-    openers.retain(|opener| opener.lit(panel));
-    openers.into_iter().map(|opener| opener.at.id).collect()
-}
-
 /// The worktree whose tabs are on the screen: its working server and its folder, and the plugin's view open there.
 pub(super) fn tabs_of(live: &Live) -> Option<(&str, &str, Option<&PluginAt>)> {
     match &live.route {
@@ -628,8 +543,6 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                 icon: tab.icon,
                 title: tab.tooltip,
                 badge: tab.badge,
-                opens: None,
-                order: f64::INFINITY,
             }),
     );
     if openers.is_empty() {

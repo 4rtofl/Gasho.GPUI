@@ -135,7 +135,8 @@ fn asked(sent: &impl Fn() -> Option<Value>) -> (Value, Value) {
 fn the_button_over_a_session_opens_the_plugin_s_panel_and_closes_it() {
     let (written, mut app) = written();
     let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
-    assert!(written.drew("p のパネル"));
+    assert!(cx.debug_bounds("meta-plugin-p-panel").is_some());
+    assert!(!written.drew("p のパネル"), "its name is said under the pointer");
     assert!(cx.debug_bounds("meta-plugin-p-more").is_none(), "it has no label");
 
     click(&root, "meta-plugin-p-panel", cx);

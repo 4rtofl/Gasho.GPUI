@@ -2030,6 +2030,7 @@ tabs-cost f3cf6212 b388a655
 tabs-delete-asks a270f3c8 7af2d72f
 tabs-files 2b39ec3d 0c8354d0
 tabs-files-tip fc51a1af 08c6c261
+tabs-header-account 02077cd5 6b2a1b89
 tabs-header-hide 93ffd351 ddb365ad
 tabs-header-show bd3687dc 779bb323
 tabs-history 4b064232 b5a0ae22
@@ -2048,6 +2049,7 @@ tabs-not-unpinned 561d4b01 cc355e71
 tabs-order-not-saved 7753b227 b3e9fc25
 tabs-outside 34a6a2c8 bf7b8569
 tabs-outside-move 8bf81fe9 cf6c1360
+tabs-repo-on-github 46b613e5 8609fdb6
 tabs-repo-without-github 766cdea4 e3750817
 tabs-repo-without-github-tip 71aa6a99 88a3938f
 tabs-repos f9b30645 ba00d793

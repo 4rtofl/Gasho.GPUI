@@ -1,0 +1,274 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The buttons that open the panels beside a session, by the plugins' order among Gasho's own: icons alone, 28px high,
+//! which say their name and what they open under the pointer.
+
+use gasho_gpui::folders::daemon_at_least;
+use gasho_gpui::i18n;
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_views::{Contributed, HeaderItem, header_items};
+use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gpui::{AnyElement, Context, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*, px};
+
+use super::super::anim::{GroupHoverExt, HoverColorsExt, Listeners};
+use super::super::builtin_plugins::TERMINAL_TEST;
+use super::super::detail::View;
+use super::super::focus_ring::FocusRingExt;
+use super::super::icons::icon;
+use super::super::plugin_tree_view::named;
+use super::super::tab_stops::{act, on_keys};
+use super::super::theme::*;
+use super::super::touch::ScrollsAcross as _;
+use super::super::{Live, Popover, Root, SidePanel, plugin_view, terminal, tooltip};
+use super::group;
+
+/// How high a button is, and how wide one of an icon alone.
+const SIZE: f32 = 28.;
+const ICON: f32 = 15.;
+/// The room around the buttons for the ring of the one the keys are on, which the row would cut.
+pub(super) const RING: f32 = 2.;
+/// The icon of a panel or a group whose plugin gives none, or one this app has not.
+const NO_ICON: &str = "puzzle";
+/// The place of the files among the plugins' items, as gasho-web's.
+const FILES_ORDER: f64 = 400.;
+/// The keys that open the list of a group, as Radix's trigger.
+const OPENS_LIST: &[&str] = &["enter", "space", "down"];
+
+type Press = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
+/// A button over a session.
+pub(in crate::ui) enum HeaderButton {
+    /// The terminal of the plugin the terminals are tried with.
+    TerminalTest,
+    /// The files of the session's folder; `lit` while they are open.
+    Files {
+        lit: bool,
+    },
+    Panel(PanelButton),
+    Group(GroupButton),
+}
+
+/// What opens a plugin's panel: a button of its own, or a row in the list of its group.
+pub(in crate::ui) struct PanelButton {
+    pub(in crate::ui) at: PluginAt,
+    pub(in crate::ui) label: String,
+    pub(in crate::ui) icon: &'static str,
+    /// What it is for.
+    pub(in crate::ui) title: Option<String>,
+    /// Its panel is open, or the other panel it is lit for.
+    pub(in crate::ui) lit: bool,
+}
+
+/// The one button of several panels, which lists them.
+pub(in crate::ui) struct GroupButton {
+    pub(in crate::ui) id: String,
+    pub(in crate::ui) label: String,
+    pub(in crate::ui) icon: &'static str,
+    pub(in crate::ui) title: Option<String>,
+    /// In their order, two at least.
+    pub(in crate::ui) panels: Vec<PanelButton>,
+}
+
+impl PanelButton {
+    fn of(item: Contributed, open: &SidePanel) -> Self {
+        let of = item.contribution;
+        let lit = matches!(open, SidePanel::Plugin(open) if open.plugin == item.plugin
+            && (open.id == of.id || of.opens.as_ref() == Some(&open.id)));
+        Self {
+            at: PluginAt {
+                plugin: item.plugin,
+                id: of.id,
+                params: Default::default(),
+            },
+            label: of.label.unwrap_or_default(),
+            icon: icon_of(of.icon.as_deref()),
+            title: of.title,
+            lit,
+        }
+    }
+
+    /// Its name, and what it is for under it.
+    pub(in crate::ui) fn says(&self) -> String {
+        says(&self.label, self.title.as_deref())
+    }
+}
+
+impl GroupButton {
+    /// One of its panels is open.
+    pub(in crate::ui) fn lit(&self) -> bool {
+        self.panels.iter().any(|panel| panel.lit)
+    }
+
+    /// The id of its button among the stops of the keys.
+    pub(super) fn stop(&self) -> SharedString {
+        format!("meta-group-{}", self.id).into()
+    }
+}
+
+fn icon_of(name: Option<&str>) -> &'static str {
+    name.and_then(named).unwrap_or(NO_ICON)
+}
+
+fn says(label: &str, title: Option<&str>) -> String {
+    match title.filter(|title| *title != label) {
+        Some(title) => format!("{label}\n{title}"),
+        None => label.to_owned(),
+    }
+}
+
+/// The buttons over `session` of `machine`, in their order, while the panel `open` is beside it.
+pub(in crate::ui) fn buttons(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    open: &SidePanel,
+) -> Vec<HeaderButton> {
+    let (plugins, machines) = (&live.machines.plugins, &live.machines.list);
+    let mut before = header_items(plugins, machines, &live.plugin_views.ran, &machine.id, session);
+    let after = before.split_off(before.partition_point(|item| item.order() < FILES_ORDER));
+    let button = |item: HeaderItem| match item {
+        HeaderItem::Panel(panel) => HeaderButton::Panel(PanelButton::of(panel, open)),
+        HeaderItem::Group(group) => HeaderButton::Group(GroupButton {
+            id: group.id,
+            label: group.label,
+            icon: icon_of(group.icon.as_deref()),
+            title: group.title,
+            panels: (group.panels.into_iter())
+                .map(|panel| PanelButton::of(panel, open))
+                .collect(),
+        }),
+    };
+    // gasho-daemon 0.11 reads and writes the files of the session's folder.
+    let files = daemon_at_least(machine.daemon_version.as_deref(), 0, 11).then_some(HeaderButton::Files {
+        lit: matches!(open, SidePanel::Folder { .. } | SidePanel::File { .. }),
+    });
+    let test = terminal::added(TERMINAL_TEST, plugins).then_some(HeaderButton::TerminalTest);
+    test.into_iter()
+        .chain(before.into_iter().map(button))
+        .chain(files)
+        .chain(after.into_iter().map(button))
+        .collect()
+}
+
+/// The buttons in a row, and after them what the plugins put in the header themselves: scrolled across where there is no
+/// room for them all.
+pub(in crate::ui) fn row(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    view: &View<'_>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let state = &live.plugin_views.header;
+    let buttons = buttons(live, machine, session, view.panel).into_iter().map(|button| {
+        let open = matches!(&button, HeaderButton::Group(group)
+            if view.popover == Some(Popover::PanelGroup) && state.group.as_deref() == Some(group.id.as_str()));
+        draw(button, open, view, state, cx)
+    });
+    div()
+        .id("header-buttons")
+        .debug_selector(|| "header-buttons".into())
+        .min_w_0()
+        .p(px(RING))
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .scroll_across()
+        .track_scroll(&state.scroll)
+        .children(buttons)
+        .children(plugin_view::header(live, cx))
+}
+
+/// A button, with its list by it while that is `open`.
+fn draw(button: HeaderButton, open: bool, view: &View<'_>, state: &group::State, cx: &Context<Root>) -> AnyElement {
+    let single = |id: SharedString, name: &'static str, says: String, lit: bool, press: Press| {
+        let control = face(id.clone(), says, lit)
+            .w(px(SIZE))
+            .hover_group(id.clone())
+            .hover_now(|b| b.bg(HIGHLIGHT()))
+            .child(mark(id.clone(), name, ICON, lit));
+        let press = act(cx, move |root, window, cx| press(root, window, cx));
+        let stop = view.tabs.stops.stop_in(id, &state.scroll, cx);
+        stop.button(control, Some(press)).into_any_element()
+    };
+    match button {
+        HeaderButton::TerminalTest => single(
+            "header-terminal-test".into(),
+            "terminal",
+            TERMINAL_TEST.id().into(),
+            false,
+            Box::new(|root, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
+        ),
+        HeaderButton::Files { lit } => single(
+            "meta-files".into(),
+            "folder-open",
+            says(&i18n::text("tabs-files"), Some(&*i18n::text("tabs-files-tip"))),
+            lit,
+            Box::new(|root, _, cx| root.open_folder(String::new(), cx)),
+        ),
+        HeaderButton::Panel(panel) => {
+            let id = format!("meta-plugin-{}-{}", panel.at.plugin, panel.at.id);
+            let says = panel.says();
+            let at = panel.at;
+            single(
+                id.into(),
+                panel.icon,
+                says,
+                panel.lit,
+                Box::new(move |root, _, cx| root.toggle_plugin_panel(at.clone(), cx)),
+            )
+        }
+        HeaderButton::Group(group) => {
+            let id = group.stop();
+            let lit = open || group.lit();
+            let control = face(id.clone(), says(&group.label, group.title.as_deref()), lit)
+                .gap(px(1.))
+                .pl(px(7.))
+                .pr(px(5.))
+                .hover_group(id.clone())
+                .hover_now(|b| b.bg(HIGHLIGHT()))
+                .child(mark(id.clone(), group.icon, ICON, lit))
+                .child(mark(id.clone(), "chevron-down", 11., lit));
+            let toggle = |by_keys: bool| {
+                let of = group.id.clone();
+                act(cx, move |root, window, cx| {
+                    root.toggle_panel_group(&of, by_keys, window, cx)
+                })
+            };
+            let stop = view.tabs.stops.stop_in(id, &state.scroll, cx);
+            let control = stop.presses(control, &[], toggle(false));
+            let control = on_keys(control, OPENS_LIST, toggle(true)).focus_ring(Some(&stop.focus));
+            let list = open.then(|| group::list(&group, view.list_active, view.list_scroll, &Listeners::of(cx)));
+            div()
+                .relative()
+                .flex_none()
+                .child(control)
+                .children(list)
+                .into_any_element()
+        }
+    }
+}
+
+/// A button without what it holds: on its ground while it is `lit`.
+fn face(id: SharedString, says: String, lit: bool) -> Stateful<Div> {
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .flex_none()
+        .h(px(SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .when(lit, |b| b.bg(HIGHLIGHT()))
+        .tooltip(tooltip::text(says))
+}
+
+/// An icon of the button `id`, in the foreground while that is `lit` or under the pointer.
+fn mark(id: SharedString, name: &'static str, size: f32, lit: bool) -> impl IntoElement {
+    let color = if lit { FOREGROUND() } else { MUTED_FG() };
+    icon(name, size, color).group_hover_now(id, |icon| icon.text_color(FOREGROUND()))
+}

@@ -8,7 +8,7 @@
 use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo};
 use gpui::{
     AnyElement, App, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
     Point, ScrollHandle, SharedString, Window, div, prelude::*,
@@ -23,7 +23,7 @@ use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::plugin_list::reorder;
 use super::super::sidebar::sorting::SortList;
-use super::super::tab_stops::{Stops, act};
+use super::super::tab_stops::act;
 use super::super::theme::{RED_400, TwText, rgb};
 use super::super::{Live, Root, Screen, SidePanel, plugin_view, terminal};
 
@@ -278,19 +278,6 @@ pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Roo
 /// The plugin's panel open beside the session that goes on beside another, `session_id` of `machine`.
 pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str, session_id: &str) -> Option<SidePanel> {
     root.plugin_panel_carried_to(machine, session_id)
-}
-
-/// The plugins' items over `session` of `machine`, by their order among Gasho's own: the buttons that open their panels,
-/// of which `panel` is the one open, and what they add to the header, last.
-pub(in crate::ui) fn plugin_buttons(
-    live: &Live,
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    panel: &SidePanel,
-    stops: &Stops,
-    cx: &Context<Root>,
-) -> Vec<(f64, AnyElement)> {
-    plugin_view::buttons(live, machine, session, panel, stops, cx)
 }
 
 /// The plugins' tabs of the open worktree, after `before` others in the row.
