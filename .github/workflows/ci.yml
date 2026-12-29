@@ -138,15 +138,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
-      # 【一時的】 What the job's own cache would hold: the dependencies' part of target/ and cargo's registry, as tar and gzip.
-      - if: matrix.command != 'clippy'
-        name: the size of the job's own cache
-        continue-on-error: true
-        shell: bash
-        run: |
-          cargo clean --workspace --locked
-          du -sm target
-          tar -czf - target "${CARGO_HOME:-$HOME/.cargo}/registry/index" "${CARGO_HOME:-$HOME/.cargo}/registry/cache" "${CARGO_HOME:-$HOME/.cargo}/git/db" 2>/dev/null | wc -c
 
   # The program the job linux built, started on each Ubuntu it is for, in a bare container with only the libraries it
   # runs with: paired with a stand-in gasho-hub, in Xvfb with Mesa's software Vulkan, it must connect, open its window
@@ -219,15 +210,6 @@ jobs:
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
         run: ${{ matrix.test }}
-      # 【一時的】 What the job's own cache would hold: the dependencies' part of target/ and cargo's registry, as tar and gzip.
-      - if: always()
-        name: the size of the job's own cache
-        continue-on-error: true
-        shell: bash
-        run: |
-          cargo clean --workspace --locked
-          du -sm target
-          tar -czf - target "${CARGO_HOME:-$HOME/.cargo}/registry/index" "${CARGO_HOME:-$HOME/.cargo}/registry/cache" "${CARGO_HOME:-$HOME/.cargo}/git/db" 2>/dev/null | wc -c
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
