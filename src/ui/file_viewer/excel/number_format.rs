@@ -11,6 +11,8 @@
 //! (`locales/`): it is written by its code points, each named beside it, for `scripts/check-translations.ts` to tell the
 //! two apart.
 
+use gasho_gpui::calendar::{civil_from_days, days_from_civil};
+
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {
     match id {
@@ -686,31 +688,17 @@ fn moment(value: f64, from_1904: bool, step: i64) -> Option<Moment> {
         // Excel has a day 0, and a February 29 in 1900, which had none.
         0 => (1900, 1, 0),
         60 => (1900, 2, 29),
-        1..60 => civil(serial - 25568),
-        _ => civil(serial - 25569),
+        1..60 => civil_from_days(serial - 25568),
+        _ => civil_from_days(serial - 25569),
     };
     Some(Moment {
         year,
-        month,
+        month: month as usize,
         day,
         weekday: (serial + 6).rem_euclid(7) as usize,
         days,
         milliseconds,
     })
-}
-
-/// The date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil(days: i64) -> (i64, usize, i64) {
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let of_era = days.rem_euclid(146_097);
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month as usize, day)
 }
 
 const MONTHS: [&str; 12] = [
@@ -782,18 +770,10 @@ pub(super) fn serial(iso: &str, from_1904: bool) -> Option<f64> {
     if !(1900. ..=9999.).contains(&year) || !(1. ..=12.).contains(&month) || !(1. ..=31.).contains(&day) {
         return None;
     }
-    let days = days(year as i64, month as i64, day as i64) + 25569;
+    let days = days_from_civil(year as i64, month as i64, day as i64) + 25569;
     // Excel has a February 29 in 1900, which had none.
     let days = if days > 60 { days } else { days - 1 };
     Some(days as f64 - if from_1904 { 1462. } else { 0. } + time)
-}
-
-/// The days from 1970-01-01 to a date: [`civil`] the other way round.
-fn days(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let of_era = year.rem_euclid(400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
 fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> String {
@@ -1076,6 +1056,30 @@ mod tests {
         for iso in ["", "T", "12月22日", "2026-13-01", "2026-12-22-1", "1:2:3:4", "-1-1-1"] {
             assert_eq!(serial(iso, false), None, "{iso}");
         }
+    }
+
+    /// Every day from 1900 to 2103, counted one by one: Excel has a 29 February in 1900, 2100 has none.
+    #[test]
+    fn every_day_is_the_date_excel_counts_it_as() {
+        let format = NumberFormat::new("yyyy-mm-dd ddd");
+        let mut day = 0;
+        for year in 1900..2104 {
+            let february = if year % 4 == 0 && year != 2100 { 29 } else { 28 };
+            for (month, days) in (1..).zip([31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]) {
+                for date in 1..=days {
+                    day += 1;
+                    let iso = format!("{year}-{month:02}-{date:02}");
+                    let weekday = &WEEKDAYS[(day as usize + 6) % 7][..3];
+                    assert_eq!(format.show(f64::from(day), false), format!("{iso} {weekday}"));
+                    if day != 60 {
+                        assert_eq!(serial(&iso, false), Some(f64::from(day)), "{iso}");
+                    }
+                }
+            }
+        }
+        assert_eq!(day, 74_510);
+        // A date its month has not is counted on from the month's first.
+        assert_eq!(serial("2026-02-31", false), serial("2026-03-03", false));
     }
 
     #[test]

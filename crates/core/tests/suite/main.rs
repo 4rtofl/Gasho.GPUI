@@ -46,6 +46,7 @@ mod prompt_history;
 mod question;
 mod reply_visual;
 mod reply_visual_check;
+mod same_answers;
 mod session;
 mod session_list;
 mod slash;

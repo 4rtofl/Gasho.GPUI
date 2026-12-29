@@ -378,6 +378,8 @@ pub(in crate::ui) fn comments_written(_: &Root, _: &App) -> bool {
     false
 }
 
+pub(in crate::ui) fn forget_comments(_: &mut Root, _: &mut Context<Root>) {}
+
 /// No message is of comments on a page: each is of the message box.
 pub(in crate::ui) fn input_answered(
     _: &mut Root,

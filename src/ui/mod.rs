@@ -3261,7 +3261,7 @@ impl Root {
             Ok(()) => {
                 this.palette = None;
                 this.notice = None;
-                this.forget_written();
+                this.forget_written(cx);
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
@@ -3287,7 +3287,7 @@ impl Root {
     }
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
-        self.written_belongs_to(&connected.server);
+        self.written_belongs_to(&connected.server, cx);
         self.set_value(URL, &connected.server, cx);
         self.devices_reset();
         self.plugins_reset(cx);
@@ -6645,7 +6645,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             if click.recv().await.is_ok() {
                 this.update(cx, |this, cx| {
-                    cx.activate(true);
+                    desktop_notices::bring_to_front(desktop_notices::ON_WINDOWS, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();

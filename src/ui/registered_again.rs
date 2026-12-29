@@ -24,13 +24,13 @@ impl Root {
     }
 
     /// This device is registered with `server`: what was kept of another one's sessions is forgotten.
-    pub(super) fn written_belongs_to(&mut self, server: &str) {
+    pub(super) fn written_belongs_to(&mut self, server: &str, cx: &mut Context<Self>) {
         if self.written_on.take().is_some_and(|on| on != server) {
-            self.forget_written();
+            self.forget_written(cx);
         }
     }
 
-    pub(super) fn forget_written(&mut self) {
+    pub(super) fn forget_written(&mut self, cx: &mut Context<Self>) {
         self.drafts.clear();
         self.kept_picks.clear();
         self.sending_inputs.clear();
@@ -38,11 +38,12 @@ impl Root {
         self.pending_inputs.clear();
         self.prompt_histories.clear();
         self.files.forget_drafts();
+        trial::forget_comments(self, cx);
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use gasho_gpui::hub::Me;
     use gasho_gpui::session::Connected;
     use gasho_gpui::ws;
@@ -90,7 +91,7 @@ mod tests {
     }
 
     /// The device of `root` registered again with the server at `url`, after `gasho-hub` ended its registration.
-    fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
+    pub(in crate::ui) fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         // The screen before the registration has no session to take the device from.
         let device = live(root).connected.device.clone();
         root.ws_event(ws::Event::Unauthorized, cx);
