@@ -6512,7 +6512,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             if click.recv().await.is_ok() {
                 this.update(cx, |this, cx| {
-                    cx.activate(true);
+                    desktop_notices::bring_to_front(desktop_notices::ON_WINDOWS, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();

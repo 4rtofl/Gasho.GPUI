@@ -49,7 +49,6 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
-notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
@@ -65,6 +64,10 @@ ureq = "3"
 webpki-roots = "1"
 # Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+
+# The notifications (src/notify.rs): Windows' are the app's own (src/notify/windows.rs).
+[target.'cfg(not(any(target_family = "wasm", target_os = "windows")))'.dependencies]
+notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock. `http` names a status as ureq's does.
@@ -87,8 +90,20 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 
+# The notifications (src/notify/windows.rs) take `Data_Xml_Dom`, `UI_Notifications`, `Win32_System_Com` and
+# `Win32_UI_Notifications`, with `windows-core`, which what `windows::core::implement` writes names, and the registry's
+# `windows-registry`, at the versions already in Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Win32_System_Com",
+    "Win32_System_Time",
+    "Win32_UI_Notifications",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
+windows-registry = "0.6"
 
 # The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
 # Windows, `windows` above with `Win32_System_Time`.
