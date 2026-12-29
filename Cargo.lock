@@ -2031,7 +2031,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2773,7 +2773,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2843,7 +2843,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -2854,7 +2854,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2865,7 +2865,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2875,7 +2875,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2893,7 +2893,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2908,7 +2908,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2947,7 +2947,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2968,7 +2968,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3011,7 +3011,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3050,7 +3050,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3079,7 +3079,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3107,7 +3107,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3115,7 +3115,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3131,7 +3131,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3158,7 +3158,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3172,7 +3172,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "schemars",
  "serde",
@@ -3182,7 +3182,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "heapless",
  "rayon",
@@ -3191,7 +3191,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=f8fd6961bada5d6103f1d25e7130f8ac29522405#f8fd6961bada5d6103f1d25e7130f8ac29522405"
+source = "git+https://github.com/4rtofl/gpui?rev=6bab5dd10e12769f816b2f51adc3e85359a3aedb#6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 dependencies = [
  "anyhow",
  "log",
@@ -6004,7 +6004,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6598,7 +6598,7 @@ version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e"
 dependencies = [
- "skrifa 0.44.0",
+ "skrifa 0.42.1",
  "yazi",
  "zeno",
 ]
@@ -6882,7 +6882,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8280,7 +8280,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
