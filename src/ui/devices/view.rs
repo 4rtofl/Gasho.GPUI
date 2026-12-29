@@ -6,9 +6,9 @@
 //! lays the screen out ([`super::super::parts`]). What only it shows is told to it alone; what its buttons ask for over
 //! the window (a dialog, a menu, a notice) is [`Root`]'s, which it hears of as the other parts do.
 
-use gpui::{Context, Empty, Entity, Render, WeakEntity, Window, div, prelude::*};
+use gpui::{Context, Empty, Entity, Render, WeakEntity, Window, prelude::*};
 
-use super::super::{Root, Screen, input::TextInput, touch, worktree};
+use super::super::{Root, Screen, input::TextInput, parts::Parts, touch, window_controls, worktree};
 use super::{Devices, cards};
 
 pub(in crate::ui) struct DevicesView {
@@ -38,6 +38,7 @@ impl Render for DevicesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
         super::super::parts::drawn::count(cx.entity_id());
+        window_controls::new_page(cx);
         let page = &self.page;
         self.root
             .update(cx, |root, cx| {
@@ -49,7 +50,7 @@ impl Render for DevicesView {
                 let app = root.app_update(&page.stops, cx);
                 let viewport = f32::from(touch::room(window).width);
                 let screen = cards::render(live, page, app, viewport, root.room(), over, cx);
-                div().size_full().flex().child(screen).into_any_element()
+                Parts::dragged_by_its_top(screen)
             })
             .unwrap_or_else(|_| Empty.into_any_element())
     }

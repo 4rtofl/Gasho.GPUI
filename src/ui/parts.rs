@@ -296,6 +296,18 @@ impl Parts {
             .into_any_element()
     }
 
+    /// `screen`, as the view of its own that draws it where [`Self::screen`] is, and over its top what the window is
+    /// dragged by: [`Root`], laid out before it, does not know what it tells is empty.
+    pub(super) fn dragged_by_its_top(screen: impl IntoElement) -> AnyElement {
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .child(screen)
+            .children(window_controls::top("screen-drag", 0.))
+            .into_any_element()
+    }
+
     /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn redraw_dock(&self, cx: &mut App) {
