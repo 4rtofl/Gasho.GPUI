@@ -172,6 +172,23 @@ impl Client {
         self.wakes.load(Ordering::SeqCst)
     }
 
+    /// What queues a text as it is, behind all that was sent before it, and says whether it did (not outside a
+    /// connection, as [`Client::send`]): for tests, whose stand-in gasho-hub knows by such a mark that all the app sent
+    /// before it has come, without waiting to see that nothing more does.
+    #[doc(hidden)]
+    pub fn marker(&self) -> impl Fn(&str) -> bool + Send + use<> {
+        let (stop, online) = (self.stop.clone(), self.online.clone());
+        let (outbox, poller) = (self.outbox.clone(), self.poller.clone());
+        move |text| {
+            if stop.load(Ordering::SeqCst) || !online.load(Ordering::SeqCst) {
+                return false;
+            }
+            let queued = outbox.send(Outgoing::Text(text.to_owned())).is_ok();
+            poller.notify().ok();
+            queued
+        }
+    }
+
     /// Stops the thread and waits for it to end.
     pub fn join(mut self) {
         self.stop();

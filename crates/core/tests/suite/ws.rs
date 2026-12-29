@@ -822,7 +822,10 @@ fn a_mark_goes_out_in_its_turn_behind_what_was_sent_before_it() {
     client.send_with(|| input("r2", "second")).unwrap();
     assert!(mark(r#"{"type":"mark","n":2}"#));
     let sent: Vec<_> = (0..4).map(|_| json_of(&conn.text())).collect();
-    let told: Vec<_> = sent.iter().map(|wire| wire.get("requestId").unwrap_or(&wire["n"])).collect();
+    let told: Vec<_> = sent
+        .iter()
+        .map(|wire| wire.get("requestId").unwrap_or(&wire["n"]))
+        .collect();
     assert_eq!(told, [&json!("r1"), &json!(1), &json!("r2"), &json!(2)]);
     client.stop();
     assert!(!mark(r#"{"type":"mark","n":3}"#), "not once it is stopped");
