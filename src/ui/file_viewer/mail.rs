@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::io::Write;
 
+use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::local_time::{date_time, offset_seconds};
 use mail_parser::{Charset, html_to_text};
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,7 @@ impl Mail {
         ] {
             *said = line(said, most);
         }
-        let body = self.body.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
+        let body = normalize_newlines(&self.body).replace('\0', "");
         let body = body.trim_end().trim_start_matches('\n');
         self.body = body[..body.floor_char_boundary(MAX_BODY)].to_owned();
         if self.body.len() < body.len() {

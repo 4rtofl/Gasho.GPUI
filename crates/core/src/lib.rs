@@ -23,10 +23,12 @@ pub mod app_icon;
 pub mod app_part;
 pub mod attachment;
 pub mod automation;
+pub mod base64;
 // The IntegratedBrowser: Gasho Canary's alone (docs/canary.md).
 #[cfg(feature = "canary")]
 pub mod browser;
 pub mod bulk_update;
+pub mod calendar;
 #[cfg(feature = "just-chat")]
 pub mod chat_availability;
 pub mod cloneable;
@@ -91,6 +93,7 @@ pub mod turns;
 #[cfg(feature = "canary")]
 pub mod unified_diff;
 pub mod usage;
+pub mod version;
 #[cfg(target_family = "wasm")]
 pub mod web_host;
 pub mod work_steps;
