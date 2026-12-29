@@ -30,10 +30,10 @@ Rust は `rust-toolchain.toml` の版を使います。
 cargo run                                              # Gasho を開く
 cargo run --features canary                            # Gasho Canary を開く
 cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --all-targets --locked --features canary -- -D warnings
-cargo test --locked
-cargo test --locked --features canary
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --locked --features canary
 ```
 
 Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。

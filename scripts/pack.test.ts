@@ -50,7 +50,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  for (const d of ["plugins", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
+  for (const d of ["plugins", "crates", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
@@ -64,24 +64,24 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   return root;
 }
 
-test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock", () => {
+test("apply writes the version of gasho-gpui and gasho-gpui-core only, in Cargo.toml and Cargo.lock", () => {
   const root = path.join(dir, "apply");
   fs.mkdirSync(root);
   for (const f of ["Cargo.toml", "Cargo.lock"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   writeVersion("1.8.3", root);
   assert.equal(gpuiVersion(root), "1.8.3");
-  for (const [f, want] of [
-    ["Cargo.toml", 'version = "1.8.3"'],
-    ["Cargo.lock", 'version = "1.8.3"'],
-  ]) {
+  for (const f of ["Cargo.toml", "Cargo.lock"]) {
     const before = fs.readFileSync(path.join(ROOT, f), "utf8").split("\n");
     const now = fs.readFileSync(path.join(root, f), "utf8").split("\n");
     assert.equal(now.length, before.length, f);
     const changed = before.flatMap((line, i) => (line === now[i] ? [] : [i]));
-    assert.equal(changed.length, 1, `${f}: ${changed.map((i) => now[i]).join(", ")}`);
-    assert.equal(now[changed[0]], want, f);
-    if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
-    else assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
+    assert.deepEqual(new Set(changed.map((i) => now[i])), new Set(['version = "1.8.3"']), f);
+    if (f === "Cargo.lock") {
+      assert.deepEqual(changed.map((i) => now[i - 1]), ['name = "gasho-gpui"', 'name = "gasho-gpui-core"']);
+    } else {
+      assert.equal(changed.length, 1);
+      assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
+    }
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
   // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
@@ -112,8 +112,13 @@ test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, 
   assert.equal(readCargoVersion(tomlNow), "1.8.3");
   assert.equal(tomlNow, toml.replace(`version = "${gpuiVersion()}"\r\n`, 'version = "1.8.3"\r\n'));
   const lockNow = writeLockVersion(lock, "1.8.3");
-  assert.equal(lockNow, lock.replace(`name = "gasho-gpui"\r\nversion = "${gpuiVersion()}"\r\n`, 'name = "gasho-gpui"\r\nversion = "1.8.3"\r\n'));
-  assert.notEqual(lockNow, lock);
+  let want = lock;
+  for (const name of ["gasho-gpui", "gasho-gpui-core"]) {
+    const before = want;
+    want = want.replace(`name = "${name}"\r\nversion = "${gpuiVersion()}"\r\n`, `name = "${name}"\r\nversion = "1.8.3"\r\n`);
+    assert.notEqual(want, before, name);
+  }
+  assert.equal(lockNow, want);
   assert.ok(!/[^\r]\n/.test(tomlNow) && !/[^\r]\n/.test(lockNow), "a line end lost its CR");
 });
 
@@ -315,11 +320,26 @@ test("with GASHO_NATIVE_REQUIRED=1 (the release), pack and check-release refuse 
   }
 });
 
-test("pack refuses a program built before a built-in plugin changed", () => {
-  const root = source();
-  fs.appendFileSync(path.join(root, "plugins/just-chat/src/lib.rs"), "// changed\n");
-  assert.throws(() => pack(root), /built from another source/);
+test("a Cargo.lock without one of the app's crates is refused, and says which", () => {
+  const lock = fs.readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
+  for (const name of ["gasho-gpui", "gasho-gpui-core"]) {
+    const without = lock.replace(`name = "${name}"\n`, 'name = "another"\n');
+    assert.throws(() => writeLockVersion(without, "1.8.3"), new RegExp(`^Error: Cargo\\.lock has no package ${name}$`));
+  }
 });
+
+for (const [name, file] of [
+  ["a built-in plugin", "plugins/just-chat/src/lib.rs"],
+  ["a crate of crates/", "crates/core/src/empty.rs"],
+]) {
+  test(`pack refuses a program built before ${name} changed`, () => {
+    const root = source();
+    const before = sourceHash(root);
+    fs.appendFileSync(path.join(root, file), "// changed\n");
+    assert.notEqual(sourceHash(root), before);
+    assert.throws(() => pack(root), /built from another source/);
+  });
+}
 
 test("a program built before apply wrote the version is refused; built after it, as both jobs of the release do, it is taken", () => {
   // The source of the tag says an older version than the tag (the version is written only to build it).

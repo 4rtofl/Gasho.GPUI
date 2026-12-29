@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Gasho.GPUI の作り：ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、窓を描くバイナリ（src/main.rs と
-# src/ui/）、Just Chat の型の crate（plugins/just-chat）、配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
+# Gasho.GPUI の作り：ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、画面に依らない crate
+# `gasho-gpui-core`（crates/core）、窓を描くバイナリ（src/main.rs と src/ui/）、Just Chat の型の crate（plugins/just-chat）、
+# 配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
 
 import ael
 import ael.impl
@@ -16,6 +17,7 @@ ael.Component("library") {
     statement = "gasho-hub とのやりとり、画面に出す状態、設定の保存、画面に依らない計算を、窓を開かずに試せる形で持つ。"
     description = "Cargo の package `gasho-gpui` のライブラリ（src/lib.rs）。バイナリの ui からは `gasho_gpui::…` で使う。"
     satisfies = [ref.requirement("work_with_sessions")]
+    uses = [ael.Use(ref.component("core_crate")) {purpose = "feature（canary・just-chat）が gasho-gpui-core と同じかを、組むときに確かめる。"}]
 }
 
 impl.Bind(ref.component("library")) {
@@ -31,6 +33,30 @@ ael.Component("library_crate") {
 
 impl.Bind(ref.component("library_crate")) {
     packages = ["gasho_gpui"]
+}
+
+ael.Component("core") {
+    title = "画面に依らない crate"
+    statement = "アプリの、画面に依らない部分を、gpui を知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-core`（crates/core）。今は feature の組だけを持つ空の crate で、ライブラリのモジュールは 4rtofl/Gasho.GPUI#878 で動かす。"
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
+    ]
+}
+
+impl.Bind(ref.component("core")) {
+    owns = [impl.glob("crates/core/**")]
+}
+
+ael.Component("core_crate") {
+    title = "画面に依らない crate の名前"
+    statement = "package 名 gasho-gpui-core で名指しする import を、ディレクトリ core の component に結ぶための外の component。"
+    parent = ref.component("core")
+    external = True
+}
+
+impl.Bind(ref.component("core_crate")) {
+    packages = ["gasho_gpui_core"]
 }
 
 ael.Component("hub_client") {
