@@ -202,6 +202,92 @@ jobs:
       - name: test (canary)
         run: cargo test --workspace --locked --features canary
 
+  # 【一時的】4rtofl/Gasho.GPUI#1078 の計測。キャッシュを使わず、依存を opt-level 1・2 で一から組む。測り終えたら消す。
+  linux-opt:
+    name: test (linux-x64) opt ${{ matrix.opt }}
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_CI_DEPS_OPT_LEVEL: ${{ matrix.opt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [1, 2]
+    steps:
+      - name: Ubuntu 22.04's libraries and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: the dependencies' optimization
+        shell: bash
+        run: printf '[profile.dev.package."*"]\nopt-level = %s\n' "$CARGO_CI_DEPS_OPT_LEVEL" >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - name: the tests' component
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
+      - name: test
+        run: cargo test --workspace --locked -v
+      - name: test (canary)
+        run: cargo test --workspace --locked --features canary
+      - name: size
+        run: du -sm target target/debug/deps target/debug/build; df -m .
+      - name: room for the archive
+        run: cargo clean --locked -p gasho-gpui
+      - name: native
+        run: node scripts/native.ts
+        env:
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - name: archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: canary
+
+  other-opt:
+    name: windows-x64 opt ${{ matrix.opt }}
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      CARGO_CI_DEPS_OPT_LEVEL: ${{ matrix.opt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: the dependencies' optimization
+        shell: bash
+        run: printf '[profile.dev.package."*"]\nopt-level = %s\n' "$CARGO_CI_DEPS_OPT_LEVEL" >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: clippy (canary)
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+      - name: the tests' component
+        shell: bash
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
+      - name: test
+        run: cargo test --workspace --locked -v
+      - name: test (canary)
+        run: cargo test --workspace --locked --features canary
+      - name: size
+        shell: bash
+        run: du -sm target target/debug/deps target/debug/build
+
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
   install-worker:
