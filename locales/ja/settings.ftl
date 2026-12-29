@@ -46,6 +46,10 @@ settings-theme-plugin-note = テーマは設定の「表示」で選べます。
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = テーマ 配色
 
+settings-island-header = ヘッダーを Dynamic Island にする
+settings-island-header-description = セッション画面のヘッダーを、会話の上に浮かぶ Dynamic Island にします。ふだんはたたまれていて、ポインターを乗せると開きます。この端末だけの設定です。
+settings-island-header-not-saved = ヘッダーの設定を保存できませんでした。{ $error }
+
 settings-text-size = 会話の文字の大きさ
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。

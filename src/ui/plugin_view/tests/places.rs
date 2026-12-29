@@ -33,7 +33,7 @@ pub(super) fn kit(id: &str, contributes: Value) -> Value {
     plugin
 }
 
-fn header_kit() -> Value {
+pub(super) fn header_kit() -> Value {
     kit("kit", json!({"sessionHeader": [{"id": "session-header"}]}))
 }
 
@@ -83,7 +83,7 @@ fn refresh(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// The place asked for next, which is `place`.
-fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
+pub(super) fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
     let wire = sent().expect("a place is asked for");
     assert_eq!(
         (&wire["type"], &wire["place"]),
@@ -94,7 +94,7 @@ fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
 }
 
 /// Answers what `wire` asked for with `tree`.
-fn gives(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
+pub(super) fn gives(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
     says(root, message, cx);
     redraw(root, cx);
@@ -119,7 +119,7 @@ fn added(root: &Entity<Root>, slot: &str, cx: &mut VisualTestContext) -> Entity<
     })
 }
 
-fn one(button: Value) -> Value {
+pub(super) fn one(button: Value) -> Value {
     json!({"nodes": [button]})
 }
 
