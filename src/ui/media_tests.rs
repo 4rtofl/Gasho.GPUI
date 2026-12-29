@@ -14,9 +14,10 @@ use gasho_gpui::ws;
 use gpui::{Entity, ImageId, RenderImage, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::file_reads_tests::{asked, file_in, get, picture, told, window, working_server};
+use super::file_reads_tests::{asked, file_answer, file_in, get, picture, told, window, working_server};
 use super::parts::run_until;
 use super::test_hub::{Reply, Request, Server, not_found};
+use super::tests::hub_event;
 use super::{Detail, Loading, Root, Screen};
 
 /// Sent by Claude, and read through gasho-hub's `/media/`.
@@ -287,6 +288,27 @@ fn the_end_of_the_conversation_and_of_the_sign_in_frees_its_pictures() {
         redraw(&root, cx);
         assert!(pictures.iter().all(|picture| picture.strong_count() == 0));
     }
+}
+
+/// What came of it is let go, and it is read once more: at the end it is drawn.
+#[test]
+fn an_image_decoded_as_gasho_hub_is_connected_again_is_read_once_more_and_drawn() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &[replying("r", &format!("![図]({REPLIED})"))]);
+    assert_eq!(asked(&next), get("file.get", "s1", REPLIED));
+    root.update(cx, |root, cx| {
+        root.ws_event(hub_event(file_answer("s1", REPLIED, picture())), cx);
+        assert_eq!(shown_in(root.detail_ref().unwrap(), REPLIED_KEY), Shown::Reading);
+        root.ws_event(ws::Event::Connected, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(asked(&next), get("file.get", "s1", REPLIED));
+    assert_eq!(shown(&root, cx, REPLIED_KEY), Shown::Reading);
+    file_in(&root, cx, "s1", REPLIED, picture());
+    assert_eq!(shown(&root, cx, REPLIED_KEY), Shown::Drawn);
+    assert_eq!(freed_since(), []);
 }
 
 #[test]

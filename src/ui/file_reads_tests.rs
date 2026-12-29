@@ -140,11 +140,14 @@ pub(super) fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, co
 
 /// gasho-hub's answer to the file.get of `path` in `session_id`: `file` over what every file has.
 pub(super) fn file_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path: &str, file: Value) {
+    told(root, cx, file_answer(session_id, path, file));
+}
+
+pub(super) fn file_answer(session_id: &str, path: &str, file: Value) -> Value {
     let mut whole = json!({"path": path, "size": 6, "mtime": 0, "writable": true, "hash": "h1"});
     let fields = whole.as_object_mut().expect("a file");
     fields.extend(file.as_object().expect("what is in it").clone());
-    let answer = json!({"type": "file", "machine": "m1", "sessionId": session_id, "path": path, "file": whole});
-    told(root, cx, answer);
+    json!({"type": "file", "machine": "m1", "sessionId": session_id, "path": path, "file": whole})
 }
 
 fn file(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
