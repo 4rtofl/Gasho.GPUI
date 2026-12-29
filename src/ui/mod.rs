@@ -6079,14 +6079,20 @@ impl Render for Root {
         trial::candidates_sorting_frame(self, window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
         traffic_lights::lay(self, window);
-        // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
-        traffic_lights::new_page(match &self.screen {
-            Screen::Connected(live) => matches!(
+        if let Screen::Connected(live) = &self.screen {
+            // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
+            let tabs_first = matches!(
                 live.route,
                 Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
-            ),
-            _ => false,
-        });
+            );
+            #[cfg(feature = "just-chat")]
+            let chat_stopped = just_chat::stopped(live).is_some();
+            #[cfg(not(feature = "just-chat"))]
+            let chat_stopped = false;
+            // What is told over the page is at the window's top in its place.
+            let told_over = live.protocol.is_some() || live.list_unread || self.notice.is_some() || chat_stopped;
+            traffic_lights::new_page(tabs_first, told_over);
+        }
         window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);

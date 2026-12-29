@@ -152,6 +152,8 @@ thread_local! {
     static PLACE: Cell<Option<Place>> = const { Cell::new(None) };
     /// Whether the row of the tabs of the page being laid out begins the page, at the window's top.
     static TABS_FIRST: Cell<bool> = const { Cell::new(false) };
+    /// Whether something told over the page is at the window's top in the page's place.
+    static TOLD_OVER: Cell<bool> = const { Cell::new(false) };
     /// Whether it was drawn, with room for the buttons.
     static TABS_DRAWN: Cell<bool> = const { Cell::new(false) };
     /// Where the buttons were put last.
@@ -203,8 +205,11 @@ fn put() -> Option<Point<Pixels>> {
 }
 
 /// A page is about to be laid out, whose row of tabs, if it has one, begins it (`tabs_first`) or lies elsewhere.
-pub(super) fn new_page(tabs_first: bool) {
-    TABS_FIRST.set(tabs_first);
+/// Something told over the page (`told_over`) is at the window's top in its place: beside the folded sidebar it begins
+/// past the buttons as it is, and the page under it keeps no room for them.
+pub(super) fn new_page(tabs_first: bool, told_over: bool) {
+    TABS_FIRST.set(tabs_first && !told_over);
+    TOLD_OVER.set(told_over);
     TABS_DRAWN.set(false);
 }
 
@@ -219,7 +224,8 @@ pub(super) fn tabs_room() -> Option<f32> {
 /// The row over a page with no row of tabs beside the folded sidebar, as high as that row and with its line: the
 /// window is dragged by it.
 pub(super) fn band() -> Option<Div> {
-    (place() == Some(Place::Corner) && !TABS_DRAWN.get()).then(|| row("traffic-lights-band", ROW).w_full().border_b_1())
+    (place() == Some(Place::Corner) && !TABS_DRAWN.get() && !TOLD_OVER.get())
+        .then(|| row("traffic-lights-band", ROW).w_full().border_b_1())
 }
 
 /// The window's top left corner over the folded sidebar: the row of the tabs, or the [`band`], goes on from it.
