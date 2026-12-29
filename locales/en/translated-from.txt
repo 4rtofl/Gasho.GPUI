@@ -2256,6 +2256,10 @@ viewer-table-cut c510de1a d48f5786
 viewer-text-too-large 4aa1fe26 5f377432
 viewer-timed-out 05df8c32 181c35b2
 viewer-too-large ab613d73 03cd76fd
+viewer-word-95 f029475f dc87b2bf
+viewer-word-broken 014f2105 dc60af03
+viewer-word-doc-note b2a62476 0bba1fdd
+viewer-word-no-text 1948646f 35ff3993
 viewer-zoom 205f1483 3926ced4
 viewer-zoom-in da39c794 0e47f09a
 viewer-zoom-out 092a4a0b bc7b631a
