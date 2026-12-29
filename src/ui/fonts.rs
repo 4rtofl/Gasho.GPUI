@@ -480,7 +480,9 @@ mod tests {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
-            if path.is_dir() {
+            if path.is_dir() && name == "tests" {
+                continue;
+            } else if path.is_dir() {
                 drawn(&path, found);
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
@@ -549,6 +551,10 @@ mod tests {
             assert_eq!(found, [('\u{A015}', file.clone())]);
             std::fs::write(&file, "const A: char = '✻';\n").unwrap();
         }
+        // A crate's tests draw nothing.
+        std::fs::create_dir_all(root.join("crates/a/tests")).unwrap();
+        std::fs::write(root.join("crates/a/tests/a.rs"), "const A: char = '\u{A015}';\n").unwrap();
+        assert_eq!(undrawable(&root), std::collections::BTreeMap::new());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

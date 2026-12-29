@@ -60,3 +60,12 @@ test("the Gasho Canary of a page is built without them", () => {
   assert.ok(page.has("gasho-gpui"));
   for (const name of WASM) assert.ok(!page.has(name), `the page links ${name}`);
 });
+
+// 4rtofl/Gasho.Epic#1730: the tests' stand-in for gasho-hub (crates/test-support) is a dev-dependency alone.
+test("no build of the app has gasho-gpui-test-support", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    const app = linked(features);
+    assert.ok(app.has("gasho-gpui-core"));
+    assert.ok(!app.has("gasho-gpui-test-support"), `linked with ${features.join(" ") || "the default features"}`);
+  }
+});

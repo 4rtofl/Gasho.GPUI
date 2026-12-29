@@ -342,6 +342,15 @@ for (const [name, file] of [
   });
 }
 
+test("pack takes a program built before the tests alone changed", () => {
+  const root = source();
+  const before = sourceHash(root);
+  for (const file of ["crates/core/tests/suite/slash.rs", "crates/test-support/src/lib.rs"]) {
+    fs.appendFileSync(path.join(root, file), "// changed\n");
+    assert.equal(sourceHash(root), before, file);
+  }
+});
+
 test("a program built before apply wrote the version is refused; built after it, as both jobs of the release do, it is taken", () => {
   // The source of the tag says an older version than the tag (the version is written only to build it).
   const root = source(["linux-x64"]);

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# An app part of plugin API 2 for the tests (tests/app_part.rs) and for the check of the signed macOS build
+# An app part of plugin API 2 for the tests (crates/core/tests/app_part.rs) and for the check of the signed macOS build
 # (`gasho-gpui wasm-check`): built for wasm32-wasip3, apart from the workspace, by CI (scripts/wasm-probe.ts), with the
 # WIT of the gasho-wasm-host that Cargo.lock pins (copied into wit/ and wit-2.0/, which git does not keep).
 [package]
