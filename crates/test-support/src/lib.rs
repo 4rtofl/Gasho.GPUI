@@ -181,7 +181,7 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     let (sent_tx, sent_rx) = mpsc::channel();
     thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // No read timeout: a test may take longer than any to act, and the app closing its end ends the thread.
         let mut socket = tungstenite::accept(stream).unwrap();
         while let Ok(tungstenite::Message::Text(text)) = socket.read() {
             let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
