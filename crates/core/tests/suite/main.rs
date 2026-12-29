@@ -20,6 +20,7 @@ mod emoji;
 mod folders;
 mod github_refs;
 mod graph_layout;
+mod html;
 mod http;
 mod hub;
 mod i18n;

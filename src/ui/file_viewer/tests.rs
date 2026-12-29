@@ -1954,6 +1954,7 @@ pub(in crate::ui) mod window {
             role: TranscriptRole::User,
             blocks: [TranscriptBlock::Text {
                 text: format!("見て\n@{ATTACHED}{name}"),
+                html: vec![],
             }]
             .into(),
             ..TranscriptEntry::default()

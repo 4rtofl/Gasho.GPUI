@@ -20,6 +20,8 @@ use web_time::Instant;
 use crate::automation::{Automation, AutomationRun};
 #[cfg(feature = "canary")]
 use crate::browser;
+#[cfg(feature = "canary")]
+use crate::html;
 use crate::i18n;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::version::version_key;
@@ -363,6 +365,11 @@ pub enum ClientToHub {
         /// refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         browser: bool,
+        /// Asks gasho-daemon to give the session the tool that puts HTML in a reply, kept with the session
+        /// ([`crate::trial::asks_for_html`]): Gasho Canary's only, where gasho-daemon says it takes it. An older one
+        /// refuses a launch that has it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        html: bool,
         /// Starts it as an orchestrator, which hands work to sessions of other agents and models it starts
         /// ([`crate::launch::Launch::orchestration`]): Gasho Canary's only, where
         /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
@@ -787,6 +794,10 @@ pub enum ClientToHub {
     #[cfg(feature = "canary")]
     #[serde(untagged)]
     Browser(browser::Request),
+    /// What is asked of the HTML in a reply, each of its own `type`.
+    #[cfg(feature = "canary")]
+    #[serde(untagged)]
+    Html(html::Request),
 }
 
 /// An API connection's key, sent once to the working server that keeps it: never told by `Debug`, so that no log or
@@ -1161,6 +1172,39 @@ pub enum HubToClient {
     #[cfg(feature = "canary")]
     #[serde(rename = "browser.data.cleared")]
     BrowserDataCleared(browser::DataCleared),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.opened")]
+    HtmlOpened(html::Opened),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.state")]
+    HtmlState(html::State),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.frame")]
+    HtmlFrame(html::Frame),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.blocked")]
+    HtmlBlocked(html::Blocked),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.focus")]
+    HtmlFocus(html::Focus),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.reveal")]
+    HtmlReveal(html::Reveal),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.selection")]
+    HtmlSelection(html::Selection),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.select")]
+    HtmlSelect(html::Select),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.source")]
+    HtmlSource(html::source::Source),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.closed")]
+    HtmlClosed(html::Closed),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "html.refused")]
+    HtmlRefused(html::Refused),
     #[serde(other)]
     Unrecognized,
 }
@@ -1184,6 +1228,24 @@ impl HubToClient {
                 | Self::BrowserConsole(_)
                 | Self::BrowserPorts(_)
                 | Self::BrowserDataCleared(_)
+        )
+    }
+
+    /// Whether it is of a view on the HTML in a reply.
+    pub fn is_html(&self) -> bool {
+        matches!(
+            self,
+            Self::HtmlOpened(_)
+                | Self::HtmlState(_)
+                | Self::HtmlFrame(_)
+                | Self::HtmlBlocked(_)
+                | Self::HtmlFocus(_)
+                | Self::HtmlReveal(_)
+                | Self::HtmlSelection(_)
+                | Self::HtmlSelect(_)
+                | Self::HtmlSource(_)
+                | Self::HtmlClosed(_)
+                | Self::HtmlRefused(_)
         )
     }
 }
@@ -1266,6 +1328,16 @@ pub struct MachineInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_browser: bool,
+    /// Whether it draws the HTML in a reply (the messages of [`crate::html`]). Absent from an older one, or where
+    /// gasho-hub is older: the ticket is then shown as it is written.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_html: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `html`: an older one refuses a launch that has it. Absent from an
+    /// older one.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_html: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2921,7 +2993,12 @@ pub enum TranscriptRole {
 #[serde(tag = "type")]
 pub enum TranscriptBlock {
     #[serde(rename = "text")]
-    Text { text: String },
+    Text {
+        text: String,
+        /// The HTML an agent put in this text: a line of it has the ticket of each, where its card goes.
+        #[serde(default, deserialize_with = "null_as_default")]
+        html: Vec<ReplyHtml>,
+    },
     #[serde(rename = "tool_use")]
     ToolUse {
         #[serde(default)]
@@ -2948,6 +3025,23 @@ pub enum TranscriptBlock {
     Image,
     #[serde(other)]
     Unrecognized,
+}
+
+/// HTML an agent put in its reply (4rtofl/Gasho.Epic#1787), which gasho-daemon keeps as it was then.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReplyHtml {
+    /// The 12 letters and digits of its ticket.
+    pub ticket: String,
+    /// Where it came from, from the session's folder: a file, or a folder, ending in "/".
+    pub path: String,
+    #[serde(default)]
+    pub pages: Vec<ReplyPage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReplyPage {
+    pub id: String,
+    pub title: String,
 }
 
 /// The files Claude sent to the person with a call of Claude Code's SendUserFile tool.
@@ -3668,6 +3762,18 @@ impl Machines {
             | HubToClient::BrowserConsole(_)
             | HubToClient::BrowserPorts(_)
             | HubToClient::BrowserDataCleared(_) => return Some(message),
+            #[cfg(feature = "canary")]
+            HubToClient::HtmlOpened(_)
+            | HubToClient::HtmlState(_)
+            | HubToClient::HtmlFrame(_)
+            | HubToClient::HtmlBlocked(_)
+            | HubToClient::HtmlFocus(_)
+            | HubToClient::HtmlReveal(_)
+            | HubToClient::HtmlSelection(_)
+            | HubToClient::HtmlSelect(_)
+            | HubToClient::HtmlSource(_)
+            | HubToClient::HtmlClosed(_)
+            | HubToClient::HtmlRefused(_) => return Some(message),
         }
         None
     }

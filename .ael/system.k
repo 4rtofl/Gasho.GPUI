@@ -177,6 +177,8 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/devices_cards.rs")
         impl.glob("crates/core/src/github_refs.rs")
         impl.glob("crates/core/src/graph_layout.rs")
+        impl.glob("crates/core/src/html.rs")
+        impl.glob("crates/core/src/html/**")
         impl.glob("crates/core/src/launch.rs")
         impl.glob("crates/core/src/model.rs")
         impl.glob("crates/core/src/outside.rs")

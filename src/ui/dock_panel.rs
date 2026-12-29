@@ -154,14 +154,21 @@ impl Root {
         if panel == SidePanel::Browser && !super::browser_panel::offered() {
             return;
         }
+        // It is of a card: with none, there is nothing to show.
+        #[cfg(feature = "canary")]
+        if panel == SidePanel::Html && !self.html.has_side() {
+            return;
+        }
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
                 self.detach_terminal(cx);
             }
             #[cfg(feature = "canary")]
-            if self.panel == SidePanel::Browser {
-                self.browser_left(cx);
+            match self.panel {
+                SidePanel::Browser => self.browser_left(cx),
+                SidePanel::Html => self.html_left(cx),
+                _ => {}
             }
             self.panel = panel;
             self.graph.open(self.graph_key());
@@ -184,8 +191,10 @@ impl Root {
         if self.panel != SidePanel::None {
             self.detach_terminal(cx);
             #[cfg(feature = "canary")]
-            if self.panel == SidePanel::Browser {
-                self.browser_left(cx);
+            match self.panel {
+                SidePanel::Browser => self.browser_left(cx),
+                SidePanel::Html => self.html_left(cx),
+                _ => {}
             }
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
@@ -211,6 +220,11 @@ impl Root {
             #[cfg(feature = "canary")]
             SidePanel::Browser => {
                 self.reload_browser(cx);
+                cx.notify();
+                return;
+            }
+            #[cfg(feature = "canary")]
+            SidePanel::Html => {
                 cx.notify();
                 return;
             }
@@ -271,6 +285,8 @@ impl Root {
         self.terminal_disconnected(cx);
         #[cfg(feature = "canary")]
         self.browser_disconnected(cx);
+        #[cfg(feature = "canary")]
+        self.html_disconnected(cx);
         self.cancel_panel_loads(&i18n::text(UNCONNECTED));
         self.panel_file_connection_lost(cx);
     }
@@ -414,6 +430,8 @@ impl Root {
             (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             #[cfg(feature = "canary")]
             (SidePanel::Browser, _) => AnyView::from(self.parts.browser.clone()).into_any_element(),
+            #[cfg(feature = "canary")]
+            (SidePanel::Html, _) => AnyView::from(self.parts.html_panel.clone()).into_any_element(),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
@@ -778,7 +796,7 @@ impl Root {
             (SidePanel::Terminal, _) => terminal::heading(self, cx),
             // It has bars of its own.
             #[cfg(feature = "canary")]
-            (SidePanel::Browser, _) => return None,
+            (SidePanel::Browser | SidePanel::Html, _) => return None,
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
                 session,
                 machine.connected && matches!(live.link, Link::Online),

@@ -1090,6 +1090,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             profile: None,
             tables: false,
             browser: false,
+            html: false,
             orchestration: false,
         },
         ClientToHub::SessionInterrupt {

@@ -23,7 +23,10 @@ fn entry(role: TranscriptRole, blocks: Vec<TranscriptBlock>) -> TranscriptEntry 
 }
 
 fn text(t: &str) -> TranscriptBlock {
-    TranscriptBlock::Text { text: t.into() }
+    TranscriptBlock::Text {
+        text: t.into(),
+        html: vec![],
+    }
 }
 
 fn call(id: &str, name: &str) -> TranscriptBlock {

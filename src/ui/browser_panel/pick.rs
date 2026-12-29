@@ -14,7 +14,7 @@ use gpui::{Context, MouseButton, MouseDownEvent};
 
 use super::super::Root;
 use super::ANSWERED;
-use super::page::at;
+use super::hands::at;
 
 #[derive(Default)]
 pub(super) struct Pick {

@@ -42,6 +42,9 @@ pub mod file_text;
 pub mod folders;
 pub mod github_refs;
 pub mod graph_layout;
+// The HTML in a reply: Gasho Canary's alone (docs/canary.md).
+#[cfg(feature = "canary")]
+pub mod html;
 pub mod http;
 pub mod hub;
 pub mod i18n;
