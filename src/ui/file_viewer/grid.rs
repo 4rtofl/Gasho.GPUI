@@ -16,6 +16,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
@@ -601,8 +602,7 @@ fn shown_text(text: &str) -> String {
         Some((end, _)) => (&text[..end], "…"),
         None => (text, ""),
     };
-    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
-    lines.replace(|c: char| c.is_control() && c != '\n', " ") + more
+    normalize_newlines(text).replace(|c: char| c.is_control() && c != '\n', " ") + more
 }
 
 /// Keeps a scroll over what `scroll` moves from what is around it, which scrolls too in a low window: it goes on there
