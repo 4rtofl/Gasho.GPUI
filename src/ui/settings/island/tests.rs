@@ -11,7 +11,8 @@ use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
-use super::super::nav::categories;
+use super::super::super::Screen;
+use super::super::nav::{categories, search};
 use super::super::screen_tests::{at, config_path, machine, redraw, screen, scroll_to, show};
 use super::super::{Category, Section};
 use super::*;
@@ -59,16 +60,15 @@ fn the_card_is_over_the_size_of_the_text_and_found_by_its_name(app: &mut TestApp
     let text = format!("settings-card-{}", Section::Text as usize);
     assert!(card.bottom() <= at(cx, text.leak()).top());
     assert!(at(cx, "settings-card-theme").bottom() <= card.top());
-    let words = root.read_with(cx, |root, _| {
+    let rows = root.read_with(cx, |root, _| {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-        let display = rows.into_iter().find(|row| row.id == Category::Display);
-        display.expect("「表示」").words
+        categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
     });
     for word in ["ヘッダー", "Dynamic Island"] {
-        assert!(words.contains(word), "{word}: {words}");
+        let found = search(&rows, word);
+        assert!(found.iter().any(|row| row.id == Category::Display), "{word}");
     }
 }
 

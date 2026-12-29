@@ -190,11 +190,11 @@ pub(in crate::ui) fn layer(root: &Root) -> Option<AnyElement> {
             let part = AnyView::from(part);
             // Deferred, it is drawn anew each time.
             let part = if listed {
-                part
+                part.into_any_element()
             } else {
-                part.cached(StyleRefinement::default().size_full())
+                part.cached(StyleRefinement::default().size_full()).into_any_element()
             };
-            Some((part.into_any_element(), place.bounds, place.mask))
+            Some((part, place.bounds, place.mask))
         }))
         .child(drawn_at(move || {
             let place = over_spot.get()?;
