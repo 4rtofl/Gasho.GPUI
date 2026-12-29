@@ -207,7 +207,7 @@ impl.Bind(ref.component("screen_state")) {
 ael.Component("pure_logic") {
     title = "画面に依らない計算"
     statement = "gasho-web の lib の関数と同じ答えを返す計算を、状態・通信・gpui に依らない関数として持つ。"
-    description = "Markdown の読み（markdown.rs・md_looks.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査など。"
+    description = "Markdown の読み（markdown.rs・md_looks.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査、版の読み方と比べ方（version.rs）、暦と時刻の計算（calendar.rs）、base64 など。"
     parent = ref.component("core")
     satisfies = [ref.requirement("same_answers_as_gasho_web")]
     forbids = [
@@ -224,6 +224,8 @@ ael.Component("pure_logic") {
 impl.Bind(ref.component("pure_logic")) {
     owns = [
         impl.glob("crates/core/src/api_account.rs")
+        impl.glob("crates/core/src/base64.rs")
+        impl.glob("crates/core/src/calendar.rs")
         impl.glob("crates/core/src/emoji.rs")
         impl.glob("crates/core/src/file_text.rs")
         impl.glob("crates/core/src/folders.rs")
@@ -235,6 +237,7 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/reply_image.rs")
         impl.glob("crates/core/src/reply_visual.rs")
         impl.glob("crates/core/src/reply_visual/**")
+        impl.glob("crates/core/src/version.rs")
     ]
 }
 
@@ -295,7 +298,8 @@ ael.Component("platform") {
     statement = "アイコン・通知・動きを減らす設定・時刻のずれを、macOS・Linux・Windows と、wasm32 のページのそれぞれの仕組みで扱う。"
     parent = ref.component("core")
     uses = [
-        ael.Use(ref.component("screen_state")) {purpose = "通知の中身と日付の計算を使う。"}
+        ael.Use(ref.component("screen_state")) {purpose = "通知の中身を使う。"}
+        ael.Use(ref.component("pure_logic")) {purpose = "UTC からのずれを当てた日付と時刻を計算する。"}
         ael.Use(ref.component("local_config")) {purpose = "通知の設定を読む。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、通知をページに頼む。"}
         ael.Use(ref.component("edition")) {purpose = "アイコンとデスクトップのエントリー、通知に出すアプリの名前・ID・絵を読む。"}
