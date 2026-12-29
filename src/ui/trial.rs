@@ -26,6 +26,14 @@ mod plugin_views;
 pub(super) use plugin_views::*;
 
 #[cfg(feature = "canary")]
+mod subtasks;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_subtasks.rs"]
+mod subtasks;
+
+pub(super) use subtasks::*;
+
+#[cfg(feature = "canary")]
 mod update_together;
 #[cfg(not(feature = "canary"))]
 #[path = "trial/no_update_together.rs"]
@@ -49,5 +57,7 @@ const NO_SESSION: &str = "app-worktree-empty";
 
 #[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod subtask_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

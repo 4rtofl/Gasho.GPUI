@@ -96,6 +96,10 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
         path: String,
+        /// The encoding to read a text in, by its name, or `auto` to have it told ([`FileContent::encoding`]). Only where
+        /// [`MachineInfo::can_read_file_encodings`]: gasho-hub refuses it for an older gasho-daemon.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        encoding: Option<String>,
     },
     #[serde(rename = "file.write", rename_all = "camelCase")]
     FileWrite {
@@ -1264,6 +1268,9 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `file.get`'s `encoding` (4rtofl/Gasho.Daemon#376). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_file_encodings: bool,
     /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_orchestration: bool,
@@ -1803,6 +1810,8 @@ pub struct FileContent {
     pub mtime: f64,
     pub hash: Option<String>,
     pub text: Option<String>,
+    /// The name of the encoding `text` was read in, when `file.get` asked for one.
+    pub encoding: Option<String>,
     pub image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
@@ -2416,6 +2425,10 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
+    /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub subtask: Option<crate::trial::orchestration::subtasks::Subtask>,
 }
 
 impl SessionInfo {

@@ -100,6 +100,16 @@ fn default_width(window_width: f32) -> f32 {
     clamp_panel_width(window_width * DEFAULT_SHARE, f32::INFINITY)
 }
 
+impl SidePanel {
+    /// The session it shows, of one other than the open session.
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Subtask { session_id } => Some(session_id),
+            _ => None,
+        }
+    }
+}
+
 impl Root {
     pub(super) fn panel_session(&self) -> Option<(&str, &str)> {
         let Screen::Connected(live) = &self.screen else {
@@ -187,7 +197,7 @@ impl Root {
                 return;
             }
             // Its view is opened as the screen is told of the panel, and asked for by itself.
-            SidePanel::Plugin(_) => {
+            SidePanel::Plugin(_) | SidePanel::Subtask { .. } => {
                 cx.notify();
                 return;
             }
@@ -214,6 +224,7 @@ impl Root {
                     machine,
                     session_id,
                     path: path.clone(),
+                    encoding: trial::file_encoding(self),
                 },
                 &mut self.files.loading,
                 &mut self.files.error,
@@ -325,6 +336,9 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::File { path: current } if *current == path) =>
             {
+                if trial::file_answer_passed_over(self, file.as_ref(), cx) {
+                    return;
+                }
                 self.files.loading = false;
                 if let Some(file) = file {
                     self.files.error = None;
@@ -371,7 +385,11 @@ impl Root {
         } else {
             &self.parts.dock_motion
         };
-        let body = match (&self.panel, live.machines.session(machine, session_id)) {
+        let body = match (
+            &self.panel,
+            live.machines
+                .session(machine, self.panel.session().unwrap_or(session_id)),
+        ) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
@@ -391,6 +409,7 @@ impl Root {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
+            (SidePanel::Subtask { .. }, Some(subtask)) => trial::subtask_panel(self, live, subtask, alone, layer, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -713,7 +732,10 @@ impl Root {
             return None;
         };
         let layer = &self.parts.root_motion;
-        let heading = match (&self.panel, live.machines.session(machine, session_id)) {
+        let session = live
+            .machines
+            .session(machine, self.panel.session().unwrap_or(session_id));
+        let heading = match (&self.panel, session) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => terminal::heading(self, cx),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
@@ -726,6 +748,7 @@ impl Root {
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
+            (SidePanel::Subtask { .. }, Some((machine, session))) => trial::subtask_heading(live, machine, session, cx),
             (panel, None) => self.not_found_heading(panel, cx),
         };
         Some(heading.in_top_bar(cx))
@@ -744,6 +767,7 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
     let title = match panel {
         SidePanel::Folder { .. } => i18n::text("files-title").into(),
         SidePanel::File { path } => base_name(path).to_owned().into(),
+        SidePanel::Subtask { .. } => i18n::text("conversation-subtasks").into(),
         _ => i18n::text("graph-title").into(),
     };
     Heading {
