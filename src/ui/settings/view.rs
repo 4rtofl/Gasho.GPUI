@@ -137,6 +137,6 @@ fn draw(root: &Root, view: &SettingsView, cx: &Context<Root>) -> AnyElement {
         return div().relative().size_full().child(modal).into_any_element();
     }
     // Nothing of the settings is laid out over the screen, and what was of the one before is gone.
-    root.parts.screen_motion.clear();
+    root.parts.screen_drawn();
     Parts::dragged_by_its_top(super::render(&page, cx))
 }

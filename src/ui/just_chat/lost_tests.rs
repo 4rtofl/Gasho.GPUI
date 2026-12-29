@@ -57,8 +57,12 @@ fn window(
             }))
             .unwrap()
         });
-        live.chat.lists.insert("m1".into(), Ok(chats.into()));
-        live.chat.select(Page::Chat(Key::new("m1", "c1")));
+        root.just_chat
+            .as_mut(cx)
+            .page
+            .lists
+            .insert("m1".into(), Ok(chats.into()));
+        root.just_chat.as_mut(cx).page.select(Page::Chat(Key::new("m1", "c1")));
         root.ws_event(snapshot(), cx);
         sent
     });

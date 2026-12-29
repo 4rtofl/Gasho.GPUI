@@ -119,7 +119,7 @@ impl Root {
             || self.sidebar.stops.focused(window)
             || self.tab_sort.stops.focused(window)
             || self.files.stops.focused(window)
-            || self.chat_stops().is_some_and(|chat| chat.focused(window))
+            || self.chat_stops(cx).is_some_and(|chat| chat.focused(window))
             || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))
             || (trial::settings_modal_open(self) && self.settings_page(cx).focused(window))
         {

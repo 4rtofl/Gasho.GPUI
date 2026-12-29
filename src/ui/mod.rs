@@ -658,7 +658,6 @@ struct Live {
     /// What was sent of the Senjus and is not answered yet (the trial feature senju).
     senju: screens::SenjuOps,
     route: Route,
-    chat: just_chat::ChatPage,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
     ws: Option<(ws::Client, Task<()>)>,
@@ -2555,8 +2554,8 @@ const CODE_GROUPS: [usize; 2] = [4, 4];
 const INPUT: usize = 2;
 const FOLDER: usize = 3;
 const LAUNCH_NAME: usize = 4;
-/// The title of the chat open, being renamed on the screen of just-chat.
-const RENAME: usize = 5;
+/// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
+pub(crate) const REACTION_NAME: usize = 5;
 const PALETTE: usize = 6;
 /// The new folder's name, in the launcher.
 const FOLDER_NAME: usize = 7;
@@ -2577,8 +2576,6 @@ const FORK_NAME: usize = 14;
 pub(crate) const SESSION_NAME: usize = 15;
 /// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 16;
-/// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 17;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2610,10 +2607,10 @@ pub struct Root {
     download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
+    /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`REACTION_NAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`NAMES_SEARCH`],
-    /// [`NAMES_REPLACE`], [`PAGE_QUERY`], [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 18],
+    /// [`NAMES_REPLACE`], [`PAGE_QUERY`], [`FORK_NAME`], [`SESSION_NAME`] and [`CLONE_QUERY`].
+    inputs: [Entity<TextInput>; 17],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// Where the keys go while no field has them: the shortcuts are read from them here.
@@ -2736,6 +2733,7 @@ pub struct Root {
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     home: Entity<home::HomeView>,
+    just_chat: Entity<just_chat::JustChatView>,
     /// The page drawn last ([`Self::top_of_page`]).
     drawn_page: Option<ShownPage>,
     tab_sort: session_tabs::TabSort,
@@ -2846,7 +2844,11 @@ impl Root {
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
+            cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
+                    .form()
+                    .max_chars(reactions::MAX_NAME)
+            }),
             cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-palette-search"), cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
@@ -2858,11 +2860,6 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| {
-                TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
-                    .form()
-                    .max_chars(reactions::MAX_NAME)
-            }),
         ];
         let code = auth::code_input(window, cx);
         for (index, input) in inputs.iter().enumerate() {
@@ -2879,6 +2876,17 @@ impl Root {
             let input = home.read(cx).launch[k].clone();
             cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
+            })
+            .detach();
+        }
+        let just_chat = {
+            let root = cx.weak_entity();
+            cx.new(|cx| just_chat::JustChatView::new(root, cx))
+        };
+        {
+            let name = just_chat.read(cx).name.clone();
+            cx.subscribe_in(&name, window, |this, _, event, window, cx| {
+                this.chat_name_event(event, window, cx)
             })
             .detach();
         }
@@ -3024,6 +3032,7 @@ impl Root {
             auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
             home,
+            just_chat,
             drawn_page: None,
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
@@ -3310,6 +3319,7 @@ impl Root {
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
                 this.accounts.update(cx, accounts::AccountsView::reset);
+                this.just_chat.update(cx, just_chat::JustChatView::reset);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -3335,6 +3345,7 @@ impl Root {
         self.plugins_reset(cx);
         self.settings_reset(cx);
         self.accounts.update(cx, accounts::AccountsView::reset);
+        self.just_chat.update(cx, just_chat::JustChatView::reset);
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -3343,7 +3354,6 @@ impl Root {
             reaction_records: reactions::Records::default(),
             senju: screens::SenjuOps::default(),
             route: Route::Home,
-            chat: just_chat::ChatPage::default(),
             ws: None,
             detail: None,
             worktree_history: History::default(),
@@ -3614,7 +3624,7 @@ impl Root {
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
-                let chat_answer = live.chat.hub_message(&message, snapshot);
+                let chat_answer = (self.just_chat).update(cx, |view, _| view.page.hub_message(&message, snapshot));
                 let restore = snapshot && std::mem::take(&mut self.restoring);
                 after.restore |= restore;
                 let machines_changed = matches!(
@@ -3915,6 +3925,7 @@ impl Root {
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
                 self.accounts.update(cx, accounts::AccountsView::reset);
+                self.just_chat.update(cx, just_chat::JustChatView::reset);
                 self.screen = Screen::Pair;
             }
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
@@ -3953,13 +3964,8 @@ impl Root {
                         return &[];
                     }
                     let input =
-                        live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
-                    return match (live.chat.editing, input) {
-                        (true, true) => &[RENAME, INPUT],
-                        (true, false) => &[RENAME],
-                        (false, true) => &[INPUT],
-                        (false, false) => &[],
-                    };
+                        just_chat::conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
+                    return if input { &[INPUT] } else { &[] };
                 }
                 let listing = self.turn_list_open();
                 match &live.detail {
@@ -4019,7 +4025,7 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
-        let page = self.chat_stops().unwrap_or(&self.automations.read(cx).page.stops);
+        let page = self.chat_stops(cx).unwrap_or(&self.automations.read(cx).page.stops);
         if let Some(stop) = page.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
@@ -4098,7 +4104,7 @@ impl Root {
                     return;
                 }
                 // Through the open session's screen or the Chat page, as a browser's Tab goes through its page.
-                if matches!(index, INPUT | PAGE_QUERY | RENAME) && self.tab_session(*back, window, cx) {
+                if matches!(index, INPUT | PAGE_QUERY) && self.tab_session(*back, window, cx) {
                     return;
                 }
                 // From the message box, to the buttons under it (gasho-web's order).
@@ -4181,7 +4187,6 @@ impl Root {
                         window.focus(&self.focus(INPUT, cx), cx);
                     }
                 }
-                RENAME if self.chat_open() => self.chat_save_name(cx),
                 _ => self.send_written(window, cx),
             },
             Screen::Connecting => {}
@@ -4907,10 +4912,11 @@ impl Root {
 
     /// Forgets the inputs that may not have been sent, which the bubble over the box told of.
     fn dismiss_unsent(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.open_key() {
-            self.unsent.remove(&key);
+        let forgot = (self.open_key()).is_some_and(|key| self.unsent.remove(&key).is_some());
+        // The Chat page is drawn again by itself as its box is typed in.
+        if forgot || self.chat_stops(cx).is_none() {
+            cx.notify();
         }
-        cx.notify();
     }
 
     /// Closes the bubble over the message box, which says what `source` tells.
@@ -5363,7 +5369,7 @@ impl Root {
         let shown = match live.route {
             Route::Session { .. } => true,
             Route::Automations => self.reactions.conversation_visible(live, self.sidebar.narrow),
-            Route::JustChat => live.chat.conversation_visible(live),
+            Route::JustChat => just_chat::conversation_visible(live),
             _ => false,
         };
         shown
@@ -6087,7 +6093,10 @@ impl Render for Root {
             && let Some(detail) = &live.detail
         {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
-            detail.transcript_cache.sweep(conversation);
+            // The Chat page does as it is drawn, which it is without the window's state too.
+            if self.chat_stops(cx).is_none() {
+                detail.transcript_cache.sweep(conversation);
+            }
         }
         self.sync_accounts_page(cx);
         self.top_of_page(cx);
@@ -6141,8 +6150,10 @@ impl Render for Root {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
             let settings = trial::settings_shown(self);
+            let chat_name = self.chat_name_field(cx);
             let of_dialog = self
                 .device_name_field()
+                .or(chat_name)
                 .or_else(|| self.account_add_fields().next().filter(|_| !settings))
                 .map(|field| field.read(cx).focus_handle(cx));
             match visible.first() {
@@ -6307,7 +6318,7 @@ impl Render for Root {
                 reactions::render(self, live, f32::from(room.width), cx)
             }
             (Route::Automations, _, _) => self.parts.screen(),
-            (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
+            (Route::JustChat, _, _) => self.parts.screen(),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => self.parts.screen(),
@@ -7139,7 +7150,7 @@ impl Root {
             return;
         };
         if route == Route::JustChat {
-            live.chat.enter();
+            self.just_chat.update(cx, |view, _| view.page.enter());
         }
         // The settings open at their list. Opened from another screen, they go back to it, and what was searched for
         // there before is let go.
@@ -7228,6 +7239,10 @@ impl Root {
             let add = self.accounts.read(cx).add.clone();
             for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
+            }
+            {
+                let name = self.just_chat.read(cx).name.clone();
+                name.update(cx, |input, _| input.set_touched(false));
             }
             self.home_untouched(cx);
             self.settings_untouched(cx);
@@ -7591,8 +7606,10 @@ impl Root {
         let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
         let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
         let unobscured = under_none && !settings_over;
+        let chat_name = self.chat_name_field(cx);
         self.form_fields()
             .chain(self.device_name_field())
+            .chain(chat_name)
             .chain(self.account_add_fields())
             .chain((self.settings_fields(cx).iter()).map(|&field| &self.settings.read(cx).fields[field]))
             .chain(trial::sidebar_field(&self.sidebar))
@@ -10342,7 +10359,7 @@ mod tests {
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).chat_name()),
+            cx.new(|cx| TextInput::new(false, "", "", cx).form().max_chars(reactions::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
@@ -10354,7 +10371,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().max_chars(reactions::MAX_NAME)),
         ];
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -10378,7 +10394,6 @@ mod tests {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
             },
-            chat: just_chat::ChatPage::default(),
             ws: None,
             // Read with its turns asked for, which came without: the conversation as a whole until a test gives it
             // turns, as gasho-web's `fallback` (the pages show once it has them).
@@ -10491,6 +10506,10 @@ mod tests {
                 let root = cx.weak_entity();
                 let tiles = home::TileOrder::new(&[], cx);
                 cx.new(|cx| home::HomeView::new(root, tiles, cx))
+            },
+            just_chat: {
+                let root = cx.weak_entity();
+                cx.new(|cx| just_chat::JustChatView::new(root, cx))
             },
             drawn_page: None,
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),

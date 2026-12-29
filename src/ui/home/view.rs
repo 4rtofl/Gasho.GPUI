@@ -71,7 +71,7 @@ fn draw(root: &Root, view: &HomeView, window: &mut Window, cx: &mut Context<Root
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
-    root.parts.screen_motion.clear();
+    root.parts.screen_drawn();
     // Here too, as what is typed in the form draws the home alone.
     if let Some(form) = live.launcher_at(LaunchPlacement::Home).or(live.home_kept.as_ref()) {
         sync_launch_placeholders(live, Some(form), view.launch_inputs(), cx);

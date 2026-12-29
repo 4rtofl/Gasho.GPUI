@@ -40,7 +40,7 @@ impl Render for PluginsView {
         self.root
             .update(cx, |root, cx| {
                 let over = &root.parts.screen_motion;
-                over.clear();
+                root.parts.screen_drawn();
                 let Screen::Connected(live) = &root.screen else {
                     return Empty.into_any_element();
                 };
