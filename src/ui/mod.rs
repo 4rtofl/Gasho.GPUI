@@ -2566,24 +2566,19 @@ const CLONE_AS: usize = 9;
 /// The fields of the launch form, which the home's form keeps while a dialog is open over it.
 const LAUNCH_FIELDS: [usize; 5] = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS];
 const WORKTREE_NAME: usize = 10;
-/// The name of a heading to add, and of the heading being renamed, on the settings screen.
-const HEADING_NEW: usize = 11;
-const HEADING_TITLE: usize = 12;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
-const NAMES_SEARCH: usize = 13;
-const NAMES_REPLACE: usize = 14;
+const NAMES_SEARCH: usize = 11;
+const NAMES_REPLACE: usize = 12;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 15;
-/// 「設定を探す」, on the settings screen.
-const SETTINGS_QUERY: usize = 16;
+const PAGE_QUERY: usize = 13;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 17;
+const FORK_NAME: usize = 14;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 18;
+pub(crate) const SESSION_NAME: usize = 15;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 19;
+const CLONE_QUERY: usize = 16;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 20;
+pub(crate) const REACTION_NAME: usize = 17;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2616,10 +2611,9 @@ pub struct Root {
     path: Result<PathBuf, String>,
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
-    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`PAGE_QUERY`], [`SETTINGS_QUERY`],
-    /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 21],
+    /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`NAMES_SEARCH`],
+    /// [`NAMES_REPLACE`], [`PAGE_QUERY`], [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`] and [`REACTION_NAME`].
+    inputs: [Entity<TextInput>; 18],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2763,7 +2757,9 @@ pub struct Root {
     /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
     #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
-    settings: settings::Settings,
+    settings: Entity<settings::SettingsView>,
+    #[cfg(feature = "canary")]
+    settings_modal: settings::modal::Modal,
     accounts: Entity<accounts::AccountsView>,
     automations: Entity<automations::AutomationsView>,
     reactions: reactions::Reactions,
@@ -2861,16 +2857,9 @@ impl Root {
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| settings::heading_field(Placeholder::Text("app-new-heading-name"), cx)),
-            cx.new(|cx| settings::heading_field(Placeholder::Text("app-heading-name"), cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
-            cx.new(|cx| {
-                TextInput::new(false, "", Placeholder::Text("app-search-settings"), cx)
-                    .search()
-                    .tab_stop()
-            }),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
@@ -2911,6 +2900,17 @@ impl Root {
             let root = cx.weak_entity();
             cx.new(|cx| accounts::AccountsView::new(root, cx))
         };
+        let settings = {
+            let root = cx.weak_entity();
+            cx.new(|cx| settings::SettingsView::new(root, settings, cx))
+        };
+        for field in settings::SettingsField::ALL {
+            let input = settings.read(cx).fields[field].clone();
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                this.settings_field_event(field, event, window, cx)
+            })
+            .detach();
+        }
         for field in dialogs::AddField::ALL {
             let input = accounts.read(cx).add[field].clone();
             cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
@@ -2924,7 +2924,9 @@ impl Root {
         })
         .detach();
         // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
-        let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
+        let heading_title = settings.read(cx).fields[settings::SettingsField::HeadingTitle]
+            .read(cx)
+            .focus_handle(cx);
         cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
             .detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -3040,6 +3042,8 @@ impl Root {
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
+            #[cfg(feature = "canary")]
+            settings_modal: settings::modal::Modal::default(),
             accounts,
             automations,
             reactions,
@@ -3277,7 +3281,7 @@ impl Root {
             session::logout(&agent, &path).await
         };
         self.panel_connection_lost(cx);
-        self.settings.connection_lost();
+        self.change_settings(cx, settings::Settings::connection_lost);
         self.change_accounts(cx, accounts::Accounts::connection_lost);
         self.automations
             .update(cx, |automations, _| automations.page.connection_lost());
@@ -3317,7 +3321,7 @@ impl Root {
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
         self.plugins_reset(cx);
-        self.settings.reset();
+        self.settings_reset(cx);
         self.accounts.update(cx, accounts::AccountsView::reset);
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
@@ -3556,7 +3560,7 @@ impl Root {
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
                 self.change_plugins(cx, plugins::Plugins::connection_lost);
-                self.settings.connection_lost();
+                self.change_settings(cx, settings::Settings::connection_lost);
                 self.change_accounts(cx, accounts::Accounts::connection_lost);
                 self.automations
                     .update(cx, |automations, _| automations.page.connection_lost());
@@ -3888,7 +3892,7 @@ impl Root {
             }
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
-                self.settings.connection_lost();
+                self.change_settings(cx, settings::Settings::connection_lost);
                 self.sidebar.placing.clear();
                 self.palette = None;
                 self.notice = None;
@@ -3913,7 +3917,7 @@ impl Root {
         self.leave_closed_session(cx);
     }
 
-    /// The fields the screen shows, in Tab order.
+    /// The fields of [`Self::inputs`] the screen shows, in Tab order. The settings' own are [`Self::settings_fields`].
     fn visible_fields(&self, cx: &App) -> &'static [usize] {
         match &self.screen {
             _ if self.palette.is_some() => &[PALETTE],
@@ -3926,7 +3930,7 @@ impl Root {
                 }
                 // The home's form may be written in the screen behind them.
                 if trial::settings_modal_open(self) && !self.dialog_open() {
-                    return self.settings_fields(live);
+                    return &[];
                 }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
@@ -3944,9 +3948,6 @@ impl Root {
                         (false, true) => &[INPUT],
                         (false, false) => &[],
                     };
-                }
-                if matches!(live.route, Route::Settings) {
-                    return self.settings_fields(live);
                 }
                 let listing = self.turn_list_open();
                 match &live.detail {
@@ -4072,7 +4073,7 @@ impl Root {
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
+            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -4081,12 +4082,7 @@ impl Root {
             InputEvent::PastePaths(paths) if index == INPUT => self.drop_paths(paths.take(), cx),
             InputEvent::PastePaths(_) | InputEvent::Blur => {}
             InputEvent::Tab { back } => {
-                if self.tab_dialog(*back, window, cx)
-                    || self.tab_held(*back, window, cx)
-                    || trial::tab_plugin_views(self, *back, window, cx)
-                    || trial::tab_settings_modal(self, *back, window, cx)
-                    || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
-                {
+                if self.tab_over_screen(*back, window, cx) {
                     return;
                 }
                 // Through the open session's screen or the Chat page, as a browser's Tab goes through its page.
@@ -4097,17 +4093,9 @@ impl Root {
                 if index == INPUT && !*back && self.tab_into_toolbar(window, cx) {
                     return;
                 }
-                // Among the controls of the settings screen, and of those before the connection, as a browser's.
-                if matches!(index, SETTINGS_QUERY | HEADING_NEW | HEADING_TITLE)
-                    || matches!(self.screen, Screen::Pair | Screen::Retry)
-                {
-                    if *back {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    focus_ring::moved_by_key(window, cx);
-                    self.write_heading_tabbed(window, cx);
+                // Among the controls of the screens before the connection, as a browser's.
+                if matches!(self.screen, Screen::Pair | Screen::Retry) {
+                    self.tab_among_controls(*back, window, cx);
                     return;
                 }
                 // Past the last field, or back from the first, through the sidebar's tiles, where it has them.
@@ -4123,6 +4111,26 @@ impl Root {
                 window.focus(&self.focus(visible[next], cx), cx);
             }
         }
+    }
+
+    /// Tab (Shift+Tab `back`) from a field, where what is open over the screen or beside it takes it: whether it did.
+    fn tab_over_screen(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.tab_dialog(back, window, cx)
+            || self.tab_held(back, window, cx)
+            || trial::tab_plugin_views(self, back, window, cx)
+            || trial::tab_settings_modal(self, back, window, cx)
+            || (self.sidebar.drawer && trial::tab_item_tiles(self, back, window, cx))
+    }
+
+    /// Tab (Shift+Tab `back`) from a field to the control drawn after it, as a browser's.
+    fn tab_among_controls(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        focus_ring::moved_by_key(window, cx);
+        self.write_heading_tabbed(window, cx);
     }
 
     /// Tab from the last button under the message box: to the field after the box, as Tab from the box went.
@@ -4162,9 +4170,6 @@ impl Root {
                     }
                 }
                 RENAME if self.chat_open() => self.chat_save_name(cx),
-                SETTINGS_QUERY => self.open_found_setting(cx),
-                HEADING_NEW => self.add_heading(cx),
-                HEADING_TITLE => self.submit_heading_title(window, cx),
                 _ => self.send_written(window, cx),
             },
             Screen::Connecting => {}
@@ -4328,17 +4333,18 @@ impl Root {
 
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
-        // On the settings, the folds are the sample conversation's.
-        if let Some(detail) = if trial::settings_shown(self) {
-            self.settings.sample_mut()
-        } else {
-            self.detail_mut()
-        } {
+        let toggle = |detail: &mut Detail| {
             let toggled = detail.toggled.make_mut();
             if !toggled.remove(key) {
                 toggled.insert(key.to_owned());
             }
+        };
+        // On the settings, the folds are the sample conversation's.
+        if trial::settings_shown(self) {
+            self.update_settings(cx, |settings| settings.sample_mut().map(toggle));
+            return;
         }
+        self.detail_mut().map(toggle);
         cx.notify();
     }
 
@@ -6101,7 +6107,7 @@ impl Render for Root {
             && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
                 && self.home_tiles.focused(window))
             && !self.notifications.focused(window, cx)
-            && !self.settings.focused(window)
+            && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::header_focused(self, window, cx)
@@ -6163,7 +6169,7 @@ impl Render for Root {
         }
         // The sidebar's list, beside the page or in the drawer once it is open: held while the pointer is over it, and
         // the row dragged under the pointer.
-        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live, cx)))
+        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_drawn(live, self.settings.read(cx), cx)))
             && (!self.sidebar.narrow || self.sidebar.drawer);
         if list {
             self.sorting_frame(window, cx);
@@ -6172,8 +6178,6 @@ impl Render for Root {
         }
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
-        self.sidebar_items_sorting_frame(window, cx);
-        trial::candidates_sorting_frame(self, window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
         traffic_lights::lay(self, window);
         if let Screen::Connected(live) = &self.screen {
@@ -6188,6 +6192,9 @@ impl Render for Root {
             traffic_lights::new_page(tabs_first, told_over);
         }
         window_controls::new_page(cx);
+        if !trial::settings_shown(self) {
+            self.change_settings(cx, settings::Settings::not_drawn);
+        }
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6289,7 +6296,7 @@ impl Render for Root {
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
-            (Route::Settings, _, _) => settings::render(&self.settings_page(live, cx), cx),
+            (Route::Settings, _, _) => self.parts.screen(),
             (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
@@ -7051,8 +7058,13 @@ impl Root {
         Ok(())
     }
 
-    /// What the settings screen is drawn from.
-    fn settings_page<'a>(&'a self, live: &'a Live, cx: &'a App) -> settings::Page<'a> {
+    /// What the settings are drawn from: `view`, which is not read here, as it is what is being drawn.
+    fn settings_drawn<'a>(
+        &'a self,
+        live: &'a Live,
+        view: &'a settings::SettingsView,
+        cx: &'a App,
+    ) -> settings::Page<'a> {
         settings::Page {
             live,
             size: self.chat_text_size,
@@ -7064,8 +7076,8 @@ impl Root {
             picked_theme: self.picked_theme,
             #[cfg(feature = "canary")]
             language: &self.language,
-            settings: &self.settings,
-            inputs: &self.inputs,
+            settings: &view.page,
+            fields: &view.fields,
             narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
             plugins: self.plugins_page(cx),
@@ -7125,7 +7137,8 @@ impl Root {
         let reactions_shown = reactions::shown(live);
         let to_automations = route == Route::Automations;
         if route == Route::Settings {
-            self.settings.nav.open(entering_settings.then(|| live.route.clone()));
+            let from = entering_settings.then(|| live.route.clone());
+            self.settings.update(cx, |view, _| view.page.nav.open(from));
         }
         if entering_automations {
             live.reaction_records.retry_failed();
@@ -7150,7 +7163,7 @@ impl Root {
             self.request_catalog(false, cx);
         }
         if entering_settings {
-            self.set_value(SETTINGS_QUERY, "", cx);
+            self.set_settings_field(settings::SettingsField::Query, "", cx);
         }
         if entering_automations {
             self.automations
@@ -7178,7 +7191,10 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let category = self.settings.category().filter(|_| live.route == Route::Settings);
+        let category = self
+            .settings_page(cx)
+            .category()
+            .filter(|_| live.route == Route::Settings);
         if self
             .drawn_page
             .as_ref()
@@ -7191,7 +7207,7 @@ impl Root {
             category,
         });
         let devices = self.devices.read(cx).page.scroll.clone();
-        for scroll in [&self.home_scroll, &devices, &self.settings.scroll] {
+        for scroll in [&self.home_scroll, &devices, &self.settings_page(cx).scroll] {
             scroll.set_offset(gpui::Point::default());
         }
         // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
@@ -7201,6 +7217,7 @@ impl Root {
             for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.settings_untouched(cx);
         }
     }
 
@@ -7564,6 +7581,7 @@ impl Root {
         self.form_fields()
             .chain(self.device_name_field())
             .chain(self.account_add_fields())
+            .chain((self.settings_fields(cx).iter()).map(|&field| &self.settings.read(cx).fields[field]))
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
@@ -7577,14 +7595,14 @@ impl Root {
             )
             .chain(
                 (under_none && trial::settings_shown(self))
-                    .then(|| self.plugins_page(cx).setting_inputs(&self.settings))
+                    .then(|| self.plugins_page(cx).setting_inputs(self.settings_page(cx)))
                     .into_iter()
                     .flatten(),
             )
-            .chain(trial::language_field(self).filter(move |_| under_none))
+            .chain(trial::language_field(self, cx).filter(move |_| under_none))
             .chain(
                 (under_none && trial::settings_shown(self))
-                    .then(|| trial::orchestration_fields(&self.settings))
+                    .then(|| trial::orchestration_fields(self.settings_page(cx)))
                     .into_iter()
                     .flatten(),
             )
@@ -10324,11 +10342,8 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
@@ -10488,7 +10503,12 @@ mod tests {
             allow_notices: desktop_notices::page(),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
-            settings: settings::Settings::default(),
+            settings: {
+                let root = cx.weak_entity();
+                cx.new(|cx| settings::SettingsView::new(root, settings::Settings::default(), cx))
+            },
+            #[cfg(feature = "canary")]
+            settings_modal: settings::modal::Modal::default(),
             accounts: {
                 let root = cx.weak_entity();
                 cx.new(|cx| accounts::AccountsView::new(root, cx))

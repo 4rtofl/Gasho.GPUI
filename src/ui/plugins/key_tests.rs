@@ -141,7 +141,9 @@ fn a_field_no_longer_shown_has_the_keys_no_more(app: &mut TestAppContext) {
     };
 
     let field = shown(&root, cx);
-    root.update(cx, |root, _| root.settings.show_sidebar());
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.show_sidebar())
+    });
     assert!(left(&root, cx, &field), "another category");
 
     // Folded, its fields are drawn on, with no height.

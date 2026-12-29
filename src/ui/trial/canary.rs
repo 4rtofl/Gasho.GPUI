@@ -366,8 +366,8 @@ pub(in crate::ui) fn island_words() -> String {
     island::words()
 }
 
-pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
-    language::field(root)
+pub(in crate::ui) fn language_field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
+    language::field(root, cx)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
@@ -459,18 +459,13 @@ pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<
     settings.orchestration.fields()
 }
 
-/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
-/// window is about to be drawn.
+/// …and a candidate of a role dragged there, once the window is left, and at Esc (whether one was dragged).
 pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
     root.release_candidate(cx);
 }
 
 pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
     root.cancel_candidate_drag(cx)
-}
-
-pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
-    root.candidates_sorting_frame(window, cx);
 }
 
 /// At the top of the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who
@@ -541,8 +536,8 @@ pub(in crate::ui) fn tab_settings_modal(
     root.tab_settings_modal(back, window, cx)
 }
 
-pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    modal::render(root, live, cx)
+pub(in crate::ui) fn settings_modal(root: &Root, page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, page, cx)
 }
 
 /// Among them, what the agents' new sessions start with is in one category…

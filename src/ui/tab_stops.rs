@@ -679,7 +679,7 @@ impl Root {
             ("devices", &self.devices.read(cx).page.stops),
             ("automations", &self.automations.read(cx).page.stops),
             ("plugins", &self.plugins_page(cx).grid.stops),
-            ("settings", &self.settings.stops),
+            ("settings", &self.settings_page(cx).stops),
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.files.stops),

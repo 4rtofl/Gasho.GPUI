@@ -5,16 +5,14 @@
 //! The names of the worktrees' headings, written over as gasho-web's fields (`components/heading-settings.tsx`), which
 //! they are from the first.
 
-use gpui::{
-    Bounds, ClipboardItem, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, prelude::*, px,
-};
+use gpui::{Bounds, ClipboardItem, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px};
 use serde_json::json;
 
 use super::super::anim::set_motion_reduced;
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, root_for_test};
-use super::super::{HEADING_NEW, HEADING_TITLE, Root, Route, Screen, parts::window_for_test};
-use super::{Category, heading_field, heading_name_stop};
+use super::super::{Root, Route, Screen, parts::window_for_test};
+use super::{Category, SettingsField, heading_name_stop};
 
 /// The settings at the headings h1 (進行中) and h2 (レビュー待ち), their fields as `Root::new` makes them.
 fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
@@ -29,11 +27,8 @@ fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
             ]}))
             .unwrap(),
         );
-        for index in [HEADING_NEW, HEADING_TITLE] {
-            root.inputs[index] = cx.new(|cx| heading_field("", cx));
-        }
         root.go(Route::Settings, cx);
-        root.settings.nav.category = Some(Category::Sidebar);
+        root.change_settings(cx, |settings| settings.nav.category = Some(Category::Sidebar));
         root
     });
     cx.update(|window, cx| {
@@ -41,14 +36,14 @@ fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         set_motion_reduced(cx, true);
         root.update(cx, |root, cx| {
             // The tests' root is not told of what is typed, as `Root::new`'s is.
-            for index in [HEADING_NEW, HEADING_TITLE] {
-                let input = root.inputs[index].clone();
+            for field in [SettingsField::HeadingNew, SettingsField::HeadingTitle] {
+                let input = root.settings_field(field, cx);
                 cx.subscribe_in(&input, window, move |root, _, event, window, cx| {
-                    root.input_event(index, event, window, cx)
+                    root.settings_field_event(field, event, window, cx)
                 })
                 .detach();
             }
-            let title = root.focus(HEADING_TITLE, cx);
+            let title = root.settings_field_focus(SettingsField::HeadingTitle, cx);
             cx.on_blur(&title, window, |root, _, cx| root.save_heading_title(cx))
                 .detach();
         });
@@ -56,7 +51,7 @@ fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(1280.), px(2000.)));
     redraw(&root, cx);
     // They are last, under the edge of the dialog of Gasho Canary's settings.
-    root.read_with(cx, |root, _| root.settings.scroll.scroll_to_bottom());
+    root.read_with(cx, |root, cx| root.settings_page(cx).scroll.scroll_to_bottom());
     redraw(&root, cx);
     (root, cx)
 }
@@ -73,13 +68,19 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) {
 
 /// The control the keys are at, by its id among the screen's.
 fn stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
+    cx.update(|window, cx| {
+        root.read(cx)
+            .settings_page(cx)
+            .stops
+            .focused_id(window)
+            .map(|id| id.to_string())
+    })
 }
 
 fn to_stop(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
     let id = id.to_owned();
     cx.update(|window, cx| {
-        let focus = root.read(cx).settings.stops.get(id, cx);
+        let focus = root.read(cx).settings_page(cx).stops.get(id, cx);
         window.focus(&focus, cx);
     });
     redraw(root, cx);
@@ -89,13 +90,15 @@ fn to_stop(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 fn writing(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, cx| {
         let root = root.read(cx);
-        let there = root.focus(HEADING_TITLE, cx).is_focused(window);
-        root.settings.renaming.clone().filter(|_| there)
+        let there = root
+            .settings_field_focus(SettingsField::HeadingTitle, cx)
+            .is_focused(window);
+        root.settings_page(cx).renaming.clone().filter(|_| there)
     })
 }
 
-fn value(root: &Entity<Root>, cx: &mut VisualTestContext, index: usize) -> String {
-    root.read_with(cx, |root, cx| root.value(index, cx))
+fn value(root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField) -> String {
+    root.read_with(cx, |root, cx| root.settings_field(field, cx).read(cx).text().to_owned())
 }
 
 fn name(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
@@ -114,9 +117,9 @@ fn a_name_tab_comes_to_is_written_over_at_once() {
     to_stop(&root, cx, "heading-remove-h1");
     press(&root, cx, "tab");
     assert_eq!(writing(&root, cx).as_deref(), Some("h2"));
-    assert_eq!(value(&root, cx, HEADING_TITLE), "レビュー待ち");
+    assert_eq!(value(&root, cx, SettingsField::HeadingTitle), "レビュー待ち");
     cx.simulate_input("review");
-    assert_eq!(value(&root, cx, HEADING_TITLE), "review");
+    assert_eq!(value(&root, cx, SettingsField::HeadingTitle), "review");
 
     press(&root, cx, "tab");
     assert_eq!(stop(&root, cx).as_deref(), Some("heading-up-h2"));
@@ -171,20 +174,20 @@ fn closing_the_settings_keeps_the_name_being_written() {
 #[gpui::test]
 fn no_more_than_80_characters_go_in_a_name_nor_in_the_field_that_adds_one(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
-    for index in [HEADING_TITLE, HEADING_NEW] {
-        if index == HEADING_TITLE {
+    for field in [SettingsField::HeadingTitle, SettingsField::HeadingNew] {
+        if field == SettingsField::HeadingTitle {
             to_stop(&root, cx, "heading-remove-h1");
             press(&root, cx, "tab");
         } else {
-            let field = root.read_with(cx, |root, cx| root.focus(HEADING_NEW, cx));
-            cx.update(|window, cx| window.focus(&field, cx));
+            let focus = root.read_with(cx, |root, cx| root.settings_field_focus(field, cx));
+            cx.update(|window, cx| window.focus(&focus, cx));
             redraw(&root, cx);
         }
         cx.simulate_input(&"a".repeat(85));
-        assert_eq!(value(&root, cx, index), "a".repeat(80), "typed in {index}");
+        assert_eq!(value(&root, cx, field), "a".repeat(80), "typed in {field:?}");
         cx.write_to_clipboard(ClipboardItem::new_string("😀".repeat(50)));
         cx.simulate_keystrokes("ctrl-a ctrl-v");
-        assert_eq!(value(&root, cx, index), "😀".repeat(40), "pasted in {index}");
+        assert_eq!(value(&root, cx, field), "😀".repeat(40), "pasted in {field:?}");
     }
 }
 
@@ -199,7 +202,7 @@ fn a_name_pressed_has_its_cursor_where_it_was_pressed(app: &mut TestAppContext) 
         redraw(&root, cx);
         assert_eq!(writing(&root, cx).as_deref(), Some("h1"));
         cx.simulate_input("x");
-        assert_eq!(value(&root, cx, HEADING_TITLE), typed);
+        assert_eq!(value(&root, cx, SettingsField::HeadingTitle), typed);
         // Left without keeping it.
         root.update(cx, |root, cx| root.cancel_heading_rename(cx));
         redraw(&root, cx);

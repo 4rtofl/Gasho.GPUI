@@ -325,7 +325,7 @@ pub(in crate::ui) fn island_words() -> String {
     String::new()
 }
 
-pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn language_field<'a>(_: &'a Root, _: &App) -> Option<&'a Entity<TextInput>> {
     None
 }
 
@@ -402,8 +402,6 @@ pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) 
     false
 }
 
-pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
-
 /// No session asks who goes on for it, nor says which model its work went on from (no orchestration).
 pub(in crate::ui) fn asks_handoff(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
     false
@@ -454,7 +452,7 @@ pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Windo
     false
 }
 
-pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Page, _: &Context<Root>) -> Option<AnyElement> {
     None
 }
 

@@ -173,9 +173,10 @@ impl Root {
 
     /// The OS showed a notification, or why it did not.
     pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
-        self.settings.notify_failed = told
+        let failed = told
             .err()
             .map(|why| i18n::text_with("settings-notify-not-shown", [("why", why.into())]).into());
+        self.change_settings(cx, |settings| settings.notify_failed = failed);
         cx.notify();
     }
 }

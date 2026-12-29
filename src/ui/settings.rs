@@ -27,8 +27,8 @@ use gasho_gpui::state::{
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 
 use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt, motion_reduced};
@@ -41,7 +41,7 @@ use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
 use super::info_tip::info_tip;
-use super::input::{Placeholder, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::range::{OnChange, range};
 use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
@@ -49,9 +49,7 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{
-    Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial, window_controls,
-};
+use super::{Detail, Link, Live, Root, Screen, headings, trial, window_controls};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
@@ -71,8 +69,12 @@ pub(super) mod orchestration;
 mod orchestration_tests;
 #[cfg(feature = "canary")]
 pub(super) mod themes;
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 pub(super) use nav::Category;
+pub(super) use view::{SettingsField, SettingsFields, SettingsView};
 
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
@@ -227,6 +229,7 @@ impl HeadingChanges {
     }
 }
 
+/// What the settings keep and show ([`SettingsView`]).
 #[derive(Default)]
 pub(super) struct Settings {
     text_error: Option<SharedString>,
@@ -250,13 +253,14 @@ pub(super) struct Settings {
     /// 「オーケストレーション」 and the changes of it (the trial feature orchestration).
     #[cfg(feature = "canary")]
     pub(super) orchestration: orchestration::Orchestration,
-    /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
+    /// The id of the heading whose name is being changed in [`SettingsField::HeadingTitle`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen is.
     pub(super) nav: nav::Nav,
+    /// The list of the models open in 「既定」.
     #[cfg(feature = "canary")]
-    pub(super) modal: modal::Modal,
+    picker: Option<modal::Picker>,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -350,7 +354,7 @@ impl Settings {
     }
 
     /// Afresh for another connection, with the plugins' sections open as they are.
-    pub(super) fn reset(&mut self) {
+    fn reset(&mut self) {
         let plugin_open = std::mem::take(&mut self.plugin_open);
         *self = Self {
             plugin_drawn: plugin_open.clone(),
@@ -389,7 +393,33 @@ impl Settings {
         self.headings.answered(id, Some(&i18n::text("settings-no-answer")))
             || self.home_kinds.answered(id, error.clone())
             || self.items.answered(id, Some(&no_reply))
+            || self.orchestration_timeout(id)
             || self.finish(id, error).is_some()
+    }
+
+    #[cfg(feature = "canary")]
+    fn orchestration_timeout(&mut self, id: &str) -> bool {
+        self.orchestration.answered(id, Some(&i18n::text("common-no-reply")))
+    }
+
+    #[cfg(not(feature = "canary"))]
+    fn orchestration_timeout(&mut self, _id: &str) -> bool {
+        false
+    }
+
+    /// Before the settings are drawn: what is dragged in them follows the pointer again.
+    fn sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        self.items.sorting_frame(window, cx);
+        #[cfg(feature = "canary")]
+        self.orchestration
+            .sorting_frame(self.stops.focused_id(window), window, cx);
+    }
+
+    /// The settings are not drawn: what was dragged in them is let go where it was.
+    pub(super) fn not_drawn(&mut self) {
+        self.items.sort.cancel();
+        #[cfg(feature = "canary")]
+        self.orchestration.not_drawn();
     }
 
     fn finish(&mut self, id: &str, error: Option<SharedString>) -> Option<PendingChange> {
@@ -441,6 +471,81 @@ impl Settings {
 }
 
 impl Root {
+    /// What the settings keep.
+    pub(super) fn settings_page<'a>(&self, cx: &'a App) -> &'a Settings {
+        &self.settings.read(cx).page
+    }
+
+    /// `change` of what the settings keep, which by itself draws nothing again.
+    pub(super) fn change_settings<T>(&self, cx: &mut App, change: impl FnOnce(&mut Settings) -> T) -> T {
+        self.settings.update(cx, |view, _| change(&mut view.page))
+    }
+
+    /// `change` of what only the settings show: they are drawn again, and not the rest of the window's state.
+    pub(super) fn update_settings<T>(&self, cx: &mut App, change: impl FnOnce(&mut Settings) -> T) -> T {
+        self.settings.update(cx, |view, cx| {
+            cx.notify();
+            change(&mut view.page)
+        })
+    }
+
+    /// The settings afresh for another connection, and closed where they are a dialog.
+    pub(super) fn settings_reset(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(cx, Settings::reset);
+        #[cfg(feature = "canary")]
+        {
+            self.settings_modal = modal::Modal::default();
+        }
+    }
+
+    fn settings_field(&self, field: SettingsField, cx: &App) -> Entity<TextInput> {
+        self.settings.read(cx).fields[field].clone()
+    }
+
+    fn settings_field_focus(&self, field: SettingsField, cx: &App) -> FocusHandle {
+        self.settings.read(cx).fields[field].read(cx).focus_handle(cx)
+    }
+
+    pub(super) fn set_settings_field(&self, field: SettingsField, text: &str, cx: &mut App) {
+        self.settings_field(field, cx)
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// Until a field of the settings is touched, on a device used by touch, the keyboard is not up for it.
+    pub(super) fn settings_untouched(&self, cx: &mut App) {
+        for field in SettingsField::ALL {
+            self.settings_field(field, cx)
+                .update(cx, |input, _| input.set_touched(false));
+        }
+    }
+
+    /// What one of the settings' own fields tells, while it is shown.
+    pub(super) fn settings_field_event(
+        &mut self,
+        field: SettingsField,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_fields(cx).contains(&field) {
+            return;
+        }
+        match (event, field) {
+            (InputEvent::Submit, SettingsField::Query) => self.open_found_setting(cx),
+            (InputEvent::Submit, SettingsField::HeadingNew) => self.add_heading(cx),
+            (InputEvent::Submit, SettingsField::HeadingTitle) => self.submit_heading_title(window, cx),
+            // The sidebar lists what is found too, but where the settings list it themselves.
+            (InputEvent::Edited, SettingsField::Query) if trial::SETTINGS_MODAL || self.sidebar.narrow => {
+                self.update_settings(cx, |_| ());
+            }
+            (InputEvent::Edited, SettingsField::Query) => cx.notify(),
+            (InputEvent::Tab { back }, _) if !self.tab_over_screen(*back, window, cx) => {
+                self.tab_among_controls(*back, window, cx);
+            }
+            _ => {}
+        }
+    }
+
     /// Writes what `update` changes into the saved file: the device's token and the other settings stay as they were.
     pub(super) fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
         let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -456,10 +561,11 @@ impl Root {
             return;
         }
         self.chat_text_size = size;
-        self.settings.text_error = self
+        let error = self
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
             .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.text_error = error);
         cx.notify();
         // The views of the plugins are drawn again only for what is their own.
         cx.refresh_windows();
@@ -470,28 +576,25 @@ impl Root {
             return;
         }
         self.ctrl_enter_send = on;
-        self.settings.ctrl_enter_send_error = self
+        let error = self
             .save_config(|saved| saved.ctrl_enter_send = on)
             .err()
             .map(|e| i18n::text_with("settings-ctrl-enter-send-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.ctrl_enter_send_error = error);
         cx.notify();
     }
 
     /// Opens or folds the section of `plugin`'s settings, and keeps which are open for the next run.
     fn toggle_plugin_section(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        let settings = &mut self.settings;
-        if !settings.plugin_open.remove(plugin) {
-            settings.plugin_open.insert(plugin.to_owned());
-            settings.plugin_drawn.insert(plugin.to_owned());
-        }
-        self.keep_open_sections(cx);
-    }
-
-    fn keep_open_sections(&mut self, cx: &mut Context<Self>) {
-        let keys = self.settings.open_keys();
+        let keys = self.update_settings(cx, |settings| {
+            if !settings.plugin_open.remove(plugin) {
+                settings.plugin_open.insert(plugin.to_owned());
+                settings.plugin_drawn.insert(plugin.to_owned());
+            }
+            settings.open_keys()
+        });
         // Where it cannot be written, it is kept for this run only, as gasho-web's is where storage is blocked.
         let _ = self.save_config(|saved| saved.settings_open = keys);
-        cx.notify();
     }
 
     /// Turns this device's notifications on or off with the switch beside their title (gasho-web's `toggle`): on, with
@@ -518,10 +621,11 @@ impl Root {
         }
         change(&mut self.notify);
         let notify = self.notify.clone();
-        self.settings.notify_error = self
+        let error = self
             .save_config(|saved| saved.notify = Some(notify))
             .err()
             .map(|e| i18n::text_with("settings-notify-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.notify_error = error);
         cx.notify();
     }
 
@@ -530,13 +634,13 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (change, message) = match section {
+        let (change, message): (fn(&mut Settings) -> &mut Change, _) = match section {
             Section::Agent => {
                 let Some(agent) = value else {
                     return;
                 };
                 (
-                    &mut self.settings.agent,
+                    |settings| &mut settings.agent,
                     ClientToHub::DefaultAgentSet {
                         request_id: request_id.clone(),
                         agent: agent.to_owned(),
@@ -544,14 +648,14 @@ impl Root {
                 )
             }
             Section::Model => (
-                &mut self.settings.model,
+                |settings| &mut settings.model,
                 ClientToHub::DefaultModelSet {
                     request_id: request_id.clone(),
                     model: value.map(str::to_owned),
                 },
             ),
             Section::Effort => (
-                &mut self.settings.effort,
+                |settings| &mut settings.effort,
                 ClientToHub::DefaultEffortSet {
                     request_id: request_id.clone(),
                     effort: value.map(str::to_owned),
@@ -559,11 +663,13 @@ impl Root {
             ),
             _ => return,
         };
-        send_change(live, change, request_id, &message, false, cx);
+        self.settings.update(cx, |view, cx| {
+            view.send_change(live, change, request_id, &message, false, cx);
+        });
     }
 
     pub(super) fn settings_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        if self.settings.result(id, result) {
+        if self.update_settings(cx, |settings| settings.result(id, result)) {
             self.set_agent_default(CODEX, AgentDefaultField::Effort, None, cx);
         }
     }
@@ -590,10 +696,10 @@ impl Root {
             }
             _ => false,
         };
-        let change = match agent {
-            CODEX => &mut self.settings.codex,
-            QWEN => &mut self.settings.qwen,
-            _ => &mut self.settings.antigravity,
+        let change: fn(&mut Settings) -> &mut Change = match agent {
+            CODEX => |settings| &mut settings.codex,
+            QWEN => |settings| &mut settings.qwen,
+            _ => |settings| &mut settings.antigravity,
         };
         let message = ClientToHub::AgentDefaultSet {
             request_id: request_id.clone(),
@@ -601,7 +707,9 @@ impl Root {
             field,
             value: value.map(str::to_owned),
         };
-        send_change(live, change, request_id, &message, reset_codex_effort, cx);
+        self.settings.update(cx, |view, cx| {
+            view.send_change(live, change, request_id, &message, reset_codex_effort, cx);
+        });
     }
 
     /// Shows `kind` on the home, or no longer, for every client: shown so at once, and kept so unless gasho-hub refuses
@@ -619,32 +727,24 @@ impl Root {
         else {
             return;
         };
-        let home = &mut self.settings.home_kinds;
-        let kinds = toggled_kinds(home.shown(told), kind, on);
-        let message = ClientToHub::HomeNotificationKindsSet {
-            request_id: request_id.clone(),
-            kinds: kinds.clone(),
-        };
-        home.error = None;
-        match live.send(&message) {
-            Ok(()) => {
-                home.sent = Some((told.to_vec(), kinds));
-                let id = request_id.clone();
-                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-                let timeout = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    this.update(cx, |this, cx| {
-                        if this.settings.timeout(&id) {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                home.pending.push((request_id, timeout));
+        self.settings.update(cx, |view, cx| {
+            let home = &mut view.page.home_kinds;
+            let kinds = toggled_kinds(home.shown(told), kind, on);
+            let message = ClientToHub::HomeNotificationKindsSet {
+                request_id: request_id.clone(),
+                kinds: kinds.clone(),
+            };
+            home.error = None;
+            match live.send(&message) {
+                Ok(()) => {
+                    home.sent = Some((told.to_vec(), kinds));
+                    let timeout = SettingsView::wait(request_id.clone(), cx);
+                    home.pending.push((request_id, timeout));
+                }
+                Err(e) => home.error = Some(e.to_string().into()),
             }
-            Err(e) => home.error = Some(e.to_string().into()),
-        }
-        cx.notify();
+            cx.notify();
+        });
     }
 
     /// Sends a change of the headings, not waiting for the answer to another; whether it was sent.
@@ -654,61 +754,58 @@ impl Root {
             return false;
         };
         let message = message(request_id.clone());
-        let headings = &mut self.settings.headings;
-        headings.error = None;
-        cx.notify();
-        if let Err(e) = live.send(&message) {
-            headings.error = Some(i18n::text_with("settings-not-saved", [("error", e.to_string().into())]).into());
-            return false;
-        }
-        let id = request_id.clone();
-        let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-        let timeout = cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                if this.settings.timeout(&id) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
-        headings.pending.push((request_id, timeout));
-        true
+        self.settings.update(cx, |view, cx| {
+            let headings = &mut view.page.headings;
+            headings.error = None;
+            cx.notify();
+            if let Err(e) = live.send(&message) {
+                headings.error = Some(i18n::text_with("settings-not-saved", [("error", e.to_string().into())]).into());
+                return false;
+            }
+            let timeout = SettingsView::wait(request_id.clone(), cx);
+            headings.pending.push((request_id, timeout));
+            true
+        })
     }
 
     fn heading_title_fits(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         if title.encode_utf16().count() > MAX_HEADING_TITLE {
             let max = i18n::plain(MAX_HEADING_TITLE);
-            self.settings.headings.error = Some(i18n::text_with("settings-headings-too-long", [("max", max)]).into());
-            cx.notify();
+            let error = i18n::text_with("settings-headings-too-long", [("max", max)]).into();
+            self.update_settings(cx, |settings| settings.headings.error = Some(error));
             return false;
         }
         true
     }
 
+    /// What is typed in the field `field` of a heading's name: none while the IME is converting it.
+    fn heading_typed(&self, field: SettingsField, cx: &App) -> Option<String> {
+        let input = self.settings.read(cx).fields[field].read(cx);
+        (!input.is_composing()).then(|| trim_heading_title(input.text()).to_owned())
+    }
+
     pub(super) fn add_heading(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[HEADING_NEW], cx) {
+        let Some(title) = self.heading_typed(SettingsField::HeadingNew, cx) else {
             return;
-        }
-        let title = trim_heading_title(self.inputs[HEADING_NEW].read(cx).text()).to_owned();
+        };
         if title.is_empty() || !self.heading_title_fits(&title, cx) {
             return;
         }
         if self.send_heading(|request_id| ClientToHub::HeadingAdd { request_id, title }, cx) {
-            self.set_value(HEADING_NEW, "", cx);
+            self.set_settings_field(SettingsField::HeadingNew, "", cx);
         }
     }
 
     /// Puts the field of a heading's name in its place, with its name in it, to be written over (gasho-web's name is
     /// a field from the first). What was typed in another's is kept first, as leaving that field keeps it.
     fn start_heading_rename(&mut self, id: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.renaming.as_deref() == Some(id) {
+        if self.settings_page(cx).renaming.as_deref() == Some(id) {
             return;
         }
         self.save_heading_title(cx);
-        self.settings.renaming = Some(id.to_owned());
-        self.set_value(HEADING_TITLE, title, cx);
-        window.focus(&self.focus(HEADING_TITLE, cx), cx);
+        self.change_settings(cx, |settings| settings.renaming = Some(id.to_owned()));
+        self.set_settings_field(SettingsField::HeadingTitle, title, cx);
+        window.focus(&self.settings_field_focus(SettingsField::HeadingTitle, cx), cx);
         cx.notify();
     }
 
@@ -718,47 +815,56 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        let settings = self.settings_page(cx);
         let there = |h: &&WorktreeHeading| {
-            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            let stop = settings.stops.get(heading_name_stop(&h.id), cx);
             stop.is_focused(window)
         };
         let heading = headings(live).and_then(|hs| hs.iter().find(there));
-        let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
+        let Some((id, title)) = heading.map(|h| (h.id.clone(), settings.headings.title(h).to_owned())) else {
             return;
         };
         self.start_heading_rename(&id, &title, window, cx);
-        self.inputs[HEADING_TITLE].update(cx, |field, cx| field.select_all(cx));
+        self.settings_field(SettingsField::HeadingTitle, cx)
+            .update(cx, |field, cx| field.select_all(cx));
+    }
+
+    /// The heading being renamed: its id, its name on gasho-hub, and the one it shows. None where it is gone.
+    fn heading_renamed(&self, cx: &App) -> Option<(String, String, String)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let settings = self.settings_page(cx);
+        let id = settings.renaming.as_ref()?;
+        let heading = headings(live)?.iter().find(|h| h.id == *id)?;
+        let shown = settings.headings.title(heading).to_owned();
+        Some((id.clone(), heading.title.clone(), shown))
     }
 
     /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
     pub(super) fn revert_heading_title(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
-            return;
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let Some(title) = headings(live)
-            .and_then(|hs| hs.iter().find(|h| h.id == id))
-            .map(|h| self.settings.headings.title(h).to_owned())
-        else {
-            return self.cancel_heading_rename(cx);
-        };
-        self.set_value(HEADING_TITLE, &title, cx);
-        cx.notify();
+        match self.heading_renamed(cx) {
+            Some((_, _, title)) => self.set_settings_field(SettingsField::HeadingTitle, &title, cx),
+            None => self.cancel_heading_rename(cx),
+        }
     }
 
     /// Esc in a field of the settings: a heading's name is what it was again, and gasho-web's search box is cleared, or
     /// left once it is empty, the window's keys coming here. Whether one of them has the focus.
     pub(super) fn escape_settings_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) {
+        let focused = |field| self.settings_field_focus(field, cx).is_focused(window);
+        if self.settings_page(cx).renaming.is_some() && focused(SettingsField::HeadingTitle) {
             self.revert_heading_title(cx);
-        } else if !self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+        } else if !focused(SettingsField::Query) {
             return false;
-        } else if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+        } else if self.settings.read(cx).fields[SettingsField::Query]
+            .read(cx)
+            .text()
+            .is_empty()
+        {
             window.focus(&self.focus, cx);
         } else {
-            self.set_value(SETTINGS_QUERY, "", cx);
+            self.set_settings_field(SettingsField::Query, "", cx);
             cx.notify();
         }
         true
@@ -766,40 +872,34 @@ impl Root {
 
     /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
     pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
+        let Some(id) = self.settings_page(cx).renaming.clone() else {
             return;
         };
         self.save_heading_title(cx);
-        if self.settings.renaming.is_none() {
-            window.focus(&self.settings.stops.get(heading_name_stop(&id), cx), cx);
+        let settings = self.settings_page(cx);
+        if settings.renaming.is_none() {
+            let name = settings.stops.get(heading_name_stop(&id), cx);
+            window.focus(&name, cx);
         }
     }
 
     pub(super) fn cancel_heading_rename(&mut self, cx: &mut Context<Self>) {
-        self.settings.renaming = None;
+        self.change_settings(cx, |settings| settings.renaming = None);
+        // The field may have the keys, which come back to the window as it is drawn.
         cx.notify();
     }
 
     /// Renames the heading being renamed as typed; an empty name, or the same one, changes nothing.
     pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
-            return;
-        };
-        if self.composing(&[HEADING_TITLE], cx) {
+        if self.settings_page(cx).renaming.is_none() {
             return;
         }
-        let current = match &self.screen {
-            Screen::Connected(live) => headings(live).and_then(|hs| {
-                hs.iter()
-                    .find(|h| h.id == id)
-                    .map(|h| (h.title.clone(), self.settings.headings.title(h).to_owned()))
-            }),
-            _ => None,
+        let Some(title) = self.heading_typed(SettingsField::HeadingTitle, cx) else {
+            return;
         };
-        let Some((told, current)) = current else {
+        let Some((id, told, current)) = self.heading_renamed(cx) else {
             return self.cancel_heading_rename(cx);
         };
-        let title = trim_heading_title(self.inputs[HEADING_TITLE].read(cx).text()).to_owned();
         // A heading has a name: an empty one is not kept.
         if title.is_empty() || title == current {
             return self.cancel_heading_rename(cx);
@@ -809,7 +909,7 @@ impl Root {
         }
         let renamed = (id.clone(), told, title.clone());
         if self.send_heading(|request_id| ClientToHub::HeadingRename { request_id, id, title }, cx) {
-            self.settings.headings.renamed = Some(renamed);
+            self.change_settings(cx, |settings| settings.headings.renamed = Some(renamed));
         }
         self.cancel_heading_rename(cx);
     }
@@ -820,8 +920,8 @@ impl Root {
     }
 
     fn remove_heading(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.settings.renaming.as_deref() == Some(id) {
-            self.settings.renaming = None;
+        if self.settings_page(cx).renaming.as_deref() == Some(id) {
+            self.cancel_heading_rename(cx);
         }
         let id = id.to_owned();
         self.send_heading(|request_id| ClientToHub::HeadingRemove { request_id, id }, cx);
@@ -835,53 +935,19 @@ impl Root {
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let timer = cx.background_executor().timer(Duration::from_secs(2));
-        self.settings.copied = Some(cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                this.settings.copied = None;
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-}
-
-fn send_change(
-    live: &Live,
-    change: &mut Change,
-    request_id: String,
-    message: &ClientToHub,
-    reset_codex_effort: bool,
-    cx: &mut Context<Root>,
-) {
-    if change.pending.is_some() {
-        return;
-    }
-    change.error = None;
-    match live.send(message) {
-        Ok(()) => {
-            let id = request_id.clone();
-            let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-            let timeout = cx.spawn(async move |this, cx| {
+        self.settings.update(cx, |view, cx| {
+            let timer = cx.background_executor().timer(Duration::from_secs(2));
+            view.page.copied = Some(cx.spawn(async move |this, cx| {
                 timer.await;
                 this.update(cx, |this, cx| {
-                    if this.settings.timeout(&id) {
-                        cx.notify();
-                    }
+                    this.page.copied = None;
+                    cx.notify();
                 })
                 .ok();
-            });
-            change.pending = Some(PendingChange {
-                request_id,
-                reset_codex_effort,
-                _timeout: timeout,
-            });
-        }
-        Err(e) => change.error = Some(e.to_string().into()),
+            }));
+            cx.notify();
+        });
     }
-    cx.notify();
 }
 
 /// What the settings screen is drawn from.
@@ -901,7 +967,7 @@ pub(super) struct Page<'a> {
     #[cfg(feature = "canary")]
     pub(super) language: &'a language::Picker,
     pub(super) settings: &'a Settings,
-    pub(super) inputs: &'a [Entity<TextInput>],
+    pub(super) fields: &'a SettingsFields,
     /// The window is narrower than [`super::sidebar::NARROW`].
     pub(super) narrow: bool,
     /// The width of the screen beside the sidebar.
@@ -963,7 +1029,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         size,
         notify,
         settings,
-        inputs,
+        fields,
         sidebar,
         ..
     } = page;
@@ -1052,7 +1118,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             None,
             settings,
             cx,
-            || heading_list(headings, inputs, settings, cx),
+            || heading_list(headings, fields, settings, cx),
         ));
     }
     if wanted(Category::Notify) {
@@ -1472,8 +1538,7 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
     let pending = settings.model.pending.is_some();
     let listener = cx.listener(move |this, &i: &usize, _, cx| match picks.get(i) {
         Some(CardPick::More) => {
-            this.settings.models_more = !this.settings.models_more;
-            cx.notify();
+            this.update_settings(cx, |settings| settings.models_more = !settings.models_more);
         }
         Some(CardPick::Model(value)) if !pending => this.set_default(Section::Model, value.as_deref(), cx),
         _ => {}
@@ -2043,7 +2108,8 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
             this.start_heading_rename(&id, &title, window, cx);
             if pressed {
                 let at = window.mouse_position();
-                this.inputs[HEADING_TITLE].update(cx, |field, _| field.press_once_drawn(at));
+                let field = this.settings_field(SettingsField::HeadingTitle, cx);
+                field.update(cx, |field, _| field.press_once_drawn(at));
             }
         })),
     )
@@ -2051,15 +2117,10 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
 
 /// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them
 /// (`HeadingSettingsSection`, `components/heading-settings.tsx`).
-fn heading_list(
-    headings: &[WorktreeHeading],
-    inputs: &[Entity<TextInput>],
-    settings: &Settings,
-    cx: &Context<Root>,
-) -> Div {
+fn heading_list(headings: &[WorktreeHeading], fields: &SettingsFields, settings: &Settings, cx: &Context<Root>) -> Div {
     let count = headings.len();
     let typed = {
-        let input = inputs[HEADING_NEW].read(cx);
+        let input = fields[SettingsField::HeadingNew].read(cx);
         !trim_heading_title(input.text()).is_empty() && !input.is_composing()
     };
     let row = |(i, heading): (usize, &WorktreeHeading)| {
@@ -2073,7 +2134,7 @@ fn heading_list(
             .gap(px(6.))
             .child(div().flex_1().min_w_0().map(|b| {
                 if editing {
-                    b.child(inputs[HEADING_TITLE].clone())
+                    b.child(fields[SettingsField::HeadingTitle].clone())
                 } else {
                     b.child(heading_name(heading, settings, cx))
                 }
@@ -2138,7 +2199,7 @@ fn heading_list(
                         .flex_1()
                         .min_w_0()
                         .debug_selector(|| "heading-new".into())
-                        .child(inputs[HEADING_NEW].clone()),
+                        .child(fields[SettingsField::HeadingNew].clone()),
                 )
                 .child(heading_button(
                     "heading-add",
@@ -3279,50 +3340,52 @@ mod tests {
                 };
                 let next = |root: &mut Root, cx: &mut Context<Root>| {
                     let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    assert_eq!(root.settings.headings.pending.len(), 1);
+                    assert_eq!(root.settings_page(cx).headings.pending.len(), 1);
                     root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-                    assert!(root.settings.headings.pending.is_empty());
+                    assert!(root.settings_page(cx).headings.pending.is_empty());
                     wire
                 };
 
                 let title_at_limit = "😀".repeat(MAX_HEADING_TITLE / 2);
                 let title_over_limit = format!("{title_at_limit}あ");
-                root.set_value(HEADING_NEW, &title_over_limit, cx);
+                root.set_settings_field(SettingsField::HeadingNew, &title_over_limit, cx);
                 root.add_heading(cx);
-                assert!(root.settings.headings.pending.is_empty());
+                assert!(root.settings_page(cx).headings.pending.is_empty());
                 assert_eq!(
-                    root.settings.headings.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx).headings.error.as_ref().map(SharedString::as_str),
                     Some("見出しの名前は 80 文字までです。")
                 );
 
-                root.set_value(HEADING_NEW, &format!("\u{feff}{title_at_limit}　"), cx);
+                root.set_settings_field(SettingsField::HeadingNew, &format!("\u{feff}{title_at_limit}　"), cx);
                 root.add_heading(cx);
                 let wire = next(root, cx);
                 assert_eq!(
                     (&wire["type"], &wire["title"]),
                     (&"heading.add".into(), &title_at_limit.into())
                 );
-                assert_eq!(root.value(HEADING_NEW, cx), "");
-                assert_eq!(root.settings.headings.error, None);
+                assert_eq!(root.settings_field(SettingsField::HeadingNew, cx).read(cx).text(), "");
+                assert_eq!(root.settings_page(cx).headings.error, None);
 
                 // The same name, or none, changes nothing.
-                root.settings.renaming = Some("h1".into());
-                root.set_value(HEADING_TITLE, "進行中", cx);
+                root.change_settings(cx, |settings| settings.renaming = Some("h1".into()));
+                root.set_settings_field(SettingsField::HeadingTitle, "進行中", cx);
                 root.save_heading_title(cx);
-                assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_empty());
-                root.settings.renaming = Some("h1".into());
-                root.set_value(HEADING_TITLE, &title_over_limit, cx);
+                assert!(
+                    root.settings_page(cx).renaming.is_none() && root.settings_page(cx).headings.pending.is_empty()
+                );
+                root.change_settings(cx, |settings| settings.renaming = Some("h1".into()));
+                root.set_settings_field(SettingsField::HeadingTitle, &title_over_limit, cx);
                 root.save_heading_title(cx);
-                assert_eq!(root.settings.renaming.as_deref(), Some("h1"));
-                assert!(root.settings.headings.pending.is_empty());
-                root.set_value(HEADING_TITLE, " 作業中 ", cx);
+                assert_eq!(root.settings_page(cx).renaming.as_deref(), Some("h1"));
+                assert!(root.settings_page(cx).headings.pending.is_empty());
+                root.set_settings_field(SettingsField::HeadingTitle, " 作業中 ", cx);
                 root.save_heading_title(cx);
                 let wire = next(root, cx);
                 assert_eq!(
                     (&wire["type"], &wire["id"], &wire["title"]),
                     (&"heading.rename".into(), &"h1".into(), &"作業中".into())
                 );
-                assert!(root.settings.renaming.is_none());
+                assert!(root.settings_page(cx).renaming.is_none());
 
                 root.move_heading("h2", -1, cx);
                 let wire = next(root, cx);
@@ -3415,12 +3478,12 @@ mod tests {
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 live.sync_watch();
                 let desktop = root.notify.clone();
-                let shown = |root: &Root| {
+                let shown = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
                     let told = live.machines.server.as_ref().unwrap().home_notification_kinds.as_deref().unwrap();
-                    root.settings.home_kinds.shown(told).to_vec()
+                    root.settings_page(cx).home_kinds.shown(told).to_vec()
                 };
                 let check_home = |root: &Root, expected: &[&str]| {
                     let Screen::Connected(live) = &root.screen else {
@@ -3433,9 +3496,9 @@ mod tests {
 
                 // Shown at once, and the next change is made from what is shown.
                 root.set_home_kind("permission", true, cx);
-                assert_eq!(shown(root), ["done", "permission", "error"]);
+                assert_eq!(shown(root, cx), ["done", "permission", "error"]);
                 root.set_home_kind("done", false, cx);
-                assert_eq!(shown(root), ["permission", "error"]);
+                assert_eq!(shown(root, cx), ["permission", "error"]);
                 let first: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 let second: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
@@ -3446,35 +3509,35 @@ mod tests {
                         &json!(["permission", "error"])
                     )
                 );
-                assert_eq!(root.settings.home_kinds.pending.len(), 2);
+                assert_eq!(root.settings_page(cx).home_kinds.pending.len(), 2);
 
                 // The second refused: gasho-hub's list shows again, and why is said.
                 root.ws_event(next_event(), cx);
-                assert_eq!(shown(root), ["done", "error"]);
+                assert_eq!(shown(root, cx), ["done", "error"]);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx).home_kinds.error.as_ref().map(SharedString::as_str),
                     Some("断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
                 root.ws_event(next_event(), cx);
-                assert!(root.settings.home_kinds.pending.is_empty());
+                assert!(root.settings_page(cx).home_kinds.pending.is_empty());
 
                 // The Hub sends an update from another client without a result for this client.
                 root.ws_event(next_event(), cx);
                 check_home(root, &["permission", "idle"]);
-                assert_eq!(shown(root), ["permission", "idle"]);
+                assert_eq!(shown(root, cx), ["permission", "idle"]);
                 root.set_home_kind("error", true, cx);
-                assert_eq!(root.settings.home_kinds.error, None);
+                assert_eq!(root.settings_page(cx).home_kinds.error, None);
                 let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["kinds"], json!(["permission", "idle", "error"]));
                 assert_eq!(root.notify, desktop);
 
                 // Offline, its switches cannot be turned; a change waiting for its answer goes back.
-                root.settings.connection_lost();
-                assert_eq!(shown(root), ["permission", "idle"]);
+                root.change_settings(cx, |settings| settings.connection_lost());
+                assert_eq!(shown(root, cx), ["permission", "idle"]);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx).home_kinds.error.as_ref().map(SharedString::as_str),
                     Some(&*result_lost())
                 );
 
@@ -3570,7 +3633,11 @@ mod tests {
                 });
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx)
+                        .home_kinds
+                        .error
+                        .as_ref()
+                        .map(SharedString::as_str),
                     Some(&*gasho_gpui::state::not_connected())
                 );
             });
@@ -3761,16 +3828,19 @@ mod tests {
                 let model = sent(&next(), "model", json!("second"));
                 root.settings_result(&model, &ok, cx);
                 let effort = sent(&next(), "effort", Value::Null);
-                assert!(root.settings.codex.pending.is_some(), "the effort is being put back");
+                assert!(
+                    root.settings_page(cx).codex.pending.is_some(),
+                    "the effort is being put back"
+                );
                 root.settings_result(&effort, &ok, cx);
-                assert!(root.settings.codex.pending.is_none());
+                assert!(root.settings_page(cx).codex.pending.is_none());
 
                 // Second's low is First's too: it stays, and the next change sent is the one asked for.
                 root.ws_event(server_update("second", Some("low")), cx);
                 root.set_agent_default(CODEX, AgentDefaultField::Model, Some("first"), cx);
                 let model = sent(&next(), "model", json!("first"));
                 root.settings_result(&model, &ok, cx);
-                assert!(root.settings.codex.pending.is_none(), "nothing more is sent");
+                assert!(root.settings_page(cx).codex.pending.is_none(), "nothing more is sent");
                 root.set_agent_default(CODEX, AgentDefaultField::Effort, Some("high"), cx);
                 sent(&next(), "effort", json!("high"));
 
@@ -3884,8 +3954,8 @@ mod tests {
                         },
                         cx,
                     );
-                    assert!(root.settings.antigravity.pending.is_none());
-                    assert!(root.settings.codex.pending.is_none());
+                    assert!(root.settings_page(cx).antigravity.pending.is_none());
+                    assert!(root.settings_page(cx).codex.pending.is_none());
                     root.ws_event(server_update(model, effort), cx);
                     root.go(Route::Home, cx);
                     root.go(Route::Settings, cx);
@@ -3914,7 +3984,7 @@ mod screen_tests {
     use super::super::anim::set_motion_reduced;
     use super::super::input::InputEvent;
     use super::super::tab_stops::reveal;
-    use super::super::{Route, SETTINGS_QUERY, parts::window_for_test, tests::root_for_test};
+    use super::super::{Route, parts::window_for_test, tests::root_for_test};
     use super::*;
 
     /// A working server that can start `agents` besides Claude Code, Codex's and Antigravity's listing `models`.
@@ -3962,14 +4032,14 @@ mod screen_tests {
     /// Scrolls to what is drawn as `selector`: Gasho Canary's settings are in a dialog lower than what 「表示」 holds.
     pub(super) fn scroll_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
         let bounds = at(cx, selector);
-        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        root.update(cx, |root, cx| reveal(bounds, [&root.settings_page(cx).scroll]));
         redraw(root, cx);
     }
 
     /// The settings of `category` shown.
     pub(super) fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
         root.update(cx, |root, cx| {
-            root.settings.nav.category = Some(category);
+            root.change_settings(cx, |settings| settings.nav.category = Some(category));
             cx.notify();
         });
         cx.run_until_parked();
@@ -3988,17 +4058,17 @@ mod screen_tests {
         assert!(why.top() > switch.top());
 
         root.update(cx, |root, cx| {
-            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            let told = |root: &Root, cx: &App| notify_problem(&root.notify, root.settings_page(cx)).is_some();
             assert_eq!(
-                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                root.settings_page(cx).notify_failed.as_ref().map(SharedString::as_str),
                 Some("この端末に通知を出せませんでした：no notification service")
             );
-            assert!(told(root));
+            assert!(told(root, cx));
             root.notify.enabled = false;
-            assert!(!told(root), "nothing is to be shown while they are off");
+            assert!(!told(root, cx), "nothing is to be shown while they are off");
             root.notify.enabled = true;
             root.notice_told(Ok(()), cx);
-            assert!(!told(root));
+            assert!(!told(root, cx));
         });
     }
 
@@ -4028,7 +4098,7 @@ mod screen_tests {
         let answer = |cx: &mut VisualTestContext, with: Result<(), String>| {
             answers.borrow().last().unwrap().try_send(with).unwrap();
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.settings.notify_failed.clone())
+            root.read_with(cx, |root, cx| root.settings_page(cx).notify_failed.clone())
         };
         assert_eq!(asked(), 0);
 
@@ -4058,12 +4128,18 @@ mod screen_tests {
 
     /// The control the keys are at, by its id among the screen's.
     pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-        cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
+        cx.update(|window, cx| {
+            root.read(cx)
+                .settings_page(cx)
+                .stops
+                .focused_id(window)
+                .map(|id| id.to_string())
+        })
     }
 
     fn stop(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> FocusHandle {
         let id = id.to_owned();
-        cx.update(|_, cx| root.read(cx).settings.stops.get(id, cx))
+        cx.update(|_, cx| root.read(cx).settings_page(cx).stops.get(id, cx))
     }
 
     fn live_of<T>(root: &Entity<Root>, cx: &mut VisualTestContext, f: impl FnOnce(&Live) -> T) -> T {
@@ -4099,9 +4175,9 @@ mod screen_tests {
         redraw(&root, cx);
         // 「表示」, long enough to scroll: in Gasho Canary the settings open at 「一般」, too short to.
         show(&root, cx, Category::Display);
-        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
-        root.update(cx, |root, _| {
-            root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
+        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.settings_page(cx).scroll.offset().y);
+        root.update(cx, |root, cx| {
+            root.settings_page(cx).scroll.set_offset(gpui::point(px(0.), px(-120.)))
         });
         redraw(&root, cx);
         assert_eq!(at(cx), px(-120.), "kept while the category shows");
@@ -4278,7 +4354,7 @@ mod screen_tests {
             sample.contains(&fold.center()),
             "the tools are in one fold of the sample"
         );
-        let entries = root.update(cx, |root, _| root.settings.sample().transcript.entries.len());
+        let entries = root.update(cx, |root, cx| root.settings_page(cx).sample().transcript.entries.len());
         assert_eq!(entries, 4);
         assert_eq!(
             transcript_group::group(&sample_entries()).len(),
@@ -4286,8 +4362,8 @@ mod screen_tests {
             "the request, the fold, the answer"
         );
         let opened = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.update(cx, |root, _| {
-                let sample = root.settings.sample_mut().map(|sample| sample.toggled.len());
+            root.update(cx, |root, cx| {
+                let sample = root.settings_page(cx).sample().toggled.len();
                 let session = root.detail_mut().map(|session| session.toggled.len());
                 (sample, session)
             })
@@ -4296,7 +4372,7 @@ mod screen_tests {
         cx.simulate_click(fold.center(), gpui::Modifiers::none());
         redraw(&root, cx);
         let after = opened(&root, cx);
-        assert_eq!(after.0, before.0.map(|n| n + 1), "the sample's fold");
+        assert_eq!(after.0, before.0 + 1, "the sample's fold");
         assert_eq!(after.1, before.1, "not the session's");
     }
     // 「一般」's 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): shown, and used by the message box, only while its
@@ -4310,7 +4386,7 @@ mod screen_tests {
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         root.update(cx, |root, _| root.path = Ok(path.clone()));
         root.update(cx, |root, cx| {
-            root.settings.nav.category = Some(Category::General);
+            root.change_settings(cx, |settings| settings.nav.category = Some(Category::General));
             cx.notify();
         });
         cx.run_until_parked();
@@ -4451,7 +4527,9 @@ mod screen_tests {
         assert_eq!(at(cx, "plugin-settings-github").size.height, folded.size.height);
 
         // Enter and Space act as they go down, and nothing more as they are let go.
-        let stop = root.read_with(cx, |root, cx| root.settings.stops.get("plugin-settings-github", cx));
+        let stop = root.read_with(cx, |root, cx| {
+            root.settings_page(cx).stops.get("plugin-settings-github", cx)
+        });
         cx.update(|window, cx| window.focus(&stop, cx));
         for (key, opens) in [("enter", true), ("space", false)] {
             // The key down alone.
@@ -4510,17 +4588,17 @@ mod screen_tests {
     fn tab_goes_from_the_fields_to_the_controls_beside_them(app: &mut TestAppContext) {
         let server = json!({"version": "1.0.0", "headings": []});
         let (root, cx) = screen(app, server, machine(&[], &json!([])));
-        let in_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
-            cx.update(|window, cx| root.read(cx).focus(index, cx).is_focused(window))
+        let in_field = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField| {
+            cx.update(|window, cx| root.read(cx).settings_field_focus(field, cx).is_focused(window))
         };
-        let to_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
-            cx.update(|window, cx| window.focus(&root.read(cx).focus(index, cx), cx));
+        let to_field = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField| {
+            cx.update(|window, cx| window.focus(&root.read(cx).settings_field_focus(field, cx), cx));
         };
         // The field's own Tab, as the window's subscription to it takes it.
-        let tab_from = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize, back: bool| {
+        let tab_from = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField, back: bool| {
             cx.update(|window, cx| {
                 root.update(cx, |root, cx| {
-                    root.input_event(index, &InputEvent::Tab { back }, window, cx)
+                    root.settings_field_event(field, &InputEvent::Tab { back }, window, cx)
                 })
             });
             redraw(root, cx);
@@ -4534,9 +4612,9 @@ mod screen_tests {
         };
         root.update(cx, |root, cx| root.go(Route::Settings, cx));
         redraw(&root, cx);
-        to_field(&root, cx, SETTINGS_QUERY);
+        to_field(&root, cx, SettingsField::Query);
         assert_eq!(
-            tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
+            tab_from(&root, cx, SettingsField::Query, false).as_deref(),
             Some(first),
             "the sidebar's search, then its categories, as gasho-web's buttons"
         );
@@ -4544,11 +4622,14 @@ mod screen_tests {
         cx.simulate_keystrokes("tab enter");
         redraw(&root, cx);
         assert_eq!(focused_stop(&root, cx).as_deref(), Some(second));
-        assert_eq!(root.read_with(cx, |root, _| root.settings.nav.category), Some(opened));
-        to_field(&root, cx, SETTINGS_QUERY);
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.settings_page(cx).nav.category),
+            Some(opened)
+        );
+        to_field(&root, cx, SettingsField::Query);
         cx.simulate_keystrokes("tab shift-tab");
         redraw(&root, cx);
-        assert!(in_field(&root, cx, SETTINGS_QUERY));
+        assert!(in_field(&root, cx, SettingsField::Query));
     }
 
     // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
@@ -4569,7 +4650,9 @@ mod screen_tests {
         assert_eq!(next()["effort"], EFFORTS[0].0, "the one after 既定");
         assert_eq!(focused_stop(&root, cx).as_deref(), Some("effort-tabs"));
         // Still 既定 until gasho-hub's answer comes, which lets it be picked again: ↑ goes round to the last.
-        root.update(cx, |root, _| root.settings.effort.pending = None);
+        root.update(cx, |root, cx| {
+            root.change_settings(cx, |settings| settings.effort.pending = None)
+        });
         redraw(&root, cx);
         cx.simulate_keystrokes("up");
         redraw(&root, cx);
@@ -4702,7 +4785,7 @@ mod screen_tests {
                 "id": "just-chat", "enabled": true, "manifest": {"api": "1.30", "name": "Just Chat"}
             }]))
             .unwrap();
-            root.settings.show_plugin("just-chat");
+            root.change_settings(cx, |settings| settings.show_plugin("just-chat"));
             cx.notify();
         });
         redraw(&root, cx);

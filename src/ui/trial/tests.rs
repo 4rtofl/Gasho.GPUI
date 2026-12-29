@@ -483,7 +483,7 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
 
     root.update(cx, |root, cx| {
         root.go(Route::Settings, cx);
-        root.settings.show_sidebar();
+        root.change_settings(cx, |settings| settings.show_sidebar());
     });
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
@@ -504,7 +504,7 @@ fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
         let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
         live.machines.server = Some(serde_json::from_value(server).expect("a server"));
         root.go(Route::Settings, cx);
-        root.settings.nav.show(Category::Claude);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Claude));
     });
     cx.run_until_parked();
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {

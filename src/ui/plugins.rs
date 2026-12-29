@@ -281,10 +281,16 @@ impl Root {
         self.plugins.update(cx, |plugins, _| change(&mut plugins.page))
     }
 
-    /// What the screen keeps changed, and is drawn again where it shows: on the screen alone, unless the settings are
-    /// open or a plugin's detail is, which are drawn as the window's state is.
+    /// What the screen keeps changed, and is drawn again where it shows: on the screen alone or in the settings, unless a
+    /// plugin's detail is open, which is drawn as the window's state is.
     pub(super) fn plugins_changed(&self, cx: &mut Context<Self>) {
-        if self.plugins_open() && !self.modal_open() {
+        if super::trial::settings_shown(self) && !self.dialog_open() {
+            self.update_settings(cx, |_| ());
+            // Behind them, where they are a dialog.
+            if self.plugins_open() {
+                self.plugins.update(cx, |_, cx| cx.notify());
+            }
+        } else if self.plugins_open() && !self.modal_open() {
             self.plugins.update(cx, |_, cx| cx.notify());
         } else {
             cx.notify();
@@ -632,7 +638,7 @@ impl Root {
     /// Opens a plugin's settings, on the settings screen at its section (gasho-web's `#/settings/p/<plugin>`).
     pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
         self.go(Route::Settings, cx);
-        self.settings.show_plugin(plugin);
+        self.change_settings(cx, |settings| settings.show_plugin(plugin));
         cx.notify();
     }
 

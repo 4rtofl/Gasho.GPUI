@@ -325,7 +325,7 @@ impl Root {
             MoreItem::Open(open) => self.open_sidebar_item(open, cx),
             MoreItem::Settings => {
                 self.pick_page(Route::Settings, cx);
-                self.settings.show_sidebar();
+                self.change_settings(cx, |settings| settings.show_sidebar());
             }
         }
         cx.notify();

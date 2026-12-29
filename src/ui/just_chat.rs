@@ -1463,11 +1463,11 @@ mod tests {
 
                 root.chat_settings(cx);
                 assert!(trial::settings_shown(root));
-                assert!(root.settings.plugin_shown(JustChat::ID));
+                assert!(root.settings_page(cx).plugin_shown(JustChat::ID));
                 // Pressed again, its section stays open.
                 root.go(Route::JustChat, cx);
                 root.chat_settings(cx);
-                assert!(root.settings.plugin_shown(JustChat::ID));
+                assert!(root.settings_page(cx).plugin_shown(JustChat::ID));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

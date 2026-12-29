@@ -138,9 +138,9 @@ fn a_setting_of_a_plugin_is_typed_in_over_the_keyboard() {
             unreachable!("the tests' window is connected")
         };
         live.machines.plugins = serde_json::from_value(plugins).expect("a plugin");
-        root.settings.show_plugin("p");
+        root.change_settings(cx, |settings| settings.show_plugin("p"));
         root.plugin_fields(cx);
-        root.settings.scroll.clone()
+        root.settings_page(cx).scroll.clone()
     });
     settle(&root, cx);
     to_end(&root, cx, &scroll);

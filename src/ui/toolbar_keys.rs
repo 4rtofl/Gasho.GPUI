@@ -121,7 +121,7 @@ impl Root {
             || self.files.stops.focused(window)
             || self.chat_stops().is_some_and(|chat| chat.focused(window))
             || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))
-            || (trial::settings_modal_open(self) && self.settings.focused(window))
+            || (trial::settings_modal_open(self) && self.settings_page(cx).focused(window))
         {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.

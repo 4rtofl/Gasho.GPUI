@@ -27,12 +27,12 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::parts::{run_until, window_for_test};
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
-use super::super::settings::Category;
+use super::super::settings::{Category, SettingsField};
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{
-    FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool,
-    URL, WORKTREE_NAME,
+    FOLDER_NAME, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool, URL,
+    WORKTREE_NAME,
 };
 use super::{asked_for_test, set_for_test};
 
@@ -795,8 +795,11 @@ fn a_heading_of_the_sidebar_is_named_over_the_keyboard_in_the_settings() {
             .collect();
         let server = json!({"version": "1.60.0", "headings": headings});
         live.machines.server = Some(serde_json::from_value(server).expect("a server"));
-        root.settings.nav.show(Category::Sidebar);
-        (root.inputs[HEADING_NEW].clone(), root.settings.scroll.clone())
+        root.change_settings(cx, |settings| settings.nav.show(Category::Sidebar));
+        (
+            root.settings.read(cx).fields[SettingsField::HeadingNew].clone(),
+            root.settings_page(cx).scroll.clone(),
+        )
     });
     settle(&root, cx);
     to_end(&root, cx, &scroll);
