@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
+use crate::i18n;
 use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
 use crate::plugin_host::{Ran, relays};
 use crate::state::MachineInfo;
@@ -77,10 +78,15 @@ impl Source {
     }
 }
 
-/// Why none of a view's parts can draw it.
-pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
+/// Why none of a view's parts can draw it, where no more is known.
+pub fn no_part_runs() -> String {
+    i18n::text("plugins-view-no-part").into()
+}
+
 /// The same, while one of them starts.
-pub const STARTING: &str = "起動しています…";
+pub fn starting() -> String {
+    i18n::text("plugins-view-starting").into()
+}
 
 /// Whether this app runs `info`'s app part.
 #[cfg(not(target_family = "wasm"))]
@@ -206,54 +212,58 @@ pub fn no_part(
         .chain((info.hub.iter().filter(|_| by_hub)).map(|hub| (hub.state, hub.error.as_deref())))
         .collect();
     if there.iter().any(|(state, _)| *state == PluginDaemonState::Stopped) {
-        return STARTING.to_owned();
+        return starting();
     }
     let Some(machine) = machine.filter(|_| by_daemon) else {
-        return why_still(&there).to_owned();
+        return why_still(&there);
     };
     let Some(server) = machines.iter().find(|m| m.id == machine) else {
-        return "この画面の working server が見つかりません。".to_owned();
+        return i18n::text("plugins-view-server-missing").into();
     };
     if !server.connected {
         return not_connected(server);
     }
     let why = match info.daemon.get(machine) {
-        Some(daemon) if daemon.state == PluginDaemonState::Old => return OLD_DAEMON.to_owned(),
+        Some(daemon) if daemon.state == PluginDaemonState::Old => return old_daemon(),
         // Its daemon.js, of plugin API 1.
-        Some(daemon) if daemon.state == PluginDaemonState::Running => "画面を出せない版が動いています".to_owned(),
-        Some(daemon) => daemon.error.clone().unwrap_or_else(|| daemon.state.label().to_owned()),
-        None => "入っていません".to_owned(),
+        Some(daemon) if daemon.state == PluginDaemonState::Running => i18n::text("plugins-view-why-old").into(),
+        Some(daemon) => (daemon.error.clone()).unwrap_or_else(|| daemon.state.label().into()),
+        None => i18n::text("plugins-view-why-not-there").into(),
     };
-    format!(
-        "{} で {} を使えないので、この画面を出せません（{why}）。",
-        server.name,
-        info.name()
+    i18n::text_with(
+        "plugins-view-unusable",
+        [
+            ("server", server.name.as_str().into()),
+            ("plugin", info.name().into()),
+            ("why", why.into()),
+        ],
     )
 }
 
 /// Why the daemon part of a view of `server` cannot draw it while that is away.
 pub fn not_connected(server: &MachineInfo) -> String {
-    format!("{} につながっていないので、この画面を出せません。", server.name)
+    i18n::text_with("plugins-view-server-offline", [("server", server.name.as_str().into())])
 }
 
 /// What a view's place says where the gasho-daemon is too old for its plugin.
-pub const OLD_DAEMON: &str =
-    "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+pub fn old_daemon() -> String {
+    i18n::text("plugins-view-old-daemon").into()
+}
 
 /// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
-fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
+fn why_still(parts: &[(PluginDaemonState, Option<&str>)]) -> String {
     let any = |of: PluginDaemonState| parts.iter().any(|(state, _)| *state == of);
     if any(PluginDaemonState::Failed) {
         (parts.iter())
             .filter(|(state, _)| *state == PluginDaemonState::Failed)
             .find_map(|(_, error)| *error)
-            .unwrap_or("プラグインを動かせませんでした。")
+            .map_or_else(|| i18n::text("plugins-view-part-failed").into(), str::to_owned)
     } else if any(PluginDaemonState::Old) {
-        OLD_DAEMON
+        old_daemon()
     } else if any(PluginDaemonState::Offline) {
-        "working server がオフラインです。"
+        i18n::text("common-working-server-offline").into()
     } else {
-        NO_PART
+        no_part_runs()
     }
 }
 

@@ -30,6 +30,10 @@ gpui_platform = { version = "0.3.0", default-features = false, features = ["x11"
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
 markdown = "1.0.0"
+# The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
+# bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2.5"
@@ -148,6 +152,8 @@ default = ["just-chat", "gasho-gpui-core/default"]
 just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 canary = [
+    "dep:syntect",
+    "dep:two-face",
     "dep:encoding_rs",
     "dep:gasho-wasm-host",
     "dep:futures",

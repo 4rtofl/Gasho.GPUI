@@ -7,12 +7,14 @@
 //! app's connection, which the app makes again by itself, and the run waits until it is past its trial). A failure
 //! does not stop the rest.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use web_time::Instant;
 
-use crate::state::{LatestVersions, MachineInfo, Machines, RESULT_LOST, ServerInfo};
+use crate::i18n;
+use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo, result_lost};
 
 /// How long to wait for one working server's update before going on to the next.
 pub const WAIT: Duration = Duration::from_secs(10 * 60);
@@ -92,7 +94,7 @@ pub fn targets(machines: &Machines) -> Vec<UpdateTarget> {
         })
         .map(|version| UpdateTarget {
             machine: None,
-            name: "Gasho サーバー".into(),
+            name: i18n::text("common-gasho-server").into(),
             version,
             back: false,
         });
@@ -148,18 +150,18 @@ pub fn app_changes_url(from: &str, to: &str) -> String {
 /// A trial's length as the screen says it: in minutes when whole ones, else in seconds (gasho-web's `trialLength`).
 pub fn trial_length(ms: f64) -> String {
     if ms % 60_000. == 0. {
-        format!("{}分", ms / 60_000.)
+        i18n::text_with("devices-minutes", [("count", i18n::plain(ms / 60_000.))])
     } else {
-        format!("{}秒", (ms / 1000.).round())
+        i18n::text_with("devices-seconds", [("count", i18n::plain((ms / 1000.).round()))])
     }
 }
 
 /// What a working server's row says while its new gasho-daemon is on trial (gasho-web's `trialLabel`).
 pub fn trial_label(trial_ms: Option<f64>) -> String {
-    let length = trial_ms
-        .map(|ms| format!("{}ほど。", trial_length(ms)))
-        .unwrap_or_default();
-    format!("新しいバージョンを確かめています（{length}起動できなければ、自動で前のバージョンに戻ります）")
+    match trial_ms {
+        Some(ms) => i18n::text_with("devices-trial-for", [("length", trial_length(ms).into())]),
+        None => i18n::text("devices-trial").into(),
+    }
 }
 
 /// A line of 「すべて更新」's dialog: what it updates, from and to which version, and what waits on it.
@@ -212,15 +214,18 @@ pub fn items(machines: &Machines, targets: &[UpdateTarget]) -> Vec<UpdateItem> {
 pub fn all_title(items: &[UpdateItem]) -> String {
     let count = items.len();
     match items.split_first() {
-        Some((first, rest)) if rest.iter().all(|item| item.to == first.to) => {
-            format!("{count} つを {} に更新しますか？", first.to)
-        }
-        _ => format!("{count} つを更新しますか？"),
+        Some((first, rest)) if rest.iter().all(|item| item.to == first.to) => i18n::text_with(
+            "devices-update-all-title-to",
+            [("count", count.into()), ("version", first.to.as_str().into())],
+        ),
+        _ => i18n::text_with("devices-update-all-title", [("count", count.into())]),
     }
 }
 
 /// What 「すべて更新」's dialog says under the list.
-pub const ALL_NOTE: &str = "上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。";
+pub fn all_note() -> Cow<'static, str> {
+    i18n::text("devices-update-all-note")
+}
 
 /// Where a working server's update stands, as 「すべて更新」 waits for it before the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -429,7 +434,7 @@ impl UpdateAll {
     /// connected again.
     pub fn connection_lost(&mut self) {
         if self.running.as_ref().is_some_and(|r| r.request.is_some()) {
-            self.fail_to_start(RESULT_LOST);
+            self.fail_to_start(&result_lost());
         }
     }
 
@@ -455,9 +460,7 @@ impl UpdateAll {
             match hub_outcome(machines.server.as_ref(), online, &version, running.hub_before) {
                 Outcome::Running => {
                     if now.saturating_duration_since(running.since) >= WAIT {
-                        self.fail(format!(
-                            "{version} への更新が10分たっても終わらないので、待たずに次に進みました。"
-                        ));
+                        self.give_up();
                     }
                 }
                 Outcome::Done | Outcome::Failed | Outcome::Gone => self.running = None,
@@ -476,8 +479,7 @@ impl UpdateAll {
         match update_outcome(machine, &version, running.failed_before, running.seen) {
             Outcome::Running => {
                 if now.saturating_duration_since(running.since) >= WAIT {
-                    let why = format!("{version} への更新が10分たっても終わらないので、待たずに次に進みました。");
-                    self.fail(why);
+                    self.give_up();
                 }
             }
             // "Failed": the row says why, as for an update of its own.
@@ -487,13 +489,17 @@ impl UpdateAll {
 
     fn fail_to_start(&mut self, error: &str) {
         if let Some(running) = self.running.take() {
-            let why = format!("{} への更新を始められませんでした。{error}", running.target.version);
+            let version = running.target.version.as_str().into();
+            let why = i18n::text_with("devices-not-started", [("version", version), ("why", error.into())]);
             self.failures.insert(running.target.machine, why);
         }
     }
 
-    fn fail(&mut self, why: String) {
+    /// The update waited for took longer than [`WAIT`].
+    fn give_up(&mut self) {
         if let Some(running) = self.running.take() {
+            let version = running.target.version.as_str().into();
+            let why = i18n::text_with("devices-gave-up", [("version", version)]);
             self.failures.insert(running.target.machine, why);
         }
     }

@@ -11,13 +11,6 @@ use gasho_gpui::trial::orchestration::settings::{DefaultLimits, LimitOf};
 
 use super::*;
 
-const TITLE: &str = "利用枠が少ないとき";
-const ABOUT: &str = concat!(
-    "上限で止まる前に、ほかのモデルに替える割合です。",
-    "任せた作業は自動で替わり、司令塔は確かめてから替わります。どの端末でも同じです。"
-);
-const WORKER_ABOUT: &str = "この割合まで使うと、作業を自動で役割の次の候補に替えます";
-const COMMANDER_ABOUT: &str = "この割合まで使うと、ほかのモデルに引き継ぐかを、会話の画面で確かめます";
 /// The width of the fields: 「90%（既定）」 is on one line in their lists too.
 const SHARE: f32 = 136.;
 
@@ -28,8 +21,8 @@ pub(super) fn card(drawn: &Drawn) -> Option<Div> {
         drawn
             .section(
                 "orchestration-limits",
-                ("gauge", TITLE),
-                ABOUT,
+                ("gauge", "orchestration-limits"),
+                "orchestration-limits-about",
                 None,
                 notes(drawn.unkept_at(&Place::Limits)),
             )
@@ -41,8 +34,18 @@ pub(super) fn card(drawn: &Drawn) -> Option<Div> {
 
 fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
     let (key, name, about, usual) = match of {
-        LimitOf::Worker => ("worker", "任せた作業", WORKER_ABOUT, built_in.worker),
-        LimitOf::Commander => ("commander", COMMANDER, COMMANDER_ABOUT, built_in.commander),
+        LimitOf::Worker => (
+            "worker",
+            "orchestration-limits-worker",
+            "orchestration-limits-worker-about",
+            built_in.worker,
+        ),
+        LimitOf::Commander => (
+            "commander",
+            "orchestration-commander",
+            "orchestration-limits-commander-about",
+            built_in.commander,
+        ),
     };
     let now = drawn.set.limit(built_in, of);
     // One set elsewhere may be any whole number.
@@ -52,7 +55,7 @@ fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
     let options = (shares.iter())
         .map(|&share| {
             SelectOption::new(if share == usual {
-                format!("{share}%（既定）")
+                i18n::text_with("orchestration-limits-default", [("share", plain(share))])
             } else {
                 format!("{share}%")
             })
@@ -68,7 +71,10 @@ fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
         )
         .small();
     labelled(
-        div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(name),
+        div()
+            .tw_text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .child(i18n::text(name)),
         28.,
         div()
             .flex()
@@ -81,7 +87,7 @@ fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
                     .debug_selector(move || format!("orchestration-limit-{key}-{now}"))
                     .child(field),
             )
-            .child(div().text_color(MUTED_FG()).child(about)),
+            .child(div().text_color(MUTED_FG()).child(i18n::text(about))),
         drawn.wide,
     )
 }
