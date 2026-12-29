@@ -16,6 +16,7 @@ use gpui::{
 use serde_json::json;
 
 use super::super::detail::layer_tests::Written;
+use super::super::file_viewer::tests::window::hub_answered;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
@@ -774,6 +775,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
         pressed(root, &hub, cx);
     });
+    hub_answered(&root, cx);
     redraw(&root, cx);
     assert!(cx.debug_bounds("file-viewer").is_some());
     let menu_open = root.update(cx, |root, cx| {
@@ -799,6 +801,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         });
         cx.run_until_parked();
         root.update(cx, |root, cx| pressed(root, &hub, cx));
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
         assert_eq!(bubble_open(&root, cx), written, "written: {written}");
@@ -826,6 +829,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
                 }
             });
         });
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
     }

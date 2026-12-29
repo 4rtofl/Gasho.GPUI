@@ -1094,7 +1094,7 @@ fn tab_bar(
             )
         });
     // Its own while the tabs do not scroll, for where they lie.
-    let row = (scroll.cloned()).or_else(|| super::window_controls::shown().then(ScrollHandle::new));
+    let row = (scroll.cloned()).or_else(|| super::window_controls::places().then(ScrollHandle::new));
     div()
         .debug_selector(|| "tab-bar".into())
         .flex_none()
@@ -1102,6 +1102,8 @@ fn tab_bar(
         .flex()
         .items_center()
         .when(room, |b| b.pr(px(super::window_controls::WIDTH)))
+        // Beside the folded sidebar, on macOS, it begins past the window's three buttons.
+        .when_some(super::traffic_lights::tabs_room(), |b, room| b.pl(px(room)))
         .border_b_1()
         .border_color(border())
         .child(
@@ -1116,7 +1118,7 @@ fn tab_bar(
                     None => tabs,
                 })
                 .children(
-                    row.filter(|_| super::window_controls::shown())
+                    row.filter(|_| super::window_controls::places())
                         .map(|row| super::window_controls::along("tabs-drag", row)),
                 )
                 .when_some(scroll.cloned(), |b, scroll| b.child(wheel_across(scroll, cx))),

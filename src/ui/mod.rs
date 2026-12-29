@@ -113,13 +113,11 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../tests/common/mod.rs"]
-mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
+pub mod traffic_lights;
 mod trail;
 mod trial;
 mod unanswered;
@@ -182,6 +180,8 @@ use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui_test_support as test_hub;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px,
@@ -5582,8 +5582,8 @@ impl Root {
 
     /// A press in the conversation starts picking its text there (a word with two clicks, a paragraph with three), or
     /// with Shift, moves the pick's end there. The terminal gives up the focus to the window, as to a page's text
-    /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
-    /// may have just taken it (a field, a link).
+    /// pressed, for Ctrl+C to copy what is picked and not to interrupt, and a table in the file panel, for it not to
+    /// copy its cell; what else has it keeps it, as what is pressed may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if trial::press_beside_plugin_views(self, event.click_count, cx) {
             return;
@@ -5597,7 +5597,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window) || trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5637,7 +5637,10 @@ impl Root {
             return;
         }
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
-            trial::picked_of_viewed_file(self)
+            trial::picked_of_viewed_file(self, cx)
+        } else if trial::file_text_focused(self, window) {
+            // The table in the file panel copies the cell picked in it.
+            None
         } else {
             self.picked_text(cx)
         };
@@ -6055,7 +6058,7 @@ impl Render for Root {
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
             && !trial::file_encoding_focused(self, window, cx)
-            && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
+            && !trial::file_text_focused(self, window)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(matches!(
@@ -6124,6 +6127,22 @@ impl Render for Root {
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
         trial::candidates_sorting_frame(self, window, cx);
+        // Before the places the window is dragged by: on macOS they are the app's too.
+        traffic_lights::lay(self, window);
+        if let Screen::Connected(live) = &self.screen {
+            // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
+            let tabs_first = matches!(
+                live.route,
+                Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
+            );
+            #[cfg(feature = "just-chat")]
+            let chat_stopped = just_chat::stopped(live).is_some();
+            #[cfg(not(feature = "just-chat"))]
+            let chat_stopped = false;
+            // What is told over the page is at the window's top in its place.
+            let told_over = live.protocol.is_some() || live.list_unread || self.notice.is_some() || chat_stopped;
+            traffic_lights::new_page(tabs_first, told_over);
+        }
         window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
@@ -6279,6 +6298,8 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .children(chat_stopped)
+            // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
+            .children(traffic_lights::band())
             .when(self.sidebar.narrow, |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -6364,7 +6385,18 @@ impl Render for Root {
                     .h_full()
                     .flex_none()
                     .flex()
-                    .child(sidebar::render(self, live, self.accounts.shown(), cx))
+                    .map(|b| match traffic_lights::corner() {
+                        // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
+                        Some(corner) => b.flex_col().child(corner).child(
+                            div()
+                                .debug_selector(|| "sidebar-beside".into())
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                        ),
+                        None => b.child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                    })
                     .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
                         b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
                     }),
@@ -7675,6 +7707,7 @@ impl Root {
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewed(cx),
+            // Before the images: a table takes ← and → too.
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}

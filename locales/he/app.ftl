@@ -359,6 +359,8 @@ app-ws-closed-why = { "\u200F" }gasho-hub סגר את החיבור ({ $code }: {
 app-ws-cut = החיבור ל-gasho-hub נותק
 app-ws-kind = לא ניתן להמתין לחיבור מהסוג הזה
 app-ws-address = לא נמצאה כתובת עבור { $host }
+app-ws-full = השליחה נכשלה, כי gasho-hub לא מקבל הודעות
+app-ws-too-large = שליחת ההודעה נכשלה, כי היא גדולה מדי
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

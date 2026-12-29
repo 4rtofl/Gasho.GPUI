@@ -277,6 +277,10 @@ pub(super) fn band(narrow: bool) -> Div {
         .when(super::window_controls::shown(), |b| {
             b.pr(px(super::window_controls::WIDTH + if narrow { 12. } else { 16. }))
         })
+        // In a narrow window it begins past the three buttons of macOS, which lie over the window's top left.
+        .when(narrow && super::traffic_lights::over_window(), |b| {
+            b.pl(px(super::traffic_lights::ROOM))
+        })
         .py_2()
         .border_b_1()
         .border_color(border())

@@ -365,6 +365,8 @@ app-ws-closed-why = أغلق gasho-hub الاتصال ({ $code }: { $reason })
 app-ws-cut = انقطع الاتصال بـ gasho-hub
 app-ws-kind = لا يمكن الانتظار على هذا النوع من الاتصالات
 app-ws-address = لا يمكن العثور على عنوان لـ { $host }
+app-ws-full = تعذّر الإرسال لأن gasho-hub لا يستقبل الرسائل
+app-ws-too-large = تعذّر إرسال الرسالة لأنها كبيرة جدًا
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 
