@@ -19,7 +19,7 @@ use ashpd::zbus::Message;
 use ashpd::zbus::zvariant::serialized::{Context, Data};
 use ashpd::zbus::zvariant::{LE, Value};
 use gasho_gpui_core::i18n::{ENGLISH, JAPANESE, use_language};
-use gasho_gpui_core::notify::{Desktop, Notice};
+use gasho_gpui_core::notify::{Desktop, Notice, Press};
 
 /// The most threads that wait for a click.
 const CAP: usize = 8;
@@ -186,6 +186,16 @@ fn close(service: &Shared, id: u32) {
     send(&signal("NotificationClosed", &(id, 2_u32)), connection, &mut service);
 }
 
+/// The person clicks the notification, and the service has a token for the app's window, as mako does on Wayland.
+fn click_with_token(service: &Shared, id: u32, token: &str) {
+    {
+        let mut service = service.lock().unwrap();
+        let connection = service.on_screen[&id];
+        send(&signal("ActivationToken", &(id, token)), connection, &mut service);
+    }
+    click(service, id);
+}
+
 /// The person clicks the notification, which closes it.
 fn click(service: &Shared, id: u32) {
     {
@@ -230,11 +240,14 @@ fn waiting() -> usize {
         .count()
 }
 
+/// The title of the notification that was clicked, and its press.
+type Opened = (String, Press);
+
 /// The desktop notifications of the app, and what became of them.
 struct App {
     desktop: Desktop,
     told: mpsc::Receiver<Result<(), String>>,
-    clicked: (mpsc::Sender<String>, mpsc::Receiver<String>),
+    clicked: (mpsc::Sender<Opened>, mpsc::Receiver<Opened>),
 }
 
 impl App {
@@ -261,8 +274,8 @@ impl App {
         let (clicked, title) = (self.clicked.0.clone(), title.to_owned());
         self.desktop.show(
             notice,
-            Box::new(move || {
-                clicked.send(title).ok();
+            Box::new(move |press| {
+                clicked.send((title, press)).ok();
             }),
         );
         self.told
@@ -276,7 +289,17 @@ impl App {
 
     #[track_caller]
     fn assert_opens(&self, title: &str) {
-        assert_eq!(self.clicked.1.recv_timeout(Duration::from_secs(10)).unwrap(), title);
+        self.assert_opens_by(title, None);
+    }
+
+    /// Opens the one of `title`, by the `token` the service told.
+    #[track_caller]
+    fn assert_opens_by(&self, title: &str, token: Option<&str>) {
+        let press = Press {
+            activation_token: token.map(Into::into),
+        };
+        let opened = self.clicked.1.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(opened, (title.to_owned(), press));
     }
 
     fn assert_opens_nothing(&self) {
@@ -357,4 +380,21 @@ fn a_session_s_notifications_take_one_place_and_the_click_opens_the_latest() {
     assert_ne!(next.id, first.id);
     click(&service, next.id);
     app.assert_opens("next");
+}
+
+// 4rtofl/Gasho.GPUI#1061
+#[test]
+fn the_click_comes_with_the_token_told_before_it_also_on_one_that_took_the_place_of_another() {
+    let (_turn, service) = service();
+    let app = App::start();
+    let first = app.show(&service, "s1", "n0");
+    click_with_token(&service, first.id, "of n0");
+    app.assert_opens_by("n0", Some("of n0"));
+
+    let next = app.show(&service, "s1", "n1");
+    let replaced = app.show(&service, "s1", "n2");
+    assert_eq!(replaced.id, next.id);
+    click_with_token(&service, next.id, "of n2");
+    app.assert_opens_by("n2", Some("of n2"));
+    app.assert_opens_nothing();
 }

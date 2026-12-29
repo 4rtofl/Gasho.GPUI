@@ -209,11 +209,11 @@ export function workspace(): string {
 }
 
 /**
- * How clippy is run in the folder `dir`: on both crates of the app, with the clippy.toml there. A crate in a folder of its
- * own (crates/core) is linked to the repository's, whose clippy.toml clippy would find first.
+ * How clippy is run in the folder `dir`: on the crates of the app, with the clippy.toml there. A crate in a folder of its
+ * own (in crates/) is linked to the repository's, whose clippy.toml clippy would find first.
  */
 export function clippy(dir: string): { args: string[]; env: Record<string, string> } {
-  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
+  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "-p", "gasho-gpui-primitives", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
 }
 
 function cargo(dir: string, command: string[], after: string[] = [], env: Record<string, string> = {}): void {
