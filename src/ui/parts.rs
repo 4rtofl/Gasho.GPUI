@@ -42,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, window_controls,
+    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -517,6 +517,8 @@ impl Shell {
     /// All the window shows, in `el`, which is as large as what is seen of it.
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
+        // On macOS: where the window's three buttons lie over it, and where it is dragged by.
+        let lights = traffic_lights::lay(root, window);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -537,6 +539,19 @@ impl Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(lights.is_some(), |b| {
+                // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
+                b.when(lights == Some(traffic_lights::Place::Top), |b| {
+                    b.child(
+                        traffic_lights::row("window-drag-top", traffic_lights::ROW)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0(),
+                    )
+                })
+                .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
+            })
             .when(window_controls::shown(), |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));

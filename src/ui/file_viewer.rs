@@ -917,6 +917,10 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .px(px(if wide { 12. } else { 8. }))
                 // It ends where the window's own buttons begin, which are drawn over it.
                 .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 8.)))
+                // It begins past the three buttons of macOS, which lie over the window's top left.
+                .when(super::traffic_lights::over_window(), |b| {
+                    b.pl(px(super::traffic_lights::ROOM))
+                })
                 .py(px(6.))
                 .child(
                     div()
