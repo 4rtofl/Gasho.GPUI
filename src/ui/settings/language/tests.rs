@@ -43,7 +43,7 @@ const IN_TOKI_PONA: [&str; 7] = [
     "sitelen toki 14px",
     "Gasho (nanpa wan)",
     "suli pi sitelen toki",
-    "ni li sitelen toki lon tenpo pali. sitelen lon poki sitelen li ante ala. nasin ni li lon ilo ni taso.",
+    "ni li suli pi sitelen toki lon tenpo pali, li suli pi sitelen lon ilo sin. sitelen pi poki sitelen en nena li ante ala. nasin ni li lon ilo ni taso.",
     "o alasa e nasin toki",
     "tenpo la mi ken ala luka e nena pi kama insa. o alasa e tan. o pona e ona",
 ];

@@ -236,7 +236,7 @@ test("a language added is checked as the others are", () => {
 
 test("a word that is not in a language's glossary fails where the glossary lists the words it has", () => {
   const project = new Project();
-  project.edit("src/i18n.rs", "pub static JAPANESE", 'pub static TOKI_PONA: Language = language!("tok", "toki pona");\npub static JAPANESE');
+  project.edit("crates/core/src/i18n.rs", "pub static JAPANESE", 'pub static TOKI_PONA: Language = language!("tok", "toki pona");\npub static JAPANESE');
   project.edit("locales/ja/home.ftl", "home-title = ホーム", "home-title = GitHub のホーム");
   project.edit("locales/en/home.ftl", "home-title = Home", "home-title = Home of GitHub");
   for (const [tag, name] of [["ja", "トキポナ"], ["en", "Toki Pona"]]) {

@@ -148,6 +148,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | ビューアー | `lukin suli` | 大きく見ること |
 | ファイル・フォルダー | `lipu`・`poki` | |
 | 圧縮ファイル | `lipu poki` | ファイルの入ったファイル |
+| メール・添付 | `lipu toki`・`lipu poka` | 話のファイル・横のファイル |
 | 画像・動画・図 | `sitelen`・`sitelen tawa`・`sitelen` | |
 | 表 | `lipu nanpa` | |
 | 画面（Senju） | `sitelen ilo` | 見るは `lukin`、操作するは `lawa` |

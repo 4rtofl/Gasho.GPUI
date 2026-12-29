@@ -62,6 +62,13 @@ files-wrap-tip = linja li suli la o tu e ona
 files-too-large = lipu li suli ike. tan ni la mi lukin ala e ona ({ $size }). lipu sitelen li ken 1MB, sitelen li ken 5MB.
 files-not-text = ni li lipu sitelen ala (anu nasin sitelen ona li UTF-8 ala). tan ni la mi lukin ala e ona.
 files-empty-file = lipu ni li jo e ala.
+files-encoding-auto = ilo li sona
+files-view-only = lukin taso
+files-view-only-tip = lipu li pona lon nasin UTF-8 la sina ken ante e ona, li ken awen e ona
+files-crlf-view-only = pini linja pi lipu ni li CRLF.
+files-loading = mi lukin…
+files-line-too-long = linja wan li suli mute. tan ni la mi pana ala e ona. nasin sitelen li ike la o ante e ona lon poki sewi.
+files-not-text-in-encoding = mi ken ala lukin e lipu ni kepeken nasin sitelen. tan ni la mi pana ala e ona. o ante e nasin sitelen lon poki sewi. ken la ona li pona.
 
 ## Saving a file
 

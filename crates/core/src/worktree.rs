@@ -36,6 +36,8 @@ pub struct WorktreeSession {
     pub last_used: f64,
     /// It waits for an answer: its status says so, or it has permission requests.
     pub waiting: bool,
+    /// The worktree's tabs have it ([`crate::trial::in_tabs`]).
+    pub tab: bool,
 }
 
 /// A row of the sidebar: a worktree on a working server and the sessions in it.
@@ -117,13 +119,14 @@ impl WorktreeEntry {
         .map_or(WorktreeStatus::Unknown, |(_, shown)| shown)
     }
 
-    /// The session to open for it: `last` (the one it had open last) while it is in it, else the one used last.
+    /// The session to open for it: `last` (the one it had open last) while it is in it, else the one of its tabs used
+    /// last.
     pub fn session_to_open(&self, last: Option<&str>) -> Option<&str> {
         if let Some(last) = last.and_then(|l| self.sessions.iter().find(|s| s.session_id == l)) {
             return Some(&last.session_id);
         }
         let mut latest: Option<&WorktreeSession> = None;
-        for s in &self.sessions {
+        for s in self.sessions.iter().filter(|s| s.tab) {
             if latest.is_none_or(|l| s.last_used > l.last_used) {
                 latest = Some(s);
             }
@@ -513,6 +516,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
                 status: shown_status(s),
                 last_used: s.last_activity_at.or(s.started_at).unwrap_or(0.),
                 waiting: s.status == SessionStatus::Waiting || !s.permission_requests.is_empty(),
+                tab: crate::trial::in_tabs(machine, s),
             };
             // One started in the folder of the session that started it (an orchestrator's that only reads) does not tell
             // where the worktree is from.
