@@ -264,6 +264,62 @@ fn a_message_the_session_s_screen_shows_was_sent(app: &mut TestAppContext) {
     assert_eq!((told(&view, cx), drawn(cx)), (None, false));
 }
 
+/// One of comments on a page (4rtofl/Gasho.GPUI#817), kept with them so: what becomes of it in a view is what becomes of
+/// the comments, which may have been sent until then. They go from their stack as the conversation of the view shows it
+/// and as it is put back in the view's box, and are to be sent again as it is closed there and as a later one is
+/// delivered.
+#[test]
+fn what_becomes_in_a_view_of_a_message_of_comments_becomes_of_the_comments() {
+    let of = ("m1".to_owned(), "s2".to_owned());
+    for (what, left) in [
+        ("shown", (0, 0)),
+        ("putback", (0, 0)),
+        ("closesaid", (1, 1)),
+        ("later", (1, 1)),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = embedding(&mut app);
+        let view = showing(&root, &sent, with_conversation(), cx);
+        next(&sent, "transcript.get");
+        let first = said("a", "assistant", "直しました");
+        says(&root, page("s2", std::slice::from_ref(&first), 0, 1), cx);
+        redraw(&root, cx);
+        root.update(cx, |root, _| {
+            root.comment_sent_for_test(&of, "r1");
+            root.sending_inputs
+                .push(Sending::for_test(("m1", "s2"), "r1", "コメント"));
+        });
+        loses(&root, cx);
+        comes_back(&root, &sent, with_conversation(), cx);
+        next(&sent, "transcript.get");
+        says(&root, page("s2", &[first], 0, 1), cx);
+        redraw(&root, cx);
+        let comments = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.comments_left_for_test(&of));
+        assert_eq!(comments(cx), (1, 0), "{what}");
+        assert_eq!(kept(&root, "s2", cx), ["コメント"], "{what}");
+
+        let recorded = |text: &str, cx: &mut VisualTestContext| {
+            says(
+                &root,
+                json!({"type": "transcript.append", "machine": "m1", "sessionId": "s2",
+                    "entries": [said("v", "user", text)]}),
+                cx,
+            );
+            redraw(&root, cx);
+        };
+        match what {
+            "shown" => recorded("コメント", cx),
+            "later" => {
+                sends_unwritten(&root, &view, &sent, "次の指示", cx);
+                recorded("次の指示", cx);
+            }
+            button => presses(&root, &view, button, cx),
+        }
+        assert!(kept(&root, "s2", cx).is_empty(), "{what}");
+        assert_eq!(comments(cx), left, "{what}");
+    }
+}
+
 /// It goes on with its session under the id /clear gave it, lost before that or after.
 #[test]
 fn a_message_that_may_not_have_been_sent_goes_on_as_its_session_is_cleared() {
