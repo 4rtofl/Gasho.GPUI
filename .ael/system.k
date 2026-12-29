@@ -132,6 +132,7 @@ ael.Component("hub_client") {
 
 impl.Bind(ref.component("hub_client")) {
     owns = [
+        impl.glob("crates/core/src/connection_controller.rs", purpose = "接続のライフサイクルの状態機械と、gasho-hub の場所を答える口（HubEndpointProvider）")
         impl.glob("crates/core/src/http.rs")
         impl.glob("crates/core/src/http/**")
         impl.glob("crates/core/src/hub.rs")
