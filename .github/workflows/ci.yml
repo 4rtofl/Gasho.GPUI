@@ -194,8 +194,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          # 【一時的】4rtofl/Gasho.GPUI#1078 の計測。キャッシュが一致した形を測るために、PR でも保存する。測り終えたら戻す。
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             wasm-probe
@@ -321,6 +320,123 @@ jobs:
         run: cargo test --workspace --locked
       - name: test (canary)
         run: cargo test --workspace --locked --features canary
+
+  # 【一時的】4rtofl/Gasho.GPUI#1078 の計測。キャッシュを保存せずに、1 つの job の中で、依存を一から組み（main の回）、
+  # workspace の crate の成果物だけを消して組み直す（キャッシュが一致した PR の回。rust-cache も、保存の前にそれらを消す）。
+  # 測り終えたら消す。
+  linux-sim:
+    name: sim linux ${{ matrix.deps }}
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: 0
+    strategy:
+      fail-fast: false
+      matrix:
+        deps: [base, opt1]
+    steps:
+      - name: Ubuntu 22.04's libraries and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.deps == 'opt1'
+        name: the dependencies' optimization
+        shell: bash
+        run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - name: the tests' component
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
+      - name: cold test
+        continue-on-error: true
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: cold test (canary)
+        continue-on-error: true
+        run: cargo test --workspace --locked --features canary --no-fail-fast
+      - name: cold native
+        run: cargo clean --locked -p gasho-gpui && node scripts/native.ts
+        env:
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - name: size cold
+        run: du -sm target
+      - name: as the cache keeps it
+        run: cargo clean --locked -p gasho-gpui -p gasho-gpui-core -p gasho-gpui-test-support -p gasho-gpui-just-chat && du -sm target
+      - name: warm test
+        continue-on-error: true
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: warm test (canary)
+        continue-on-error: true
+        run: cargo test --workspace --locked --features canary --no-fail-fast
+      - name: warm room for the archive
+        run: cargo clean --locked -p gasho-gpui
+      - name: warm native
+        run: node scripts/native.ts
+        env:
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - name: warm archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_NATIVE_FEATURES: canary
+
+  other-sim:
+    name: sim windows ${{ matrix.deps }}
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      CARGO_INCREMENTAL: 0
+    strategy:
+      fail-fast: false
+      matrix:
+        deps: [base, opt1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: matrix.deps == 'opt1'
+        name: the dependencies' optimization
+        shell: bash
+        run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      - name: cold clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cold clippy (canary)
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+      - name: the tests' component
+        shell: bash
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
+      - name: cold test
+        continue-on-error: true
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: cold test (canary)
+        continue-on-error: true
+        run: cargo test --workspace --locked --features canary --no-fail-fast
+      - name: as the cache keeps it
+        shell: bash
+        run: du -sm target && cargo clean --locked -p gasho-gpui -p gasho-gpui-core -p gasho-gpui-test-support -p gasho-gpui-just-chat && du -sm target
+      - name: warm clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: warm clippy (canary)
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+      - name: warm test
+        continue-on-error: true
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: warm test (canary)
+        continue-on-error: true
+        run: cargo test --workspace --locked --features canary --no-fail-fast
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
