@@ -133,6 +133,8 @@ pub enum Place {
     Corner,
     /// The left of the top bar of a narrow window; a row over the logo of its drawer.
     TopBar,
+    /// The left of the bar of a panel, which has it in place of the top bar of a narrow window.
+    PanelBar,
     /// The window's top, with no sidebar.
     Top,
 }
@@ -142,7 +144,7 @@ impl Place {
     pub fn row(self) -> f32 {
         match self {
             Self::TopBar => sidebar::TOP_BAR,
-            Self::Sidebar | Self::Corner | Self::Top => ROW,
+            Self::Sidebar | Self::Corner | Self::PanelBar | Self::Top => ROW,
         }
     }
 }
@@ -166,7 +168,13 @@ fn place_of(root: &Root, window: &Window) -> Option<Place> {
         return None;
     }
     Some(match &root.screen {
-        Screen::Connected(_) if sidebar::is_narrow(f32::from(super::touch::room(window).width)) => Place::TopBar,
+        Screen::Connected(_) if sidebar::is_narrow(f32::from(super::touch::room(window).width)) => {
+            if super::trial::panel_has_bar(root) {
+                Place::PanelBar
+            } else {
+                Place::TopBar
+            }
+        }
         Screen::Connected(_) if root.sidebar.collapsed => Place::Corner,
         Screen::Connected(_) => Place::Sidebar,
         _ => Place::Top,
@@ -236,7 +244,7 @@ pub(super) fn corner() -> Option<Div> {
 /// How high the row over the sidebar's logo is, if it has one: beside the page, and in a narrow window's drawer.
 pub(super) fn sidebar_row() -> Option<f32> {
     match place()? {
-        place @ (Place::Sidebar | Place::TopBar) => Some(place.row()),
+        place @ (Place::Sidebar | Place::TopBar | Place::PanelBar) => Some(place.row()),
         Place::Corner | Place::Top => None,
     }
 }

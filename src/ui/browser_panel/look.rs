@@ -22,7 +22,7 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
-use super::super::{Root, tooltip, window_controls};
+use super::super::{Root, tooltip, traffic_lights, window_controls};
 use super::{Open, View, page, select};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
@@ -249,7 +249,9 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
     let list: Vec<_> = (state.into_iter().flat_map(|state| &state.tabs))
         .map(|tab| render_tab(tab, shown.as_deref() == Some(tab.id.as_str()), layer, cx))
         .collect();
-    let controls = window_controls::shown();
+    // Beside the conversation, the panel is under the window's buttons on Windows, and right of those of macOS.
+    let controls = alone && window_controls::shown();
+    let lights = alone && traffic_lights::over_window();
     let full = root.browser.full;
     div()
         .debug_selector(|| "browser-tabs".into())
@@ -260,11 +262,12 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
         .items_center()
         .gap_1()
         .px(px(if alone { 8. } else { 16. }))
-        // At the window's top right, they end where the window's buttons begin.
+        // At the window's top, they end where the window's buttons begin, and begin past those of macOS.
         .when(controls, |b| b.pr(px(window_controls::WIDTH + 8.)))
+        .when(lights, |b| b.pl(px(traffic_lights::ROOM)))
         .border_b_1()
         .border_color(border())
-        .when(controls && alone, |b| {
+        .when(controls || lights, |b| {
             b.child(window_controls::drags(div().absolute().inset_0(), "browser-drag"))
         })
         .when(alone, |b| {
@@ -400,7 +403,10 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> imp
                     root.close_browser_tab(close.clone(), cx);
                 }))
                 // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
-                .hover_along(|b, along| b.opacity(0.6 + 0.4 * along).bg(gpui::hsla(0., 0., 1., 0.15 * along))),
+                .hover_along(|b, along| {
+                    b.opacity(0.6 + 0.4 * along)
+                        .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
+                }),
         )
         .when(active, |b| {
             b.child(
