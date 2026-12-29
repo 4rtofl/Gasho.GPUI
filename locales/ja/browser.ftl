@@ -117,8 +117,6 @@ browser-attach-image = 画面を撮って会話に添付
 browser-console-attach = 会話に添付
 browser-console-errors = Console（エラー { $count } 件）
 browser-console-empty = まだ何も出ていません。
-# The first line of the file. { $page }: the page's address.
-browser-console-of = { $page } の Console（{ $count } 件）
 
 ## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
 

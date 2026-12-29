@@ -126,11 +126,6 @@ browser-console-errors = { $count ->
    *[other] Console ({ $count } errors)
 }
 browser-console-empty = Nothing here yet.
-# The first line of the file. { $page }: the page's address.
-browser-console-of = { $count ->
-    [one] Console of { $page } ({ $count } entry)
-   *[other] Console of { $page } ({ $count } entries)
-}
 
 ## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
 

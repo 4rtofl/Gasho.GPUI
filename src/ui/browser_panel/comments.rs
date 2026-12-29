@@ -128,6 +128,23 @@ impl Root {
         self.stack().map_or(0, |stack| stack.kept().count())
     }
 
+    /// A comment of the session `of` is on its way in `request`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn comment_sent_for_test(&mut self, of: &Of, request: &str) {
+        let element = serde_json::from_value(serde_json::json!({"label": "button", "selector": ["#a"],
+            "url": "http://localhost:3000/", "rect": {"x": 0, "y": 0, "width": 8, "height": 8}}));
+        let stack = self.browser.comments.stacks.entry(of.clone()).or_default();
+        stack.put(Comment::new("c".into(), element.unwrap(), "直して".into()));
+        stack.send(&["c".into()], request, false);
+    }
+
+    /// How many comments the stack of the session `of` has, and how many of them are to be sent.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn comments_left_for_test(&self, of: &Of) -> (usize, usize) {
+        let stack = self.browser.comments.stacks.get(of);
+        stack.map_or((0, 0), |stack| (stack.shown().count(), stack.kept().count()))
+    }
+
     /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
     /// with the message it went in ([`Root::sending_inputs`], [`Root::unsent`]).
     #[cfg(not(target_family = "wasm"))]

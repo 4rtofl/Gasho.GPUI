@@ -396,6 +396,33 @@ fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_writ
     assert_eq!(cx.debug_bounds("comment-sent-0"), None);
 }
 
+// 12: with the screens in English too, what is sent is read back as the elements' names and what was written: the agent
+// is told of them in the same words.
+#[test]
+fn comments_sent_are_read_back_in_the_conversation_with_the_screens_in_english() {
+    i18n::use_language_on_this_thread(&i18n::ENGLISH);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "Fix this");
+    post_all(&root, cx);
+    let sent = hub();
+    let shown = |cx: &mut VisualTestContext| {
+        bounds(cx, "comment-sent-0");
+        bounds(cx, "comment-sent-name-0");
+        assert_eq!(cx.debug_bounds("user-said"), None, "not the message as it is sent");
+    };
+    shown(cx);
+    answer(&root, cx, &sent, true);
+    for language in [&i18n::ENGLISH, &i18n::JAPANESE] {
+        i18n::use_language_on_this_thread(language);
+        recorded(&root, cx, sent["text"].as_str().unwrap(), Value::Null);
+        shown(cx);
+    }
+}
+
 // The stacks are in memory alone: the app is not updated, which opens it anew, before the person is asked.
 #[test]
 fn a_comment_not_sent_is_seen_before_the_app_is_opened_anew() {
