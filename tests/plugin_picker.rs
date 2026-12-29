@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What is looked for and picked in the list of a picker, which dialog of a tree shows, and the names of the keys that
-// press buttons (src/plugin_tree/picking.rs, shortcut.rs): 4rtofl/Gasho.GPUI#851's completion conditions 5 and 6.
+// press buttons (crates/core/src/plugin_tree/picking.rs, shortcut.rs): 4rtofl/Gasho.GPUI#851's completion conditions 5 and 6.
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]

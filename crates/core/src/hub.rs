@@ -180,7 +180,7 @@ pub fn download_agent() -> Agent {
     })
 }
 
-/// What the app's own updates (src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
+/// What the app's own updates (crates/core/src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
 /// sent, and it is here so that what speaks HTTP stays in one place.
 #[cfg(not(target_family = "wasm"))]
 pub struct Releases {
