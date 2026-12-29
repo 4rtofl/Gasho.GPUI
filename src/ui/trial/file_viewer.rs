@@ -28,9 +28,13 @@ pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
     viewer::is_mail(detail)
 }
 
-/// Whether the text or the pages of the file open in the Viewer have the keys, which the window then leaves to them.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+/// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+/// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
+/// the window then leaves them to it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
 }
 
 /// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
@@ -41,17 +45,17 @@ pub(in crate::ui) fn viewed_file_key(
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx)
+    root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_text_key(keystroke, window, cx)
         || root.viewed_archive_key(keystroke, cx)
         || root.viewed_mail_key(keystroke, window, cx)
         || root.viewed_pages_key(keystroke, window, cx)
-        || root.viewed_table_key(keystroke, window, cx)
         || root.viewed_sound_key(keystroke, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
-pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
-    viewer::picked_text(root)
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root, cx: &App) -> Option<String> {
+    viewer::picked_text(root, cx)
 }
 
 /// The conversation was just told what came of saving the file at `path`.
