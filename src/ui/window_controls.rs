@@ -13,14 +13,16 @@
 //!
 //! Whether the window is drawn so is decided in [`shown`] alone: on Windows, always; elsewhere, only for a look at it.
 
-#[cfg(test)]
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
+use std::rc::Rc;
+
 use gpui::{
-    App, Bounds, Canvas, Div, Global, Hitbox, HitboxBehavior, Pixels, Rgba, ScrollHandle, Window, WindowControlArea,
-    canvas, div, point, prelude::*, px,
+    App, Bounds, Canvas, DispatchPhase, Div, Global, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, Window, WindowControlArea, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::anim::{HoverColorsExt, mix_oklab};
@@ -79,6 +81,12 @@ fn decide(windows: bool, variable: Option<&OsStr>) -> bool {
     windows || variable == Some(OsStr::new("1"))
 }
 
+/// Whether the window is dragged by places of the app's: with the app's titlebar, and on macOS, whose own is hidden
+/// too ([`super::traffic_lights`]) while the window is not in full screen.
+pub(super) fn places() -> bool {
+    shown() || super::traffic_lights::over_window()
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_SHOWN: Cell<bool> = const { Cell::new(false) };
@@ -98,6 +106,8 @@ struct Places {
     drags: BTreeMap<&'static str, Vec<Hitbox>>,
     /// What the page being laid out tells of itself, until its [`top`] takes it.
     page: PageTold,
+    /// Whether the mouse is held since it was pressed on one of them, on macOS, the window not moved yet.
+    held: Rc<Cell<bool>>,
 }
 
 impl Global for Places {}
@@ -122,10 +132,11 @@ impl PageTold {
     }
 }
 
-/// `el` is where the window is dragged, a double click maximizing or restoring it (Windows' `HTCAPTION`), while the
-/// window has the app's titlebar. What lies over it and is pressed holds the mouse from it ([`holds`]).
+/// `el` is where the window is dragged, a double click maximizing or restoring it (Windows' `HTCAPTION`; on macOS, what
+/// it is set to do), while the window has the app's titlebar. What lies over it and is pressed holds the mouse from it
+/// ([`holds`]).
 pub(super) fn drags(el: Div, selector: &'static str) -> Div {
-    if shown() {
+    if places() {
         el.debug_selector(move || selector.into())
             .child(place(selector, |bounds, _, _| vec![bounds]))
     } else {
@@ -155,17 +166,29 @@ fn place(
 /// Tells gpui every place the window is dragged by. [`super::parts::Shell`] draws it, on every frame: gpui (0.3.0) keeps
 /// the hitboxes of a view it draws from its cache, but not that the window is dragged by them, so that an element's own
 /// `window_control_area` is lost in the frames that [`super::Root`] is drawn so in.
+///
+/// macOS takes no such place from gpui (0.3.0: its `on_hit_test_window_control` does nothing). There the app moves the
+/// window itself, once the mouse pressed on one of them is moved, and tells a double click on one as the titlebar's.
 pub(super) fn tell() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, (), window, cx| {
             #[cfg(all(test, target_os = "linux"))]
             told::new_frame();
-            let places = cx.try_global::<Places>();
-            for hitbox in places.into_iter().flat_map(|places| places.drags.values().flatten()) {
+            let windows = shown();
+            let Some(places) = cx.try_global::<Places>() else {
+                return;
+            };
+            let drags: Vec<Hitbox> = places.drags.values().flatten().cloned().collect();
+            for hitbox in &drags {
                 #[cfg(all(test, target_os = "linux"))]
                 told::tell(hitbox);
-                window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox.clone());
+                if windows {
+                    window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox.clone());
+                }
+            }
+            if !windows {
+                follow(drags, places.held.clone(), window);
             }
         },
     )
@@ -173,9 +196,56 @@ pub(super) fn tell() -> impl IntoElement {
     .size_0()
 }
 
+/// Moves the window once the left button, pressed on one of `drags`, is held and moved, and tells macOS a double click
+/// on one of them as its titlebar's. What is pressed there itself is over them, or left out of them.
+fn follow(drags: Vec<Hitbox>, held: Rc<Cell<bool>>, window: &mut Window) {
+    let pressed = held.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        // As gpui finds the place under the pointer for Windows: through what lies over it and keeps only the hover
+        // for itself, and not through what holds the mouse ([`holds`]).
+        let over = drags.iter().any(|hitbox| hitbox.should_handle_scroll(window));
+        pressed.set(over && event.click_count == 1);
+        if over && event.click_count == 2 {
+            double_click(window);
+        }
+    });
+    let moved = held.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        if moved.replace(false) && event.pressed_button == Some(MouseButton::Left) {
+            start_move(window);
+        }
+    });
+    window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| held.set(false));
+}
+
+/// Starts the window's move with the mouse held. A test's window has none (gpui's panics): it is counted.
+#[cfg_attr(test, allow(unused_variables))]
+fn start_move(window: &Window) {
+    #[cfg(all(test, target_os = "linux"))]
+    told::moved();
+    #[cfg(not(test))]
+    window.start_window_move();
+}
+
+/// A double click on the titlebar, which macOS answers as it is set to: it zooms the window, minimizes it or does
+/// nothing.
+#[cfg_attr(test, allow(unused_variables))]
+fn double_click(window: &Window) {
+    #[cfg(all(test, target_os = "linux"))]
+    told::double_clicked();
+    #[cfg(not(test))]
+    window.titlebar_double_click();
+}
+
 /// Another page is about to be laid out: what was told of one with no [`top`] after it, as a dialog's, is not of it.
 pub(super) fn new_page(cx: &mut App) {
-    if shown() {
+    if places() {
         cx.default_global::<Places>().page = PageTold::default();
     }
 }
@@ -202,7 +272,7 @@ pub(super) fn words() -> Div {
 }
 
 fn telling(tell: impl Fn(&mut PageTold, &[Bounds<Pixels>]) + 'static) -> Div {
-    if !shown() {
+    if !places() {
         return div();
     }
     div()
@@ -229,7 +299,7 @@ fn same(inside: &Bounds<Pixels>, outside: &Bounds<Pixels>) -> bool {
 /// The top of the page it lies over, as high as the window's buttons, `beside` narrower at its right for what lies beside
 /// the page: the window is dragged by what the page tells is empty in it. Drawn after the page.
 pub(super) fn top(name: &'static str, beside: f32) -> Option<impl IntoElement> {
-    shown().then(|| {
+    places().then(|| {
         place(name, |bounds, window, cx| {
             let told = std::mem::take(&mut cx.default_global::<Places>().page);
             // A narrow window has its top bar.
@@ -294,7 +364,7 @@ fn around(room: Bounds<Pixels>, held: &Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
 /// `el`, over a place the window is dragged by ([`drags`]), keeps the mouse for itself while the window has the app's
 /// titlebar: the hitboxes gpui finds for Windows stop at it, and a press on it is not taken for one on the titlebar.
 pub(super) fn holds<E: InteractiveElement>(el: E) -> E {
-    if shown() { el.occlude() } else { el }
+    if places() { el.occlude() } else { el }
 }
 
 /// The three buttons, `height` high, the window `maximized` or not: gpui's [`WindowControlArea`]s, which Windows
@@ -563,7 +633,7 @@ mod tests {
 /// is told while a frame is painted and those under the pointer, and lets nothing else ask it.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod told {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{CursorStyle, Hitbox, Modifiers, Pixels, Point, VisualTestContext, point, px};
 
@@ -572,6 +642,27 @@ pub(super) mod told {
     thread_local! {
         /// What was told in the frame painted last.
         static TOLD: RefCell<Vec<Hitbox>> = const { RefCell::new(Vec::new()) };
+        /// How many times the window began to move, and a double click was told as the titlebar's, on macOS.
+        static MOVES: Cell<usize> = const { Cell::new(0) };
+        static DOUBLE_CLICKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn moved() {
+        MOVES.set(MOVES.get() + 1);
+    }
+
+    pub(super) fn double_clicked() {
+        DOUBLE_CLICKS.set(DOUBLE_CLICKS.get() + 1);
+    }
+
+    /// How many times the window began to move by the app, as it does on macOS.
+    pub(in super::super) fn moves() -> usize {
+        MOVES.get()
+    }
+
+    /// How many double clicks were told as the titlebar's, on macOS.
+    pub(in super::super) fn double_clicks() -> usize {
+        DOUBLE_CLICKS.get()
     }
 
     /// Another frame is painted, with nothing told yet.
