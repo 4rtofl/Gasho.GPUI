@@ -79,3 +79,9 @@ tabs-branches = الفروع…
 tabs-branches-tip = فتح مخطط الفروع والتبديل بين المستودعات
 tabs-branch-tip = فتح مخطط الفروع
 tabs-branch-on-github = فتح على GitHub
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = لوحات المكوّنات الإضافية
+tabs-island-close = طي الترويسة

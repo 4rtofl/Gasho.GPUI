@@ -906,7 +906,7 @@ impl Serve<'_> {
         match held {
             Held::Render { instance, view, id } => {
                 let _g = self.watch.begin(RENDER_LIMIT);
-                if let Err(why) = views::drawn_by(view.app.revision, self.ui.revision()) {
+                if let Err(why) = views::drawn_by(&view.app, self.ui.revision()) {
                     pending.render(id, Err(why));
                     return Ok(());
                 }

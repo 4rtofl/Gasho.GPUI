@@ -75,3 +75,9 @@ tabs-branches = ענפים…
 tabs-branches-tip = פתיחת גרף הענפים ומעבר בין מאגרים
 tabs-branch-tip = פתיחת גרף הענפים
 tabs-branch-on-github = פתיחה ב-GitHub
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = חלוניות של תוספים
+tabs-island-close = כיווץ שורת הכותרת

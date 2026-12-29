@@ -10,7 +10,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_views::{Contributed, HeaderItem, header_items};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
-use gpui::{AnyElement, Context, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, IntoElement, Rgba, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt, Listeners};
 use super::super::builtin_plugins::TERMINAL_TEST;
@@ -18,15 +18,15 @@ use super::super::detail::View;
 use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
 use super::super::plugin_tree_view::named;
-use super::super::tab_stops::{act, on_keys};
+use super::super::tab_stops::{Stops, act, on_keys};
 use super::super::theme::*;
 use super::super::touch::ScrollsAcross as _;
 use super::super::{Live, Popover, Root, SidePanel, plugin_view, terminal, tooltip};
 use super::group;
 
 /// How high a button is, and how wide one of an icon alone.
-const SIZE: f32 = 28.;
-const ICON: f32 = 15.;
+pub(super) const SIZE: f32 = 28.;
+pub(super) const ICON: f32 = 15.;
 /// The room around the buttons for the ring of the one the keys are on, which the row would cut.
 pub(super) const RING: f32 = 2.;
 /// The icon of a panel or a group whose plugin gives none, or one this app has not.
@@ -37,6 +37,32 @@ const FILES_ORDER: f64 = 400.;
 const OPENS_LIST: &[&str] = &["enter", "space", "down"];
 
 type Press = Box<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
+
+/// What the buttons are drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    /// The header's row.
+    Row,
+    /// The header as an island ([`super::island`]): round, on a ground of the island's own.
+    Island,
+}
+
+impl Look {
+    fn radius(self) -> f32 {
+        match self {
+            Self::Row => 8.,
+            Self::Island => SIZE / 2.,
+        }
+    }
+
+    /// The ground of a button that is lit or under the pointer.
+    fn ground(self) -> Rgba {
+        match self {
+            Self::Row => HIGHLIGHT(),
+            Self::Island => overlay(0x1a),
+        }
+    }
+}
 
 /// A button over a session.
 pub(in crate::ui) enum HeaderButton {
@@ -165,7 +191,25 @@ pub(in crate::ui) fn row(
     let buttons = buttons(live, machine, session, view.panel).into_iter().map(|button| {
         let open = matches!(&button, HeaderButton::Group(group)
             if view.popover == Some(Popover::PanelGroup) && state.group.as_deref() == Some(group.id.as_str()));
-        draw(button, open, view, state, cx)
+        let list = match &button {
+            HeaderButton::Group(group) if open => Some(group::list(
+                group,
+                view.list_active,
+                view.list_scroll,
+                &Listeners::of(cx),
+            )),
+            _ => None,
+        };
+        let button = draw(button, open, Look::Row, &view.tabs.stops, state, cx);
+        match list {
+            Some(list) => div()
+                .relative()
+                .flex_none()
+                .child(button)
+                .child(list)
+                .into_any_element(),
+            None => button,
+        }
     });
     div()
         .id("header-buttons")
@@ -181,16 +225,28 @@ pub(in crate::ui) fn row(
         .children(plugin_view::header(live, cx))
 }
 
-/// A button, with its list by it while that is `open`.
-fn draw(button: HeaderButton, open: bool, view: &View<'_>, state: &group::State, cx: &Context<Root>) -> AnyElement {
+/// A button, lit while its list is `open`.
+pub(super) fn draw(
+    button: HeaderButton,
+    open: bool,
+    look: Look,
+    stops: &Stops,
+    state: &group::State,
+    cx: &Context<Root>,
+) -> AnyElement {
     let single = |id: SharedString, name: &'static str, says: String, lit: bool, press: Press| {
-        let control = face(id.clone(), says, lit)
+        let control = face(id.clone(), says, lit, look)
             .w(px(SIZE))
             .hover_group(id.clone())
-            .hover_now(|b| b.bg(HIGHLIGHT()))
+            .hover_now(move |b| b.bg(look.ground()))
             .child(mark(id.clone(), name, ICON, lit));
-        let press = act(cx, move |root, window, cx| press(root, window, cx));
-        let stop = view.tabs.stops.stop_in(id, &state.scroll, cx);
+        let press = act(cx, move |root, window, cx| {
+            if look == Look::Island {
+                root.leave_gathered();
+            }
+            press(root, window, cx);
+        });
+        let stop = stops.stop_in(id, &state.scroll, cx);
         stop.button(control, Some(press)).into_any_element()
     };
     match button {
@@ -223,12 +279,12 @@ fn draw(button: HeaderButton, open: bool, view: &View<'_>, state: &group::State,
         HeaderButton::Group(group) => {
             let id = group.stop();
             let lit = open || group.lit();
-            let control = face(id.clone(), says(&group.label, group.title.as_deref()), lit)
+            let control = face(id.clone(), says(&group.label, group.title.as_deref()), lit, look)
                 .gap(px(1.))
                 .pl(px(7.))
                 .pr(px(5.))
                 .hover_group(id.clone())
-                .hover_now(|b| b.bg(HIGHLIGHT()))
+                .hover_now(move |b| b.bg(look.ground()))
                 .child(mark(id.clone(), group.icon, ICON, lit))
                 .child(mark(id.clone(), "chevron-down", 11., lit));
             let toggle = |by_keys: bool| {
@@ -237,22 +293,17 @@ fn draw(button: HeaderButton, open: bool, view: &View<'_>, state: &group::State,
                     root.toggle_panel_group(&of, by_keys, window, cx)
                 })
             };
-            let stop = view.tabs.stops.stop_in(id, &state.scroll, cx);
+            let stop = stops.stop_in(id, &state.scroll, cx);
             let control = stop.presses(control, &[], toggle(false));
-            let control = on_keys(control, OPENS_LIST, toggle(true)).focus_ring(Some(&stop.focus));
-            let list = open.then(|| group::list(&group, view.list_active, view.list_scroll, &Listeners::of(cx)));
-            div()
-                .relative()
-                .flex_none()
-                .child(control)
-                .children(list)
+            on_keys(control, OPENS_LIST, toggle(true))
+                .focus_ring(Some(&stop.focus))
                 .into_any_element()
         }
     }
 }
 
 /// A button without what it holds: on its ground while it is `lit`.
-fn face(id: SharedString, says: String, lit: bool) -> Stateful<Div> {
+pub(super) fn face(id: SharedString, says: String, lit: bool, look: Look) -> Stateful<Div> {
     div()
         .id(id.clone())
         .debug_selector(move || id.to_string())
@@ -261,14 +312,14 @@ fn face(id: SharedString, says: String, lit: bool) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(look.radius()))
         .cursor_pointer()
-        .when(lit, |b| b.bg(HIGHLIGHT()))
+        .when(lit, |b| b.bg(look.ground()))
         .tooltip(tooltip::text(says))
 }
 
 /// An icon of the button `id`, in the foreground while that is `lit` or under the pointer.
-fn mark(id: SharedString, name: &'static str, size: f32, lit: bool) -> impl IntoElement {
+pub(super) fn mark(id: SharedString, name: &'static str, size: f32, lit: bool) -> impl IntoElement {
     let color = if lit { FOREGROUND() } else { MUTED_FG() };
     icon(name, size, color).group_hover_now(id, |icon| icon.text_color(FOREGROUND()))
 }

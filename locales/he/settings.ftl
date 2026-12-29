@@ -46,6 +46,10 @@ settings-theme-plugin-note = אפשר לבחור ערכת נושא בהגדרו�
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = ערכת נושא ערכת צבעים צבעים
 
+settings-island-header = הצגת שורת הכותרת כ-Dynamic Island
+settings-island-header-description = שורת הכותרת של מסך הסשן צפה מעל השיחה כ-Dynamic Island. בדרך כלל היא מכווצת, והיא נפתחת כשמצביעים עליה. ההגדרה הזאת חלה רק במכשיר הזה.
+settings-island-header-not-saved = שמירת ההגדרה של שורת הכותרת נכשלה. { $error }
+
 settings-text-size = גודל הטקסט בשיחה
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = הטקסט של השיחה במסך הסשן. תיבת ההודעה לא משתנה. ההגדרה הזאת חלה רק במכשיר הזה.
