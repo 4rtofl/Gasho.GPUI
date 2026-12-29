@@ -153,7 +153,11 @@ fn single_ask(target: Target) -> UpdateAsk {
     match target.kind.clone() {
         Kind::Hub => one(None, target),
         Kind::Daemon(id) => one(Some(id), target),
+        #[cfg(not(target_family = "wasm"))]
         Kind::App => UpdateAsk::App(target.to),
+        // In a page, this app is not updated by itself, and so is not among them.
+        #[cfg(target_family = "wasm")]
+        Kind::App => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
         Kind::Senju(_) => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
     }
 }
@@ -406,6 +410,8 @@ pub(in crate::ui) fn update_together_result(
 }
 
 /// Whether this app, downloaded and checked just now, waits for a run rather than opening again by itself.
+// In a page, the app is not updated by itself: nothing asks.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(root: &mut Root) -> bool {
     std::mem::take(&mut root.devices.together.hold_app)
 }
@@ -986,7 +992,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
         .p_4()
         .bg(rgba(VEIL))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_scroll(|_, _, cx| cx.stop_propagation())
         .child(panel);
     Some(deferred(veil).with_priority(dialogs::MODAL_PRIORITY).into_any_element())
 }

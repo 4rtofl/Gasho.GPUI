@@ -50,6 +50,7 @@ pub(in crate::ui) fn update_together_result(_: &mut Root, _: &str, _: &CommandRe
 }
 
 /// This app, downloaded and checked, opens again by itself unless something is written.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(_: &mut Root) -> bool {
     false
 }

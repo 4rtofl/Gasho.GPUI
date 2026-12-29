@@ -58,7 +58,7 @@ fn app() -> Option<(&'static str, &'static str)> {
     Some(("1.133.4", NEW))
 }
 
-fn daemon(machines: &mut Machines, id: &str) -> &mut MachineInfo {
+fn daemon<'a>(machines: &'a mut Machines, id: &str) -> &'a mut MachineInfo {
     let at = machines.list.iter().position(|m| m.id == id).expect("listed");
     &mut machines.list[at]
 }

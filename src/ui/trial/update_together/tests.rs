@@ -10,7 +10,7 @@
 use gasho_gpui::devices_cards::SummaryMark;
 use gasho_gpui::state::{MachineInfo, Machines};
 use gasho_gpui::ws;
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, size};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
 use super::*;
