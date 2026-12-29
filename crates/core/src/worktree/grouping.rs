@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
 use crate::state::{SessionStatus, WorktreeHeading};
 
 use super::{Row, WorktreeEntry, arrange_by, basename, key, rows_in_order};
@@ -59,8 +61,8 @@ impl Group {
         }
     }
 
-    fn hinted(mut self, hint: &str) -> Self {
-        self.hint = hint.to_owned();
+    fn hinted(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
         self
     }
 }
@@ -189,7 +191,7 @@ pub fn groups(
 fn manual_groups(entries: &[WorktreeEntry], headings: &[WorktreeHeading]) -> (Vec<Group>, Vec<usize>) {
     let mut groups: Vec<Group> = headings.iter().map(|h| Group::new(&h.id, &h.title)).collect();
     let other = groups.len();
-    groups.push(Group::new(OTHER, "その他"));
+    groups.push(Group::new(OTHER, i18n::text("sidebar-group-other")));
     let category = entries
         .iter()
         .map(|entry| {
@@ -206,25 +208,13 @@ fn manual_groups(entries: &[WorktreeEntry], headings: &[WorktreeHeading]) -> (Ve
 fn status_groups(entries: &[WorktreeEntry]) -> (Vec<Group>, Vec<usize>) {
     // gasho-web's `grouping-status.ts`.
     let groups = [
-        (
-            "waiting",
-            "確認待ち",
-            "権限の確認、質問への回答、計画の承認を待っているセッションのある worktree",
-        ),
-        ("busy", "作業中", "Claude が作業しているセッションのある worktree"),
-        ("idle", "待機中", "Claude が次の指示を待っている worktree"),
-        (
-            "offline",
-            "オフライン",
-            "working server がつながっていない、セッションのある worktree",
-        ),
-        (
-            "none",
-            "セッションなし",
-            "セッションの無い worktree（セッションが終わったものと、登録したリポジトリのもの。working server がつながっていないものも入る）",
-        ),
+        ("waiting", "sidebar-group-waiting", "sidebar-group-waiting-tip"),
+        ("busy", "sidebar-group-busy", "sidebar-group-busy-tip"),
+        ("idle", "sidebar-group-idle", "sidebar-group-idle-tip"),
+        ("offline", "common-offline", "sidebar-group-offline-tip"),
+        ("none", "sidebar-group-none", "sidebar-group-none-tip"),
     ]
-    .map(|(id, title, hint)| Group::new(id, title).hinted(hint));
+    .map(|(id, title, hint)| Group::new(id, i18n::text(title)).hinted(i18n::text(hint)));
     let category = entries
         .iter()
         .map(|entry| {
@@ -283,7 +273,8 @@ fn repo_groups(entries: &[WorktreeEntry], several: bool) -> (Vec<Group>, Vec<usi
         let group = *at.entry(id.clone()).or_insert_with(|| {
             let i = groups.len();
             details.push((entry, folder, title));
-            groups.push(Group::new(id, title.unwrap_or("リポジトリの外")));
+            let title = title.map_or_else(|| i18n::text("sidebar-group-outside"), Cow::Borrowed);
+            groups.push(Group::new(id, title));
             i
         });
         category.push(group);
@@ -301,7 +292,9 @@ fn repo_groups(entries: &[WorktreeEntry], several: bool) -> (Vec<Group>, Vec<usi
         let labels = folder_labels(&with_folder.iter().map(|&i| details[i].1.unwrap()).collect::<Vec<_>>());
         wheres.extend(with_folder.into_iter().zip(labels));
         for &i in of_name {
-            wheres.entry(i).or_insert_with(|| "フォルダー不明".into());
+            wheres
+                .entry(i)
+                .or_insert_with(|| i18n::text("sidebar-group-folder-unknown").into());
         }
     }
     for (i, (group, &(entry, folder, title))) in groups.iter_mut().zip(&details).enumerate() {
@@ -314,7 +307,10 @@ fn repo_groups(entries: &[WorktreeEntry], several: bool) -> (Vec<Group>, Vec<usi
         group.hint = match (folder, title) {
             (Some(folder), _) => format!("{} · {folder}", entry.machine_name),
             (None, Some(title)) => format!("{} · {title}", entry.machine_name),
-            (None, None) => format!("{} · リポジトリの外のフォルダー", entry.machine_name),
+            (None, None) => i18n::text_with(
+                "sidebar-group-outside-tip",
+                [("machine", entry.machine_name.as_str().into())],
+            ),
         };
         if title.is_some() || folder.is_some() {
             // 「＋」 starts in the repository's main worktree; without it here, in the one used last.

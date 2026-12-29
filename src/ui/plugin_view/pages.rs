@@ -11,10 +11,12 @@
 //! ([`Root::sync_plugin_pages`]): opened as it comes to them, closed as it leaves them. [`Root`] keeps the room of a page
 //! and of its panel, and the views' layer ([`super::Layer`]) draws in it what the page is, scrolled as one.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::Layout;
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
@@ -83,13 +85,13 @@ impl At {
     }
 
     /// What it says of a contribution the plugin has not.
-    fn none(self) -> &'static str {
-        match self {
-            Self::Page => "このページはありません。",
-            Self::Panel => "このパネルはありません。",
-            Self::Settings => "設定の画面はありません。",
-            Self::Tile(_) => "このタイルはありません。",
-        }
+    fn none(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Page => "plugins-no-page",
+            Self::Panel => "plugins-no-panel",
+            Self::Settings => "plugins-no-settings",
+            Self::Tile(_) => "plugins-no-tile",
+        })
     }
 }
 
@@ -377,10 +379,10 @@ fn plan(live: &Live, at: At, of: &Of, stays: [Option<&str>; 2]) -> Plan {
         ..Plan::default()
     };
     let Some(info) = info else {
-        return none("このプラグインは、Gasho サーバーに入っていません。".into());
+        return none(i18n::text("plugins-not-on-server").into());
     };
     if !info.enabled {
-        return none(format!("{name} は無効になっています。"));
+        return none(i18n::text_with("plugins-part-disabled", [("name", name.into())]));
     }
     let mut items = plugin_views::contributed(std::slice::from_ref(info), at.place(), true);
     items.retain(|item| of.id.as_ref().is_none_or(|id| *id == item.contribution.id));
@@ -836,7 +838,7 @@ pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar
         let back = cx.listener(|root, _, _, cx| {
             root.close_page_panel(cx);
         });
-        panel_heading(live, true, cx).in_top_bar_back("戻る", back)
+        panel_heading(live, true, cx).in_top_bar_back(i18n::text("common-back"), back)
     })
 }
 
@@ -1013,7 +1015,10 @@ impl Root {
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.
 pub(in crate::ui) fn settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
     let placed = live.plugin_views.pages.settings.as_ref()?;
-    let heading = div().tw_text_xs().text_color(MUTED_FG()).child("設定");
+    let heading = div()
+        .tw_text_xs()
+        .text_color(MUTED_FG())
+        .child(i18n::text("settings-title"));
     let settings = div()
         .debug_selector(|| At::Settings.id().into())
         .w_full()
@@ -1052,7 +1057,7 @@ pub(in crate::ui) fn sidebar_items(live: &Live) -> Vec<Item> {
             Some(Item {
                 id,
                 page: id,
-                label,
+                label: label.into(),
                 icon: (item.contribution.icon.as_deref().and_then(named)).unwrap_or("puzzle"),
                 open: Command::Go(Route::Plugin(PagePlace {
                     plugin: item.plugin,

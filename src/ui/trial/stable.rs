@@ -4,6 +4,7 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -75,15 +76,16 @@ pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<
 }
 
 /// Where the clone's screen says a repository it could not register can be.
-pub(in crate::ui) const REGISTER_HINT: &str =
-    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-menu")
+}
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
 pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
-        .tooltip(tooltip::text("リポジトリを clone"))
+        .tooltip(tooltip::text(i18n::text("sidebar-clone")))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);

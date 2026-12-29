@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 #[cfg(feature = "canary")]
-use gasho_gpui::{state::RESULT_LOST, ws};
+use gasho_gpui::{state::result_lost, ws};
 #[cfg(feature = "canary")]
 use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, point};
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
@@ -487,7 +487,7 @@ mod canary {
         });
         settle(&root, cx);
         assert_eq!(route(&root, cx).as_deref(), Some("s2"));
-        let says = format!("「設計の司令塔」の引き継ぎ：{RESULT_LOST}");
+        let says = format!("「設計の司令塔」の引き継ぎ：{}", result_lost());
         assert_eq!(told(&root, cx), Some(says));
     }
 

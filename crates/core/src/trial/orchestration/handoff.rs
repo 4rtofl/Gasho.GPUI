@@ -6,11 +6,14 @@
 //! again with the next model of its role ([`Reroute`]), and an orchestrator's, whose person picks who goes on
 //! ([`Handoff`]). What is said of them is here, so that the card and the note say it alike.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 
 use super::settings::ModelRef;
+use crate::i18n::{self, plain};
 use crate::state::agent_name;
-use crate::usage::{clamp_percent, reset_label, span_name};
+use crate::usage::{clamp_percent, reset_label, window_limit_name};
 
 /// The limit of a plan, as it was when work was, or is to be, given to another model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -64,37 +67,45 @@ impl Limit {
     /// What the limit is called, with whose it is. `account`: the name of its account, where it is to be told from
     /// others.
     pub fn name(&self, account: Option<&str>) -> String {
-        let whose = agent_name(&self.agent);
-        let account = account.map(|account| format!("（{account}）")).unwrap_or_default();
-        let limit = match (self.window.minutes.map(span_name), &self.window.name) {
-            (Some(span), Some(name)) => format!("{span}の上限（{name}）"),
-            (Some(span), None) => format!("{span}の上限"),
-            // Its name is in the letters of its agent, with the space they have beside them.
-            (None, Some(name)) => format!(" {name} の上限"),
-            (None, None) => "使用量の上限".to_owned(),
+        let limit = match (self.window.minutes, &self.window.name) {
+            (Some(minutes), name) => window_limit_name(minutes, name.as_deref()),
+            (None, Some(name)) => i18n::text_with("orchestration-limit-of-model", [("model", name.as_str().into())]),
+            (None, None) => i18n::text("usage-plan-limit").into(),
         };
+        let (agent, limit) = (("agent", agent_name(&self.agent).into()), ("limit", limit.into()));
         // 「Codex の週の上限」, and 「Codex（仕事用）の週の上限」.
-        let space = if account.is_empty() { " " } else { "" };
-        format!("{whose}{account}{space}の{limit}")
+        match account {
+            Some(account) => i18n::text_with(
+                "orchestration-limit-of-account",
+                [agent, limit, ("account", account.into())],
+            ),
+            None => i18n::text_with("orchestration-limit", [agent, limit]),
+        }
     }
 
     /// What happened, first in the card of a [`Handoff`].
     pub fn happened(&self, account: Option<&str>) -> String {
-        let name = self.name(account);
+        let limit = ("limit", self.name(account).into());
         match (self.kind, self.percent) {
-            (LimitKind::Reached, _) => format!("{name}に達しました。"),
-            (LimitKind::Near, Some(percent)) => format!("{name}を {}% 使いました。", clamp_percent(percent)),
-            (LimitKind::Near, None) => format!("{name}が近づいています。"),
+            (LimitKind::Reached, _) => i18n::text_with("orchestration-reached", [limit]),
+            (LimitKind::Near, Some(percent)) => i18n::text_with(
+                "orchestration-used",
+                [limit, ("percent", plain(clamp_percent(percent)))],
+            ),
+            (LimitKind::Near, None) => i18n::text_with("orchestration-near", [limit]),
         }
     }
 
     /// Why the work went to another model.
     pub fn reason(&self, account: Option<&str>) -> String {
-        let name = self.name(account);
+        let limit = ("limit", self.name(account).into());
         match (self.kind, self.percent) {
-            (LimitKind::Reached, _) => format!("{name}に達したため"),
-            (LimitKind::Near, Some(percent)) => format!("{name}を {}% 使っていたため", clamp_percent(percent)),
-            (LimitKind::Near, None) => format!("{name}が近づいていたため"),
+            (LimitKind::Reached, _) => i18n::text_with("orchestration-as-reached", [limit]),
+            (LimitKind::Near, Some(percent)) => i18n::text_with(
+                "orchestration-as-used",
+                [limit, ("percent", plain(clamp_percent(percent)))],
+            ),
+            (LimitKind::Near, None) => i18n::text_with("orchestration-as-near", [limit]),
         }
     }
 
@@ -102,19 +113,19 @@ impl Limit {
     pub fn resets(&self, now: f64) -> Option<String> {
         let at = self.resets_at?;
         Some(if at <= now {
-            "もうリセットされています。".to_owned()
+            i18n::text("orchestration-reset-done").into()
         } else {
-            format!("{}されます。", reset_label(at, now))
+            i18n::text_with("orchestration-resets", [("reset", reset_label(at, now).into())])
         })
     }
 
     /// What comes of the session that is not handed over. gasho-daemon does not go on with it by itself once the limit
     /// starts again.
-    pub fn staying(&self, now: f64) -> &'static str {
-        match (self.kind, self.resets_at) {
-            (LimitKind::Reached, None) => "また使えるようになったら、この会話で続けられます",
-            (LimitKind::Reached, Some(at)) if at > now => "リセットのあと、この会話で続けられます",
-            (LimitKind::Near | LimitKind::Reached, _) => "この会話のまま続けられます",
-        }
+    pub fn staying(&self, now: f64) -> Cow<'static, str> {
+        i18n::text(match (self.kind, self.resets_at) {
+            (LimitKind::Reached, None) => "orchestration-stays-once-usable",
+            (LimitKind::Reached, Some(at)) if at > now => "orchestration-stays-after-reset",
+            (LimitKind::Near | LimitKind::Reached, _) => "orchestration-stays",
+        })
     }
 }

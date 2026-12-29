@@ -7,6 +7,7 @@
 //! it and cuts it into 15-minute slots by the [`Clock`] where the app runs.
 
 use crate::dashboard::civil_from_days;
+use crate::i18n::{self, dates, plain};
 use crate::state::SessionInfo;
 use crate::usage::{LimitKind, LimitRow, clamp_percent, span_name};
 
@@ -130,12 +131,25 @@ pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
 pub fn send_at_label(at: i64, clock: Clock) -> String {
     let (_, month, day) = civil_from_days(day_of(at, clock));
     let (hour, minute) = time_of_day(at, clock);
-    format!("{month}月{day}日 {hour}時{minute:02}分")
+    i18n::text_with(
+        "composer-schedule-at",
+        [
+            ("date", dates::month_day(month, day).into()),
+            ("hour", i18n::plain(hour)),
+            ("minute", format!("{minute:02}").into()),
+        ],
+    )
 }
 
 /// "12月26日 2時45分に送信（3時間10分後）" of a message that goes at `at`.
 pub fn sending_label(at: i64, now: i64, clock: Clock) -> String {
-    format!("{}に送信（{}）", send_at_label(at, clock), time_left(at, now))
+    i18n::text_with(
+        "composer-schedule-sending",
+        [
+            ("time", send_at_label(at, clock).into()),
+            ("left", time_left(at, now).into()),
+        ],
+    )
 }
 
 /// How long until `at`, cut to the minute and past a day to the hour, without the units that are 0: "45分後",
@@ -143,12 +157,18 @@ pub fn sending_label(at: i64, now: i64, clock: Clock) -> String {
 fn time_left(at: i64, now: i64) -> String {
     let minutes = (at - now).max(0) / 60_000;
     match (minutes / 1440, minutes / 60 % 24, minutes % 60) {
-        (0, 0, 0) => "まもなく".into(),
-        (0, 0, m) => format!("{m}分後"),
-        (0, h, 0) => format!("{h}時間後"),
-        (0, h, m) => format!("{h}時間{m}分後"),
-        (d, 0, _) => format!("{d}日後"),
-        (d, h, _) => format!("{d}日{h}時間後"),
+        (0, 0, 0) => i18n::text("composer-schedule-soon").into(),
+        (0, 0, m) => i18n::text_with("composer-schedule-in-minutes", [("count", plain(m))]),
+        (0, h, 0) => i18n::text_with("composer-schedule-in-hours", [("count", plain(h))]),
+        (0, h, m) => i18n::text_with(
+            "composer-schedule-in-hours-minutes",
+            [("hours", plain(h)), ("minutes", plain(m))],
+        ),
+        (d, 0, _) => i18n::text_with("composer-schedule-in-days", [("count", plain(d))]),
+        (d, h, _) => i18n::text_with(
+            "composer-schedule-in-days-hours",
+            [("days", plain(d)), ("hours", plain(h))],
+        ),
     }
 }
 

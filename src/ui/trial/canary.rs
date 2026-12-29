@@ -4,6 +4,7 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
@@ -98,7 +99,9 @@ pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
 /// those that follow).
-pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-panel")
+}
 
 /// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
 /// many buttons are at its right.
