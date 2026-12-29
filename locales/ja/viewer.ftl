@@ -124,6 +124,14 @@ viewer-page-drawing = 描いています…
 viewer-page-not-shown-short = 描けません
 viewer-page-drawing-short = 描画中…
 
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-word-no-text = ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。
+viewer-word-95 = ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。
+# Under the pages of a .doc.
+viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = 倍率
