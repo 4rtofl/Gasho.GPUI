@@ -38,6 +38,14 @@ pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
+pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_viewer_focus(_: &mut Detail) -> Option<SharedString> {
+    None
+}
+
 pub(in crate::ui) fn file_viewer(
     _: &Root,
     _online: bool,

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The trees of plugins' views as this app reads and draws them (src/plugin_tree.rs): 4rtofl/Gasho.GPUI#631's
+// The trees of plugins' views as this app reads and draws them (crates/core/src/plugin_tree.rs): 4rtofl/Gasho.GPUI#631's
 // completion conditions 3 (each part of revision 1 shows what it should) and 4 (a button sends its action and its
 // node's key to `handle`), and 4rtofl/Gasho.GPUI#840's 3, 5, 7, 9 and 11, of what is read of a tree and kept of it.
 

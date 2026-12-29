@@ -28,7 +28,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
-値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
+値は `crates/core/src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
 
 ### Gasho Canary を初めて開いたとき
 
@@ -48,7 +48,7 @@ Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きま
 trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Canary だけが持ちます。分け方は 2 つあります。
 
 1. **Canary だけのモジュール**：機能が丸ごと 1 つのモジュールにまとまるものは、そのモジュールを `#[cfg(feature = "canary")]` で Gasho Canary だけに組みます。Stable の画面のファイルは、`src/ui/trial.rs` の関数（`src/ui/trial/stable.rs` と `src/ui/trial/canary.rs`）を呼ぶだけで、どちらのアプリかを見ません
-2. **ビルドで決まる定数**：画面のあちこちに枝が散っている機能は、`src/trial.rs` の定数（`src/trial/stable.rs` では `false`、`src/trial/canary.rs` では `true`）で分けます。ソースは共通のファイルに残します。各機能の判定（正規版にする・廃止する）の PR で、Canary だけのファイルへ移すか、消します
+2. **ビルドで決まる定数**：画面のあちこちに枝が散っている機能は、`crates/core/src/trial.rs` の定数（`crates/core/src/trial/stable.rs` では `false`、`crates/core/src/trial/canary.rs` では `true`）で分けます。ソースは共通のファイルに残します。各機能の判定（正規版にする・廃止する）の PR で、Canary だけのファイルへ移すか、消します
 
 | 機能 | 分け方 | Gasho Canary にあるもの |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
-| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。PDF（`hayro`。Gasho Canary のビルドにだけ入る）は、そのプロセスを開いている間動かし続け、見えているページの近くだけを、表示の倍率で描かせる。Excel のファイル（xlsx・xls）は、シートごとに表で見せる。CSV と TSV は、1 行めを見出しにした表で見せ、見出しを押すと並べ替わる。ファイルのパネルでも同じ表を見せ、gasho-daemon が送った文字（1MB まで）をアプリの中で読む。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
+| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。圧縮ファイル（zip・tar.gz・7z）は、中のファイルの一覧を見せ、押したファイルを `--take-file` で起動した別のプロセスで取り出して、同じ Viewer で開くか保存する。PDF（`hayro`。Gasho Canary のビルドにだけ入る）は、そのプロセスを開いている間動かし続け、見えているページの近くだけを、表示の倍率で描かせる。Excel のファイル（xlsx・xls）は、シートごとに表で見せる。CSV と TSV は、1 行めを見出しにした表で見せ、見出しを押すと並べ替わる。ファイルのパネルでも同じ表を見せ、gasho-daemon が送った文字（1MB まで）をアプリの中で読む。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ライト・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | display-language | Canary だけのモジュール（`ui/settings/language.rs`）・選べる言語の並び `LANGUAGES` | 設定の「表示」の「言語」（日本語・英語・OS の設定に合わせる）。画面の文は `locales/<言語>/` の訳のファイルから引き、Gasho はいつも日本語 |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
@@ -80,7 +80,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED`（`src/markdown.rs`。計算だけのファイルは `trial` を読まない） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、API 2.2 のプラグインがセッションの上に足すものと、worktree ごとに並べるタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。設定の「会話の文字の大きさ」は、view の読む文字にも効く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED`（`crates/core/src/markdown.rs`。計算だけのファイルは `trial` を読まない） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、API 2.2 のプラグインがセッションの上に足すものと、worktree ごとに並べるタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。設定の「会話の文字の大きさ」は、view の読む文字にも効く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
