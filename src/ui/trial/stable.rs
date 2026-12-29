@@ -23,8 +23,10 @@ use gpui::{
 
 use super::super::anim::{Hovered, Slots};
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{self, KeyedExt, act};
@@ -191,6 +193,27 @@ pub(in crate::ui) fn over_the_images(
 ) -> AnyElement {
     draw()
 }
+
+/// The file the files panel shows is in one color (no code-highlight)…
+#[derive(Default)]
+pub(in crate::ui) struct FileColors;
+
+impl FileColors {
+    pub(in crate::ui) fn draw(&self, _path: &str, _: &SharedString, _: &Context<Root>) {}
+
+    pub(in crate::ui) fn lines_from(&self, _first: usize, drawn: PickText) -> PickText {
+        drawn
+    }
+
+    pub(in crate::ui) fn pause(&self) {}
+}
+
+/// …as is a code block.
+pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
+    mono_text(text)
+}
+
+pub(in crate::ui) fn share_code_colors(_: &FileColors, _: &mut Detail) {}
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
 /// picked…

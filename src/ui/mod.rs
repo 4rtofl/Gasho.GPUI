@@ -44,6 +44,8 @@ mod footer;
 mod gauge;
 mod graph_panel;
 mod heatmap;
+#[cfg(feature = "canary")]
+mod highlight;
 mod home;
 pub mod icons;
 mod image_size;
@@ -4243,6 +4245,7 @@ impl Root {
         live.route = route;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
+        trial::share_code_colors(&self.files.colors, &mut opened);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         opened.reading = (live.machines.session(machine, session_id))

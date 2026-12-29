@@ -151,6 +151,8 @@ pub(super) struct TranscriptCache {
     laid_out: Cell<Layout>,
     /// The items of the entries of the page shown, while the conversation shows a turn at a time.
     page: RefCell<Option<PageItems>>,
+    #[cfg(feature = "canary")]
+    pub(super) code_colors: Rc<super::highlight::BlockColors>,
 }
 
 /// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added. And
@@ -399,6 +401,8 @@ impl TranscriptCache {
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
         cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
         cache.seen.retain(|_, drawn| conversation && *drawn >= kept_from);
+        #[cfg(feature = "canary")]
+        self.code_colors.sweep(cache.frame - kept_from);
         cache.frame += 1;
     }
 
@@ -3607,6 +3611,7 @@ fn markdown_in(
     on_viewer: Option<&ScrollHandle>,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
     markdown_view::body(
         key,
         blocks,
@@ -3616,6 +3621,7 @@ fn markdown_in(
             stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
+            code: &code,
             reply: None,
             pictures: None,
             layer: None,
@@ -3639,6 +3645,7 @@ pub(super) fn reply_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
     let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
     let root = cx.weak_entity();
     let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
@@ -3653,6 +3660,7 @@ pub(super) fn reply_body(
             stops: &detail.stops,
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
+            code: &code,
             reply: Some(Reply {
                 detail,
                 data_table: files.data_table,
