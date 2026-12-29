@@ -444,6 +444,11 @@ pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
     root.comments_written(cx)
 }
 
+/// What was written is forgotten, of every session: the comments on pages too.
+pub(in crate::ui) fn forget_comments(root: &mut Root, cx: &mut Context<Root>) {
+    root.forget_all_comments(cx);
+}
+
 /// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of
 /// comments on a page, which are in their stack until then.
 pub(in crate::ui) fn input_answered(

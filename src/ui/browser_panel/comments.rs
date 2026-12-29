@@ -145,6 +145,15 @@ impl Root {
         stack.map_or((0, 0), |stack| (stack.shown().count(), stack.kept().count()))
     }
 
+    /// How many comments of the session `of` have an image.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn comment_images_for_test(&self, of: &Of) -> usize {
+        let stack = self.browser.comments.stacks.get(of);
+        stack.map_or(0, |stack| {
+            stack.shown().filter(|comment| comment.image.is_some()).count()
+        })
+    }
+
     /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
     /// with the message it went in ([`Root::sending_inputs`], [`Root::unsent`]).
     #[cfg(not(target_family = "wasm"))]
@@ -506,6 +515,18 @@ impl Root {
 
     pub(in crate::ui) fn forget_comments(&mut self, of: &Of) {
         self.browser.comments.stacks.remove(of);
+    }
+
+    /// The comments of every session go, and the one being written with them.
+    pub(in crate::ui) fn forget_all_comments(&mut self, cx: &mut Context<Self>) {
+        let comments = &mut self.browser.comments;
+        comments.stacks.clear();
+        comments.bubble = None;
+        comments.focus_field = false;
+        comments.waited = None;
+        comments.hovered = None;
+        comments.field.update(cx, |field, cx| field.set_text("", cx));
+        self.comments_changed(cx);
     }
 
     pub(super) fn toggle_post_now(&mut self, cx: &mut Context<Self>) {
