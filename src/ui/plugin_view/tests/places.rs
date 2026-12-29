@@ -605,3 +605,55 @@ fn the_buttons_of_a_plugin_before_2_2_stay_at_the_end_of_the_header(app: &mut Te
     assert_eq!(over(&ids, cx), ["meta-files", "meta-plugin-new-b", "meta-plugin-old-a"]);
     assert_eq!(sent(), None);
 }
+
+/// 4rtofl/Gasho.GPUI#1069 (7): the buttons of the panels of a group (plugin API 2.3) are on their own over a session, in
+/// the order they are in without it.
+#[gpui::test]
+fn the_buttons_of_a_group_are_on_their_own_in_the_header(app: &mut TestAppContext) {
+    let plugins = |grouped: bool| {
+        let of = |id: &str, mut panels: Value| {
+            let mut contributes = json!({});
+            if grouped {
+                for panel in panels.as_array_mut().unwrap() {
+                    panel["group"] = json!("github");
+                }
+                contributes["sessionPanelGroups"] = json!([{"id": "github", "label": "GitHub", "order": 1}]);
+            }
+            contributes["sessionPanel"] = panels;
+            let mut plugin = kit(id, contributes);
+            plugin["manifest"]["wasm"]["api"] = json!("2.3");
+            plugin
+        };
+        json!([
+            of(
+                "github",
+                json!([{"id": "actions", "label": "Actions", "order": 900}, {"id": "projects", "label": "Projects"}])
+            ),
+            of(
+                "git",
+                json!([{"id": "issues", "label": "Issues", "order": 100}, {"id": "pulls", "label": "PR"}])
+            ),
+        ])
+    };
+    let ids = [
+        "meta-files",
+        "meta-plugin-github-actions",
+        "meta-plugin-github-projects",
+        "meta-plugin-git-issues",
+        "meta-plugin-git-pulls",
+    ];
+    let (root, cx, _) = screen(app, json!({}), plugins(false));
+    let before = over(&ids, cx);
+    assert_eq!(
+        before,
+        [
+            "meta-plugin-git-issues",
+            "meta-files",
+            "meta-plugin-git-pulls",
+            "meta-plugin-github-projects",
+            "meta-plugin-github-actions"
+        ]
+    );
+    has(&root, plugins(true), cx);
+    assert_eq!(over(&ids, cx), before);
+}

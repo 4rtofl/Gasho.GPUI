@@ -25,7 +25,7 @@ pub const PLUGIN_API: &str = "1.31";
 
 /// The plugin API 2 whose views this Gasho draws: a plugin with none but those names it alone (gasho-plugin.json `api`).
 /// Gasho (Stable), which draws none of them, adds and updates the same ones.
-pub const WASM_API: &str = "2.2";
+pub const WASM_API: &str = "2.3";
 
 /// Whether plugins written for `api` ("1.0") can be used: a minor up to [`PLUGIN_API`]'s, or [`WASM_API`]'s, of its major.
 pub fn api_supported(api: &str) -> bool {
@@ -196,6 +196,10 @@ pub struct Contribution {
     /// How a page is laid out; none: with margins, as wide as Gasho's own.
     #[serde(default, deserialize_with = "well_formed")]
     pub layout: Option<Layout>,
+    // Plugin API 2.3's ([`Self::before_2_3`]).
+    /// The group (`sessionPanelGroups`) the button of a panel is in, by its id, which the plugins share.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub group: Option<String>,
 }
 
 impl Contribution {
@@ -213,6 +217,11 @@ impl Contribution {
             layout: None,
             ..self
         }
+    }
+
+    /// It, of a plugin for a plugin API before 2.3, which has none of what came with that.
+    pub fn before_2_3(self) -> Self {
+        Self { group: None, ..self }
     }
 }
 
