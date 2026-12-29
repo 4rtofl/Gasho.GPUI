@@ -19,6 +19,7 @@ use gpui::{
 
 use super::super::Root;
 use super::super::focus_ring::kept_down;
+use super::super::reading;
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, RED_400, TwText, alpha, rgb};
 use super::formats::{Contents, Format};
@@ -139,7 +140,8 @@ impl SoundPane {
                     .min_h_0()
                     .px_4()
                     .py_6()
-                    .child(seeks(wave, &self.held, &press))
+                    // Time goes from left to right on every screen, as ← and → do.
+                    .child(reading::left_to_right(seeks(wave, &self.held, &press)))
                     // In the room under the waveform, which stays as high.
                     .when(waited, |b| {
                         b.child(
@@ -154,7 +156,13 @@ impl SoundPane {
                     }),
             )
             .children(self.said.clone().map(said))
-            .child(controls(&played, &self.volume_held, stops, &press, cx))
+            .child(reading::left_to_right(controls(
+                &played,
+                &self.volume_held,
+                stops,
+                &press,
+                cx,
+            )))
     }
 }
 

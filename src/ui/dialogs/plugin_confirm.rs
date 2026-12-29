@@ -127,7 +127,7 @@ pub(super) fn render(
                                     if t.from.is_empty() {
                                         t.to.clone()
                                     } else {
-                                        format!("{} → {}", t.from, t.to)
+                                        i18n::from_to(Some(&t.from), &t.to)
                                     },
                                 )),
                         )

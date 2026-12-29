@@ -470,7 +470,6 @@ impl Root {
     }
 
     /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
-    #[cfg(feature = "just-chat")]
     pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
         let (id, shared) = (plugin.to_owned(), key.to_owned());
         let build = move |request_id| ClientToHub::PluginShared {
@@ -855,22 +854,13 @@ fn own_settings(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    #[cfg(feature = "just-chat")]
-    return super::just_chat::settings(info, machines, enabled, &plugins.setting_errors, stops, cx);
-    #[cfg(not(feature = "just-chat"))]
-    {
-        let _ = (info, machines, enabled, plugins, stops, cx);
-        None
-    }
+    super::just_chat::settings(info, machines, enabled, &plugins.setting_errors, stops, cx)
 }
 
 /// Whether the settings screen has a section of `info`'s settings: those of its manifest this app changes, or its own
 /// (gasho-web's `usePluginsWithSettings`).
 pub(super) fn has_settings(info: &PluginInfo) -> bool {
-    #[cfg(feature = "just-chat")]
-    let own = info.id == gasho_gpui_just_chat::JustChat::ID;
-    #[cfg(not(feature = "just-chat"))]
-    let own = false;
+    let own = info.id == gasho_gpui::just_chat::JustChat::ID;
     own || info.server_settings().next().is_some()
 }
 

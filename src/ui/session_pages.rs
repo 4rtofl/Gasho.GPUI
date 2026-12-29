@@ -47,6 +47,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
+use super::reading;
 use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
@@ -1097,8 +1098,7 @@ fn no_page(detail: &Detail, online: bool) -> NoPage {
 fn page_key(event: &KeyDownEvent) -> Option<isize> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
-        "left" => Some(-1),
-        "right" => Some(1),
+        key @ ("left" | "right") => Some(reading::step(key)),
         _ => None,
     }
 }
@@ -2550,7 +2550,7 @@ fn used_by(u: &SkillUse, clock: &Clock) -> String {
         SkillBy::Claude => "turns-skill-by-claude",
     });
     match timestamp(u.ts.as_deref(), clock) {
-        Some(at) => format!("{at} · {by}"),
+        Some(at) => i18n::in_a_row([at.as_str(), &by]),
         None => by.into(),
     }
 }

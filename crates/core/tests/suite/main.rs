@@ -22,6 +22,7 @@ mod graph_layout;
 mod http;
 mod hub;
 mod i18n;
+mod just_chat;
 mod launch;
 mod markdown;
 mod model;
