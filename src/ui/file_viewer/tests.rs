@@ -2579,7 +2579,7 @@ mod window {
         assert!(drawn(cx, "file-viewer-text"), "the next file opens");
     }
 
-    // Condition 7: what reads the file stops at this flag (`reading`, and `tests/hub.rs`).
+    // Condition 7: what reads the file stops at this flag (`reading`, and `crates/core/tests/suite/hub.rs`).
     #[test]
     fn closing_the_viewer_stops_what_reads_the_file() {
         let hub = hub(&[("a.zip", "PK")]);

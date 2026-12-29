@@ -2442,7 +2442,7 @@ dependencies = [
  "futures",
  "gasho-gpui-core",
  "gasho-gpui-just-chat",
- "gasho-wasm-host",
+ "gasho-gpui-test-support",
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
@@ -2450,7 +2450,6 @@ dependencies = [
  "icu_segmenter",
  "image",
  "js-sys",
- "libc",
  "mail-parser",
  "markdown",
  "objc",
@@ -2463,7 +2462,6 @@ dependencies = [
  "ttf-parser",
  "tungstenite",
  "two-face",
- "ureq",
  "url",
  "usvg",
  "vt100",
@@ -2483,6 +2481,7 @@ dependencies = [
  "fluent-bundle",
  "futures",
  "gasho-gpui-just-chat",
+ "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
  "icu_normalizer",
@@ -2519,6 +2518,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "web-time",
+]
+
+[[package]]
+name = "gasho-gpui-test-support"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
