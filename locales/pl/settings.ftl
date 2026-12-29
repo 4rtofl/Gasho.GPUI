@@ -38,6 +38,7 @@ settings-theme-words = motyw schemat kolorów kolory
 
 settings-text-size = Rozmiar tekstu rozmowy
 settings-text-size-description = Tekst rozmowy na ekranie sesji. Tekst w polu wiadomości pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.
+settings-text-size-description-plugins = Tekst rozmowy na ekranie sesji i tekst czytany na ekranach wtyczek. Tekst w polu wiadomości i na przyciskach pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.
 settings-text-size-standard = { " " }(domyślny)
 settings-text-size-reset = Przywróć domyślny
 settings-text-size-smaller = Mniejszy

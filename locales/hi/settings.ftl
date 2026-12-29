@@ -38,6 +38,7 @@ settings-theme-words = थीम रंग कलर स्कीम
 
 settings-text-size = बातचीत के टेक्स्ट का साइज़
 settings-text-size-description = सेशन स्क्रीन पर बातचीत का टेक्स्ट। मैसेज बॉक्स का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
+settings-text-size-description-plugins = सेशन स्क्रीन पर बातचीत का टेक्स्ट और प्लगइन की स्क्रीन पर पढ़ा जाने वाला टेक्स्ट। मैसेज बॉक्स और बटन का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-text-size-standard = { " " }(डिफ़ॉल्ट)
 settings-text-size-reset = डिफ़ॉल्ट पर रीसेट करें
 settings-text-size-smaller = छोटा करें

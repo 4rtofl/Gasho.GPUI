@@ -38,6 +38,7 @@ settings-theme-words = tema färgtema färgschema färger
 
 settings-text-size = Konversationstextens storlek
 settings-text-size-description = Texten i konversationen på sessionssidan. Meddelandefältet ändras inte. Inställningen gäller bara den här enheten.
+settings-text-size-description-plugins = Texten i konversationen på sessionssidan och texten du läser på insticksprogrammens sidor. Meddelandefältet och knapparna ändras inte. Inställningen gäller bara den här enheten.
 settings-text-size-standard = { " " }(standard)
 settings-text-size-reset = Återställ till standard
 settings-text-size-smaller = Mindre

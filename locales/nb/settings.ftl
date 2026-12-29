@@ -38,6 +38,7 @@ settings-theme-words = tema fargetema fargevalg farger
 
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på øktsiden. Meldingsfeltet endres ikke. Innstillingen gjelder bare denne enheten.
+settings-text-size-description-plugins = Teksten i samtalen på øktsiden og teksten du leser på sidene til programtillegg. Meldingsfeltet og knappene endres ikke. Innstillingen gjelder bare denne enheten.
 settings-text-size-standard = { " " }(standard)
 settings-text-size-reset = Tilbakestill til standard
 settings-text-size-smaller = Mindre

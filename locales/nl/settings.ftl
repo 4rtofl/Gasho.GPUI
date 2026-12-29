@@ -38,6 +38,7 @@ settings-theme-words = thema thema’s kleuren kleurenschema
 
 settings-text-size = Grootte van gesprekstekst
 settings-text-size-description = De tekst van het gesprek op het sessiescherm. Het berichtveld blijft hetzelfde. Deze instelling geldt alleen voor dit apparaat.
+settings-text-size-description-plugins = De tekst van het gesprek op het sessiescherm en de tekst die je op pluginschermen leest. Het berichtveld en de knoppen blijven hetzelfde. Deze instelling geldt alleen voor dit apparaat.
 settings-text-size-standard = { " " }(standaard)
 settings-text-size-reset = Standaard herstellen
 settings-text-size-smaller = Kleiner

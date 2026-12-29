@@ -65,6 +65,8 @@ mod questions;
 mod settings;
 /// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
 mod shells;
+/// The texts of the views in the size set for the conversation's (4rtofl/Gasho.GPUI#1042).
+mod text_size;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).

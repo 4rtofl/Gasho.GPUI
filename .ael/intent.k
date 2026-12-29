@@ -45,7 +45,7 @@ ael.Constraint("three_platforms") {
     category = "platform"
     statement = "アプリは macOS（Apple シリコン）・Linux（x86_64）・Windows（x86_64）で build し、試験し、動かす。"
     description = "CI の clippy・test（linux-x64）、darwin-arm64、windows-x64 がそれぞれを確かめる（4rtofl/Gasho.GPUI#1）。"
-    scope = [ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Constraint("builds_for_wasm32") {
@@ -53,7 +53,7 @@ ael.Constraint("builds_for_wasm32") {
     category = "platform"
     statement = "Gasho Canary（feature canary）は、wasm32-unknown-unknown でも、警告なしで組める。"
     description = "CI の Wasm（.github/workflows/wasm.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828）。"
-    scope = [ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Invariant("starts_only_with_a_known_host") {
@@ -79,7 +79,7 @@ impl.Bind(ref.invariant("stop_when_unauthorized")) {
     verified_by = [
         impl.symbol("stops_at_close_4401", file = "tests/ws.rs", purpose = "close 4401 のあと Unauthorized が届き、300ms のあいだ次の接続が来ないことを確かめる。")
         impl.symbol("stops_at_401_from_the_handshake", file = "tests/ws.rs", purpose = "ハンドシェイクの 401 で Unauthorized が届き、1 秒のうちにスレッドが終わり、/ws/client を 1 回しか聞かないことを確かめる。")
-        impl.symbol("stops_at_close_4401_and_at_401_from_the_handshake", file = "src/ws/link/tests.rs", purpose = "wasm32 のつなぎ直しの決まりが、close 4401 と 401 のどちらでも Unauthorized を知らせ、そのあと何もしないことを確かめる。")
+        impl.symbol("stops_at_close_4401_and_at_401_from_the_handshake", file = "crates/core/src/ws/link/tests.rs", purpose = "wasm32 のつなぎ直しの決まりが、close 4401 と 401 のどちらでも Unauthorized を知らせ、そのあと何もしないことを確かめる。")
     ]
     unverified = [impl.Gap {reason = "画面が Unauthorized を受けて登録の画面に戻ることは、ライブラリの試験では確かめていない。"}]
 }
@@ -94,7 +94,7 @@ ael.Invariant("no_stale_commands_after_reconnect") {
 impl.Bind(ref.invariant("no_stale_commands_after_reconnect")) {
     verified_by = [
         impl.symbol("a_command_queued_on_a_lost_connection_is_not_sent_on_the_next", file = "tests/ws.rs", purpose = "pong を待つあいだに積んだ入力が、切れた接続にも次の接続にも出ず、再接続待ちの send が Err になることを確かめる。")
-        impl.symbol("what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next", file = "src/ws/link/tests.rs", purpose = "wasm32 で、終わった接続に積んだものを、次の接続が取らないことを確かめる。")
+        impl.symbol("what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next", file = "crates/core/src/ws/link/tests.rs", purpose = "wasm32 で、終わった接続に積んだものを、次の接続が取らないことを確かめる。")
     ]
 }
 

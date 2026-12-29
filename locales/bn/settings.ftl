@@ -38,6 +38,7 @@ settings-theme-words = থিম রঙ রং কালার স্কিম
 
 settings-text-size = কথোপকথনের লেখার আকার
 settings-text-size-description = সেশনের স্ক্রিনে কথোপকথনের লেখা। মেসেজ বক্সের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
+settings-text-size-description-plugins = সেশনের স্ক্রিনে কথোপকথনের লেখা এবং প্লাগইনের স্ক্রিনে পড়ার লেখা। মেসেজ বক্স ও বোতামের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-text-size-standard = { " " }(ডিফল্ট)
 settings-text-size-reset = ডিফল্টে ফেরান
 settings-text-size-smaller = ছোট করুন

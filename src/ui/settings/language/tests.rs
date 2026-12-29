@@ -25,7 +25,7 @@ const IN_JAPANESE: [&str; 7] = [
     "会話の文字 14px",
     "Gasho（標準）",
     "会話の文字の大きさ",
-    "セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。",
+    "セッション画面の会話と、プラグインの画面で読む文字の大きさです。入力欄やボタンの文字は変わりません。この端末だけの設定です。",
     "言語を探す",
     "ログインのボタンが押せないことがある。原因を調べて直して",
 ];
@@ -34,7 +34,7 @@ const IN_ENGLISH: [&str; 7] = [
     "Conversation text 14px",
     "Gasho (default)",
     "Conversation text size",
-    "The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.",
+    "The text of the conversation on the session screen, and the text you read on plugin screens. The message box and buttons stay the same. This setting is for this device only.",
     "Search languages",
     "The login button sometimes can’t be pressed. Find out why and fix it",
 ];

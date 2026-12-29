@@ -38,6 +38,7 @@ settings-theme-words = tema warna skema warna
 
 settings-text-size = Saiz teks perbualan
 settings-text-size-description = Teks perbualan pada skrin sesi. Kotak mesej tidak berubah. Tetapan ini hanya untuk peranti ini.
+settings-text-size-description-plugins = Teks perbualan pada skrin sesi dan teks yang anda baca pada skrin pemalam. Kotak mesej dan butang tidak berubah. Tetapan ini hanya untuk peranti ini.
 settings-text-size-standard = { " " }(lalai)
 settings-text-size-reset = Tetapkan semula kepada lalai
 settings-text-size-smaller = Lebih kecil

@@ -38,6 +38,7 @@ settings-theme-words = temă culori schemă de culori
 
 settings-text-size = Dimensiunea textului conversației
 settings-text-size-description = Textul conversației de pe ecranul sesiunii. Caseta de mesaj rămâne neschimbată. Această setare este doar pentru acest dispozitiv.
+settings-text-size-description-plugins = Textul conversației de pe ecranul sesiunii și textul pe care îl citiți pe ecranele pluginurilor. Caseta de mesaj și butoanele rămân neschimbate. Această setare este doar pentru acest dispozitiv.
 settings-text-size-standard = { " " }(implicit)
 settings-text-size-reset = Revino la valoarea implicită
 settings-text-size-smaller = Mai mic

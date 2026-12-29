@@ -38,6 +38,7 @@ settings-theme-words = 主题 配色 配色方案 颜色
 
 settings-text-size = 对话文字大小
 settings-text-size-description = 会话页面中对话的文字。输入框的文字不变。此设置仅适用于此设备。
+settings-text-size-description-plugins = 会话页面中对话的文字，以及插件页面中阅读的文字。输入框和按钮的文字不变。此设置仅适用于此设备。
 settings-text-size-standard = （默认）
 settings-text-size-reset = 恢复默认
 settings-text-size-smaller = 缩小

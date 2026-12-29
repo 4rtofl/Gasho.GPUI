@@ -38,6 +38,7 @@ settings-theme-words = ธีม สี ชุดสี โทนสี
 
 settings-text-size = ขนาดตัวอักษรของบทสนทนา
 settings-text-size-description = ตัวอักษรของบทสนทนาในหน้าเซสชัน ตัวอักษรในช่องข้อความจะไม่เปลี่ยน การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
+settings-text-size-description-plugins = ตัวอักษรของบทสนทนาในหน้าเซสชัน และตัวอักษรที่อ่านในหน้าปลั๊กอิน ตัวอักษรในช่องข้อความและปุ่มจะไม่เปลี่ยน การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-text-size-standard = { " " }(ค่าเริ่มต้น)
 settings-text-size-reset = คืนค่าเริ่มต้น
 settings-text-size-smaller = เล็กลง

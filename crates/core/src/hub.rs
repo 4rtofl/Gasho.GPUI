@@ -201,7 +201,7 @@ pub fn download_agent() -> Agent {
     })
 }
 
-/// What the app's own updates (src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
+/// What the app's own updates (crates/core/src/self_update.rs) read of its releases. It is no gasho-hub: nothing of the device's is
 /// sent, and it is here so that what speaks HTTP stays in one place.
 #[cfg(not(target_family = "wasm"))]
 pub struct Releases {
@@ -945,13 +945,24 @@ pub async fn download_media(
             why,
         ));
     }
+    write_whole(dest, |file| {
+        io::copy(&mut response.reader(), file)
+            .and_then(|n| file.flush().map(|()| n))
+            .map_err(|e| failed("app-hub-save-cut", cut_off(e)))
+    })
+}
+
+/// Has `write` write the file `dest`, which it takes the place of once complete: it is staged into a sibling temporary
+/// file.
+#[cfg(not(target_family = "wasm"))]
+pub fn write_whole(dest: &Path, write: impl FnOnce(&mut File) -> Result<u64, Error>) -> Result<u64, Error> {
     let (mut file, tmp_path) = create_sibling_temp(dest)?;
-    let written = match io::copy(&mut response.reader(), &mut file).and_then(|n| file.flush().map(|()| n)) {
+    let written = match write(&mut file) {
         Ok(written) => written,
         Err(e) => {
             drop(file);
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(failed("app-hub-save-cut", cut_off(e)));
+            return Err(e);
         }
     };
     drop(file);

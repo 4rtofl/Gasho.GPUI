@@ -38,6 +38,7 @@ settings-theme-words = Theme Themes Design Farben Farbschema
 
 settings-text-size = Textgröße in Unterhaltungen
 settings-text-size-description = Der Text der Unterhaltung auf der Sitzungsseite. Das Eingabefeld bleibt unverändert. Diese Einstellung gilt nur für dieses Gerät.
+settings-text-size-description-plugins = Der Text der Unterhaltung auf der Sitzungsseite und der Text, den Sie auf Plugin-Seiten lesen. Eingabefeld und Schaltflächen bleiben unverändert. Diese Einstellung gilt nur für dieses Gerät.
 settings-text-size-standard = { " " }(Standard)
 settings-text-size-reset = Auf Standard zurücksetzen
 settings-text-size-smaller = Kleiner

@@ -38,6 +38,7 @@ settings-theme-words = thème couleurs palette de couleurs
 
 settings-text-size = Taille du texte des conversations
 settings-text-size-description = Le texte de la conversation sur l’écran de la session. La zone de saisie ne change pas. Ce paramètre ne concerne que cet appareil.
+settings-text-size-description-plugins = Le texte de la conversation sur l’écran de la session et celui que vous lisez sur les écrans des plugins. La zone de saisie et les boutons ne changent pas. Ce paramètre ne concerne que cet appareil.
 settings-text-size-standard = { " " }(par défaut)
 settings-text-size-reset = Réinitialiser
 settings-text-size-smaller = Plus petit

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The app parts this app runs (src/app_part.rs), with the tests' component (wasm-probe, built by CI with
+// The app parts this app runs (crates/core/src/app_part.rs), with the tests' component (wasm-probe, built by CI with
 // scripts/wasm-probe.ts): 4rtofl/Gasho.GPUI#631's completion conditions 1, 2, 4, 5, 7 and 8, and #853's 1 to 4 and 11. The
 // component is built for world gasho:plugin/app-plugin of the WIT the host is (GASHO_APP_PROBE), and of plugin API 2.0's
 // (GASHO_APP_PROBE_2_0): its instantiating checks that the interfaces put in the linker (app-host by hand) are of the

@@ -38,6 +38,7 @@ settings-theme-words = tema esquema de cores cores
 
 settings-text-size = Tamanho do texto das conversas
 settings-text-size-description = O texto da conversa no ecrã da sessão. O da caixa de mensagem não muda. Esta definição aplica-se apenas a este dispositivo.
+settings-text-size-description-plugins = O texto da conversa no ecrã da sessão e o texto que lê nos ecrãs de plugins. A caixa de mensagem e os botões não mudam. Esta definição aplica-se apenas a este dispositivo.
 settings-text-size-standard = { " " }(predefinição)
 settings-text-size-reset = Repor predefinição
 settings-text-size-smaller = Mais pequeno

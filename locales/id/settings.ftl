@@ -38,6 +38,7 @@ settings-theme-words = tema warna skema warna
 
 settings-text-size = Ukuran teks percakapan
 settings-text-size-description = Teks percakapan di halaman sesi. Teks di kotak pesan tidak berubah. Pengaturan ini hanya untuk perangkat ini.
+settings-text-size-description-plugins = Teks percakapan di halaman sesi dan teks yang Anda baca di halaman plugin. Teks di kotak pesan dan tombol tidak berubah. Pengaturan ini hanya untuk perangkat ini.
 settings-text-size-standard = { " " }(default)
 settings-text-size-reset = Kembalikan ke default
 settings-text-size-smaller = Perkecil

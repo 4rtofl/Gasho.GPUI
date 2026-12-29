@@ -38,6 +38,7 @@ settings-theme-words = teema teemat värit väriteema värimalli
 
 settings-text-size = Keskustelun tekstikoko
 settings-text-size-description = Istuntosivulla näkyvän keskustelun teksti. Viestikenttä ei muutu. Tämä asetus koskee vain tätä laitetta.
+settings-text-size-description-plugins = Istuntosivulla näkyvän keskustelun teksti ja lisäosien sivuilla luettava teksti. Viestikenttä ja painikkeet eivät muutu. Tämä asetus koskee vain tätä laitetta.
 settings-text-size-standard = { " " }(oletus)
 settings-text-size-reset = Palauta oletus
 settings-text-size-smaller = Pienennä

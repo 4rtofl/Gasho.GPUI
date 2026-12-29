@@ -47,7 +47,7 @@ export const RELEASE_TARGETS: Record<string, string> = {
   "windows-x64": "x86_64-pc-windows-msvc",
 };
 /** What the program is built from. release.ts releases a change of these. */
-export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "plugins", "assets", "locales"];
+export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "crates", "plugins", "assets", "locales"];
 
 export function binaryName(platform: string): string {
   return platform.startsWith("windows-") ? "gasho-gpui.exe" : "gasho-gpui";
@@ -95,7 +95,7 @@ export function featuresOf(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /**
- * GASHO_GPUI_UPDATES as cargo builds the app with it: where the app looks for its own updates (src/self_update/feed.rs,
+ * GASHO_GPUI_UPDATES as cargo builds the app with it: where the app looks for its own updates (crates/core/src/self_update/feed.rs,
  * docs/self-update.md). A build for release looks at the releases (release), unless it is set to a URL to try the
  * updates; a dev build does not look, its version being older than every release.
  */

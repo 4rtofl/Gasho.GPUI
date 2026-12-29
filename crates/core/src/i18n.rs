@@ -17,8 +17,10 @@ use std::cell::Cell;
 use std::fmt;
 use std::sync::{OnceLock, PoisonError, RwLock};
 
+/// What fills a place of a text, for the screens, which do not depend on fluent-bundle themselves.
+pub use fluent_bundle::FluentValue;
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use fluent_bundle::{FluentArgs, FluentResource};
 
 use crate::digits::in_threes;
 
@@ -41,33 +43,33 @@ macro_rules! language {
             $tag,
             $name,
             &[
-                include_str!(concat!("../locales/", $tag, "/accounts.ftl")),
-                include_str!(concat!("../locales/", $tag, "/app.ftl")),
-                include_str!(concat!("../locales/", $tag, "/chat.ftl")),
-                include_str!(concat!("../locales/", $tag, "/clone.ftl")),
-                include_str!(concat!("../locales/", $tag, "/common.ftl")),
-                include_str!(concat!("../locales/", $tag, "/composer.ftl")),
-                include_str!(concat!("../locales/", $tag, "/conversation.ftl")),
-                include_str!(concat!("../locales/", $tag, "/devices.ftl")),
-                include_str!(concat!("../locales/", $tag, "/dialogs.ftl")),
-                include_str!(concat!("../locales/", $tag, "/files.ftl")),
-                include_str!(concat!("../locales/", $tag, "/graph.ftl")),
-                include_str!(concat!("../locales/", $tag, "/home.ftl")),
-                include_str!(concat!("../locales/", $tag, "/http.ftl")),
-                include_str!(concat!("../locales/", $tag, "/language.ftl")),
-                include_str!(concat!("../locales/", $tag, "/number.ftl")),
-                include_str!(concat!("../locales/", $tag, "/orchestration.ftl")),
-                include_str!(concat!("../locales/", $tag, "/plugins.ftl")),
-                include_str!(concat!("../locales/", $tag, "/reactions.ftl")),
-                include_str!(concat!("../locales/", $tag, "/senju.ftl")),
-                include_str!(concat!("../locales/", $tag, "/settings.ftl")),
-                include_str!(concat!("../locales/", $tag, "/sidebar.ftl")),
-                include_str!(concat!("../locales/", $tag, "/tabs.ftl")),
-                include_str!(concat!("../locales/", $tag, "/time.ftl")),
-                include_str!(concat!("../locales/", $tag, "/turns.ftl")),
-                include_str!(concat!("../locales/", $tag, "/usage.ftl")),
-                include_str!(concat!("../locales/", $tag, "/visuals.ftl")),
-                include_str!(concat!("../locales/", $tag, "/viewer.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/accounts.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/app.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/chat.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/clone.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/common.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/composer.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/conversation.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/devices.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/dialogs.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/files.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/graph.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/home.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/http.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/language.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/number.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/orchestration.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/plugins.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/reactions.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/senju.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/settings.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/sidebar.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/tabs.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/time.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/turns.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/usage.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/visuals.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/viewer.ftl")),
             ],
         )
     };

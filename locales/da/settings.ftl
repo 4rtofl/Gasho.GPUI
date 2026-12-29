@@ -38,6 +38,7 @@ settings-theme-words = tema temaer farver farveskema
 
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på sessionens side. Beskedfeltet ændres ikke. Denne indstilling gælder kun for denne enhed.
+settings-text-size-description-plugins = Teksten i samtalen på sessionens side og den tekst, du læser på plugins’ sider. Beskedfeltet og knapperne ændres ikke. Denne indstilling gælder kun for denne enhed.
 settings-text-size-standard = { " " }(standard)
 settings-text-size-reset = Nulstil til standard
 settings-text-size-smaller = Mindre

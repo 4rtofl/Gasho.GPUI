@@ -38,6 +38,7 @@ settings-theme-words = тема колірна схема кольори офо�
 
 settings-text-size = Розмір тексту розмови
 settings-text-size-description = Текст розмови на екрані сеансу. Текст у полі повідомлення не змінюється. Діє лише на цьому пристрої.
+settings-text-size-description-plugins = Текст розмови на екрані сеансу й текст на екранах плагінів. Поле повідомлення та кнопки не змінюються. Діє лише на цьому пристрої.
 settings-text-size-standard = { " " }(типово)
 settings-text-size-reset = Скинути до типового
 settings-text-size-smaller = Менше

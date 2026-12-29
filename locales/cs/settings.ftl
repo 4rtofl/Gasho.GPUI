@@ -38,6 +38,7 @@ settings-theme-words = motiv barevné schéma barvy
 
 settings-text-size = Velikost textu konverzace
 settings-text-size-description = Text konverzace na obrazovce relace. Pole pro zprávu se nemění. Toto nastavení platí jen pro toto zařízení.
+settings-text-size-description-plugins = Text konverzace na obrazovce relace a text, který čtete na obrazovkách pluginů. Pole pro zprávu a tlačítka se nemění. Toto nastavení platí jen pro toto zařízení.
 settings-text-size-standard = { " " }(výchozí)
 settings-text-size-reset = Obnovit výchozí
 settings-text-size-smaller = Zmenšit

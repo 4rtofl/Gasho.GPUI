@@ -38,6 +38,7 @@ settings-theme-words = téma színtéma színséma színek
 
 settings-text-size = A beszélgetés szövegmérete
 settings-text-size-description = A munkamenet képernyőjén látható beszélgetés szövege. Az üzenetmező nem változik. Ez a beállítás csak ezen az eszközön érvényes.
+settings-text-size-description-plugins = A munkamenet képernyőjén látható beszélgetés és a bővítmények képernyőin olvasható szöveg. Az üzenetmező és a gombok nem változnak. Ez a beállítás csak ezen az eszközön érvényes.
 settings-text-size-standard = { " " }(alapértelmezett)
 settings-text-size-reset = Alapértelmezés visszaállítása
 settings-text-size-smaller = Kisebb

@@ -38,6 +38,7 @@ settings-theme-words = тема цветовая схема цвета офор�
 
 settings-text-size = Размер текста беседы
 settings-text-size-description = Текст беседы на экране сеанса. Поле ввода не меняется. Действует только на этом устройстве.
+settings-text-size-description-plugins = Текст беседы на экране сеанса и текст на экранах плагинов. Поле ввода и кнопки не меняются. Действует только на этом устройстве.
 settings-text-size-standard = { " " }(по умолчанию)
 settings-text-size-reset = Сбросить
 settings-text-size-smaller = Меньше

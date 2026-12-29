@@ -38,6 +38,7 @@ settings-theme-words = chủ đề bảng màu phối màu màu sắc
 
 settings-text-size = Cỡ chữ cuộc trò chuyện
 settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi. Chỉ áp dụng trên thiết bị này.
+settings-text-size-description-plugins = Chữ của cuộc trò chuyện trên màn hình phiên và chữ bạn đọc trên màn hình plugin. Chữ trong ô nhập và nút không thay đổi. Chỉ áp dụng trên thiết bị này.
 settings-text-size-standard = { " " }(mặc định)
 settings-text-size-reset = Đặt lại về mặc định
 settings-text-size-smaller = Nhỏ hơn

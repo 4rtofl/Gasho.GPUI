@@ -38,6 +38,7 @@ settings-theme-words = 佈景主題 主題 配色 色彩 顏色
 
 settings-text-size = 對話文字大小
 settings-text-size-description = 工作階段畫面中對話的文字。輸入框的文字不會改變。這項設定僅適用於這台裝置。
+settings-text-size-description-plugins = 工作階段畫面中對話的文字，以及外掛程式畫面中閱讀的文字。輸入框和按鈕的文字不會改變。這項設定僅適用於這台裝置。
 settings-text-size-standard = （預設）
 settings-text-size-reset = 重設為預設值
 settings-text-size-smaller = 縮小

@@ -38,6 +38,7 @@ settings-theme-words = tema renk düzeni renk şeması renkler
 
 settings-text-size = Konuşma metni boyutu
 settings-text-size-description = Oturum ekranındaki konuşmanın metni. Mesaj kutusu değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.
+settings-text-size-description-plugins = Oturum ekranındaki konuşmanın ve eklenti ekranlarında okuduğunuz metin. Mesaj kutusu ve düğmeler değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-text-size-standard = { " " }(varsayılan)
 settings-text-size-reset = Varsayılana dön
 settings-text-size-smaller = Küçült

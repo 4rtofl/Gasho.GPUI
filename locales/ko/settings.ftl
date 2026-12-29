@@ -38,6 +38,7 @@ settings-theme-words = 테마 색상 배색 색 구성
 
 settings-text-size = 대화 글자 크기
 settings-text-size-description = 세션 화면에 표시되는 대화의 글자 크기입니다. 입력창의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.
+settings-text-size-description-plugins = 세션 화면의 대화와 플러그인 화면에서 읽는 글자의 크기입니다. 입력창과 버튼의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.
 settings-text-size-standard = (기본값)
 settings-text-size-reset = 기본값으로 재설정
 settings-text-size-smaller = 작게
