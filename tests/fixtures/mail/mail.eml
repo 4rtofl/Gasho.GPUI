@@ -1,0 +1,61 @@
+Received: from mail.example.jp by mx.example.jp; Sun, 14 Dec 2025 15:07:09 +0900
+From: =?ISO-2022-JP?B?GyRCOzNFRBsoQiAbJEIyVjtSGyhC?= <hanako@example.jp>
+To: =?ISO-2022-JP?B?GyRCOjRGIxsoQiAbJEJCQE86GyhC?= <taro@example.jp>,
+ team@example.jp
+Cc: =?ISO-2022-JP?B?GyRCTmtMWhsoQg==?= <suzuki@example.jp>
+Subject: =?ISO-2022-JP?B?GyRCQkckQTlnJG8kOyRORnxEeCRIISIbKEI=?=
+ =?ISO-2022-JP?B?GyRCO3FOQSROST0kSyREJCQkRiFKLSEbKEI=?=
+ =?ISO-2022-JP?B?GyRCJEgtIiFLGyhC?=
+Date: Sun, 14 Dec 2025 15:07:05 +0900
+Message-ID: <1@example.jp>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mail"
+
+--mail
+Content-Type: text/plain; charset=ISO-2022-JP
+Content-Transfer-Encoding: 7bit
+
+佐藤さん
+
+来週の打ち合わせの資料を送ります。
+表は Shift_JIS です。
+
+山田
+--mail
+Content-Type: image/png; name="shot.png"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="shot.png"
+
+iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAKUlEQVR42hXIMQEAMAzDMMMZiIII
+nMAZ09U79Ai47yiqYAxFnR81FFULRoEZFSBvEgwAAAAASUVORK5CYII=
+--mail
+Content-Type: text/plain; charset=Shift_JIS
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment;
+ filename*=ISO-2022-JP''%1B%24%42%49%3D%1B%28%42%2E%74%78%74
+
+gtCC5YKkDQo=
+--mail
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: =?ISO-2022-JP?B?GyRCOzNFRBsoQiAbJEIyVjtSGyhC?= <hanako@example.jp>
+To: =?ISO-2022-JP?B?GyRCOjRGIxsoQiAbJEJCQE86GyhC?= <taro@example.jp>
+Subject: =?ISO-2022-JP?B?GyRCQTAycyRONUQ7dk8/GyhC?=
+Date: Sun, 07 Dec 2025 10:00:00 +0900
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="old"
+
+--old
+Content-Type: text/plain; charset=ISO-2022-JP
+
+前回の議事録です。
+--old
+Content-Type: image/png; name="shot.png"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="shot.png"
+
+iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAKUlEQVR42hXIMQEAMAzDMMMZiIII
+nMAZ09U79Ai47yiqYAxFnR81FFULRoEZFSBvEgwAAAAASUVORK5CYII=
+--old--
+--mail--

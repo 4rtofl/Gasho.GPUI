@@ -10,12 +10,18 @@
 //! <https://github.com/yamatoiizuka/gen-interface-jp>, the version of the npm package `gen-interface-jp` gasho-web uses.
 
 use std::borrow::Cow;
+#[cfg(feature = "canary")]
+use std::ops::Range;
+#[cfg(feature = "canary")]
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
     TextRun, Window,
 };
+#[cfg(feature = "canary")]
+use gpui::{Hsla, point};
 
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
@@ -136,21 +142,114 @@ pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
     split
 }
 
+/// `run`, the whole of `text`, with the pieces `colors` in their colors.
+#[cfg(feature = "canary")]
+fn in_colors(text: &str, run: &TextRun, colors: &[(Range<usize>, Hsla)]) -> Vec<TextRun> {
+    let piece = |range: Range<usize>, color: Hsla| TextRun {
+        len: range.len(),
+        color,
+        ..run.clone()
+    };
+    let mut runs = Vec::with_capacity(colors.len() * 2 + 1);
+    let mut start = 0;
+    for (range, color) in colors {
+        // gpui does not lay out runs that are not the text's.
+        if range.start < start || range.is_empty() || text.get(range.clone()).is_none() {
+            continue;
+        }
+        if range.start > start {
+            runs.push(piece(start..range.start, run.color));
+        }
+        runs.push(piece(range.clone(), *color));
+        start = range.end;
+    }
+    if start < text.len() {
+        runs.push(piece(start..text.len(), run.color));
+    }
+    runs
+}
+
 /// Text in the window's font, with its CJK in [`sans`]: for the text of an element in [`MONO`](super::theme::MONO).
 pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
     let text = text.into();
     MonoText {
         styled: StyledText::new(text.clone()),
         text,
+        #[cfg(feature = "canary")]
+        colors: None,
     }
 }
+
+/// The pieces of a line of a text (from 0) with a color of their own, by their bytes in it.
+#[cfg(feature = "canary")]
+pub type LineColors = Rc<dyn Fn(usize) -> Vec<(Range<usize>, Hsla)>>;
 
 pub struct MonoText {
     text: SharedString,
     styled: StyledText,
+    #[cfg(feature = "canary")]
+    colors: Option<LineColors>,
 }
 
 impl MonoText {
+    /// The pieces of its lines in the `colors` of each, the rest in the window's. It is laid out in one color, and its
+    /// lines in view alone are painted in theirs: gpui compares all the pieces of a text laid out in several with those
+    /// of the frame before, each time it is drawn, wherever it is.
+    #[cfg(feature = "canary")]
+    pub fn colored(self, colors: LineColors) -> Self {
+        Self {
+            colors: Some(colors),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "canary")]
+    fn paint_in_colors(&self, colors: &LineColors, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let view = window.content_mask().bounds;
+        if !bounds.intersects(&view) {
+            return;
+        }
+        let layout = self.layout();
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = layout.line_height();
+        let (Ok(at) | Err(at)) = layout.index_for_position(point(bounds.left(), view.top().max(bounds.top())));
+        let at = self.text.floor_char_boundary(at);
+        let start = self.text[..at].rfind('\n').map_or(0, |at| at + 1);
+        let (Some(mut origin), Some(first)) = (layout.position_for_index(start), layout.line_layout_for_index(start))
+        else {
+            return;
+        };
+        let before = self.text[..start].matches('\n').count();
+        for (i, line) in self.text[start..].split('\n').enumerate() {
+            if origin.y >= view.bottom() {
+                break;
+            }
+            let line = SharedString::from(line.to_owned());
+            let own = colors(before + i);
+            let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
+            #[cfg(all(test, target_os = "linux"))]
+            {
+                laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
+                laid_out::add_painted(&line, origin);
+            }
+            // As wide as it was laid out in one color, for its rows to break at the same places.
+            let shaped = window
+                .text_system()
+                .shape_text(line, font_size, &runs, first.wrap_width, None);
+            for line in shaped.unwrap_or_default() {
+                // What cannot be painted is left out, as gpui does.
+                let _ = line.paint(origin, line_height, style.text_align, Some(bounds), window, cx);
+                origin.y += line.size(line_height).height;
+            }
+        }
+    }
+
+    /// What its text is drawn in; none where that is all the window's style.
+    fn runs(&self, window: &Window) -> Option<Vec<TextRun>> {
+        (!self.text.is_ascii()).then(|| cjk_in_sans(&self.text, vec![window.text_style().to_run(self.text.len())]))
+    }
+
     /// Where its text was laid out, once it is prepainted.
     pub fn layout(&self) -> &gpui::TextLayout {
         self.styled.layout()
@@ -176,8 +275,10 @@ impl Element for MonoText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        if !self.text.is_ascii() {
-            let runs = cjk_in_sans(&self.text, vec![window.text_style().to_run(self.text.len())]);
+        let runs = self.runs(window);
+        #[cfg(all(test, target_os = "linux"))]
+        laid_out::add(&self.text, runs.as_deref());
+        if let Some(runs) = runs {
             self.styled = StyledText::new(self.text.clone()).with_runs(runs);
         }
         self.styled.request_layout(id, inspector_id, window, cx)
@@ -206,8 +307,90 @@ impl Element for MonoText {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(feature = "canary")]
+        if let Some(colors) = &self.colors {
+            return self.paint_in_colors(colors, bounds, window, cx);
+        }
         self.styled
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
+    }
+}
+
+/// The texts laid out, with the colors of each, for the tests to tell what is drawn in which.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) mod laid_out {
+    use std::cell::RefCell;
+
+    use gpui::{Hsla, SharedString, TextRun};
+    #[cfg(feature = "canary")]
+    use gpui::{Pixels, Point};
+
+    /// A text's pieces, each with its color; none where it is all in the window's.
+    pub(in crate::ui) type Pieces = Vec<(String, Hsla)>;
+
+    thread_local! {
+        static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
+    }
+    /// Lines, with the top left of each.
+    #[cfg(feature = "canary")]
+    type Painted = Vec<(SharedString, Point<Pixels>)>;
+    #[cfg(feature = "canary")]
+    thread_local! {
+        static PAINTED: RefCell<Option<Painted>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn add(text: &SharedString, runs: Option<&[TextRun]>) {
+        SEEN.with_borrow_mut(|seen| {
+            let Some(seen) = seen else {
+                return;
+            };
+            let mut at = 0;
+            let pieces = runs.unwrap_or_default().iter().map(|run| {
+                let start = at;
+                at += run.len;
+                (text[start..at].to_owned(), run.color)
+            });
+            seen.push((text.clone(), pieces.collect()));
+        });
+    }
+
+    /// What was laid out since the last call, in order; nothing the first time, from which on it is kept.
+    pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
+        SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "canary")]
+    pub(super) fn add_painted(line: &SharedString, at: Point<Pixels>) {
+        PAINTED.with_borrow_mut(|painted| {
+            if let Some(painted) = painted {
+                painted.push((line.clone(), at));
+            }
+        });
+    }
+
+    /// The lines painted a line at a time since the last call; kept as [`take`]'s are.
+    #[cfg(feature = "canary")]
+    pub(in crate::ui) fn take_painted() -> Painted {
+        PAINTED
+            .with_borrow_mut(|painted| painted.replace(Vec::new()))
+            .unwrap_or_default()
+    }
+
+    /// How `text`, laid out whole or a line at a time, was drawn last since the last look.
+    pub(in crate::ui) fn drawn(text: &str) -> Option<Pieces> {
+        let seen = take();
+        let whole = seen.iter().rposition(|(laid, _)| laid.as_ref() == text);
+        let lines: Vec<&str> = text.split('\n').collect();
+        let in_lines = seen
+            .windows(lines.len())
+            .rposition(|laid| laid.iter().zip(&lines).all(|((laid, _), line)| laid.as_ref() == *line));
+        // A text's lines are painted after it is laid out whole.
+        if in_lines > whole {
+            let lines = seen.into_iter().skip(in_lines?).take(lines.len());
+            return Some(lines.flat_map(|(_, pieces)| pieces).collect());
+        }
+        Some(seen.into_iter().nth(whole?)?.1)
     }
 }
 
@@ -268,12 +451,38 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "canary")]
+    #[test]
+    fn pieces_have_their_colors_and_the_rest_the_run_s() {
+        let (red, blue) = (gpui::red(), gpui::blue());
+        let text = "let 名 = 1;";
+        let pieces = |colors: &[(Range<usize>, Hsla)]| -> Vec<(usize, Hsla)> {
+            in_colors(text, &run(text.len(), "Menlo"), colors)
+                .iter()
+                .map(|run| (run.len, run.color))
+                .collect()
+        };
+        let own = Hsla::default();
+        assert_eq!(
+            pieces(&[(0..3, red), (10..11, blue)]),
+            [(3, red), (7, own), (1, blue), (1, own)]
+        );
+        assert_eq!(pieces(&[(0..text.len(), red)]), [(text.len(), red)]);
+        // Of another text: past its end, in the middle of a letter, over the piece before.
+        assert_eq!(
+            pieces(&[(0..3, red), (2..4, blue), (5..6, blue), (11..40, blue)]),
+            [(3, red), (9, own)]
+        );
+    }
+
     /// The characters of the app's own text: its source without the comments and the tests.
     fn drawn(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
-            if path.is_dir() {
+            if path.is_dir() && name == "tests" {
+                continue;
+            } else if path.is_dir() {
                 drawn(&path, found);
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
@@ -288,10 +497,10 @@ mod tests {
         }
     }
 
-    // On the web, a character none of the app's fonts has is a □, but for those the browser's fonts draw: the emoji, and
-    // the Hangul and the Chinese characters (`main`).
-    #[test]
-    fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
+    /// The characters the sources under `root` draw that would be a □ on the web, each with a file that has it: none of
+    /// the app's fonts has them, and they are not those the browser's fonts draw, the emoji, and the Hangul and the
+    /// Chinese characters (`main`).
+    fn undrawable(root: &std::path::Path) -> std::collections::BTreeMap<char, String> {
         let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
         let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
         let by_browser = |c: char| {
@@ -303,17 +512,50 @@ mod tests {
         let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
 
         let mut found = std::collections::BTreeMap::new();
-        drawn(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut found,
-        );
+        for dir in ["src", "crates"] {
+            drawn(&root.join(dir), &mut found);
+        }
         assert!(found.contains_key(&'✻'), "the source is read");
         // What the agents write in their replies.
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());
         }
         found.retain(|&c, _| !by_browser(c) && !unseen(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
-        assert_eq!(found, std::collections::BTreeMap::new());
+        found
+    }
+
+    #[test]
+    fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(undrawable(root), std::collections::BTreeMap::new());
+    }
+
+    // 4rtofl/Gasho.GPUI#877, 7.
+    #[test]
+    fn a_symbol_no_font_has_is_found_in_every_folder_of_the_apps_sources() {
+        let root = std::env::temp_dir().join(format!("gasho-gpui-symbols-{}", std::process::id()));
+        for dir in ["src", "crates/a/src"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("lib.rs"), "const A: char = '✻';\n").unwrap();
+        }
+        assert_eq!(undrawable(&root), std::collections::BTreeMap::new());
+        for dir in ["src", "crates/a/src"] {
+            let file = root.join(dir).join("lib.rs");
+            // U+A015, a syllable of Yi.
+            std::fs::write(&file, "const A: &str = \"✻\u{A015}\";\n").unwrap();
+            // As paths: Windows writes the separators of `dir` in another way once it has read the folder.
+            let found: Vec<(char, std::path::PathBuf)> = undrawable(&root)
+                .into_iter()
+                .map(|(c, file)| (c, file.into()))
+                .collect();
+            assert_eq!(found, [('\u{A015}', file.clone())]);
+            std::fs::write(&file, "const A: char = '✻';\n").unwrap();
+        }
+        // A crate's tests draw nothing.
+        std::fs::create_dir_all(root.join("crates/a/tests")).unwrap();
+        std::fs::write(root.join("crates/a/tests/a.rs"), "const A: char = '\u{A015}';\n").unwrap();
+        assert_eq!(undrawable(&root), std::collections::BTreeMap::new());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

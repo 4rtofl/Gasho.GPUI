@@ -44,6 +44,70 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A sound
+
+viewer-play = 再生
+viewer-pause = 一時停止
+# { $why }: one of the texts below.
+viewer-sound-not-played = 再生できません。{ $why }
+viewer-sound-broken = この音声は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-sound-timed-out = 30 秒たっても音を読み終わらないので、止めました。
+viewer-sound-reader-stopped = 音を読み取る処理が、途中で止まりました。
+viewer-sound-no-device = 音を出す機器が見つかりません。
+viewer-sound-device-busy = 音を出す機器を、ほかのアプリが使っています。
+# { $error }: as the OS says it.
+viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $error }）。
+# On Linux.
+viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
+
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = ファイル { $count } 件 · 展開すると { $size }
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = ファイルが多いので、{ $count } 行めまで表示しています。
+viewer-archive-empty = ファイルが 1 つも入っていません。
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = パスワードが付いているので、開けません。
+viewer-archive-unsupported = 対応していない方式で圧縮されているので、開けません。
+viewer-archive-too-much-memory = 開くのに使うメモリーが多すぎるので、開けません。
+viewer-archive-split = 分割された圧縮ファイルの一部なので、開けません。
+viewer-archive-broken = ファイルを開けませんでした。圧縮ファイルとして読めません。壊れている可能性があります。
+viewer-archive-broken-file = 圧縮ファイルから取り出せませんでした。壊れている可能性があります。
+viewer-archive-no-file = リンクなど、中身を持たないものなので、開けません。
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = 添付 { $count } 件
+viewer-mail-no-subject = （件名なし）
+# Before what they are of, in a narrow column.
+viewer-mail-from = 差出人
+viewer-mail-to = 宛先
+viewer-mail-cc = Cc
+viewer-mail-date = 日時
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = 添付 { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = 本文に文字はありません。
+viewer-mail-only-rtf = 本文は、対応していない形式（RTF）なので表示できません。
+viewer-mail-sealed = 本文は、暗号化か電子署名の形式（S/MIME・PGP）なので表示できません。
+# Under the text.
+viewer-mail-cut = 本文が長いので、1MB までを表示しています。
+viewer-mail-broken = ファイルを開けませんでした。メールとして読めません。壊れている可能性があります。
+# Of an attachment, as those below.
+viewer-mail-broken-file = メールから取り出せませんでした。壊れている可能性があります。
+viewer-mail-no-contents = 中身がメールに入っていません。
+viewer-mail-embedded = 本文に埋め込まれた図や表なので、取り出せません。
+
+## Of a file held by another, as by an archive or a mail
+
+viewer-image-broken = 画像を表示できませんでした。壊れている可能性があります。
+viewer-image-too-large = 画像が大きすぎるので、表示しません。
+# Why it was not saved.
+viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
+viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。
@@ -59,6 +123,14 @@ viewer-page-drawing = 描いています…
 # On a page too small for the texts above, where a line is 50 pixels wide.
 viewer-page-not-shown-short = 描けません
 viewer-page-drawing-short = 描画中…
+
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-word-no-text = ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。
+viewer-word-95 = ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。
+# Under the pages of a .doc.
+viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
 
 ## Under the box, how large the pages are shown
 

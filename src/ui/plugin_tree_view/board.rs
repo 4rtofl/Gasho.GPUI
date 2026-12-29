@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_drafts::{Columns, column_width};
 use gasho_gpui::plugin_tree::{BoardColumn, NodeId, Part, Tree, drawn};
 use gpui::{
@@ -182,7 +183,7 @@ impl Drawing {
                     div()
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child("矢印キーで動かし、Enter で置きます。Esc で戻します。"),
+                        .child(i18n::text("plugins-view-board-keys")),
                 )
             })
             .into_any_element()
