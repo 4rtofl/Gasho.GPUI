@@ -50,6 +50,7 @@ mod question;
 mod reply_visual;
 mod reply_visual_check;
 mod same_answers;
+mod selectable_list;
 mod session;
 mod session_list;
 mod slash;
