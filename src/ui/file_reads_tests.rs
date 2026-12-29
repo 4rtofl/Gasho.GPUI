@@ -96,7 +96,7 @@ fn machine(connected: bool, sessions: Value) -> Value {
 }
 
 /// A window on the session s1 of m1, which has s3 too, connected to a hub, and what it sends of the files.
-fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
+pub(super) fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
     let (url, next) = ws_hub(KINDS);
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
@@ -119,7 +119,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, im
 }
 
 /// gasho-hub tells `message`.
-fn told(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
+pub(super) fn told(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -133,12 +133,12 @@ fn lists(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sessi
 }
 
 /// The working server goes away, or is back.
-fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
+pub(super) fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
     lists(root, cx, connected, json!([session("s1", &[]), session("s3", &[])]));
 }
 
 /// gasho-hub's answer to the file.get of `path` in `session_id`: `file` over what every file has.
-fn file_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path: &str, file: Value) {
+pub(super) fn file_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path: &str, file: Value) {
     let mut whole = json!({"path": path, "size": 6, "mtime": 0, "writable": true, "hash": "h1"});
     let fields = whole.as_object_mut().expect("a file");
     fields.extend(file.as_object().expect("what is in it").clone());
@@ -150,7 +150,7 @@ fn file(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str)
     file_in(root, cx, "s1", path, json!({"text": text}));
 }
 
-fn picture() -> Value {
+pub(super) fn picture() -> Value {
     json!({"image": {"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))}})
 }
 
@@ -192,7 +192,7 @@ fn draw_shot(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// What is asked for next: the type, the session and the path.
-fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
+pub(super) fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
     let sent = next();
     let field = |name: &str| {
         sent[name]
@@ -203,7 +203,7 @@ fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
     (field("type"), field("sessionId"), field("path"))
 }
 
-fn get(kind: &str, session_id: &str, path: &str) -> (String, String, String) {
+pub(super) fn get(kind: &str, session_id: &str, path: &str) -> (String, String, String) {
     (kind.into(), session_id.into(), path.into())
 }
 

@@ -4111,6 +4111,7 @@ fn unavailable(
     };
     div()
         .id(SharedString::from(format!("unavailable-{id}")))
+        .debug_selector(|| format!("sent-unavailable:{text}"))
         .tooltip(tooltip::text(path.to_owned()))
         .flex()
         .gap_2()

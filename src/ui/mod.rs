@@ -59,6 +59,8 @@ mod launcher;
 mod lazy_rows;
 mod markdown_view;
 mod md_input;
+#[cfg(all(test, target_os = "linux"))]
+mod media_tests;
 #[cfg(target_family = "wasm")]
 mod on_web;
 mod overlay_host;
@@ -4148,6 +4150,8 @@ impl Root {
             let kept = held.contains(&Arc::as_ptr(image));
             if !kept {
                 let image = image.clone();
+                #[cfg(all(test, target_os = "linux"))]
+                media_tests::freed(&image);
                 // Deferred, so that the window being updated now is among those it is dropped from.
                 cx.defer(move |cx| cx.drop_image(image, None));
             }
