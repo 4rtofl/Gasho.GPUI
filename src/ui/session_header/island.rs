@@ -24,7 +24,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, AnyView, App, Context, Empty, Entity, FocusHandle, FontWeight, IntoElement, Rgba, SharedString,
-    StyleRefinement, Window, deferred, div, prelude::*, px,
+    StyleRefinement, Task, Window, deferred, div, prelude::*, px,
 };
 
 use super::super::anim::{HoverColorsExt, Layer, Listeners, Slots};
@@ -52,6 +52,8 @@ const BESIDE: f32 = 16.;
 const FRAME: f32 = 2. + 24. + 28. + 10.;
 /// How long after the pointer has left it folds.
 const FOLDS_AFTER: Duration = Duration::from_millis(250);
+/// How long one of its lists takes to close, which is over the conversation's own meanwhile.
+const LIST_CLOSES: Duration = Duration::from_millis(600);
 /// Where the conversation is narrower, the plugins' buttons are gathered…
 const GATHERED_UNDER: f32 = 700.;
 /// …and where it is as narrow as this, the branch has less room.
@@ -102,8 +104,10 @@ pub(in crate::ui) struct Island {
     held: bool,
     /// The mouse or a finger was pressed in it since it was last folded: what opens it then is its 「＋」.
     pressed: bool,
-    /// The list it was last, which is still drawn as it fades out.
+    /// The list it is, or was until a moment ago: it is still drawn as it closes.
     listed: Option<List>,
+    /// Waits for the list to have closed.
+    closing: Option<Task<()>>,
     /// The working server and the id of the session it was last over.
     over_session: Option<(String, String)>,
     /// Around all it holds.
@@ -126,6 +130,7 @@ impl Island {
             held: false,
             pressed: false,
             listed: None,
+            closing: None,
             over_session: None,
             focus: cx.focus_handle(),
             spot: Spot::default(),
@@ -174,17 +179,18 @@ pub(in crate::ui) fn place(live: &Live, spot: &Spot) -> impl IntoElement + use<>
         .child(spot.hold().absolute().top_0().left_0().w_full().h(px(FADE)))
 }
 
-/// The island where [`Root`] laid it out, and what moves in it. Turned into a list, it is over what the conversation has over
-/// itself (the instruction being read) too, under the dialogs.
+/// The island where [`Root`] laid it out, and what moves in it. Turned into a list, and until that has closed, it is over
+/// what the conversation has over itself (the instruction being read) too, under the dialogs.
 pub(in crate::ui) fn layer(root: &Root) -> Option<AnyElement> {
     let island = &root.island;
     if !island.on {
         return None;
     }
-    let listed = matches!(
-        root.popover,
-        Some(Popover::PanelGroup | Popover::Repos | Popover::HeaderMore)
-    );
+    let listed = island.listed.is_some()
+        || matches!(
+            root.popover,
+            Some(Popover::PanelGroup | Popover::Repos | Popover::HeaderMore)
+        );
     let (spot, part) = (island.spot.clone(), island.part.clone());
     let (over_spot, over) = (island.spot.clone(), island.over.clone());
     let drawn = div()
@@ -227,6 +233,18 @@ pub(in crate::ui) fn follow(root: &mut Root, cx: &mut Context<Root>) {
         root.leave_gathered();
     } else if alone && !root.island.held {
         root.island.fold();
+    }
+    if root.island_list(cx).is_some() {
+        root.island.closing = None;
+    } else if root.island.listed.is_some() && root.island.closing.is_none() {
+        root.island.closing = Some(cx.spawn(async move |root, cx| {
+            cx.background_executor().timer(LIST_CLOSES).await;
+            let _ = root.update(cx, |root, cx| {
+                root.island.listed = None;
+                root.island.closing = None;
+                cx.notify();
+            });
+        }));
     }
     if root.island.on {
         root.island.part.update(cx, |_, cx| cx.notify());
