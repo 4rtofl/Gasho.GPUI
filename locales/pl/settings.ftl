@@ -36,6 +36,10 @@ settings-theme-not-saved = Nie udało się zapisać motywu. { $error }
 settings-theme-plugin-note = Motyw możesz wybrać w ustawieniach, w sekcji „Wyświetlanie”.
 settings-theme-words = motyw schemat kolorów kolory
 
+settings-island-header = Pokaż nagłówek jako Dynamic Island
+settings-island-header-description = Nagłówek na ekranie sesji unosi się nad rozmową jako Dynamic Island. Zwykle jest zwinięty i otwiera się po najechaniu wskaźnikiem. To ustawienie dotyczy tylko tego urządzenia.
+settings-island-header-not-saved = Nie udało się zapisać ustawienia nagłówka. { $error }
+
 settings-text-size = Rozmiar tekstu rozmowy
 settings-text-size-description = Tekst rozmowy na ekranie sesji. Tekst w polu wiadomości pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.
 settings-text-size-description-plugins = Tekst rozmowy na ekranie sesji i tekst czytany na ekranach wtyczek. Tekst w polu wiadomości i na przyciskach pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.

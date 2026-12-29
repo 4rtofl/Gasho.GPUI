@@ -56,3 +56,6 @@ tabs-branches = Ágak…
 tabs-branches-tip = Az ágak gráfjának megnyitása és váltás az adattárak között
 tabs-branch-tip = Az ágak gráfjának megnyitása
 tabs-branch-on-github = Megnyitás a GitHubon
+
+tabs-island-more = Bővítmények paneljei
+tabs-island-close = Fejléc összecsukása

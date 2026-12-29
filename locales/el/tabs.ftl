@@ -62,3 +62,6 @@ tabs-branches = Κλάδοι…
 tabs-branches-tip = Άνοιγμα του γραφήματος κλάδων με εναλλαγή μεταξύ αποθετηρίων
 tabs-branch-tip = Άνοιγμα του γραφήματος κλάδων
 tabs-branch-on-github = Άνοιγμα στο GitHub
+
+tabs-island-more = Πίνακες προσθέτων
+tabs-island-close = Σύμπτυξη κεφαλίδας

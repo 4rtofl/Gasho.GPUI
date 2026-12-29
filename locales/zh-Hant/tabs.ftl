@@ -56,3 +56,6 @@ tabs-branches = 分支…
 tabs-branches-tip = 開啟分支圖，並切換存放庫查看
 tabs-branch-tip = 開啟分支圖
 tabs-branch-on-github = 在 GitHub 上開啟
+
+tabs-island-more = 外掛程式面板
+tabs-island-close = 收合標頭

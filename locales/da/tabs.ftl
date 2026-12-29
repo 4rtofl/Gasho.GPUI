@@ -62,3 +62,6 @@ tabs-branches = Branches…
 tabs-branches-tip = Åbn branchgrafen, og skift mellem repositories
 tabs-branch-tip = Åbn branchgrafen
 tabs-branch-on-github = Åbn på GitHub
+
+tabs-island-more = Pluginpaneler
+tabs-island-close = Fold headeren sammen

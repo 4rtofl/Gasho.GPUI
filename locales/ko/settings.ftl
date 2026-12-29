@@ -36,6 +36,10 @@ settings-theme-not-saved = 테마를 저장하지 못했습니다. { $error }
 settings-theme-plugin-note = 테마는 설정의 ‘화면 표시’에서 선택할 수 있습니다.
 settings-theme-words = 테마 색상 배색 색 구성
 
+settings-island-header = 헤더를 Dynamic Island로 표시
+settings-island-header-description = 세션 화면의 헤더를 대화 위에 떠 있는 Dynamic Island로 표시합니다. 평소에는 접혀 있고, 포인터를 올리면 열립니다. 이 기기에만 적용되는 설정입니다.
+settings-island-header-not-saved = 헤더 설정을 저장하지 못했습니다. { $error }
+
 settings-text-size = 대화 글자 크기
 settings-text-size-description = 세션 화면에 표시되는 대화의 글자 크기입니다. 입력창의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.
 settings-text-size-description-plugins = 세션 화면의 대화와 플러그인 화면에서 읽는 글자의 크기입니다. 입력창과 버튼의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.

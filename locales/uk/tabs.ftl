@@ -66,3 +66,6 @@ tabs-branches = Гілки…
 tabs-branches-tip = Відкрити граф гілок і перемикатися між репозиторіями
 tabs-branch-tip = Відкрити граф гілок
 tabs-branch-on-github = Відкрити на GitHub
+
+tabs-island-more = Панелі плагінів
+tabs-island-close = Згорнути верхню панель

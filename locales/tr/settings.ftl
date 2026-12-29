@@ -36,6 +36,10 @@ settings-theme-not-saved = Tema kaydedilemedi. { $error }
 settings-theme-plugin-note = Temayı Ayarlar’daki “Görünüm” bölümünden seçebilirsiniz.
 settings-theme-words = tema renk düzeni renk şeması renkler
 
+settings-island-header = Üst çubuğu Dynamic Island olarak göster
+settings-island-header-description = Oturum ekranındaki üst çubuk, konuşmanın üzerinde Dynamic Island olarak durur. Normalde daraltılmıştır, işaretçiyi üzerine getirdiğinizde açılır. Bu ayar yalnızca bu cihaz için geçerlidir.
+settings-island-header-not-saved = Üst çubuk ayarı kaydedilemedi. { $error }
+
 settings-text-size = Konuşma metni boyutu
 settings-text-size-description = Oturum ekranındaki konuşmanın metni. Mesaj kutusu değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-text-size-description-plugins = Oturum ekranındaki konuşmanın ve eklenti ekranlarında okuduğunuz metin. Mesaj kutusu ve düğmeler değişmez. Bu ayar yalnızca bu cihaz için geçerlidir.

@@ -36,6 +36,10 @@ settings-theme-not-saved = Kon het thema niet opslaan. { $error }
 settings-theme-plugin-note = Je kunt een thema kiezen in Instellingen, onder “Weergave”.
 settings-theme-words = thema thema’s kleuren kleurenschema
 
+settings-island-header = Header als Dynamic Island tonen
+settings-island-header-description = De header op het scherm van de sessie zweeft als een Dynamic Island boven het gesprek. Meestal is hij ingeklapt en hij gaat open als je hem aanwijst. Deze instelling geldt alleen voor dit apparaat.
+settings-island-header-not-saved = Kon de instelling voor de header niet opslaan. { $error }
+
 settings-text-size = Grootte van gesprekstekst
 settings-text-size-description = De tekst van het gesprek op het sessiescherm. Het berichtveld blijft hetzelfde. Deze instelling geldt alleen voor dit apparaat.
 settings-text-size-description-plugins = De tekst van het gesprek op het sessiescherm en de tekst die je op pluginschermen leest. Het berichtveld en de knoppen blijven hetzelfde. Deze instelling geldt alleen voor dit apparaat.

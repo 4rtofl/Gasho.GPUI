@@ -56,3 +56,6 @@ tabs-branches = 브랜치…
 tabs-branches-tip = 브랜치 그래프를 열고 저장소를 전환하며 보기
 tabs-branch-tip = 브랜치 그래프 열기
 tabs-branch-on-github = GitHub에서 열기
+
+tabs-island-more = 플러그인 패널
+tabs-island-close = 헤더 접기

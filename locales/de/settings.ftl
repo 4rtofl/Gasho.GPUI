@@ -36,6 +36,10 @@ settings-theme-not-saved = Das Theme konnte nicht gespeichert werden. { $error }
 settings-theme-plugin-note = Ein Theme können Sie in den Einstellungen unter „Anzeige“ auswählen.
 settings-theme-words = Theme Themes Design Farben Farbschema
 
+settings-island-header = Kopfzeile als Dynamic Island anzeigen
+settings-island-header-description = Die Kopfzeile einer Sitzung schwebt als Dynamic Island über der Unterhaltung. Sie ist normalerweise eingeklappt und öffnet sich, wenn Sie mit dem Mauszeiger darauf zeigen. Diese Einstellung gilt nur für dieses Gerät.
+settings-island-header-not-saved = Die Einstellung für die Kopfzeile konnte nicht gespeichert werden. { $error }
+
 settings-text-size = Textgröße in Unterhaltungen
 settings-text-size-description = Der Text der Unterhaltung auf der Sitzungsseite. Das Eingabefeld bleibt unverändert. Diese Einstellung gilt nur für dieses Gerät.
 settings-text-size-description-plugins = Der Text der Unterhaltung auf der Sitzungsseite und der Text, den Sie auf Plugin-Seiten lesen. Eingabefeld und Schaltflächen bleiben unverändert. Diese Einstellung gilt nur für dieses Gerät.

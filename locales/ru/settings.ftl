@@ -36,6 +36,10 @@ settings-theme-not-saved = Не удалось сохранить тему. { $e
 settings-theme-plugin-note = Тему можно выбрать в настройках, в разделе «Отображение».
 settings-theme-words = тема цветовая схема цвета оформление
 
+settings-island-header = Показывать верхнюю панель как Dynamic Island
+settings-island-header-description = Верхняя панель на экране сеанса парит над беседой как Dynamic Island. Обычно она свёрнута и раскрывается при наведении указателя. Действует только на этом устройстве.
+settings-island-header-not-saved = Не удалось сохранить настройку верхней панели. { $error }
+
 settings-text-size = Размер текста беседы
 settings-text-size-description = Текст беседы на экране сеанса. Поле ввода не меняется. Действует только на этом устройстве.
 settings-text-size-description-plugins = Текст беседы на экране сеанса и текст на экранах плагинов. Поле ввода и кнопки не меняются. Действует только на этом устройстве.

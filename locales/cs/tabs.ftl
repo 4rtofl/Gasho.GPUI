@@ -64,3 +64,6 @@ tabs-branches = Větve…
 tabs-branches-tip = Otevřít graf větví a přepínat mezi repozitáři
 tabs-branch-tip = Otevřít graf větví
 tabs-branch-on-github = Otevřít na GitHubu
+
+tabs-island-more = Panely pluginů
+tabs-island-close = Sbalit záhlaví

@@ -62,3 +62,6 @@ tabs-branches = Grener …
 tabs-branches-tip = Åpne grengrafen og bytt mellom repoer
 tabs-branch-tip = Åpne grengrafen
 tabs-branch-on-github = Åpne på GitHub
+
+tabs-island-more = Pluginpaneler
+tabs-island-close = Fold sammen toppfeltet

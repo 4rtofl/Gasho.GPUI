@@ -36,6 +36,10 @@ settings-theme-not-saved = 无法保存主题。{ $error }
 settings-theme-plugin-note = 可以在“设置”的“显示”中选择主题。
 settings-theme-words = 主题 配色 配色方案 颜色
 
+settings-island-header = 将顶栏显示为 Dynamic Island
+settings-island-header-description = 会话页面的顶栏以 Dynamic Island 的形式浮在对话上方。平时收起，将指针移到上面时展开。此设置仅适用于此设备。
+settings-island-header-not-saved = 无法保存顶栏的设置。{ $error }
+
 settings-text-size = 对话文字大小
 settings-text-size-description = 会话页面中对话的文字。输入框的文字不变。此设置仅适用于此设备。
 settings-text-size-description-plugins = 会话页面中对话的文字，以及插件页面中阅读的文字。输入框和按钮的文字不变。此设置仅适用于此设备。

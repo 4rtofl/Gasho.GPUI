@@ -36,6 +36,10 @@ settings-theme-not-saved = Gagal menyimpan tema. { $error }
 settings-theme-plugin-note = Tema dapat dipilih di Pengaturan, pada bagian “Tampilan”.
 settings-theme-words = tema warna skema warna
 
+settings-island-header = Tampilkan header sebagai Dynamic Island
+settings-island-header-description = Header di halaman sesi mengambang di atas percakapan sebagai Dynamic Island. Biasanya header ini terlipat, dan terbuka saat Anda mengarahkan pointer ke atasnya. Pengaturan ini hanya untuk perangkat ini.
+settings-island-header-not-saved = Gagal menyimpan pengaturan header. { $error }
+
 settings-text-size = Ukuran teks percakapan
 settings-text-size-description = Teks percakapan di halaman sesi. Teks di kotak pesan tidak berubah. Pengaturan ini hanya untuk perangkat ini.
 settings-text-size-description-plugins = Teks percakapan di halaman sesi dan teks yang Anda baca di halaman plugin. Teks di kotak pesan dan tombol tidak berubah. Pengaturan ini hanya untuk perangkat ini.

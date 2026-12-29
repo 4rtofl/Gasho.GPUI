@@ -36,6 +36,10 @@ settings-theme-not-saved = Kunne ikke lagre temaet. { $error }
 settings-theme-plugin-note = Du kan velge tema i Innstillinger, under «Visning».
 settings-theme-words = tema fargetema fargevalg farger
 
+settings-island-header = Vis toppfeltet som en Dynamic Island
+settings-island-header-description = Toppfeltet på siden til økten svever over samtalen som en Dynamic Island. Det er vanligvis foldet sammen og åpnes når du peker på det. Innstillingen gjelder bare denne enheten.
+settings-island-header-not-saved = Kunne ikke lagre innstillingen for toppfeltet. { $error }
+
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på øktsiden. Meldingsfeltet endres ikke. Innstillingen gjelder bare denne enheten.
 settings-text-size-description-plugins = Teksten i samtalen på øktsiden og teksten du leser på sidene til programtillegg. Meldingsfeltet og knappene endres ikke. Innstillingen gjelder bare denne enheten.

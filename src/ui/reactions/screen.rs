@@ -768,6 +768,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         plus: root.plus_items(),
         focus_within: !detail.left_box,
         panel: &root.panel,
+        #[cfg(feature = "canary")]
+        island: None,
     };
     let transcript = detail::TranscriptView {
         popover: root.popover,
@@ -781,6 +783,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         cards: reply_card::cards_of(live),
         wide,
         ends: Default::default(),
+        covered: 0.,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.

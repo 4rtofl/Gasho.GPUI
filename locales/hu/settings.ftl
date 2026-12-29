@@ -36,6 +36,10 @@ settings-theme-not-saved = Nem sikerült menteni a témát. { $error }
 settings-theme-plugin-note = A témát a Beállítások „Megjelenítés” részében választhatja ki.
 settings-theme-words = téma színtéma színséma színek
 
+settings-island-header = A fejléc megjelenítése Dynamic Islandként
+settings-island-header-description = A munkamenet képernyőjének fejléce Dynamic Islandként lebeg a beszélgetés fölött. Általában össze van csukva, és akkor nyílik ki, ha rámutat. Ez a beállítás csak ezen az eszközön érvényes.
+settings-island-header-not-saved = Nem sikerült menteni a fejléc beállítását. { $error }
+
 settings-text-size = A beszélgetés szövegmérete
 settings-text-size-description = A munkamenet képernyőjén látható beszélgetés szövege. Az üzenetmező nem változik. Ez a beállítás csak ezen az eszközön érvényes.
 settings-text-size-description-plugins = A munkamenet képernyőjén látható beszélgetés és a bővítmények képernyőin olvasható szöveg. Az üzenetmező és a gombok nem változnak. Ez a beállítás csak ezen az eszközön érvényes.

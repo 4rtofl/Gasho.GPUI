@@ -36,6 +36,10 @@ settings-theme-not-saved = No se pudo guardar el tema. { $error }
 settings-theme-plugin-note = Puedes elegir un tema en Ajustes, en el apartado “Apariencia”.
 settings-theme-words = tema colores combinación de colores
 
+settings-island-header = Mostrar la cabecera como Dynamic Island
+settings-island-header-description = La cabecera de la pantalla de la sesión flota sobre la conversación como una Dynamic Island. Normalmente está contraída y se abre al poner el puntero encima. Este ajuste es solo para este dispositivo.
+settings-island-header-not-saved = No se pudo guardar el ajuste de la cabecera. { $error }
+
 settings-text-size = Tamaño del texto de la conversación
 settings-text-size-description = El texto de la conversación en la pantalla de la sesión. El campo de mensaje no cambia. Este ajuste es solo para este dispositivo.
 settings-text-size-description-plugins = El texto de la conversación en la pantalla de la sesión y el que lees en las pantallas de los plugins. El campo de mensaje y los botones no cambian. Este ajuste es solo para este dispositivo.

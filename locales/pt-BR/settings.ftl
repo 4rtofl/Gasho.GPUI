@@ -36,6 +36,10 @@ settings-theme-not-saved = Não foi possível salvar o tema. { $error }
 settings-theme-plugin-note = Você pode escolher um tema em “Exibição”, nas Configurações.
 settings-theme-words = tema esquema de cores cores
 
+settings-island-header = Mostrar o cabeçalho como Dynamic Island
+settings-island-header-description = O cabeçalho da tela da sessão flutua sobre a conversa como uma Dynamic Island. Normalmente ele fica recolhido e abre quando você passa o ponteiro sobre ele. Esta configuração vale só para este dispositivo.
+settings-island-header-not-saved = Não foi possível salvar a configuração do cabeçalho. { $error }
+
 settings-text-size = Tamanho do texto da conversa
 settings-text-size-description = O texto da conversa na tela da sessão. A caixa de mensagem não muda. Esta configuração vale só para este dispositivo.
 settings-text-size-description-plugins = O texto da conversa na tela da sessão e o texto que você lê nas telas de plugins. A caixa de mensagem e os botões não mudam. Esta configuração vale só para este dispositivo.

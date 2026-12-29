@@ -64,3 +64,6 @@ tabs-branches = Ramuri…
 tabs-branches-tip = Deschide graful ramurilor și comută între depozite
 tabs-branch-tip = Deschide graful ramurilor
 tabs-branch-on-github = Deschide pe GitHub
+
+tabs-island-more = Panourile pluginurilor
+tabs-island-close = Restrânge antetul

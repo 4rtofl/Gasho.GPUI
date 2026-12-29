@@ -36,6 +36,10 @@ settings-theme-not-saved = থিম সেভ করা যায়নি। {
 settings-theme-plugin-note = সেটিংসের “ডিসপ্লে” থেকে থিম বেছে নিতে পারবেন।
 settings-theme-words = থিম রঙ রং কালার স্কিম
 
+settings-island-header = হেডারটি Dynamic Island হিসেবে দেখান
+settings-island-header-description = সেশনের স্ক্রিনের হেডারটি Dynamic Island হিসেবে কথোপকথনের ওপরে ভাসে। সাধারণত এটি গুটানো থাকে, আর এর ওপর পয়েন্টার রাখলে খোলে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
+settings-island-header-not-saved = হেডারের সেটিংস সেভ করা যায়নি। { $error }
+
 settings-text-size = কথোপকথনের লেখার আকার
 settings-text-size-description = সেশনের স্ক্রিনে কথোপকথনের লেখা। মেসেজ বক্সের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-text-size-description-plugins = সেশনের স্ক্রিনে কথোপকথনের লেখা এবং প্লাগইনের স্ক্রিনে পড়ার লেখা। মেসেজ বক্স ও বোতামের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।

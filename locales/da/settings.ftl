@@ -36,6 +36,10 @@ settings-theme-not-saved = Kunne ikke gemme temaet. { $error }
 settings-theme-plugin-note = Du kan vælge et tema i Indstillinger under “Visning”.
 settings-theme-words = tema temaer farver farveskema
 
+settings-island-header = Vis headeren som en Dynamic Island
+settings-island-header-description = Headeren på sessionens side svæver over samtalen som en Dynamic Island. Den er normalt foldet sammen og åbner, når du peger på den. Denne indstilling gælder kun for denne enhed.
+settings-island-header-not-saved = Kunne ikke gemme indstillingen for headeren. { $error }
+
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på sessionens side. Beskedfeltet ændres ikke. Denne indstilling gælder kun for denne enhed.
 settings-text-size-description-plugins = Teksten i samtalen på sessionens side og den tekst, du læser på plugins’ sider. Beskedfeltet og knapperne ændres ikke. Denne indstilling gælder kun for denne enhed.

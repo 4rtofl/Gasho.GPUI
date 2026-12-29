@@ -62,3 +62,6 @@ tabs-branches = Ramos…
 tabs-branches-tip = Abrir o gráfico de ramos e alternar entre repositórios
 tabs-branch-tip = Abrir o gráfico de ramos
 tabs-branch-on-github = Abrir no GitHub
+
+tabs-island-more = Painéis de plugins
+tabs-island-close = Recolher cabeçalho

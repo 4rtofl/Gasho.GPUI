@@ -62,3 +62,6 @@ tabs-branches = Branches…
 tabs-branches-tip = De branchgrafiek openen en tussen repository’s wisselen
 tabs-branch-tip = De branchgrafiek openen
 tabs-branch-on-github = Openen op GitHub
+
+tabs-island-more = Panelen van plug-ins
+tabs-island-close = Header inklappen

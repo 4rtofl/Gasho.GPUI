@@ -36,6 +36,10 @@ settings-theme-not-saved = थीम सेव नहीं हो सकी। 
 settings-theme-plugin-note = थीम “सेटिंग” में “डिस्प्ले” के नीचे चुनी जा सकती है।
 settings-theme-words = थीम रंग कलर स्कीम
 
+settings-island-header = हेडर को Dynamic Island के रूप में दिखाएँ
+settings-island-header-description = सेशन की स्क्रीन का हेडर Dynamic Island के रूप में बातचीत के ऊपर तैरता है। आम तौर पर यह सिमटा रहता है और इस पर पॉइंटर ले जाने पर खुलता है। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
+settings-island-header-not-saved = हेडर की सेटिंग सेव नहीं हो सकी। { $error }
+
 settings-text-size = बातचीत के टेक्स्ट का साइज़
 settings-text-size-description = सेशन स्क्रीन पर बातचीत का टेक्स्ट। मैसेज बॉक्स का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-text-size-description-plugins = सेशन स्क्रीन पर बातचीत का टेक्स्ट और प्लगइन की स्क्रीन पर पढ़ा जाने वाला टेक्स्ट। मैसेज बॉक्स और बटन का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।

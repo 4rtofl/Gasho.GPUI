@@ -62,3 +62,6 @@ tabs-branches = Haarat…
 tabs-branches-tip = Avaa haarakaavio ja vaihda repojen välillä
 tabs-branch-tip = Avaa haarakaavio
 tabs-branch-on-github = Avaa GitHubissa
+
+tabs-island-more = Lisäosien paneelit
+tabs-island-close = Pienennä yläpalkki

@@ -56,3 +56,6 @@ tabs-branches = Nhánh…
 tabs-branches-tip = Mở đồ thị nhánh và chuyển giữa các kho lưu trữ
 tabs-branch-tip = Mở đồ thị nhánh
 tabs-branch-on-github = Mở trên GitHub
+
+tabs-island-more = Bảng của plugin
+tabs-island-close = Thu gọn đầu trang

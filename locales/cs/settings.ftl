@@ -36,6 +36,10 @@ settings-theme-not-saved = Motiv se nepodařilo uložit. { $error }
 settings-theme-plugin-note = Motiv si můžete vybrat v Nastavení v části „Zobrazení“.
 settings-theme-words = motiv barevné schéma barvy
 
+settings-island-header = Zobrazit záhlaví jako Dynamic Island
+settings-island-header-description = Záhlaví na obrazovce relace se vznáší nad konverzací jako Dynamic Island. Obvykle je sbalené a otevře se, když na něj najedete ukazatelem. Toto nastavení platí jen pro toto zařízení.
+settings-island-header-not-saved = Nastavení záhlaví se nepodařilo uložit. { $error }
+
 settings-text-size = Velikost textu konverzace
 settings-text-size-description = Text konverzace na obrazovce relace. Pole pro zprávu se nemění. Toto nastavení platí jen pro toto zařízení.
 settings-text-size-description-plugins = Text konverzace na obrazovce relace a text, který čtete na obrazovkách pluginů. Pole pro zprávu a tlačítka se nemění. Toto nastavení platí jen pro toto zařízení.

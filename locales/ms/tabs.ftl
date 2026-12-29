@@ -56,3 +56,6 @@ tabs-branches = Cawangan…
 tabs-branches-tip = Buka graf cawangan dan bertukar antara repositori
 tabs-branch-tip = Buka graf cawangan
 tabs-branch-on-github = Buka di GitHub
+
+tabs-island-more = Panel pemalam
+tabs-island-close = Lipat pengepala

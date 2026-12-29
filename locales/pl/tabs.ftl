@@ -66,3 +66,6 @@ tabs-branches = Gałęzie…
 tabs-branches-tip = Otwórz graf gałęzi i przełączaj się między repozytoriami
 tabs-branch-tip = Otwórz graf gałęzi
 tabs-branch-on-github = Otwórz w GitHub
+
+tabs-island-more = Panele wtyczek
+tabs-island-close = Zwiń nagłówek

@@ -1851,6 +1851,9 @@ settings-headings-none 9e67fe33 5aa3ceb4
 settings-headings-too-long 623ee358 95c0ec06
 settings-home-notify 20ca6c88 ca467e48
 settings-home-notify-description 40db8275 3d269a75
+settings-island-header 06c3c3e2 de2cffae
+settings-island-header-description c5410f49 74974d11
+settings-island-header-not-saved c14be479 95fdbfc0
 settings-item-look 3fcff0dd 9983f290
 settings-item-look-description 8f8a6ce6 1347fbcc
 settings-item-look-names 8487b6fd 51f01b43
@@ -2042,6 +2045,8 @@ tabs-history-own-account ae02f17d 8b35308d
 tabs-history-tip ec65acf5 6636de68
 tabs-history-untitled 512f9459 c408de82
 tabs-home 49339890 932f231d
+tabs-island-close 7bbb759b e0fb1281
+tabs-island-more a8f523c3 0af15776
 tabs-last-active e7b92a96 a01934a5
 tabs-launch 5a37af75 c5314172
 tabs-not-pinned 47eba366 6a85761d

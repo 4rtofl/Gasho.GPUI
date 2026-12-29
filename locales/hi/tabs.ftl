@@ -62,3 +62,6 @@ tabs-branches = ब्रांच…
 tabs-branches-tip = ब्रांच ग्राफ़ खोलें और अलग-अलग रिपॉज़िटरी देखें
 tabs-branch-tip = ब्रांच ग्राफ़ खोलें
 tabs-branch-on-github = GitHub पर खोलें
+
+tabs-island-more = प्लगइन के पैनल
+tabs-island-close = हेडर समेटें

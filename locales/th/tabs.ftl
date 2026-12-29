@@ -56,3 +56,6 @@ tabs-branches = แบรนช์…
 tabs-branches-tip = เปิดกราฟแบรนช์ และสลับดูแต่ละรีโพ
 tabs-branch-tip = เปิดกราฟแบรนช์
 tabs-branch-on-github = เปิดใน GitHub
+
+tabs-island-more = แผงของปลั๊กอิน
+tabs-island-close = พับส่วนหัว

@@ -59,3 +59,6 @@ tabs-branches = Branch…
 tabs-branches-tip = Apri il grafico dei branch e passa da un repository all’altro
 tabs-branch-tip = Apri il grafico dei branch
 tabs-branch-on-github = Apri su GitHub
+
+tabs-island-more = Pannelli dei plugin
+tabs-island-close = Comprimi intestazione

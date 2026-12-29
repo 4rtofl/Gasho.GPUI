@@ -62,3 +62,6 @@ tabs-branches = Branches…
 tabs-branches-tip = Ouvrir le graphe des branches et passer d’un dépôt à l’autre
 tabs-branch-tip = Ouvrir le graphe des branches
 tabs-branch-on-github = Ouvrir sur GitHub
+
+tabs-island-more = Panneaux des plugins
+tabs-island-close = Replier l’en-tête

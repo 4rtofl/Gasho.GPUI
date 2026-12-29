@@ -66,3 +66,6 @@ tabs-branches = Ветки…
 tabs-branches-tip = Открыть граф веток и переключаться между репозиториями
 tabs-branch-tip = Открыть граф веток
 tabs-branch-on-github = Открыть на GitHub
+
+tabs-island-more = Панели плагинов
+tabs-island-close = Свернуть верхнюю панель

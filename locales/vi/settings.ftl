@@ -36,6 +36,10 @@ settings-theme-not-saved = Không thể lưu chủ đề. { $error }
 settings-theme-plugin-note = Bạn có thể chọn chủ đề trong “Cài đặt”, ở mục “Hiển thị”.
 settings-theme-words = chủ đề bảng màu phối màu màu sắc
 
+settings-island-header = Hiển thị đầu trang dưới dạng Dynamic Island
+settings-island-header-description = Đầu trang trong màn hình của phiên nổi phía trên cuộc trò chuyện dưới dạng Dynamic Island. Bình thường đầu trang được thu gọn và mở ra khi bạn đưa con trỏ vào. Chỉ áp dụng trên thiết bị này.
+settings-island-header-not-saved = Không thể lưu cài đặt đầu trang. { $error }
+
 settings-text-size = Cỡ chữ cuộc trò chuyện
 settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi. Chỉ áp dụng trên thiết bị này.
 settings-text-size-description-plugins = Chữ của cuộc trò chuyện trên màn hình phiên và chữ bạn đọc trên màn hình plugin. Chữ trong ô nhập và nút không thay đổi. Chỉ áp dụng trên thiết bị này.

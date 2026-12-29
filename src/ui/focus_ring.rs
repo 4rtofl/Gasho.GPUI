@@ -183,7 +183,8 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-fn by_keyboard(cx: &App) -> bool {
+/// Whether the last thing pressed was a key.
+pub(super) fn by_keyboard(cx: &App) -> bool {
     cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 

@@ -56,3 +56,6 @@ tabs-branches = ব্রাঞ্চ…
 tabs-branches-tip = ব্রাঞ্চ গ্রাফ খুলে এক রিপোজিটরি থেকে অন্যটিতে যান
 tabs-branch-tip = ব্রাঞ্চ গ্রাফ খুলুন
 tabs-branch-on-github = GitHub-এ খুলুন
+
+tabs-island-more = প্লাগইনের প্যানেল
+tabs-island-close = হেডার গুটান

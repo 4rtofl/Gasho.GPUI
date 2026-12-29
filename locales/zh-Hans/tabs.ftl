@@ -56,3 +56,6 @@ tabs-branches = 分支…
 tabs-branches-tip = 打开分支图并切换仓库
 tabs-branch-tip = 打开分支图
 tabs-branch-on-github = 在 GitHub 上打开
+
+tabs-island-more = 插件面板
+tabs-island-close = 收起顶栏

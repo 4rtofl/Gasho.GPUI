@@ -36,6 +36,10 @@ settings-theme-not-saved = Kunde inte spara temat. { $error }
 settings-theme-plugin-note = Du kan välja tema i Inställningar, under ”Utseende”.
 settings-theme-words = tema färgtema färgschema färger
 
+settings-island-header = Visa sidhuvudet som en Dynamic Island
+settings-island-header-description = Sidhuvudet på sessionens sida svävar över konversationen som en Dynamic Island. Det är normalt ihopfällt och öppnas när du pekar på det. Inställningen gäller bara den här enheten.
+settings-island-header-not-saved = Kunde inte spara inställningen för sidhuvudet. { $error }
+
 settings-text-size = Konversationstextens storlek
 settings-text-size-description = Texten i konversationen på sessionssidan. Meddelandefältet ändras inte. Inställningen gäller bara den här enheten.
 settings-text-size-description-plugins = Texten i konversationen på sessionssidan och texten du läser på insticksprogrammens sidor. Meddelandefältet och knapparna ändras inte. Inställningen gäller bara den här enheten.

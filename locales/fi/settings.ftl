@@ -36,6 +36,10 @@ settings-theme-not-saved = Teeman tallennus ei onnistunut. { $error }
 settings-theme-plugin-note = Voit valita teeman asetusten kohdassa ”Ulkoasu”.
 settings-theme-words = teema teemat värit väriteema värimalli
 
+settings-island-header = Näytä yläpalkki Dynamic Islandina
+settings-island-header-description = Istunnon sivun yläpalkki kelluu keskustelun päällä Dynamic Islandina. Se on yleensä pienennettynä ja avautuu, kun viet osoittimen sen päälle. Tämä asetus koskee vain tätä laitetta.
+settings-island-header-not-saved = Yläpalkin asetuksen tallennus ei onnistunut. { $error }
+
 settings-text-size = Keskustelun tekstikoko
 settings-text-size-description = Istuntosivulla näkyvän keskustelun teksti. Viestikenttä ei muutu. Tämä asetus koskee vain tätä laitetta.
 settings-text-size-description-plugins = Istuntosivulla näkyvän keskustelun teksti ja lisäosien sivuilla luettava teksti. Viestikenttä ja painikkeet eivät muutu. Tämä asetus koskee vain tätä laitetta.

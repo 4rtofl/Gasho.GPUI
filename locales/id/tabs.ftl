@@ -56,3 +56,6 @@ tabs-branches = Branch…
 tabs-branches-tip = Buka grafik branch dan beralih antar-repositori
 tabs-branch-tip = Buka grafik branch
 tabs-branch-on-github = Buka di GitHub
+
+tabs-island-more = Panel plugin
+tabs-island-close = Lipat header

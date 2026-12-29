@@ -36,6 +36,10 @@ settings-theme-not-saved = 無法儲存佈景主題。{ $error }
 settings-theme-plugin-note = 可以在「設定」的「顯示」中選擇佈景主題。
 settings-theme-words = 佈景主題 主題 配色 色彩 顏色
 
+settings-island-header = 將標頭顯示為 Dynamic Island
+settings-island-header-description = 工作階段畫面的標頭會以 Dynamic Island 的形式浮在對話上方。平時會收合，將指標移到上面時展開。這項設定僅適用於這台裝置。
+settings-island-header-not-saved = 無法儲存標頭的設定。{ $error }
+
 settings-text-size = 對話文字大小
 settings-text-size-description = 工作階段畫面中對話的文字。輸入框的文字不會改變。這項設定僅適用於這台裝置。
 settings-text-size-description-plugins = 工作階段畫面中對話的文字，以及外掛程式畫面中閱讀的文字。輸入框和按鈕的文字不會改變。這項設定僅適用於這台裝置。

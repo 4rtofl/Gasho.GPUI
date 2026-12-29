@@ -36,6 +36,10 @@ settings-theme-not-saved = Tidak dapat menyimpan tema. { $error }
 settings-theme-plugin-note = Anda boleh memilih tema dalam Tetapan, di bawah “Paparan”.
 settings-theme-words = tema warna skema warna
 
+settings-island-header = Tunjukkan pengepala sebagai Dynamic Island
+settings-island-header-description = Pengepala pada skrin sesi terapung di atas perbualan sebagai Dynamic Island. Biasanya pengepala ini terlipat, dan terbuka apabila anda menghalakan penuding padanya. Tetapan ini hanya untuk peranti ini.
+settings-island-header-not-saved = Tidak dapat menyimpan tetapan pengepala. { $error }
+
 settings-text-size = Saiz teks perbualan
 settings-text-size-description = Teks perbualan pada skrin sesi. Kotak mesej tidak berubah. Tetapan ini hanya untuk peranti ini.
 settings-text-size-description-plugins = Teks perbualan pada skrin sesi dan teks yang anda baca pada skrin pemalam. Kotak mesej dan butang tidak berubah. Tetapan ini hanya untuk peranti ini.

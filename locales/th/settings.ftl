@@ -36,6 +36,10 @@ settings-theme-not-saved = บันทึกธีมไม่ได้ { $erro
 settings-theme-plugin-note = เลือกธีมได้ที่ “การแสดงผล” ในการตั้งค่า
 settings-theme-words = ธีม สี ชุดสี โทนสี
 
+settings-island-header = แสดงส่วนหัวเป็น Dynamic Island
+settings-island-header-description = ส่วนหัวในหน้าจอของเซสชันจะลอยอยู่เหนือบทสนทนาเป็น Dynamic Island ปกติจะพับอยู่ และจะเปิดเมื่อวางตัวชี้ไว้บนส่วนหัว การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
+settings-island-header-not-saved = บันทึกการตั้งค่าส่วนหัวไม่ได้ { $error }
+
 settings-text-size = ขนาดตัวอักษรของบทสนทนา
 settings-text-size-description = ตัวอักษรของบทสนทนาในหน้าเซสชัน ตัวอักษรในช่องข้อความจะไม่เปลี่ยน การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-text-size-description-plugins = ตัวอักษรของบทสนทนาในหน้าเซสชัน และตัวอักษรที่อ่านในหน้าปลั๊กอิน ตัวอักษรในช่องข้อความและปุ่มจะไม่เปลี่ยน การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้

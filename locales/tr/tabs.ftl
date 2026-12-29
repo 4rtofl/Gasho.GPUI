@@ -56,3 +56,6 @@ tabs-branches = Dallar…
 tabs-branches-tip = Dal grafiğini aç ve depolar arasında geçiş yap
 tabs-branch-tip = Dal grafiğini aç
 tabs-branch-on-github = GitHub’da aç
+
+tabs-island-more = Eklenti panelleri
+tabs-island-close = Üst çubuğu daralt
