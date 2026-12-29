@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use gasho_gpui_protocol::read::{empty_as_none, null_as_default};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use web_time::Instant;
@@ -2696,23 +2697,6 @@ where
     T: serde::de::DeserializeOwned,
 {
     Ok(Option::<Value>::deserialize(deserializer)?.and_then(|v| serde_json::from_value(v).ok()))
-}
-
-/// A blank string read as none, as `null` is.
-pub(crate) fn empty_as_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<String>::deserialize(deserializer)?.filter(|s| !s.trim().is_empty()))
-}
-
-/// `null` read as the type's default, as an absent field is.
-pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// Entries as the working server sent them, each kept in its place, as gasho-web's `readableEntries`: one that cannot

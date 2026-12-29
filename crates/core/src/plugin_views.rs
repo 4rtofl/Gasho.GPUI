@@ -19,7 +19,9 @@ use serde_json::{Map, Value, json};
 
 use crate::i18n;
 use crate::palette::fold;
-use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When};
+use crate::plugin::{
+    Contribution, DaemonStateText as _, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When,
+};
 use crate::plugin_host::{Ran, relays};
 use crate::state::{MachineInfo, SessionInfo};
 

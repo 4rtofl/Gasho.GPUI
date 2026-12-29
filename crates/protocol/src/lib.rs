@@ -9,3 +9,9 @@
 
 /// Whether this crate is built as Gasho Canary's (the feature `canary`).
 pub const CANARY: bool = cfg!(feature = "canary");
+
+pub mod automation;
+#[cfg(feature = "canary")]
+pub mod orchestration;
+pub mod plugin;
+pub mod read;
