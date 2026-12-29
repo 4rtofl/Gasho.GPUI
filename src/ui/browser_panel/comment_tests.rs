@@ -11,14 +11,15 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::super::parts::{PaintedBox, painted_boxes};
+use super::super::parts::{PaintedBox, painted_boxes, run_until};
+use super::super::registered_again::tests::registered_again;
 use super::super::tab_stops::session_tests::hub;
 use super::super::theme::{
     self, BACKGROUND, DESTRUCTIVE, FOREGROUND, NEUTRAL_100, SURFACE, SURFACE_HOVER, alpha, border,
     builtin::BuiltinTheme,
 };
 use super::super::touch::set_for_test;
-use super::super::{INPUT, Pending, PendingState, now_ms, trial};
+use super::super::{INPUT, Pending, PendingState, now_ms, trial, ws};
 use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
 use super::*;
 
@@ -444,6 +445,106 @@ fn a_comment_not_sent_is_seen_before_the_app_is_opened_anew() {
     assert!(seen(cx), "on its way");
     answer(&root, cx, &sent, true);
     assert!(!seen(cx), "sent");
+}
+
+/// Comments written in every way: of s1, one sent whose answer did not come, one in the stack and one in the bubble; of
+/// s2, one sent.
+fn commented(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    app.executor().allow_parking();
+    let (root, cx) = window(app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    post_all(&root, cx);
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "二つ目");
+    pick(&root, cx, &hub, "c", (100., 270.));
+    cx.simulate_input("三つ目");
+    redraw(&root, cx);
+    root.update(cx, |root, _| root.comment_sent_for_test(&session("s2"), "r2"));
+    assert_eq!(comments_left(&root, cx), [(2, 1), (1, 0)]);
+    assert_eq!(written(&root, cx), "三つ目");
+    assert_eq!(
+        root.read_with(cx, |root, _| root.comment_images_for_test(&session("s1"))),
+        2
+    );
+    (root, cx)
+}
+
+fn session(id: &str) -> (String, String) {
+    ("m1".to_owned(), id.to_owned())
+}
+
+/// Of s1 and of s2, how many comments there are, and how many of them are to be sent.
+fn comments_left(root: &Entity<Root>, cx: &mut VisualTestContext) -> [(usize, usize); 2] {
+    root.read_with(cx, |root, _| {
+        ["s1", "s2"].map(|id| root.comments_left_for_test(&session(id)))
+    })
+}
+
+fn assert_no_comment_is_left(root: &Entity<Root>, cx: &mut VisualTestContext, when: &str) {
+    assert_eq!(comments_left(root, cx), [(0, 0); 2], "{when}");
+    assert_eq!(written(root, cx), "", "{when}");
+    root.read_with(cx, |root, _| {
+        assert!(root.browser.comments.bubble.is_none(), "{when}");
+        assert!(root.unsent.is_empty() && root.sending_inputs.is_empty(), "{when}");
+    });
+}
+
+// As what is written in the message boxes: the machine this app runs on may be another person's to use next.
+#[test]
+fn no_comment_is_left_once_signed_out() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = commented(&mut app);
+    let dir = super::super::test_hub::temp_dir("comments-signed-out");
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().ws = None;
+        // With no registration saved, there is none to revoke at the server.
+        root.path = Ok(dir.join("gpui.json"));
+        root.logout(false, cx);
+    });
+    run_until(cx, |cx| {
+        root.read_with(cx, |root, _| matches!(root.screen, Screen::Pair))
+    });
+    assert_no_comment_is_left(&root, cx, "signed out");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Its working servers and sessions may have the ids of the other's.
+#[test]
+fn no_comment_is_left_with_another_server() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = commented(&mut app);
+    root.update(cx, |root, cx| {
+        let server = root.live_mut().unwrap().connected.server.clone();
+        registered_again(root, "http://127.0.0.1:10", cx);
+        assert_ne!(root.live_mut().unwrap().connected.server, server);
+    });
+    assert_no_comment_is_left(&root, cx, "another server");
+}
+
+// They are the person's still: what is in the bubble goes into the stack, as whenever its page goes.
+#[test]
+fn the_comments_stay_as_the_connection_comes_back_and_as_the_device_is_registered_with_its_server_again() {
+    for again in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = commented(&mut app);
+        root.update(cx, |root, cx| {
+            if again {
+                let server = root.live_mut().unwrap().connected.server.clone();
+                registered_again(root, &server, cx);
+            } else {
+                root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+                root.ws_event(ws::Event::Connected, cx);
+            }
+        });
+        assert_eq!(comments_left(&root, cx), [(3, 2), (1, 0)], "{again}");
+        root.read_with(cx, |root, _| {
+            assert_eq!(root.comment_images_for_test(&session("s1")), 3, "{again}");
+            assert_eq!(root.unsent[&session("s1")].len(), 1, "{again}");
+        });
+    }
 }
 
 // The browser is not for an iPhone (4rtofl/Gasho.Epic#1554), nor is any of what goes from its page to the agent: it is

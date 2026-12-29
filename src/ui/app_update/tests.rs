@@ -537,9 +537,8 @@ fn new_version() -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
-// 完了の条件 5. What is written is asked about once the new version is ready: the app is as it was until the person says to go on.
-#[test]
-fn an_update_waits_for_the_person_while_something_is_written() {
+/// Where [`new_version`] is downloaded from, and how.
+fn new_release() -> (Feed, How) {
     use sha2::{Digest, Sha256};
 
     let archive = new_version();
@@ -548,7 +547,13 @@ fn an_update_waits_for_the_person_while_something_is_written() {
         sha256: Sha256::digest(&archive).iter().map(|b| format!("{b:02x}")).collect(),
         size: archive.len() as u64,
     });
-    let (feed, _) = releases(Some(archive));
+    (releases(Some(archive)).0, how)
+}
+
+// 完了の条件 5. What is written is asked about once the new version is ready: the app is as it was until the person says to go on.
+#[test]
+fn an_update_waits_for_the_person_while_something_is_written() {
+    let (feed, how) = new_release();
     let place = place("written");
     let mut app = TestAppContext::single();
     app.executor().allow_parking();
@@ -583,6 +588,39 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     set(&root, cx, State::Quiet);
     assert_eq!(std::fs::read_dir(place.work()).unwrap().count(), 2, "the two locks");
     assert!(root.read_with(cx, |root, cx| root.something_written(cx)));
+}
+
+// The comments on the pages of the IntegratedBrowser too (4rtofl/Gasho.GPUI#817), of whichever session: the update takes
+// none of them before the person says to go on.
+#[cfg(feature = "canary")]
+#[test]
+fn an_update_waits_for_the_person_and_takes_no_comment_on_a_page() {
+    let (feed, how) = new_release();
+    let place = place("commented");
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place), None));
+    let sessions = ["s1", "s2"].map(|id| ("m1".to_owned(), id.to_owned()));
+    root.update(cx, |root, _| {
+        for of in &sessions {
+            root.comment_sent_for_test(of, "r1");
+        }
+        // It was refused: it is to be sent again.
+        root.comments_answered(&sessions[0], "r1", false);
+    });
+    let left = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            sessions.each_ref().map(|of| root.comments_left_for_test(of))
+        })
+    };
+    found(&root, cx, offer(Some(how)));
+    click(&root, cx, "app-update");
+    click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
+    assert_eq!(state(&root, cx), "waiting");
+    assert_eq!(left(cx), [(1, 1), (1, 0)]);
+    set(&root, cx, State::Quiet);
+    assert_eq!(left(cx), [(1, 1), (1, 0)]);
 }
 
 #[test]

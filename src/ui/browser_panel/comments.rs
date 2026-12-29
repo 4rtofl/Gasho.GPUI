@@ -145,6 +145,15 @@ impl Root {
         stack.map_or((0, 0), |stack| (stack.shown().count(), stack.kept().count()))
     }
 
+    /// How many comments of the session `of` have an image.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn comment_images_for_test(&self, of: &Of) -> usize {
+        let stack = self.browser.comments.stacks.get(of);
+        stack.map_or(0, |stack| {
+            stack.shown().filter(|comment| comment.image.is_some()).count()
+        })
+    }
+
     /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
     /// with the message it went in ([`Root::sending_inputs`], [`Root::unsent`]).
     #[cfg(not(target_family = "wasm"))]

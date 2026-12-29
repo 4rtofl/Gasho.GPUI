@@ -42,7 +42,7 @@ impl Root {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use gasho_gpui::hub::Me;
     use gasho_gpui::session::Connected;
     use gasho_gpui::ws;
@@ -90,7 +90,7 @@ mod tests {
     }
 
     /// The device of `root` registered again with the server at `url`, after `gasho-hub` ended its registration.
-    fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
+    pub(in crate::ui) fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         // The screen before the registration has no session to take the device from.
         let device = live(root).connected.device.clone();
         root.ws_event(ws::Event::Unauthorized, cx);
