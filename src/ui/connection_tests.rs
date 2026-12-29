@@ -6,7 +6,6 @@
 //! (4rtofl/Gasho.Epic#2029). The tries at a server that is down are in [`super::reconnect`], and what is kept of what
 //! was written in [`super::registered_again`].
 
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -18,19 +17,15 @@ use gasho_gpui::connection_controller::{RETRY_EVERY, Step};
 use gasho_gpui::hub::Error;
 use gasho_gpui::ws;
 use gpui::{Entity, EntityInputHandler, SharedString, TestAppContext, VisualTestContext};
-use tungstenite::protocol::CloseFrame;
-use tungstenite::{Message, WebSocket};
 
 use super::connection::Connection;
 use super::devices::DeviceDialog;
 use super::dialogs::Dialog;
 use super::parts::{run_until, window_for_test};
 use super::reconnect::tests::{advance, answers, end, started, tried};
-use super::test_hub::{Reply, Request, Server, closed_url, temp_dir};
+use super::test_hub::{HubSocket, Reply, Request, Server, closed_url, temp_dir};
 use super::tests::root_for_test;
 use super::{Link, NAME, Root, Screen, URL, auth};
-
-type Socket = WebSocket<TcpStream>;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -150,15 +145,15 @@ fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
 }
 
 /// The app started and connected to a hub that answers as `handler`: the connection it opened, and the next ones.
-fn connected<'a>(
-    app: &'a mut TestAppContext,
+fn connected(
+    app: &mut TestAppContext,
     handler: impl Fn(&Request) -> Reply + Send + 'static,
 ) -> (
     Entity<Root>,
-    &'a mut VisualTestContext,
+    &mut VisualTestContext,
     PathBuf,
-    Socket,
-    Receiver<Socket>,
+    HubSocket,
+    Receiver<HubSocket>,
 ) {
     let (server, sockets) = Server::start_hub(handler);
     let (root, cx, dir) = started(app, &server.url);
@@ -287,6 +282,110 @@ fn what_a_try_brings_once_the_url_was_changed_is_dropped(app: &mut TestAppContex
         assert_eq!(message(&root, cx), None);
         end(&root, cx, dir);
     }
+}
+
+#[gpui::test]
+fn a_url_written_back_while_the_server_is_tried_lets_the_tries_go_on(app: &mut TestAppContext) {
+    for before_the_answer in [true, false] {
+        let url = closed_url();
+        let (root, cx, dir) = started(app, &url);
+        let (_server, asked, answer) = held_back(&url);
+        cx.executor().advance_clock(RETRY_EVERY);
+        until_asked(&asked, cx);
+        write_url(&root, "http://elsewhere", cx);
+        if !before_the_answer {
+            answer.send(me()).unwrap();
+            tried(&root, cx);
+            assert!(to_retry(&root, cx));
+        }
+        write_url(&root, &url, cx);
+        if !before_the_answer {
+            cx.executor().advance_clock(RETRY_EVERY);
+            until_asked(&asked, cx);
+        }
+        answer.send(me()).unwrap();
+        tried(&root, cx);
+        assert_eq!(
+            signed_in(&root, cx),
+            Some(url),
+            "before the answer: {before_the_answer}"
+        );
+        end(&root, cx, dir);
+    }
+}
+
+// The token goes to the server it was registered with, not to the one the field starts with.
+#[gpui::test]
+fn a_config_read_only_later_connects_to_the_server_it_holds(app: &mut TestAppContext) {
+    let [first, kept] = [Server::start(answers), Server::start(answers)];
+    app.executor().allow_parking();
+    let dir = temp_dir("unread");
+    let path = dir.join("gpui.json");
+    std::fs::write(&path, "{").unwrap();
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        root.path = Ok(path.clone());
+        root.set_value(URL, &first.url, cx);
+        root
+    });
+    root.update(cx, |root, cx| root.connect(cx));
+    tried(&root, cx);
+    assert!(to_retry(&root, cx));
+    assert!(message(&root, cx).is_some());
+
+    let config = format!(
+        r#"{{"server":"{}","deviceId":"dev","token":"tok","name":"test"}}"#,
+        kept.url
+    );
+    std::fs::write(&path, config).unwrap();
+    advance(&root, cx, RETRY_EVERY);
+    assert_eq!(signed_in(&root, cx).as_ref(), Some(&kept.url));
+    assert_eq!(url_written(&root, cx), kept.url);
+    assert_eq!(message(&root, cx), None);
+    assert_eq!(first.routes().len(), 0);
+    end(&root, cx, dir);
+}
+
+#[gpui::test]
+fn with_no_place_for_the_config_each_button_says_why_and_may_be_pressed_again(app: &mut TestAppContext) {
+    const WHY: &str = "no home folder";
+    let nowhere = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.update(cx, |root, _| root.path = Err(WHY.into()));
+    };
+    let says_why = |said: Option<SharedString>| said.is_some_and(|said| said.contains(WHY));
+
+    let (server, _sockets) = Server::start_hub(hub);
+    let (root, cx, dir) = unregistered(app);
+    nowhere(&root, cx);
+    root.update(cx, |root, cx| root.connect(cx));
+    tried(&root, cx);
+    for _ in 0..2 {
+        assert!(to_retry(&root, cx));
+        assert!(says_why(message(&root, cx)));
+        root.update(cx, |root, cx| root.retry(cx));
+        assert!(root.read_with(cx, |root, _| matches!(root.screen, Screen::Connecting)));
+        tried(&root, cx);
+    }
+    root.update(cx, |root, cx| root.back_to_pair(cx));
+    for _ in 0..2 {
+        assert!(to_register(&root, cx));
+        register(&root, &server.url, cx);
+        assert!(says_why(message(&root, cx)));
+    }
+    assert!(to_register(&root, cx));
+    end(&root, cx, dir);
+
+    let (root, cx, dir, _socket, sockets) = connected(app, hub);
+    nowhere(&root, cx);
+    for _ in 0..2 {
+        root.update(cx, |root, cx| root.logout(false, cx));
+        assert_eq!(link(&root, cx), "stopped");
+        tried(&root, cx);
+        assert!(says_why(root.update(cx, |root, _| root.notice.take())));
+        let _again = sockets.recv_timeout(WAIT).expect("it connects again");
+        run_until(cx, |cx| online(&root, cx));
+    }
+    end(&root, cx, dir);
 }
 
 // 完了の条件 2.
@@ -530,14 +629,8 @@ fn what_the_first_check_brings_late_changes_nothing(app: &mut TestAppContext) {
 // 完了の条件 1.
 #[gpui::test]
 fn a_4401_ends_the_sign_in_and_says_why(app: &mut TestAppContext) {
-    let (root, cx, dir, mut socket, sockets) = connected(app, hub);
-    let refused = CloseFrame {
-        code: 4401.into(),
-        reason: "".into(),
-    };
-    socket.close(Some(refused)).unwrap();
-    // What the app sent is read, or the close would be lost with it.
-    while socket.read().is_ok() {}
+    let (root, cx, dir, socket, sockets) = connected(app, hub);
+    socket.close_4401();
     run_until(cx, |cx| to_register(&root, cx));
     assert_eq!(message(&root, cx), Some(Error::Unauthorized.to_string().into()));
     quiet(cx);
@@ -545,34 +638,21 @@ fn a_4401_ends_the_sign_in_and_says_why(app: &mut TestAppContext) {
     end(&root, cx, dir);
 }
 
-/// Whether the app closes `socket`, as gasho-hub sees it.
-fn closed(socket: &mut Socket) -> bool {
-    socket.get_ref().set_read_timeout(Some(WAIT)).unwrap();
-    loop {
-        match socket.read() {
-            Ok(Message::Close(_)) => return true,
-            Ok(_) => {}
-            Err(tungstenite::Error::Io(e)) => return e.kind() != std::io::ErrorKind::WouldBlock,
-            Err(_) => return true,
-        }
-    }
-}
-
 /// [`hub`], which answers the logout with `reply` once it saw whether the connection put in the first was closed: that
 /// is told by the second.
-type Watched = (Arc<Mutex<Option<Socket>>>, Receiver<bool>);
+type Watched = (Arc<Mutex<Option<HubSocket>>>, Receiver<bool>);
 
 fn watches_logout(
     reply: impl Fn() -> Reply + Send + 'static,
 ) -> (impl Fn(&Request) -> Reply + Send + 'static, Watched) {
-    let open: Arc<Mutex<Option<Socket>>> = Arc::default();
+    let open: Arc<Mutex<Option<HubSocket>>> = Arc::default();
     let (told, was_closed) = mpsc::channel();
     let handler = {
         let open = open.clone();
         move |request: &Request| match request.path.as_str() {
             "/api/logout" => {
                 let socket = open.lock().unwrap().take();
-                told.send(socket.is_some_and(|mut socket| closed(&mut socket))).ok();
+                told.send(socket.is_some_and(|socket| socket.closed_within(WAIT))).ok();
                 reply()
             }
             _ => hub(request),
@@ -654,4 +734,44 @@ fn a_logout_that_failed_connects_again_and_says_why_where_it_was_asked_for(app: 
         assert!(saved(&dir).device.is_some());
         end(&root, cx, dir);
     }
+}
+
+#[gpui::test]
+fn a_4401_amid_a_logout_that_fails_leaves_it_to_be_asked_for_again(app: &mut TestAppContext) {
+    let (answer, answer_rx) = mpsc::channel::<Reply>();
+    let (root, cx, dir, socket, sockets) = connected(app, move |request| match request.path.as_str() {
+        "/api/logout" => answer_rx.recv().unwrap_or_else(|_| busy()),
+        _ => hub(request),
+    });
+    let server = signed_in(&root, cx);
+    let before = root.read_with(cx, |root, _| root.connection.opened.expect("a connection is open"));
+    let late = || {
+        [
+            ws::Event::Reconnecting { error: "lost".into() },
+            ws::Event::Unauthorized,
+        ]
+    };
+
+    // The app has it from its connection, and not yet from the window's thread.
+    socket.close_4401();
+    root.update(cx, |root, cx| root.logout(false, cx));
+    root.update(cx, |root, cx| root.ws_events(before, late(), cx));
+    quiet(cx);
+    assert_eq!(signed_in(&root, cx), server);
+    assert_eq!(link(&root, cx), "stopped");
+
+    answer.send(busy()).unwrap();
+    tried(&root, cx);
+    let _again = sockets.recv_timeout(WAIT).expect("it connects again");
+    run_until(cx, |cx| online(&root, cx));
+    root.update(cx, |root, cx| root.ws_events(before, late(), cx));
+    assert_eq!(signed_in(&root, cx), server);
+    assert_eq!(link(&root, cx), "online");
+
+    answer.send(Reply::json(200, r#"{"ok":true}"#)).unwrap();
+    root.update(cx, |root, cx| root.logout(false, cx));
+    tried(&root, cx);
+    assert!(to_register(&root, cx));
+    assert_eq!(saved(&dir).device, None);
+    end(&root, cx, dir);
 }

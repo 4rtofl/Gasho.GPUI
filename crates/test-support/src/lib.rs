@@ -11,8 +11,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tungstenite::WebSocket;
+use tungstenite::protocol::CloseFrame;
+use tungstenite::{Message, WebSocket};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -76,7 +78,7 @@ impl Server {
     }
 
     /// [`Self::start`], which takes `/ws/client` as well: the connections opened there, for the test to talk on.
-    pub fn start_hub(handler: impl Fn(&Request) -> Reply + Send + 'static) -> (Server, Receiver<WebSocket<TcpStream>>) {
+    pub fn start_hub(handler: impl Fn(&Request) -> Reply + Send + 'static) -> (Server, Receiver<HubSocket>) {
         let (sockets, opened) = mpsc::channel();
         let server = Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler, Some(sockets));
         (server, opened)
@@ -94,7 +96,7 @@ impl Server {
     fn listen(
         listener: TcpListener,
         handler: impl Fn(&Request) -> Reply + Send + 'static,
-        sockets: Option<Sender<WebSocket<TcpStream>>>,
+        sockets: Option<Sender<HubSocket>>,
     ) -> Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -104,7 +106,7 @@ impl Server {
                 let Ok(stream) = stream else { continue };
                 if let Some(sockets) = sockets.as_ref().filter(|_| opens_socket(&stream)) {
                     if let Ok(socket) = tungstenite::accept(stream) {
-                        sockets.send(socket).ok();
+                        sockets.send(HubSocket(socket)).ok();
                     }
                     continue;
                 }
@@ -123,6 +125,35 @@ impl Server {
 
     pub fn routes(&self) -> Vec<String> {
         self.requests().iter().map(Request::route).collect()
+    }
+}
+
+/// One `/ws/client` the app opened, as gasho-hub has it. Dropped, it is cut.
+pub struct HubSocket(WebSocket<TcpStream>);
+
+impl HubSocket {
+    /// Ends the device's registration, as gasho-hub does.
+    pub fn close_4401(mut self) {
+        let refused = CloseFrame {
+            code: 4401.into(),
+            reason: "".into(),
+        };
+        self.0.close(Some(refused)).unwrap();
+        // What the app sent is read, or the close would be lost with it.
+        while self.0.read().is_ok() {}
+    }
+
+    /// Whether the app closes it within `wait`.
+    pub fn closed_within(mut self, wait: Duration) -> bool {
+        self.0.get_ref().set_read_timeout(Some(wait)).unwrap();
+        loop {
+            match self.0.read() {
+                Ok(Message::Close(_)) => return true,
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) => return e.kind() != std::io::ErrorKind::WouldBlock,
+                Err(_) => return true,
+            }
+        }
     }
 }
 
