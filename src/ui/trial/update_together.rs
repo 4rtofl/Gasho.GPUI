@@ -32,6 +32,7 @@ use super::super::theme::{
     BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb,
     spinning,
 };
+use super::super::touch::ScrollsDown as _;
 use super::super::{Link, Live, Root, Screen, ScrollFocus, tooltip};
 
 /// How often a run is looked at while no message of the Gasho server comes.
@@ -835,7 +836,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
     let list = div()
         .id("update-lock-list")
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .flex()
         .flex_col()
         .rounded(px(RADIUS_XL))
