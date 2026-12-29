@@ -60,7 +60,7 @@ pub(super) enum Look {
 }
 
 /// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
-const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
+const DISABLED_LINK: &str = "conversation-link-disabled";
 
 /// Copies the code (the second) of the code block of a key (the first), which then says it copied.
 pub(super) type CopyCode = Rc<dyn Fn(&str, &str, &mut App)>;
@@ -1411,7 +1411,7 @@ impl Built<'_> {
                             self.add(label, style);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                     }
@@ -1439,7 +1439,7 @@ impl Built<'_> {
                             self.push(&label, style, false);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                         None => self.push(&label, style, false),

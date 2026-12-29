@@ -6,6 +6,7 @@
 //! orchestrator, which hands work to sessions of other agents and models, where gasho-daemon takes it
 //! ([`MachineInfo::can_launch_orchestration`]).
 
+use crate::i18n;
 use crate::launch::{Orchestration, launch_account};
 use crate::model::{Choice, Listed, MODELS, catalog_choices, own_choices, session_choices};
 use crate::state::{CLAUDE, CatalogModel, MachineInfo, Machines, OTHER_AGENTS, QWEN};
@@ -109,7 +110,7 @@ impl Picks {
         };
         let unread = if agent == CLAUDE {
             // Its aliases are known without the list.
-            claude_catalog(machine, account).is_some_and(<[_]>::is_empty) && MODELS.iter().all(|(id, ..)| id != model)
+            claude_catalog(machine, account).is_some_and(<[_]>::is_empty) && MODELS.iter().all(|m| m.id != model)
         } else {
             let own = machine.agents.get(agent);
             machine.can_launch_agent_model && own.is_some_and(|info| info.models.is_empty())
@@ -118,7 +119,7 @@ impl Picks {
             if choices.is_empty() {
                 choices.push(ModelChoice {
                     id: None,
-                    name: "既定".to_owned(),
+                    name: i18n::text("common-default").into(),
                 });
             }
             choices.push(ModelChoice {
@@ -191,8 +192,8 @@ pub fn model_choices(
     let is_set = |c: &&Choice| Some(c.id.as_str()) == set || c.default && set == Some("default");
     let default = match listed.iter().find(is_set) {
         Some(c) if c.id == "default" => c.name.clone(),
-        Some(c) => format!("既定（{}）", c.name),
-        None => "既定".to_owned(),
+        Some(c) => i18n::text_with("composer-model-default-on", [("model", c.name.as_str().into())]),
+        None => i18n::text("common-default").into(),
     };
     let mut choices = vec![ModelChoice {
         id: None,

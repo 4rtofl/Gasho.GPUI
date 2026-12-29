@@ -5,7 +5,8 @@
 //! The bubble over a view's message box (4rtofl/Gasho.GPUI#861 (18)): it says what became of what was sent as the one
 //! over the session's own box does, one thing at a time, and goes as that one does.
 
-use gasho_gpui::state::NOT_CONNECTED;
+use gasho_gpui::i18n;
+use gasho_gpui::state::not_connected;
 
 use super::super::super::MAX_INPUT;
 use super::super::super::composer::bubble::{Source, UNSENT};
@@ -89,14 +90,14 @@ fn what_was_not_sent_is_told_before_what_may_not_have_been_in_a_view(app: &mut T
     answers(&root, &first, json!({"ok": true, "warning": WARNED}), cx);
     assert_eq!(over_box(&view, cx), is(Source::Notice, WARNED));
     loses(&root, cx);
-    assert_eq!(over_box(&view, cx), is(Source::Unsent, UNSENT));
+    assert_eq!(over_box(&view, cx), is(Source::Unsent, &i18n::text(UNSENT)));
     view.update(cx, |view, cx| view.interrupt(cx));
     redraw(&root, cx);
-    assert_eq!(over_box(&view, cx), is(Source::Failed, NOT_CONNECTED));
+    assert_eq!(over_box(&view, cx), is(Source::Failed, &not_connected()));
 
     // Each is closed on its own.
     presses(&root, &view, "closesaid", cx);
-    assert_eq!(over_box(&view, cx), is(Source::Unsent, UNSENT));
+    assert_eq!(over_box(&view, cx), is(Source::Unsent, &i18n::text(UNSENT)));
     assert_eq!(kept(&root, "s2", cx), ["二"]);
 }
 
@@ -132,7 +133,7 @@ fn the_bubble_over_a_view_s_box_goes_as_the_message_is_rewritten(app: &mut TestA
     cx.simulate_keystrokes("enter");
     next(&sent, "session.input");
     loses(&root, cx);
-    assert_eq!(over_box(&view, cx), is(Source::Unsent, UNSENT));
+    assert_eq!(over_box(&view, cx), is(Source::Unsent, &i18n::text(UNSENT)));
     cx.simulate_input("ほかの頼み");
     redraw(&root, cx);
     assert_eq!(over_box(&view, cx), None);
@@ -163,9 +164,9 @@ fn the_bubble_over_a_view_s_box_goes_as_the_next_message_is_delivered() {
         if !before {
             sends_unwritten(&root, &view, &sent, "もう一つ", cx);
         }
-        assert_eq!(over_box(&view, cx), is(Source::Unsent, UNSENT), "{before}");
+        assert_eq!(over_box(&view, cx), is(Source::Unsent, &i18n::text(UNSENT)), "{before}");
         delivers(&root, "もう一つ", cx);
-        let stays = before.then(|| (Source::Unsent, UNSENT.to_owned()));
+        let stays = before.then(|| (Source::Unsent, i18n::text(UNSENT).into()));
         assert_eq!(over_box(&view, cx), stays, "{before}");
         assert_eq!(kept(&root, "s2", cx).len(), usize::from(before));
     }
