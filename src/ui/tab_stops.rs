@@ -496,7 +496,7 @@ impl Root {
                     || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
-                Route::Devices => self.devices.stops.focused(window),
+                Route::Devices => self.devices.read(cx).page.stops.focused(window),
                 Route::Accounts => self.accounts.has_focus(window, cx),
                 // A Reaction's conversation is beside their list.
                 Route::Automations => {
@@ -672,7 +672,7 @@ impl Root {
         };
         let screens = [
             ("accounts", &self.accounts.stops),
-            ("devices", &self.devices.stops),
+            ("devices", &self.devices.read(cx).page.stops),
             ("automations", &self.automations.stops),
             ("plugins", &self.plugins.grid.stops),
             ("settings", &self.settings.stops),

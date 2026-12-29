@@ -829,7 +829,7 @@ impl Root {
 
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
     pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
-        self.devices.show_updates();
+        self.devices.read(cx).page.show_updates();
         self.go(super::Route::Devices, cx);
     }
 

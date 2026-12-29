@@ -2572,28 +2572,26 @@ const HEADING_TITLE: usize = 12;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
 const NAMES_SEARCH: usize = 13;
 const NAMES_REPLACE: usize = 14;
-/// A registered device's new name, in its dialog on the devices' screen.
-const DEVICE_NAME: usize = 15;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 16;
+const PAGE_QUERY: usize = 15;
 /// 「設定を探す」, on the settings screen.
-const SETTINGS_QUERY: usize = 17;
+const SETTINGS_QUERY: usize = 16;
 /// The name of a fork, in its dialog.
-const FORK_NAME: usize = 18;
+const FORK_NAME: usize = 17;
 /// The name of a session, in the dialog its menu opens.
-pub(crate) const SESSION_NAME: usize = 19;
+pub(crate) const SESSION_NAME: usize = 18;
 /// The one box of the clone palette: the repository, the place, then the name.
-const CLONE_QUERY: usize = 20;
+const CLONE_QUERY: usize = 19;
 /// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 21;
+const ACCOUNT_CODE: usize = 20;
 /// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 22;
-const API_URL: usize = 23;
-const API_MODEL: usize = 24;
-const API_TOKENS: usize = 25;
-const API_KEY: usize = 26;
+const API_NAME: usize = 21;
+const API_URL: usize = 22;
+const API_MODEL: usize = 23;
+const API_TOKENS: usize = 24;
+const API_KEY: usize = 25;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 27;
+pub(crate) const REACTION_NAME: usize = 26;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2627,10 +2625,10 @@ pub struct Root {
     screen: Screen,
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
-    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`DEVICE_NAME`], [`PAGE_QUERY`], [`SETTINGS_QUERY`],
+    /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`PAGE_QUERY`], [`SETTINGS_QUERY`],
     /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
     /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 28],
+    inputs: [Entity<TextInput>; 27],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2763,7 +2761,7 @@ pub struct Root {
     tab_sort: session_tabs::TabSort,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
-    devices: devices::Devices,
+    devices: Entity<devices::DevicesView>,
     plugins: plugins::Plugins,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
@@ -2876,7 +2874,6 @@ impl Root {
             cx.new(|cx| settings::heading_field(Placeholder::Text("app-heading-name"), cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
             cx.new(|cx| {
                 TextInput::new(false, "", Placeholder::Text("app-search-settings"), cx)
@@ -2922,6 +2919,15 @@ impl Root {
             .detach();
             input
         });
+        let devices = {
+            let root = cx.weak_entity();
+            cx.new(|cx| devices::DevicesView::new(root, cx))
+        };
+        let device_name = devices.read(cx).name.clone();
+        cx.subscribe_in(&device_name, window, |this, _, event, window, cx| {
+            this.device_name_event(event, window, cx)
+        })
+        .detach();
         // gasho-web's `onBlur={commit}`: a heading's name is kept once its field is left.
         let heading_title = inputs[HEADING_TITLE].read(cx).focus_handle(cx);
         cx.on_blur(&heading_title, window, |this, _, cx| this.save_heading_title(cx))
@@ -3030,7 +3036,7 @@ impl Root {
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
             files: files_panel::Files::new(&panel_flags),
-            devices: devices::Devices::new(),
+            devices,
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
@@ -3289,7 +3295,7 @@ impl Root {
                 this.outside_notices.clear();
                 this.close_panel(cx);
                 this.panel_file_logout(cx);
-                this.devices_reset();
+                this.devices_reset(cx);
                 this.plugins_reset(cx);
                 this.accounts = accounts::Accounts::default();
                 this.screen = Screen::Pair;
@@ -3313,7 +3319,7 @@ impl Root {
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
         self.written_belongs_to(&connected.server);
         self.set_value(URL, &connected.server, cx);
-        self.devices_reset();
+        self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings.reset();
         self.accounts = accounts::Accounts::default();
@@ -3552,7 +3558,7 @@ impl Root {
                 self.resends_lost(cx);
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
-                self.devices.connection_lost();
+                self.devices.update(cx, |devices, _| devices.page.connection_lost());
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
                 self.accounts.connection_lost();
@@ -3884,7 +3890,7 @@ impl Root {
                 self.outside_notices.clear();
                 self.close_panel(cx);
                 self.panel_file_logout(cx);
-                self.devices_reset();
+                self.devices_reset(cx);
                 self.plugins_reset(cx);
                 self.accounts = accounts::Accounts::default();
                 self.screen = Screen::Pair;
@@ -4055,7 +4061,6 @@ impl Root {
                 self.box_rewritten(cx);
                 self.back_in_box(cx);
             }
-            InputEvent::Edited if index == DEVICE_NAME => self.device_name_edited(cx),
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
             // The glyph follows the name written.
@@ -4156,7 +4161,6 @@ impl Root {
                 FORK_NAME => self.send_fork(cx),
                 ACCOUNT_CODE => self.send_account_code(cx),
                 API_NAME | API_URL | API_MODEL | API_TOKENS | API_KEY => self.send_api_account(cx),
-                DEVICE_NAME => self.save_device_name(cx),
                 SESSION_NAME => self.save_session_name(cx),
                 REACTION_NAME => self.send_reaction_dialog(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
@@ -4234,7 +4238,7 @@ impl Root {
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
         let mut carried = None;
         if !same {
-            self.devices.leave();
+            self.devices.update(cx, |devices, _| devices.page.leave());
             self.plugins_leave(cx);
             self.keep_draft(cx);
             carried = trial::panel_carried_to(self, machine, session_id).filter(|_| ordinary);
@@ -6127,6 +6131,7 @@ impl Render for Root {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
             let settings = trial::settings_shown(self);
+            let device_name = self.device_name_field().map(|field| field.read(cx).focus_handle(cx));
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -6139,6 +6144,7 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
+                _ if let Some(device_name) = &device_name => window.focus(device_name, cx),
                 Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
                     window.focus(&self.focus(first, cx), cx)
                 }
@@ -6278,19 +6284,7 @@ impl Render for Root {
                     .into_any_element()
             }
             (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
-            (Route::Devices, _, _) => {
-                let viewport = f32::from(room.width);
-                devices::render(
-                    live,
-                    &self.devices,
-                    self.app_update(cx),
-                    viewport,
-                    main_width,
-                    &self.parts.root_motion,
-                    cx,
-                )
-                .into_any_element()
-            }
+            (Route::Devices, _, _) => self.parts.screen(),
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
             }
@@ -7123,7 +7117,7 @@ impl Root {
             Self::forget_hidden_later(cx);
         }
         if route != Route::Devices {
-            self.devices.leave();
+            self.devices.update(cx, |devices, _| devices.page.leave());
         }
         if route != Route::Plugins {
             self.plugins_leave(cx);
@@ -7206,12 +7200,14 @@ impl Root {
             route: live.route.clone(),
             category,
         });
-        for scroll in [&self.home_scroll, &self.devices.scroll, &self.settings.scroll] {
+        let devices = self.devices.read(cx).page.scroll.clone();
+        for scroll in [&self.home_scroll, &devices, &self.settings.scroll] {
             scroll.set_offset(gpui::Point::default());
         }
         // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
         if touch::on() {
-            for input in &self.inputs {
+            let device_name = self.devices.read(cx).name.clone();
+            for input in self.inputs.iter().chain([&device_name]) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
         }
@@ -7575,6 +7571,7 @@ impl Root {
         let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
         let unobscured = under_none && !settings_over;
         self.form_fields()
+            .chain(self.device_name_field())
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
@@ -10338,7 +10335,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
@@ -10491,7 +10487,10 @@ mod tests {
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
-            devices: devices::Devices::new(),
+            devices: {
+                let root = cx.weak_entity();
+                cx.new(|cx| devices::DevicesView::new(root, cx))
+            },
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),

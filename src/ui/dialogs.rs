@@ -47,8 +47,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
+    CLONE_QUERY, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root, Route,
+    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -132,7 +132,8 @@ pub enum Dialog {
     WorktreeRemove(WorktreeRemove),
     BulkRemove(BulkRemove),
     EndOutside(EndOutside),
-    DeviceRename(DeviceDialog),
+    /// With the field its new name is typed in, the 端末 screen's own.
+    DeviceRename(DeviceDialog, Entity<TextInput>),
     DeviceRevoke(DeviceDialog),
     DeviceUpdate(devices::UpdateDialog),
     /// Registering a browser or a working server, from a 「＋」 of the 端末 screen.
@@ -374,7 +375,6 @@ impl Dialog {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
-            Self::DeviceRename(d) if !d.busy => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
@@ -396,7 +396,7 @@ impl Dialog {
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
-            Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::DeviceRename(d, _) | Self::DeviceRevoke(d) => d.busy,
             Self::DeviceUpdate(d) => d.busy(),
             Self::DeviceRegister(_) => false,
             Self::RepoUnregister(d) => d.busy.is_some(),
@@ -447,7 +447,7 @@ impl Dialog {
                 }
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
-            Self::DeviceRename(_) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
+            Self::DeviceRename(..) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
             Self::DeviceUpdate(d) => {
                 if d.request.take().is_some() {
                     d.error = Some(lost());
@@ -560,6 +560,8 @@ pub enum Stop {
     Search(String),
     /// The field of a folder typed in to register with a working server.
     RepoField(String),
+    /// The new name of a registered device ([`Dialog::DeviceRename`]).
+    DeviceName,
 }
 
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
@@ -744,8 +746,9 @@ pub(super) fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
-/// The names the dialogs send, typed in their fields: renaming a session, forking it and renaming a device.
-const SENT_NAMES: [usize; 3] = [SESSION_NAME, FORK_NAME, DEVICE_NAME];
+/// The names the dialogs send, typed in [`Root`]'s fields: renaming a session and forking it. A device's is the 端末
+/// screen's own.
+const SENT_NAMES: [usize; 2] = [SESSION_NAME, FORK_NAME];
 
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
@@ -908,10 +911,10 @@ impl Dialog {
                 stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
             }
             Self::AccountAdd(d) => stops.extend(d.stops(matches!(live.link, super::Link::Online), inputs, cx)),
-            Self::DeviceRename(d) => {
-                stops.push((Stop::Field(DEVICE_NAME), !d.busy));
+            Self::DeviceRename(d, name) => {
+                stops.push((Stop::DeviceName, !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
-                stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
+                stops.push(control(Control::Confirm, devices::rename_ready(d, name, cx)));
             }
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
@@ -1483,10 +1486,10 @@ pub fn render(
         ),
         Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, focus, cx), None, cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, focus, layer, cx), None, cx),
-        Dialog::DeviceRename(d) => modal(
+        Dialog::DeviceRename(d, name) => modal(
             "device-rename",
             448.,
-            devices::render_rename(d, inputs, focus, cx),
+            devices::render_rename(d, name, focus, cx),
             None,
             cx,
         ),
@@ -3581,7 +3584,7 @@ impl Root {
             .into_iter()
             .filter_map(|(stop, _)| match stop {
                 Stop::Control(control) => Some(control),
-                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) => None,
+                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) | Stop::DeviceName => None,
             })
             .collect();
         let focus = &mut self.dialog_focus;
@@ -3721,11 +3724,13 @@ impl Root {
                 .get(machine)
                 .map(|field| field.read(cx).focus_handle(cx))
         };
+        let device_name = self.devices.read(cx).name.read(cx).focus_handle(cx);
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
+            Stop::DeviceName => device_name.is_focused(window),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
         if at.is_none() && !self.dialog_open() {
@@ -3749,6 +3754,7 @@ impl Root {
                     window.focus(&focus, cx);
                 }
             }
+            Some(Stop::DeviceName) => window.focus(&device_name, cx),
             None => {}
         }
         true
@@ -3876,19 +3882,21 @@ impl Root {
     /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
     /// the names of the others can be typed in.
     pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
-        let waiting = match &self.screen {
-            Screen::Connected(live) => match &live.dialog {
-                Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
-                Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
-                Some(Dialog::DeviceRename(d)) if d.busy => Some(DEVICE_NAME),
-                _ => None,
-            },
+        let dialog = match &self.screen {
+            Screen::Connected(live) => live.dialog.as_ref(),
             _ => None,
         };
-        for index in SENT_NAMES {
-            let read_only = waiting == Some(index);
-            if self.inputs[index].read(cx).is_read_only() != read_only {
-                self.inputs[index].update(cx, |field, cx| {
+        let waiting = match dialog {
+            Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
+            Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
+            _ => None,
+        };
+        let device_waits = matches!(dialog, Some(Dialog::DeviceRename(d, _)) if d.busy);
+        let device_name = self.devices.read(cx).name.clone();
+        let sent = SENT_NAMES.map(|index| (&self.inputs[index], waiting == Some(index)));
+        for (field, read_only) in sent.into_iter().chain([(&device_name, device_waits)]) {
+            if field.read(cx).is_read_only() != read_only {
+                field.update(cx, |field, cx| {
                     field.set_read_only(read_only);
                     cx.notify();
                 });
@@ -3904,6 +3912,7 @@ impl Root {
             .repo_fields
             .values()
             .chain(SENT_NAMES.iter().map(|&index| &self.inputs[index]))
+            .chain([&self.devices.read(cx).name])
             .any(|field| {
                 let field = field.read(cx);
                 field.is_read_only() && field.focus_handle(cx).is_focused(window)
@@ -4666,7 +4675,7 @@ impl Root {
                 }
             }
             // Answered over HTTP, in `devices`.
-            Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            Dialog::DeviceRename(..) | Dialog::DeviceRevoke(_) => return,
             // Answered in `devices`.
             Dialog::DeviceUpdate(_) | Dialog::DeviceRegister(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {

@@ -690,7 +690,12 @@ pub(super) mod told {
     /// looked at the window is dragged. In none of them is anything pressed or typed in, which shows a pointer of its
     /// own.
     pub(in super::super) fn sweep(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> usize {
-        let mut dragged = 0;
+        swept(cx, left, right).0
+    }
+
+    /// [`sweep`], and in how many of the places something is pressed or typed in.
+    pub(in super::super) fn swept(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> (usize, usize) {
+        let (mut dragged, mut pressed) = (0, 0);
         for y in [4., 20., 34.] {
             let mut at = point(left + px(4.), px(y));
             while at.x < right {
@@ -698,11 +703,13 @@ pub(super) mod told {
                 if under_pointer(cx) {
                     assert_eq!(cursor, CursorStyle::Arrow, "what is pressed at {at:?} drags the window");
                     dragged += 1;
+                } else if cursor != CursorStyle::Arrow {
+                    pressed += 1;
                 }
                 at.x += px(16.);
             }
         }
-        dragged
+        (dragged, pressed)
     }
 }
 
@@ -1308,6 +1315,44 @@ mod window_tests {
         root.update(cx, |root, _| {
             assert!(live(root).launcher_at(LaunchPlacement::Home).is_some(), "pressed");
         });
+    }
+
+    // A screen that is a view of its own is drawn after [`Root`], which holds only its place: what tells where the window
+    // is dragged is laid out after the screen all the same, and in the frames that draw the screen from the cache.
+    #[test]
+    fn on_windows_a_screen_of_its_own_is_dragged_by_what_is_empty_and_by_nothing_pressed_or_typed_in() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1100.);
+        // Low, for what each holds to be scrolled up to the window's top.
+        cx.simulate_resize(size(px(1100.), px(300.)));
+        let mut seen = 0;
+        for (route, _) in screens() {
+            go(&root, cx, route.clone());
+            if root.read_with(cx, |root, _| root.screen_view().is_none()) {
+                continue;
+            }
+            seen += 1;
+            let left = page_left(&root, cx);
+            let empty = point(left + px(8.), px(8.));
+            assert!(told::at(cx, empty), "{route:?}");
+            assert!(drags_in_a_cached_frame(&root, cx, empty), "{route:?}, from the cache");
+            let mut pressed = 0;
+            for step in 0..24 {
+                // What each holds to be pressed is not as far down in Gasho as in Gasho Canary.
+                if step >= 6 && pressed > 0 {
+                    break;
+                }
+                pressed += told::swept(cx, left, px(1100.)).1;
+                cx.simulate_event(ScrollEvent {
+                    position: point(left + px(200.), px(200.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                    ..Default::default()
+                });
+                redraw(&root, cx);
+            }
+            assert!(pressed > 0, "{route:?}: something pressed came to the window's top");
+        }
+        assert!(seen > 0);
     }
 
     // What lies over the page keeps the mouse from what the window is dragged by.
