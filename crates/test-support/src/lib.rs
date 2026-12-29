@@ -181,7 +181,7 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     let (sent_tx, sent_rx) = mpsc::channel();
     thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // No read timeout: a test may take longer than any to act, and the app closing its end ends the thread.
         let mut socket = tungstenite::accept(stream).unwrap();
         while let Ok(tungstenite::Message::Text(text)) = socket.read() {
             let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
@@ -193,4 +193,19 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     (format!("http://{addr}"), move || {
         sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ws_hub;
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn ws_hub_hears_what_is_sent_after_more_than_five_silent_seconds() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let (mut socket, _) = tungstenite::connect(url.replacen("http", "ws", 1)).unwrap();
+        thread::sleep(Duration::from_millis(5500));
+        socket.send(r#"{"type":"session.input"}"#.into()).unwrap();
+        assert_eq!(next()["type"], "session.input");
+    }
 }
