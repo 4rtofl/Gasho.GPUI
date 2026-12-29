@@ -1721,6 +1721,19 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert!(drawn(cx, "panel-file-viewer"));
+
+        // Also under what is said where another encoding can be picked (`files_panel/encoding.rs`).
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = machine(true);
+            machine.can_read_file_encodings = true;
+            live.machines.list = vec![machine].into();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-unshown"));
+        assert!(drawn(cx, "panel-file-viewer"));
     }
 
     // Pressed twice, as in a file manager, it is still what the person asked for last.

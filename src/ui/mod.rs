@@ -3549,6 +3549,7 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_were_taken = check_panel_connection && trial::file_encodings_taken(live);
                 let device_count = live.machines.list.len();
                 // A notification gasho-hub sends again is not news.
                 if let HubToClient::Notification { notification } = &message
@@ -3609,6 +3610,7 @@ impl Root {
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_told = panel_connected && !encodings_were_taken && trial::file_encodings_taken(live);
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
                 }
@@ -3803,9 +3805,11 @@ impl Root {
                 if reload_devices {
                     self.devices_reload(cx);
                 }
-                if panel_connected && (snapshot || !panel_was_connected) {
+                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self) {
                     trial::panel_file_read_again(self);
                     self.reload_panel(cx);
+                } else if encodings_told {
+                    trial::file_encodings_told(self, cx);
                 }
             }
             ws::Event::Unauthorized => {
@@ -4364,6 +4368,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
+            encoding: trial::reply_file_encoding(live),
         };
         let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {
@@ -6048,6 +6053,7 @@ impl Render for Root {
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
+            && !trial::file_encoding_focused(self, window, cx)
             && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.

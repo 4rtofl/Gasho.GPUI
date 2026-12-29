@@ -12,7 +12,7 @@ use gasho_gpui::config::Config;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -22,6 +22,7 @@ use gpui::{
 
 use super::super::anim::Hovered;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
@@ -149,6 +150,63 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
+pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+    None
+}
+
+/// …wherever it is…
+pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
+    false
+}
+
+/// …an image of a reply neither…
+pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+    None
+}
+
+/// …nor is one waited for…
+pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_encodings_told(_: &mut Root, _: &mut Context<Root>) {}
+
+/// …so every answer is shown…
+pub(in crate::ui) fn file_answer_passed_over(_: &mut Root, _: Option<&FileContent>, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// …or picked…
+pub(in crate::ui) fn move_file_encodings(_: &mut Files, _machine: &str, _from: &str, _to: &str) {}
+
+pub(in crate::ui) fn forget_file_encoding(_: &mut Files, _machine: &str, _session_id: &str, _path: &str) {}
+
+/// …so any text shown is UTF-8…
+pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
+    false
+}
+
+/// …what is not is not shown, for the reason every file has…
+pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<Cow<'static, str>> {
+    None
+}
+
+/// …no field takes the keys…
+pub(in crate::ui) fn file_encoding_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+/// …and the file's line has nothing of it.
+pub(in crate::ui) fn file_encoding_in_line(
+    _: &Files,
+    _offered: bool,
+    _online: bool,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
 }
 
 /// The file the files panel shows is in one color (no code-highlight)…
