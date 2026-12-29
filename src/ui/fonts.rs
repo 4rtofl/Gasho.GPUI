@@ -20,7 +20,7 @@ use gpui::{
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
 /// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+pub(super) const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
     include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
@@ -288,10 +288,10 @@ mod tests {
         }
     }
 
-    // On the web, a character none of the app's fonts has is a □, but for those the browser's fonts draw: the emoji, and
-    // the Hangul and the Chinese characters (`main`).
-    #[test]
-    fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
+    /// The characters the sources under `root` draw that would be a □ on the web, each with a file that has it: none of
+    /// the app's fonts has them, and they are not those the browser's fonts draw, the emoji, and the Hangul and the
+    /// Chinese characters (`main`).
+    fn undrawable(root: &std::path::Path) -> std::collections::BTreeMap<char, String> {
         let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
         let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
         let by_browser = |c: char| {
@@ -303,17 +303,46 @@ mod tests {
         let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
 
         let mut found = std::collections::BTreeMap::new();
-        drawn(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut found,
-        );
+        for dir in ["src", "crates"] {
+            drawn(&root.join(dir), &mut found);
+        }
         assert!(found.contains_key(&'✻'), "the source is read");
         // What the agents write in their replies.
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());
         }
         found.retain(|&c, _| !by_browser(c) && !unseen(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
-        assert_eq!(found, std::collections::BTreeMap::new());
+        found
+    }
+
+    #[test]
+    fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(undrawable(root), std::collections::BTreeMap::new());
+    }
+
+    // 4rtofl/Gasho.GPUI#877, 7.
+    #[test]
+    fn a_symbol_no_font_has_is_found_in_every_folder_of_the_apps_sources() {
+        let root = std::env::temp_dir().join(format!("gasho-gpui-symbols-{}", std::process::id()));
+        for dir in ["src", "crates/a/src"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("lib.rs"), "const A: char = '✻';\n").unwrap();
+        }
+        assert_eq!(undrawable(&root), std::collections::BTreeMap::new());
+        for dir in ["src", "crates/a/src"] {
+            let file = root.join(dir).join("lib.rs");
+            // U+A015, a syllable of Yi.
+            std::fs::write(&file, "const A: &str = \"✻\u{A015}\";\n").unwrap();
+            // As paths: Windows writes the separators of `dir` in another way once it has read the folder.
+            let found: Vec<(char, std::path::PathBuf)> = undrawable(&root)
+                .into_iter()
+                .map(|(c, file)| (c, file.into()))
+                .collect();
+            assert_eq!(found, [('\u{A015}', file.clone())]);
+            std::fs::write(&file, "const A: char = '✻';\n").unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

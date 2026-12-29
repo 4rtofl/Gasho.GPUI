@@ -41,11 +41,11 @@ macro_rules! language {
             $tag,
             $name,
             &[
-                include_str!(concat!("../locales/", $tag, "/conversation.ftl")),
-                include_str!(concat!("../locales/", $tag, "/http.ftl")),
-                include_str!(concat!("../locales/", $tag, "/language.ftl")),
-                include_str!(concat!("../locales/", $tag, "/settings.ftl")),
-                include_str!(concat!("../locales/", $tag, "/viewer.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/conversation.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/http.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/language.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/settings.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/viewer.ftl")),
             ],
         )
     };
