@@ -343,11 +343,13 @@ app-ws-closed-code bb038de7 53933d41
 app-ws-closed-why dbcb2b6d 3fb650c0
 app-ws-cookie 08c847c8 fc5e68d6
 app-ws-cut e497b1be 9eaf4bb0
+app-ws-full e07e0a64 556627e4
 app-ws-handshake 0fe9a0ba 0f9186e5
 app-ws-kind 58a946d9 24e37ce8
 app-ws-no-thread c7bc3271 12681835
 app-ws-no-wait 27b4a91c 60f5ef76
 app-ws-ping 24db8827 60c61513
+app-ws-too-large 0edd7ab2 29f6eee0
 app-ws-url a8e50e5c b3a64220
 chat-agent-cannot 736e353b d8358247
 chat-agent-logged-out 1f36cf34 05808477
