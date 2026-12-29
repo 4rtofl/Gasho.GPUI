@@ -55,6 +55,8 @@ use super::{
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
 #[cfg(feature = "canary")]
+pub(super) mod island;
+#[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
 #[cfg(feature = "canary")]
@@ -888,6 +890,9 @@ pub(super) struct Page<'a> {
     pub(super) notify: &'a config::Notify,
     /// 「Ctrl+Enter で送信する」 as chosen.
     pub(super) ctrl_enter_send: bool,
+    /// The header as an island, and whether it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: &'a super::session_header::Island,
     /// The theme picked on this device (theme-setting).
     #[cfg(feature = "canary")]
     pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
@@ -987,6 +992,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::Display) {
         shown.extend(trial::theme_card(page, cx));
         shown.extend(trial::language_card(page, cx));
+        shown.extend(trial::island_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()

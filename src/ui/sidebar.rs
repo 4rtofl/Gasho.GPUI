@@ -996,7 +996,8 @@ pub enum TopBar {
     Session {
         name: SharedString,
         state: Option<AnyElement>,
-        toggle: AnyElement,
+        /// None where the header is always there.
+        toggle: Option<AnyElement>,
     },
     /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]). One a plugin
     /// gives its panel `grows`: it may go on in the next line.
@@ -1081,7 +1082,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .child(name),
             )
             .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
-            Some(toggle),
+            toggle,
         ),
         TopBar::Panel { heading, .. } => (bar.child(heading), None),
     };

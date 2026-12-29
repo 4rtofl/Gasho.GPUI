@@ -73,3 +73,9 @@ tabs-branches = Branches…
 tabs-branches-tip = Open the branch graph and switch between repositories
 tabs-branch-tip = Open the branch graph
 tabs-branch-on-github = Open on GitHub
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = Plugin panels
+tabs-island-close = Fold the header

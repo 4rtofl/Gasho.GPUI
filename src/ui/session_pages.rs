@@ -1134,6 +1134,7 @@ pub(super) fn render(
     wide: bool,
     layer: Option<&Slots>,
     ends: &ConversationEnds,
+    covered: f32,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1238,7 +1239,7 @@ pub(super) fn render(
                     div()
                         .debug_selector(|| "page-body".into())
                         .w_full()
-                        .pt_6()
+                        .pt(px(24. + covered))
                         .pb(px(PAGE_END + under))
                         .child(body)
                         .children(end),

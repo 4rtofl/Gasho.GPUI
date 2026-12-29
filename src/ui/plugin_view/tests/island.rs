@@ -4,9 +4,9 @@
 
 //! The header over a session as egpui's Dynamic Island (4rtofl/Gasho.GPUI#1071), over the plugins of [`super::header`].
 
+use egpui::DynamicIslandState as Shown;
 use gpui::Point;
 
-use super::super::super::session_header::Shown;
 use super::super::super::tab_stops::session_tests::{press_and_let_go, tab_until};
 use super::super::super::{Popover, SidePanel, window_controls};
 use super::header::{GROUP, at_panel, open, plugins};
@@ -61,7 +61,7 @@ fn press_plus(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Shown {
-    root.read_with(cx, |root, _| root.island_shown())
+    root.read_with(cx, |root, cx| root.island_shown(cx))
 }
 
 fn point_at(cx: &mut VisualTestContext, at: Point<Pixels>) {

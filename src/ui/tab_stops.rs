@@ -855,8 +855,11 @@ impl Root {
             || live.detail.as_ref().is_some_and(|detail| detail.viewing())
             || self.palette.is_some()
             || self.menu.is_some()
-            // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.
-            || self.popover.is_some_and(|popover| popover != Popover::Usage)
+            // A list open over it has the keys, as Radix's menu keeps Tab.
+            || self.popover.is_some_and(|popover| {
+                // The rows of the repositories are buttons Tab goes through in the header that is always there.
+                popover.holds_tab() && !(popover == Popover::Repos && trial::header_stays(self))
+            })
             || self.modal_open()
             || self.sidebar_menu_open()
             || self.sidebar.drawer
