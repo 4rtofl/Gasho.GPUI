@@ -491,6 +491,8 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
             });
     let island = DynamicIsland::new("header-island")
         .state(root.island_shown(cx))
+        // The conversation under it would show through, sharp: nothing blurs it.
+        .opaque(true)
         .on_state_change(cx.listener(|root, to: &DynamicIslandState, window, cx| root.island_to(*to, window, cx)))
         .avatar_content(avatar(live, machine, session, over))
         .expanded_content(open(root, live, (machine, session), kept, holds, room, cx));

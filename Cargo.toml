@@ -19,7 +19,7 @@ path = "src/gasho_gpui.rs"
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 # From its branch until 0.3.10, with the Dynamic Island that turns into a list, is on crates.io (4rtofl/EGPUI#37).
-egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "41120d3cade95d7b0ab5536e82a99a63b3286840" }
+egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "4f50bb677221d19c6da0e65244d7a8e1ea6ef092" }
 # What the app does apart from its screens (crates/core). Its features are the root's below, not its own default.
 gasho-gpui-core = { path = "crates/core", default-features = false }
 gpui = "0.3.0"
@@ -130,7 +130,7 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
-egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "41120d3cade95d7b0ab5536e82a99a63b3286840", features = ["test-support"] }
+egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "4f50bb677221d19c6da0e65244d7a8e1ea6ef092", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The tests look for the app's symbols in the fonts of the web's app (src/ui/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
