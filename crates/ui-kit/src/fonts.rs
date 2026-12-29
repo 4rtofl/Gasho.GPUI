@@ -14,10 +14,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 #[cfg(feature = "canary")]
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
-use gasho_gpui::i18n::{self, Language};
-use gasho_gpui::trial::LANGUAGES;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
     TextRun, Window,
@@ -28,25 +26,25 @@ use gpui::{Hsla, point};
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
 /// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-pub(super) const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
-    include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
-    include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
-    include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
+pub const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
 ];
 
 /// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
 /// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
-#[cfg(any(target_family = "wasm", test))]
+#[cfg(any(target_family = "wasm", test, feature = "test-support"))]
 const LIBERATION_MONO_FILES: [&[u8]; 2] = [
-    include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/LiberationMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/LiberationMono-Bold.ttf"),
 ];
 
 /// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web alone: the text system looks
 /// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
 /// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
-#[cfg(any(target_family = "wasm", test))]
-const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
+#[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
 const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];
@@ -58,6 +56,9 @@ static SANS: OnceLock<&'static str> = OnceLock::new();
 
 /// The tags of the languages set in a font of the OS's, each with it.
 static OF_THE_OS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+
+/// The tag of the language the screens are in, as [`set_in`] was told.
+static IN_USE: RwLock<&'static str> = RwLock::new("ja");
 
 /// The fonts of macOS, Windows and Linux that set the language `tag`, where Gen Interface JP does not: it has the letters
 /// of Chinese as Japanese writes them, and lacks some, which would stand among them in another font.
@@ -81,8 +82,9 @@ fn of_the_os(tag: &str) -> &'static [&'static str] {
     }
 }
 
-/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added; finds the OS's.
-pub fn load(cx: &App) {
+/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added; finds the OS's for
+/// the languages `tags` that the app can be in.
+pub fn load(cx: &App, tags: impl IntoIterator<Item = &'static str>) {
     let files = GEN_INTERFACE_JP_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
     let family = match cx.text_system().add_fonts(files) {
         Ok(()) => GEN_INTERFACE_JP,
@@ -92,8 +94,7 @@ pub fn load(cx: &App) {
         }
     };
     SANS.get_or_init(|| family);
-    let tags = LANGUAGES.iter().map(|language| language.tag);
-    let tags: Vec<_> = tags.filter(|tag| !of_the_os(tag).is_empty()).collect();
+    let tags: Vec<_> = tags.into_iter().filter(|tag| !of_the_os(tag).is_empty()).collect();
     if !tags.is_empty() {
         let installed = cx.text_system().all_font_names();
         let found = |tag| Some((tag, first_installed(of_the_os(tag), &installed)?));
@@ -108,15 +109,20 @@ pub fn load(cx: &App) {
     }
 }
 
-/// The family of the UI's text in the language the screens are in: Gen Interface JP once [`load`] added it.
-pub fn sans() -> &'static str {
-    sans_of(i18n::in_use())
+/// Has [`sans`] give the family of the language `tag` from now on.
+pub fn set_in(tag: &'static str) {
+    *IN_USE.write().unwrap_or_else(PoisonError::into_inner) = tag;
 }
 
-/// The family of text in `language`.
-pub(super) fn sans_of(language: &Language) -> &'static str {
+/// The family of the UI's text in the language the screens are in: Gen Interface JP once [`load`] added it.
+pub fn sans() -> &'static str {
+    sans_of(*IN_USE.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The family of text in the language `tag`.
+pub fn sans_of(tag: &str) -> &'static str {
     let mut found = OF_THE_OS.get().into_iter().flatten();
-    match found.find(|(tag, _)| *tag == language.tag) {
+    match found.find(|(of, _)| *of == tag) {
         Some(&(_, family)) => family,
         None => SANS.get().copied().unwrap_or(GEN_INTERFACE_JP),
     }
@@ -133,7 +139,7 @@ fn first_installed(families: &[&'static str], installed: &[String]) -> Option<&'
 
 /// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
 /// Interface JP. GPUI's fallback fonts cannot name a font added to the app, so a run has to be given it.
-pub(super) fn is_cjk(c: char) -> bool {
+pub fn is_cjk(c: char) -> bool {
     matches!(
         c,
         '\u{2E80}'..='\u{9FFF}'
@@ -273,7 +279,7 @@ impl MonoText {
             let line = SharedString::from(line.to_owned());
             let own = colors(before + i);
             let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
                 laid_out::add_painted(&line, origin);
@@ -321,7 +327,7 @@ impl Element for MonoText {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let runs = self.runs(window);
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(any(test, feature = "test-support"))]
         laid_out::add(&self.text, runs.as_deref());
         if let Some(runs) = runs {
             self.styled = StyledText::new(self.text.clone()).with_runs(runs);
@@ -362,8 +368,8 @@ impl Element for MonoText {
 }
 
 /// The texts laid out, with the colors of each, for the tests to tell what is drawn in which.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) mod laid_out {
+#[cfg(any(test, feature = "test-support"))]
+pub mod laid_out {
     use std::cell::RefCell;
 
     use gpui::{Hsla, SharedString, TextRun};
@@ -371,14 +377,14 @@ pub(super) mod laid_out {
     use gpui::{Pixels, Point};
 
     /// A text's pieces, each with its color; none where it is all in the window's.
-    pub(in crate::ui) type Pieces = Vec<(String, Hsla)>;
+    pub type Pieces = Vec<(String, Hsla)>;
 
     thread_local! {
         static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
     }
     /// Lines, with the top left of each.
     #[cfg(feature = "canary")]
-    type Painted = Vec<(SharedString, Point<Pixels>)>;
+    pub type Painted = Vec<(SharedString, Point<Pixels>)>;
     #[cfg(feature = "canary")]
     thread_local! {
         static PAINTED: RefCell<Option<Painted>> = const { RefCell::new(None) };
@@ -400,7 +406,7 @@ pub(super) mod laid_out {
     }
 
     /// What was laid out since the last call, in order; nothing the first time, from which on it is kept.
-    pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
+    pub fn take() -> Vec<(SharedString, Pieces)> {
         SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
             .unwrap_or_default()
     }
@@ -416,14 +422,14 @@ pub(super) mod laid_out {
 
     /// The lines painted a line at a time since the last call; kept as [`take`]'s are.
     #[cfg(feature = "canary")]
-    pub(in crate::ui) fn take_painted() -> Painted {
+    pub fn take_painted() -> Painted {
         PAINTED
             .with_borrow_mut(|painted| painted.replace(Vec::new()))
             .unwrap_or_default()
     }
 
     /// How `text`, laid out whole or a line at a time, was drawn last since the last look.
-    pub(in crate::ui) fn drawn(text: &str) -> Option<Pieces> {
+    pub fn drawn(text: &str) -> Option<Pieces> {
         let seen = take();
         let whole = seen.iter().rposition(|(laid, _)| laid.as_ref() == text);
         let lines: Vec<&str> = text.split('\n').collect();
@@ -439,11 +445,30 @@ pub(super) mod laid_out {
     }
 }
 
+/// What the web's app has to draw a character with, for the tests to tell which would be a □ there.
+#[cfg(any(test, feature = "test-support"))]
+pub mod on_web {
+    /// The app's fonts there: one weight of each.
+    pub const FILES: [&[u8]; 3] = [
+        super::GEN_INTERFACE_JP_FILES[0],
+        super::LIBERATION_MONO_FILES[0],
+        super::DEJAVU_SANS_FILE,
+    ];
+
+    /// Whether `c` is drawn with the app's fonts alone: not the emoji, the Hangul and the Chinese characters, which the
+    /// browser's fonts draw, nor what says how the character before it is.
+    pub fn is_the_fonts_to_draw(c: char) -> bool {
+        let by_browser = matches!(c, '⏰' | '⏳' | '✅' | '✋' | '❓' | '\u{1F000}'..='\u{1FFFF}')
+            || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
+            || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}');
+        let unseen = matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
+        !by_browser && !unseen
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Hsla, font};
-
-    use gasho_gpui::trial::NOT_ON_WEB;
 
     use super::*;
 
@@ -549,46 +574,23 @@ mod tests {
     /// the app's fonts has them, and they are not those the browser's fonts draw, the emoji, and the Hangul and the
     /// Chinese characters (`main`).
     fn undrawable(root: &std::path::Path) -> std::collections::BTreeMap<char, String> {
-        let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
-        let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
-        let by_browser = |c: char| {
-            matches!(c, '⏰' | '⏳' | '✅' | '✋' | '❓' | '\u{1F000}'..='\u{1FFFF}')
-                || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
-                || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
-        };
-        // Neither is drawn: they say how the character before them is.
-        let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
-
+        let faces = on_web::FILES.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
         let mut found = std::collections::BTreeMap::new();
         for dir in ["src", "crates"] {
             drawn(&root.join(dir), &mut found);
         }
         assert!(found.contains_key(&'✻'), "the source is read");
-        for language in LANGUAGES.iter().filter(|language| !NOT_ON_WEB.contains(&language.tag)) {
-            let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("locales")
-                .join(language.tag);
-            let mut texts = language.name.to_owned();
-            let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
-            for file in files.filter(|file| file.extension().is_some_and(|extension| extension == "ftl")) {
-                let file = std::fs::read_to_string(file).unwrap();
-                texts.extend(file.lines().filter(|line| !line.starts_with('#')));
-            }
-            for c in texts.chars().filter(|c| !c.is_ascii()) {
-                found.entry(c).or_insert_with(|| language.tag.into());
-            }
-        }
         // What the agents write in their replies.
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());
         }
-        found.retain(|&c, _| !by_browser(c) && !unseen(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
+        found.retain(|&c, _| on_web::is_the_fonts_to_draw(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
         found
     }
 
     #[test]
     fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
         assert_eq!(undrawable(root), std::collections::BTreeMap::new());
     }
 

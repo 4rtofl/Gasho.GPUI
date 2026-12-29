@@ -5,27 +5,23 @@
 //! The colors a theme plugin (P16) sets: gasho-web's theme variables (`--background` … of `apps/web/src/index.css`'s
 //! `.dark`) and the steps of Tailwind CSS's neutral gray (`--color-neutral-*`), read as the screen is drawn. Each is
 //! Gasho's own until a theme plugin is enabled, as gasho-web's `plugins/theme.ts` sets the enabled theme's values over
-//! its own CSS variables. Gasho Canary's are those of the theme picked in its settings instead (`theme/builtin.rs`). The
-//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`],
-//! which Light alone draws in others ([`super::Shade`]).
+//! its own CSS variables. Gasho Canary's are those of the theme picked in its settings instead (gasho-gpui's
+//! `src/ui/theme/builtin.rs`). The colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay
+//! the constants of [`super`], which Light alone draws in others ([`super::Shade`]).
 //!
 //! The functions keep the names of the constants they took the place of, so that `FOREGROUND()` reads as the
 //! `text-foreground` it is.
 
 use std::collections::BTreeMap;
 
-#[cfg(any(test, not(feature = "canary")))]
-use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 use gpui::{Rgba, rgba};
-
-use crate::ui::trial;
 
 macro_rules! variables {
     ($($slot:ident = $name:literal, $default:literal;)*) => {
         /// A theme's variable, by its name in the manifest (`PluginThemeName` of gasho-web's protocol).
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(usize)]
-        pub(in crate::ui) enum Var {
+        pub enum Var {
             $($slot,)*
         }
 
@@ -82,7 +78,7 @@ const COUNT: usize = NAMES.len();
 
 /// The color of each of a theme's variables, and whether the theme is a light one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) struct ThemeColors {
+pub struct ThemeColors {
     colors: [u32; COUNT],
     light: bool,
 }
@@ -96,7 +92,7 @@ impl ThemeColors {
     /// Those of the theme's `values` (by name, as a theme plugin's manifest has them) over Gasho's own colors, which
     /// those it leaves out keep, as gasho-web sets the values of the enabled theme over its own CSS variables. The names
     /// it does not know and the values it cannot read as a color leave Gasho's own.
-    pub(in crate::ui) fn of(values: &BTreeMap<String, String>) -> Self {
+    pub fn of(values: &BTreeMap<String, String>) -> Self {
         let mut colors = DEFAULTS;
         for (name, value) in values {
             if let Some(i) = NAMES.iter().position(|n| n == name)
@@ -107,66 +103,50 @@ impl ThemeColors {
         }
         Self {
             colors,
-            light: trial::is_light(values),
+            // Gasho draws every theme as a dark one, a light theme plugin too.
+            light: cfg!(feature = "canary") && values.get("color-scheme").is_some_and(|scheme| scheme == "light"),
         }
     }
 
-    pub(in crate::ui) fn get(self, var: Var) -> Rgba {
+    pub fn get(self, var: Var) -> Rgba {
         rgba(self.colors[var as usize])
     }
 }
 
 // The colors in use. The app draws on one thread, and reads them there: they are the process's. Each test has its own
 // (its own thread), so that one that sets a theme does not change the colors another draws with.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors::GASHO);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors::GASHO) };
 }
 
 fn in_use() -> ThemeColors {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let colors = *IN_USE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let colors = IN_USE.with(std::cell::Cell::get);
     colors
 }
 
 fn put(colors: ThemeColors) {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
         *IN_USE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = colors;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     IN_USE.with(|c| c.set(colors));
 }
 
 /// The color of `var` now.
-pub(in crate::ui) fn color(var: Var) -> Rgba {
+pub fn color(var: Var) -> Rgba {
     in_use().get(var)
 }
 
 /// Whether the theme drawn with is a light one.
-pub(in crate::ui) fn is_light() -> bool {
+pub fn is_light() -> bool {
     in_use().light
-}
-
-/// The values of the theme to use of `plugins`, by name, as gasho-web's `enabledThemes(plugins)[0]`
-/// ([`enabled_themes`]). Empty when none is: Gasho's own colors. Only the values that are text are kept, as only they
-/// are a CSS value.
-#[cfg(any(test, not(feature = "canary")))]
-pub fn of_plugins(plugins: &[PluginInfo]) -> BTreeMap<String, String> {
-    enabled_themes(plugins)
-        .first()
-        .and_then(|p| p.manifest.theme.as_ref()?.as_object())
-        .map(|theme| {
-            theme
-                .iter()
-                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Draws with the theme's `values` ([`ThemeColors::of`]). Whether a color changed: the windows are drawn again then
@@ -347,7 +327,7 @@ macro_rules! colors {
     ($($(#[$doc:meta])* $name:ident = $var:ident;)*) => {
         $(
             $(#[$doc])*
-            #[allow(non_snake_case, dead_code)]
+            #[allow(non_snake_case)]
             pub fn $name() -> Rgba {
                 color(Var::$var)
             }
@@ -489,35 +469,6 @@ pub fn input_border() -> Rgba {
 mod tests {
     use super::*;
 
-    use serde_json::Value;
-
-    fn info(id: &str, enabled: bool, theme: Option<Value>) -> PluginInfo {
-        serde_json::from_value(serde_json::json!({
-            "id": id,
-            "enabled": enabled,
-            "hash": "h",
-            "manifest": { "id": id, "name": id, "version": "1.0.0", "api": "1.6", "theme": theme },
-        }))
-        .unwrap()
-    }
-
-    /// GashoPlugins' ayu-dark 1.0.3, as its manifest sets its colors.
-    fn ayu() -> PluginInfo {
-        info(
-            "ayu-dark",
-            true,
-            Some(serde_json::json!({
-                "background": "#10141c",
-                "foreground": "#fcf8ecbd",
-                "muted-foreground": "#c4d6fe6b",
-                "border": "#1b1f29",
-                "surface-hover": "#47526640",
-                "neutral-500": "oklch(0.556 0.025 250)",
-                "neutral-800": "#1b1f29",
-            })),
-        )
-    }
-
     #[test]
     fn css_colors_read_as_browsers_read_them() {
         assert_eq!(parse("#10141c"), Some(0x10141cff));
@@ -582,58 +533,6 @@ mod tests {
             let i = NAMES.iter().position(|n| *n == name).unwrap();
             assert_eq!(Some(DEFAULTS[i]), parse(css), "{name}");
         }
-    }
-
-    #[test]
-    fn ayu_dark_colors_the_screen_and_disabling_it_gives_gasho_s_own_back() {
-        assert!(!set(&of_plugins(&[])));
-        assert_eq!(BACKGROUND(), rgb(0x0a0a0a));
-
-        assert!(set(&of_plugins(&[ayu()])));
-        assert_eq!(BACKGROUND(), rgb(0x10141c));
-        assert_eq!(FOREGROUND(), rgba(0xfcf8ecbd));
-        assert_eq!(MUTED_FG(), rgba(0xc4d6fe6b));
-        assert_eq!(border(), rgb(0x1b1f29));
-        assert_eq!(SIDEBAR_BORDER(), rgb(0x1b1f29));
-        assert_eq!(SURFACE_HOVER(), rgba(0x47526640));
-        assert_eq!(SUBTLE_FG(), NEUTRAL_500());
-        assert_ne!(SUBTLE_FG(), rgb(0x737373));
-        // What it leaves out stays Gasho's own.
-        assert_eq!(CARD(), rgb(0x171717));
-        assert_eq!(input_border(), rgba(0xffffff26));
-        // The same theme again changes nothing.
-        assert!(!set(&of_plugins(&[ayu()])));
-
-        let mut disabled = ayu();
-        disabled.enabled = false;
-        assert!(set(&of_plugins(&[disabled])));
-        assert_eq!(BACKGROUND(), rgb(0x0a0a0a));
-        assert_eq!(FOREGROUND(), rgb(0xfafafa));
-        assert_eq!(border(), rgba(0xffffff1a));
-    }
-
-    #[test]
-    fn of_two_themes_enabled_the_first_by_id_is_used() {
-        let other = info("aaa-light", true, Some(serde_json::json!({ "background": "#ffffff" })));
-        assert_eq!(of_plugins(&[ayu(), other.clone()])["background"], "#ffffff");
-        assert_eq!(of_plugins(&[other, ayu()])["background"], "#ffffff");
-
-        let off = info("aaa-light", false, Some(serde_json::json!({ "background": "#ffffff" })));
-        assert_eq!(of_plugins(&[off, ayu()])["background"], "#10141c");
-    }
-
-    #[test]
-    fn a_plugin_without_a_theme_or_a_version_in_use_is_not_one() {
-        let plain = info("aaa", true, None);
-        assert_eq!(of_plugins(&[plain, ayu()])["background"], "#10141c");
-
-        let mut unusable = info("aaa", true, Some(serde_json::json!({ "background": "#ffffff" })));
-        unusable.hash = None;
-        assert_eq!(of_plugins(&[unusable, ayu()])["background"], "#10141c");
-
-        // An empty theme is one: it leaves every color Gasho's own.
-        let empty = info("aaa", true, Some(serde_json::json!({})));
-        assert!(of_plugins(&[empty, ayu()]).is_empty());
     }
 
     #[test]

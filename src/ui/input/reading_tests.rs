@@ -27,7 +27,7 @@ fn prompt<'a>(
 ) -> (Entity<TextInput>, &'a mut VisualTestContext) {
     use_language_on_this_thread(&ARABIC);
     let (field, cx) = app.add_window_view(|window, cx| {
-        window.set_layout_direction(reading::direction());
+        reading::turn(window);
         let mut field = TextInput::new(true, "", "", cx).prompt();
         field.set_markdown(true, cx);
         field
