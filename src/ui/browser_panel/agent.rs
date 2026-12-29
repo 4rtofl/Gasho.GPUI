@@ -8,7 +8,7 @@
 //! While it works there, nothing the person does goes to that page: gasho-daemon would drop it, and what is held or
 //! composed there is let go of here. The rest stays the person's: the other tabs, the comments, the Console.
 
-use gasho_gpui::browser::cursor::{Cursor, Shown, Words};
+use gasho_gpui::browser::cursor::{Cursor, Words};
 use gasho_gpui::browser::input::Pace;
 use gasho_gpui::browser::{Agent, AgentState, Control, Request, State};
 use gasho_gpui::i18n;
@@ -21,6 +21,7 @@ use super::super::icons::icon;
 use super::super::session_tabs::{agent_icon, mark_of};
 use super::super::theme::*;
 use super::super::{Root, Screen};
+use super::pointer::Shown;
 use super::{Browser, Open};
 
 /// Across the cursor, whose tip is `TIP` from its left and from its top.

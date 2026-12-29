@@ -11,7 +11,8 @@
 //! The comments on the page's elements (4rtofl/Gasho.GPUI#817) are in `pick`, which finds the element under the mouse,
 //! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `sent` draws those sent, in the
 //! conversation. `attach` puts the page's image in the message box, and `console` shows its Console. What is seen of an
-//! agent that operates the browser, and its tab taken over from it (4rtofl/Gasho.GPUI#818), is in `agent`.
+//! agent that operates the browser, and its tab taken over from it (4rtofl/Gasho.GPUI#818), is in `agent`, and where its
+//! cursor is in `pointer`.
 
 mod agent;
 #[cfg(all(test, target_os = "linux"))]
@@ -25,6 +26,7 @@ mod console;
 mod look;
 mod page;
 mod pick;
+mod pointer;
 mod select;
 pub(super) mod sent;
 mod stack;
