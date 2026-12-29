@@ -194,7 +194,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # 【一時的】4rtofl/Gasho.GPUI#1078 の計測。キャッシュが一致した形を測るために、PR でも保存する。測り終えたら戻す。
+          save-if: true
           workspaces: |
             .
             wasm-probe
