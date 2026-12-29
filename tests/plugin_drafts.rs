@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The drafts of the fields of the plugins' views (src/plugin_drafts.rs): 4rtofl/Gasho.GPUI#851 (8).
+// The drafts of the fields of the plugins' views (crates/core/src/plugin_drafts.rs): 4rtofl/Gasho.GPUI#851 (8).
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
