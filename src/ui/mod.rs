@@ -153,7 +153,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model;
-use gasho_gpui::notify;
+use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
@@ -6502,25 +6502,25 @@ impl Root {
     fn on_notification_clicked(
         notification: &GashoNotification,
         cx: &mut Context<Self>,
-    ) -> impl FnOnce() + Send + 'static {
-        let (clicked, click) = async_channel::bounded::<()>(1);
+    ) -> impl FnOnce(Press) + Send + 'static {
+        let (clicked, click) = async_channel::bounded(1);
         let (id, machine, session_id) = (
             notification.id.clone(),
             notification.machine.clone(),
             notification.session_id.clone(),
         );
         cx.spawn(async move |this, cx| {
-            if click.recv().await.is_ok() {
+            if let Ok(press) = click.recv().await {
                 this.update(cx, |this, cx| {
-                    desktop_notices::bring_to_front(desktop_notices::ON_WINDOWS, cx);
+                    desktop_notices::bring_to_front(desktop_notices::BY_WINDOW, &press, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();
             }
         })
         .detach();
-        move || {
-            clicked.try_send(()).ok();
+        move |press| {
+            clicked.try_send(press).ok();
         }
     }
 }

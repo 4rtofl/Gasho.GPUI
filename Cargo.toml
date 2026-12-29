@@ -109,6 +109,11 @@ wasm-bindgen = "0.2"
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
 # To load ALSA's library as Gasho Canary's Viewer plays a sound (src/ui/file_viewer/output/alsa.rs).
 libc = { version = "0.2", optional = true }
+# The window brought to the front by the token of a notification's press (src/ui/desktop_notices/xdg_activation.rs), by the
+# crates gpui 0.3.0 already talks to Wayland with, at its versions.
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::pin::Pin;
 
 use gasho_gpui::i18n;
-use gasho_gpui::notify::{self, Notice};
+use gasho_gpui::notify::{self, Clicked, Notice, Press};
 use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context};
@@ -20,8 +20,11 @@ use super::Root;
 #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
 use super::Screen;
 
+#[cfg(target_os = "linux")]
+mod xdg_activation;
+
 /// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
-pub(super) type Show = Box<dyn Fn(Notice, Box<dyn FnOnce() + Send>)>;
+pub(super) type Show = Box<dyn Fn(Notice, Clicked)>;
 
 /// The OS's notifications, asked for from the first one on.
 pub(super) fn os(cx: &mut Context<Root>) -> Show {
@@ -72,18 +75,36 @@ pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
     }
 }
 
-/// Whether the app runs on Windows.
-pub(super) const ON_WINDOWS: bool = cfg!(target_os = "windows");
+/// Whether the app comes to the front by its window: gpui 0.3.0 does nothing for the app on Windows and Linux.
+pub(super) const BY_WINDOW: bool = cfg!(any(target_os = "windows", target_os = "linux"));
 
-/// Brings the app to the front, as a notification is pressed. On Windows that is its window: gpui_platform_windows
-/// 0.3.0 does nothing for the app, and has the window restored where it is minimized.
-pub(super) fn bring_to_front(on_windows: bool, cx: &mut App) {
-    if !on_windows {
+/// Brings the app to the front, as a notification is pressed. Its window ([`BY_WINDOW`]) comes by the token of `press`
+/// where Wayland takes one, and is restored on Windows where it is minimized.
+pub(super) fn bring_to_front(
+    by_window: bool,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_variables, reason = "only Linux's has a token")
+    )]
+    press: &Press,
+    cx: &mut App,
+) {
+    if !by_window {
         cx.activate(true);
         return;
     }
     for window in cx.windows() {
-        window.update(cx, |_, window, _| window.activate_window()).ok();
+        window
+            .update(cx, |_, window, _| {
+                #[cfg(target_os = "linux")]
+                if let Some(token) = &press.activation_token
+                    && xdg_activation::activate(window, token)
+                {
+                    return;
+                }
+                window.activate_window();
+            })
+            .ok();
     }
 }
 
