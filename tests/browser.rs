@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What the IntegratedBrowser's panel is drawn from and sends (src/browser.rs), as Gasho.Hub's docs/browser.md has it:
+// What the IntegratedBrowser's panel is drawn from and sends (crates/core/src/browser.rs), as Gasho.Hub's docs/browser.md has it:
 // the numbers are those of 4rtofl/Gasho.GPUI#816's completion conditions.
 
 // Gasho Canary's alone (docs/canary.md).

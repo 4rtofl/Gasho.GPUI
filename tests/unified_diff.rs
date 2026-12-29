@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The diffs plugins' views show (src/unified_diff.rs): 4rtofl/Gasho.GPUI#840 (4).
+// The diffs plugins' views show (crates/core/src/unified_diff.rs): 4rtofl/Gasho.GPUI#840 (4).
 
 #![cfg(feature = "canary")]
 

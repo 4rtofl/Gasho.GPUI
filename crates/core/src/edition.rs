@@ -34,9 +34,9 @@ mod this {
         env!("CARGO_PKG_VERSION_MAJOR")
     );
     /// The picture for Linux: Noto Emoji's 🙏 cut to the hands, at 256 px (REUSE.toml says how).
-    pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon/icon-256.png");
+    pub const LINUX_ICON: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
     /// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
-    pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon/icon-mac-256.png");
+    pub const MAC_ICON: &[u8] = include_bytes!("../../../assets/icon/icon-mac-256.png");
 }
 
 #[cfg(feature = "canary")]
@@ -54,8 +54,8 @@ mod this {
     pub const RELEASE_TAG: &str = "gpui-v";
     pub const RELEASES: &str = "https://github.com/4rtofl/Gasho.GPUI/releases/latest";
     /// Gasho's pictures with the hue turned half round, until Canary's own is drawn (REUSE.toml says how).
-    pub const LINUX_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-256.png");
-    pub const MAC_ICON: &[u8] = include_bytes!("../assets/icon-canary/icon-mac-256.png");
+    pub const LINUX_ICON: &[u8] = include_bytes!("../../../assets/icon-canary/icon-256.png");
+    pub const MAC_ICON: &[u8] = include_bytes!("../../../assets/icon-canary/icon-mac-256.png");
 }
 
 pub use this::*;
