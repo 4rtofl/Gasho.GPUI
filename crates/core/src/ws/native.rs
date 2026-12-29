@@ -232,12 +232,15 @@ impl Client {
     #[doc(hidden)]
     pub fn marker(&self) -> impl Fn(&str) -> bool + Send + use<> {
         let (stop, online) = (self.stop.clone(), self.online.clone());
-        let (outbox, poller) = (self.outbox.clone(), self.poller.clone());
+        let (outbox, poller, held) = (self.outbox.clone(), self.poller.clone(), self.queued.clone());
         move |text| {
             if stop.load(Ordering::SeqCst) || !online.load(Ordering::SeqCst) {
                 return false;
             }
-            let queued = outbox.send(Outgoing::Text(text.to_owned())).is_ok();
+            let Ok(room) = Room::take(&held, text.len()) else {
+                return false;
+            };
+            let queued = outbox.send((Outgoing::Text(text.to_owned()), room)).is_ok();
             poller.notify().ok();
             queued
         }
