@@ -33,7 +33,7 @@ fn name_field(root: &Root, cx: &App) -> Entity<TextInput> {
 /// As `Root::new` listens to the page's fields.
 fn listen(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update_in(cx, |root, window, cx| {
-        cx.subscribe_in(&root.inputs[INPUT].clone(), window, |root, _, event, window, cx| {
+        cx.subscribe_in(&root.message_box(cx), window, |root, _, event, window, cx| {
             root.input_event(INPUT, event, window, cx)
         })
         .detach();
@@ -150,7 +150,7 @@ fn rename(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> 
 }
 
 fn message_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
-    let field = root.read_with(cx, |root, _| root.inputs[INPUT].clone());
+    let field = root.read_with(cx, |root, cx| root.message_box(cx));
     cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
     redraw(root, cx);
     field
@@ -235,7 +235,7 @@ fn the_emoji_of_the_name_typed_in_a_chat_s_box_are_listed_and_picked(app: &mut T
     on_the_keyboard(cx);
     cx.simulate_input(":rocket");
     cx.run_until_parked();
-    assert!(root.read_with(cx, |root, _| root.emoji_matches().is_some()));
+    assert!(root.read_with(cx, |root, cx| root.emoji_matches(cx).is_some()));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(text(&field, cx).starts_with('🚀'), "{}", text(&field, cx));

@@ -2422,7 +2422,7 @@ mod tests {
         });
         cx.run_until_parked();
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("hi", cx));
             root.send_input(cx);
         });
         let sent = next();
@@ -2448,7 +2448,7 @@ mod tests {
         root.update(cx, |root, cx| root.drop_paths(vec![note.clone()], cx));
         cx.run_until_parked();
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("hi", cx));
             root.send_input(cx);
         });
         let sent = next();
@@ -2463,7 +2463,7 @@ mod tests {
         );
         let key = ("machine".to_owned(), "session".to_owned());
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert_eq!(root.message_box(cx).read(cx).text(), "");
             assert!(root.detail_ref().unwrap().attachments.is_empty());
             let pending = &root.pending_inputs[&key];
             assert_eq!(pending[0].files, ["note.txt"]);
@@ -2475,7 +2475,7 @@ mod tests {
             root.handle_input_result(sent["requestId"].as_str().unwrap(), &refused, cx);
         });
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
+            assert_eq!(root.message_box(cx).read(cx).text(), "hi");
             let detail = root.detail_ref().unwrap();
             assert_eq!(detail.attachments.names(), ["note.txt"]);
             assert_eq!(detail.error.as_deref(), Some(why));

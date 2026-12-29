@@ -191,7 +191,6 @@ use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
 use gasho_gpui::plugin::{PluginAt, PluginInfo};
-use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
@@ -220,6 +219,7 @@ use gpui::{
 };
 use web_time::Instant;
 
+use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
@@ -2275,10 +2275,11 @@ const URL: usize = 0;
 const NAME: usize = 1;
 /// The boxes of a registration code: `ABCD-EF23`.
 const CODE_GROUPS: [usize; 2] = [4, 4];
-const INPUT: usize = 2;
 /// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 3;
-/// The fields of the palettes and the dialogs, after those of [`Root::inputs`]: [`overlay_host::OverlayHost`] has them.
+const PAGE_QUERY: usize = 2;
+/// The message box's, after those of [`Root::inputs`]: [`composer::view::ComposerView`] has it.
+const INPUT: usize = 3;
+/// The fields of the palettes and the dialogs, after them: [`overlay_host::OverlayHost`] has them.
 const PALETTE: usize = 4;
 const WORKTREE_NAME: usize = 5;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
@@ -2332,16 +2333,15 @@ pub struct Root {
     download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`INPUT`] and [`PAGE_QUERY`].
-    inputs: [Entity<TextInput>; 4],
+    /// The fields, by [`URL`], [`NAME`] and [`PAGE_QUERY`].
+    inputs: [Entity<TextInput>; 3],
+    /// The message box, a view of its own: what is typed in it and what is kept of it by session are its
+    /// [`ComposerView`]'s.
+    composer: Entity<ComposerView>,
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
-    /// The buttons of the message box's toolbar that take the focus.
-    toolbar_focus: toolbar_keys::ToolbarFocus,
-    /// The open model list's or effort menu's row lit, and the letters typed in it.
-    list_keys: toolbar_keys::ListKeys,
     /// The items the tests put in the "＋" menu ([`Root::plus_items`]).
     #[cfg(test)]
     plus_for_test: Vec<plus_menu::PlusItem>,
@@ -2397,23 +2397,6 @@ pub struct Root {
     popover: Option<Popover>,
     /// The popover a press outside closed, and when: the press on its own button then does not open it again.
     dismissed: Option<(Popover, Instant)>,
-    /// The "/" query the list's row was picked in: another one starts from the first row.
-    slash_query: Option<String>,
-    /// The ":" and name typed before the cursor of the message box, found as its text changed (see `sync_emoji`).
-    emoji_typed: Option<emoji::Query>,
-    /// The emoji [`Self::emoji_typed`] could be, found with it.
-    emoji_found: Vec<emoji::Match>,
-    /// The message box's text, and whether the IME was converting in it, when the ":" list last looked.
-    emoji_seen: (String, bool),
-    /// What was written (and attached) in the message box of each session (machine, session) left with it.
-    drafts: HashMap<(String, String), Draft>,
-    /// What was picked in the message box of each session (machine, session) left with it, kept while Gasho is open
-    /// (gasho-web's `usePicks`, `lib/drafts.ts`).
-    kept_picks: HashMap<(String, String), Picks>,
-    /// In-flight `session.input` requests, surviving tab switches: several may be for one session.
-    sending_inputs: Vec<Sending>,
-    /// The inputs of each session `(machine, session_id)` whose results were lost with the connection, oldest first.
-    unsent: HashMap<(String, String), Vec<Unsent>>,
     /// The server the drafts and the inputs kept are of, once it ended this device's registration
     /// ([`registered_again`]).
     written_on: Option<String>,
@@ -2422,8 +2405,6 @@ pub struct Root {
     /// The messages a reply card sent again, unanswered, by their `requestId`: their sessions and cards, surviving tab
     /// switches ([`reply_card`]).
     resends: HashMap<String, ((String, String), String)>,
-    /// Sent prompt history per session (machine, session), recalled with ↑/↓.
-    prompt_histories: HashMap<(String, String), PromptHistory>,
     /// Outside-started sessions dismissed from the banner per worktree key.
     outside_dismissed: OutsideDismissed,
     /// Post-`session.end` banner notices per worktree key.
@@ -2554,15 +2535,15 @@ impl Root {
         let inputs = [
             cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
-            cx.new(|cx| {
-                TextInput::new(true, "", Placeholder::Text(composer::PROMPT_PLACEHOLDER), cx)
-                    .prompt()
-                    .tab_stop()
-            }),
             cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
         ];
+        let composer = {
+            let root = cx.weak_entity();
+            cx.new(|cx| ComposerView::new(root, composer::PROMPT_PLACEHOLDER, cx))
+        };
+        let message = composer.read(cx).input.clone();
         let code = auth::code_input(window, cx);
-        for (index, input) in inputs.iter().enumerate() {
+        for (index, input) in inputs.iter().enumerate().chain([(INPUT, &message)]) {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
             })
@@ -2688,8 +2669,7 @@ impl Root {
             inputs,
             code: Some(code),
             focus: cx.focus_handle(),
-            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
-            list_keys: toolbar_keys::ListKeys::default(),
+            composer,
             #[cfg(test)]
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&kept),
@@ -2723,18 +2703,9 @@ impl Root {
             header,
             popover: None,
             dismissed: None,
-            slash_query: None,
-            emoji_typed: None,
-            emoji_found: Vec::new(),
-            emoji_seen: (String::new(), false),
-            drafts: HashMap::new(),
-            kept_picks: HashMap::new(),
-            sending_inputs: Vec::new(),
-            unsent: HashMap::new(),
             written_on: None,
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
-            prompt_histories: HashMap::new(),
             outside_dismissed,
             outside_notices: HashMap::new(),
             menu: None,
@@ -2803,6 +2774,9 @@ impl Root {
     fn field<'a>(&'a self, index: usize, cx: &'a App) -> &'a Entity<TextInput> {
         if OVERLAY_FIELDS.contains(&index) {
             return &self.overlay.read(cx).fields[index];
+        }
+        if index == INPUT {
+            return &self.composer.read(cx).input;
         }
         if !LAUNCH_FIELDS.contains(&index) {
             return &self.inputs[index];
@@ -3173,7 +3147,7 @@ impl Root {
             }
             self.remember_worktrees(cx);
             self.forget_stop_said();
-            self.settle_picks();
+            self.settle_picks(cx);
             self.account_add_changed(cx);
             // Unknown until the first snapshot: the badge is left as it was (gasho-web's `watchBadge`).
             if let Screen::Connected(live) = &self.screen
@@ -3275,7 +3249,7 @@ impl Root {
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
                 self.add_repo_lost(cx);
-                self.clear_inflight_inputs();
+                self.clear_inflight_inputs(cx);
                 self.resends_lost(cx);
                 trial::plugin_views_connected(self, cx);
                 self.read_failed_media_again(cx);
@@ -3292,7 +3266,7 @@ impl Root {
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
                 self.add_repo_lost(cx);
-                self.clear_inflight_inputs();
+                self.clear_inflight_inputs(cx);
                 self.resends_lost(cx);
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
@@ -3518,18 +3492,14 @@ impl Root {
                     self.sync_reactions(cx);
                 }
                 if let Some(key) = removed_session {
-                    self.drafts.remove(&key);
-                    self.kept_picks.remove(&key);
                     self.pending_inputs.remove(&key);
-                    self.sending_inputs.retain(|s| s.key != key);
-                    self.unsent.remove(&key);
-                    self.prompt_histories.remove(&key);
+                    self.update_composer(cx, |composer| composer.forget_session(&key));
                 }
                 if transcript_changed {
-                    self.settle_open_pending();
+                    self.settle_open_pending(cx);
                     self.show_asked_post(cx);
                 }
-                if self.sync_pending_for_machines() {
+                if self.sync_pending_for_machines(cx) {
                     self.schedule_pending_cleanup(cx);
                 }
                 if panel_was_connected && !panel_connected {
@@ -3794,14 +3764,18 @@ impl Root {
         };
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
-            InputEvent::Nav(nav) if self.emoji_matches().is_some() => self.emoji_nav(*nav, cx),
+            InputEvent::Nav(nav) if self.emoji_matches(cx).is_some() => self.emoji_nav(*nav, cx),
             InputEvent::Nav(nav) => self.slash_key(*nav, window, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => {
-                self.history_edited();
+                self.history_edited(cx);
                 self.box_rewritten(cx);
                 self.back_in_box(cx);
+                // Whether the card over the box has the keys goes by what is written in it.
+                if matches!(&self.screen, Screen::Connected(live) if live.keyed_card().is_some()) {
+                    cx.notify();
+                }
             }
             InputEvent::Edited if index == SESSION_NAME => self.session_name_edited(cx),
             InputEvent::Edited if index == WORKTREE_NAME => self.worktree_name_edited(cx),
@@ -3917,7 +3891,7 @@ impl Root {
 
     /// Opens the session on the right and asks for the last entries of its transcript.
     /// Keeps what is written and attached in the message box with the open session, for when it opens again.
-    fn keep_draft(&mut self, cx: &App) {
+    fn keep_draft(&mut self, cx: &mut App) {
         let Some((key, attachments, thumbs, picks)) = self.detail_mut().map(|d| {
             (
                 (d.transcript.machine.clone(), d.transcript.session_id.clone()),
@@ -3928,24 +3902,26 @@ impl Root {
         }) else {
             return;
         };
-        if picks == Picks::default() {
-            self.kept_picks.remove(&key);
-        } else {
-            self.kept_picks.insert(key.clone(), picks);
-        }
-        let text = self.inputs[INPUT].read(cx).text().to_owned();
-        if text.trim().is_empty() && attachments.is_empty() {
-            self.drafts.remove(&key);
-        } else {
-            self.drafts.insert(
-                key,
-                Draft {
-                    text,
-                    attachments,
-                    thumbs,
-                },
-            );
-        }
+        let text = self.message_box(cx).read(cx).text().to_owned();
+        self.update_composer(cx, |composer| {
+            if picks == Picks::default() {
+                composer.kept_picks.remove(&key);
+            } else {
+                composer.kept_picks.insert(key.clone(), picks);
+            }
+            if text.trim().is_empty() && attachments.is_empty() {
+                composer.drafts.remove(&key);
+            } else {
+                composer.drafts.insert(
+                    key,
+                    Draft {
+                        text,
+                        attachments,
+                        thumbs,
+                    },
+                );
+            }
+        });
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
@@ -4023,19 +3999,18 @@ impl Root {
             live.read_extras(USAGE_MAX_AGE_MS);
         }
         self.popover = None;
-        let draft = self.drafts.remove(&(machine.to_owned(), session_id.to_owned()));
+        let key = (machine.to_owned(), session_id.to_owned());
+        let (draft, picks) = self.update_composer(cx, |composer| {
+            (composer.drafts.remove(&key), composer.kept_picks.remove(&key))
+        });
         let (draft_text, draft_attachments, draft_thumbs) = match draft {
             Some(d) => (d.text, d.attachments, d.thumbs),
             None => (String::new(), AttachmentQueue::default(), HashMap::new()),
         };
-        let picks = self
-            .kept_picks
-            .remove(&(machine.to_owned(), session_id.to_owned()))
-            .unwrap_or_default();
         if let Some(detail) = self.detail_mut() {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
-            detail.picks = picks;
+            detail.picks = picks.unwrap_or_default();
         }
         if let Some(panel) = carried {
             self.panel = panel;
@@ -4343,7 +4318,13 @@ impl Root {
                     .chain(d.attachment_thumbs.values().map(Arc::as_ptr))
             })
             .collect();
-        held.extend(self.drafts.values().flat_map(|d| d.thumbs.values().map(Arc::as_ptr)));
+        held.extend(
+            self.composer
+                .read(cx)
+                .drafts
+                .values()
+                .flat_map(|d| d.thumbs.values().map(Arc::as_ptr)),
+        );
         self.images.retain(|image| {
             let kept = held.contains(&Arc::as_ptr(image));
             if !kept {
@@ -4382,7 +4363,7 @@ impl Root {
         if self.composing(&[INPUT], cx) {
             return;
         }
-        let raw_text = self.inputs[INPUT].read(cx).text().to_owned();
+        let raw_text = self.message_box(cx).read(cx).text().to_owned();
         let text = raw_text.trim().to_owned();
         let over = over_limit(&raw_text);
         let request_id = self.request_id();
@@ -4492,12 +4473,10 @@ impl Root {
             at: now_ms(),
         });
         if !text.is_empty() {
-            let history = self.prompt_histories.entry(key.clone()).or_default();
-            history.on_edit();
-            history.push(&text);
+            self.update_composer(cx, |composer| composer.remember(key.clone(), &text));
         }
-        self.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
-        self.sending_inputs.push(Sending {
+        self.message_box(cx).update(cx, |input, cx| input.set_text("", cx));
+        let sending = Sending {
             key,
             request_id,
             text,
@@ -4507,14 +4486,15 @@ impl Root {
             picks: sent_picks,
             after,
             at: now_ms(),
-        });
+        };
+        self.update_composer(cx, |composer| composer.sending_inputs.push(sending));
         cx.notify();
     }
 
     /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]), but for a
     /// chat's, which its box says may not have been sent (gasho-web's `MessageInput`) while the chat is open.
-    fn clear_inflight_inputs(&mut self) {
-        let inflight = std::mem::take(&mut self.sending_inputs);
+    fn clear_inflight_inputs(&mut self, cx: &mut App) {
+        let inflight = self.update_composer(cx, |composer| std::mem::take(&mut composer.sending_inputs));
         for sending in inflight {
             if let Some(list) = self.pending_inputs.get_mut(&sending.key) {
                 list.retain(|p| p.request_id != sending.request_id);
@@ -4543,23 +4523,24 @@ impl Root {
             let waited = (self.pending_inputs.get(&sending.key).into_iter().flatten())
                 .map(|p| p.request_id.clone())
                 .collect();
-            self.unsent.entry(sending.key).or_default().push(Unsent {
+            let unsent = Unsent {
                 waited,
                 text: sending.text,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
                 after: sending.after,
                 at: sending.at,
+            };
+            self.update_composer(cx, |composer| {
+                composer.unsent.entry(sending.key).or_default().push(unsent)
             });
         }
     }
 
     /// What is said over the box of `detail`'s inputs whose results were lost.
-    fn unsent_view(&self, detail: &Detail) -> Option<detail::UnsentView> {
+    fn unsent_view(&self, detail: &Detail, cx: &App) -> Option<detail::UnsentView> {
         let transcript = &detail.transcript;
-        let list = self
-            .unsent
-            .get(&(transcript.machine.clone(), transcript.session_id.clone()))?;
+        let list = (self.composer.read(cx).unsent).get(&(transcript.machine.clone(), transcript.session_id.clone()))?;
         let first = list.first()?;
         Some(detail::UnsentView {
             count: list.len(),
@@ -4574,7 +4555,12 @@ impl Root {
             return;
         };
         let can_attach = self.can_attach_open();
-        let Some(first) = self.unsent.get_mut(&key).and_then(|list| list.first_mut()) else {
+        // Out of the list as it is put back, and in it again with the files the box did not take.
+        let first = self.update_composer(cx, |composer| {
+            let list = composer.unsent.get_mut(&key).filter(|list| !list.is_empty())?;
+            Some(list.remove(0))
+        });
+        let Some(mut first) = first else {
             return;
         };
         let text = std::mem::take(&mut first.text);
@@ -4599,26 +4585,23 @@ impl Root {
                 });
             }
         }
-        if let Some(list) = self.unsent.get_mut(&key) {
-            if list
-                .first()
-                .is_some_and(|u| u.text.is_empty() && u.attachments.is_empty())
-            {
-                list.remove(0);
+        self.update_composer(cx, |composer| {
+            if !first.attachments.is_empty() {
+                composer.unsent.entry(key).or_default().insert(0, first);
+            } else if composer.unsent.get(&key).is_some_and(Vec::is_empty) {
+                composer.unsent.remove(&key);
             }
-            if list.is_empty() {
-                self.unsent.remove(&key);
-            }
-        }
+        });
         if !text.is_empty() {
-            let typed = self.inputs[INPUT].read(cx).text().trim_end().to_owned();
+            let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
             } else {
                 format!("{typed}\n{text}")
             };
-            self.history_edited();
-            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+            self.history_edited(cx);
+            self.message_box(cx)
+                .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
         }
         if let Some(over) = over {
             self.say_attach_error(over.into(), cx);
@@ -4629,10 +4612,13 @@ impl Root {
 
     /// Forgets the inputs that may not have been sent, which the bubble over the box told of.
     fn dismiss_unsent(&mut self, cx: &mut Context<Self>) {
-        let forgot = (self.open_key()).is_some_and(|key| self.unsent.remove(&key).is_some());
-        // The Chat page is drawn again by itself as its box is typed in.
-        if forgot || self.chat_stops(cx).is_none() {
+        let forgot = (self.open_key())
+            .is_some_and(|key| self.update_composer(cx, |composer| composer.unsent.remove(&key).is_some()));
+        // The views of the plugins tell of them too.
+        if forgot {
             cx.notify();
+        } else {
+            self.composer_shows(cx);
         }
     }
 
@@ -4701,7 +4687,7 @@ impl Root {
     }
 
     /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
-    fn settle_picks(&mut self) {
+    fn settle_picks(&mut self, cx: &mut App) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -4714,16 +4700,18 @@ impl Root {
                 .picks
                 .settle(machine, session, pickers::catalog_of(machine, session));
         }
-        self.kept_picks.retain(|(machine, session_id), picks| {
-            if let Some((machine, session)) = live.machines.session(machine, session_id) {
-                picks.settle(machine, session, pickers::catalog_of(machine, session));
-            }
-            *picks != Picks::default()
+        self.composer.update(cx, |composer, _| {
+            composer.kept_picks.retain(|(machine, session_id), picks| {
+                if let Some((machine, session)) = live.machines.session(machine, session_id) {
+                    picks.settle(machine, session, pickers::catalog_of(machine, session));
+                }
+                *picks != Picks::default()
+            })
         });
     }
 
-    fn settle_open_pending(&mut self) {
-        if self.pending_inputs.is_empty() && self.unsent.is_empty() {
+    fn settle_open_pending(&mut self, cx: &mut App) {
+        if self.pending_inputs.is_empty() && self.composer.read(cx).unsent.is_empty() {
             return;
         }
         let Screen::Connected(live) = &mut self.screen else {
@@ -4741,20 +4729,22 @@ impl Root {
                 self.pending_inputs.remove(&key);
             }
         }
-        if let Some(list) = self.unsent.get_mut(&key) {
-            settle_unsent_list(list, transcript);
-            // The bubble goes as an instruction sent after them is delivered.
-            list.retain(|u| delivered.iter().all(|id| u.waited.contains(id)));
-            if list.is_empty() {
-                self.unsent.remove(&key);
+        self.composer.update(cx, |composer, _| {
+            if let Some(list) = composer.unsent.get_mut(&key) {
+                settle_unsent_list(list, transcript);
+                // The bubble goes as an instruction sent after them is delivered.
+                list.retain(|u| delivered.iter().all(|id| u.waited.contains(id)));
+                if list.is_empty() {
+                    composer.unsent.remove(&key);
+                }
             }
-        }
+        });
         if !delivered.is_empty() {
             detail.notice = None;
         }
     }
 
-    fn sync_pending_for_machines(&mut self) -> bool {
+    fn sync_pending_for_machines(&mut self, cx: &mut App) -> bool {
         self.follow_said();
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -4782,15 +4772,19 @@ impl Root {
                 }
             }
         }
-        self.settle_open_pending();
+        self.settle_open_pending(cx);
         started_grace
     }
 
     fn handle_input_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some(at) = self.sending_inputs.iter().position(|s| s.request_id == request_id) else {
+        let sending = self.update_composer(cx, |composer| {
+            let sending = &mut composer.sending_inputs;
+            let at = sending.iter().position(|s| s.request_id == request_id)?;
+            Some(sending.remove(at))
+        });
+        let Some(sending) = sending else {
             return;
         };
-        let sending = self.sending_inputs.remove(at);
         let key = sending.key.clone();
         let session_busy = match &self.screen {
             Screen::Connected(live) => live
@@ -4809,12 +4803,16 @@ impl Root {
                 pending.settle(result.queued, shell, session_busy, Instant::now());
                 page = pending.page;
             }
-            if !is_open && let Some(picks) = self.kept_picks.get_mut(&key) {
-                picks.unapplied(&sending.picks, &result.unapplied);
+            if !is_open {
+                self.update_composer(cx, |composer| {
+                    if let Some(picks) = composer.kept_picks.get_mut(&key) {
+                        picks.unapplied(&sending.picks, &result.unapplied);
+                    }
+                });
             }
             if is_open {
                 // First: what the result says of an input already delivered stays to be read.
-                self.settle_open_pending();
+                self.settle_open_pending(cx);
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
@@ -4835,9 +4833,10 @@ impl Root {
         }
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {
-            let composing = self.inputs[INPUT].read(cx).is_composing();
-            if self.inputs[INPUT].read(cx).text().is_empty() && !composing {
-                self.inputs[INPUT].update(cx, |input, cx| input.set_text(&sending.typed, cx));
+            let composing = self.message_box(cx).read(cx).is_composing();
+            if self.message_box(cx).read(cx).text().is_empty() && !composing {
+                self.message_box(cx)
+                    .update(cx, |input, cx| input.set_text(&sending.typed, cx));
             }
             if let Some(detail) = self.detail_mut() {
                 if detail.attachments.is_empty() {
@@ -4851,18 +4850,20 @@ impl Root {
             }
             cx.notify();
         } else {
-            let draft = self.drafts.entry(key).or_insert_with(|| Draft {
-                text: String::new(),
-                attachments: AttachmentQueue::default(),
-                thumbs: HashMap::new(),
+            self.update_composer(cx, |composer| {
+                let draft = composer.drafts.entry(key).or_insert_with(|| Draft {
+                    text: String::new(),
+                    attachments: AttachmentQueue::default(),
+                    thumbs: HashMap::new(),
+                });
+                if draft.text.is_empty() {
+                    draft.text = sending.typed;
+                }
+                if draft.attachments.is_empty() {
+                    draft.attachments = sending.attachments;
+                    draft.thumbs = sending.thumbs;
+                }
             });
-            if draft.text.is_empty() {
-                draft.text = sending.typed;
-            }
-            if draft.attachments.is_empty() {
-                draft.attachments = sending.attachments;
-                draft.thumbs = sending.thumbs;
-            }
             self.notice = Some(failed(&i18n::text("app-send-failed"), result));
         }
     }
@@ -5074,7 +5075,7 @@ impl Root {
             return false;
         };
         live.open_session().is_some_and(|(m, s)| s.allows_shell(m))
-            && transcript_group::is_shell_input(self.inputs[INPUT].read(cx).text())
+            && transcript_group::is_shell_input(self.message_box(cx).read(cx).text())
     }
 
     /// Whether the currently open session accepts file attachments, where its box is shown: on its screen, on the
@@ -5338,7 +5339,7 @@ impl Root {
         if let Some(error) = attachment::summarize_problems(&combined_errors) {
             self.say_attach_error(error.into(), cx);
         }
-        cx.notify();
+        self.composer_shows(cx);
     }
 
     /// The conversation was clicked: the message box is left ([`Detail::left_box`]).
@@ -5347,14 +5348,14 @@ impl Root {
             && !detail.left_box
         {
             detail.left_box = true;
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 
     /// The focus is within the message box as gasho-web's `focus-within` takes it, in its field or on a button of its
     /// toolbar, and the box was not left for the conversation since.
     fn focus_within_box(&self, window: &Window, cx: &App) -> bool {
-        (self.focus(INPUT, cx).is_focused(window) || self.toolbar_focus.has(window))
+        (self.focus(INPUT, cx).is_focused(window) || self.composer.read(cx).toolbar_focus.has(window))
             && self.detail_ref().is_some_and(|detail| !detail.left_box)
     }
 
@@ -5368,7 +5369,7 @@ impl Root {
             && detail.left_box
         {
             detail.left_box = false;
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 
@@ -5447,7 +5448,7 @@ impl Root {
     fn say_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.attach_error = Some(error);
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 
@@ -5457,7 +5458,7 @@ impl Root {
             detail.attachment_thumbs.remove(&id);
             detail.attach_error = None;
         }
-        cx.notify();
+        self.composer_shows(cx);
     }
 
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
@@ -5863,7 +5864,7 @@ impl Render for Root {
             && !(self.menu_keys && self.focus.is_focused(window))
             // The window has them for the card of what is asked.
             && !(card_takes_keys && self.focus.is_focused(window))
-            && !self.toolbar_focus.has(window)
+            && !self.composer.read(cx).toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
@@ -5934,16 +5935,17 @@ impl Render for Root {
         };
         // gasho-web's `disabled={offline}`: nothing is typed in the box while the working server is offline.
         let offline = live.open_session().is_some_and(|(m, _)| !m.connected);
-        if self.inputs[INPUT].read(cx).is_read_only() != offline {
-            self.inputs[INPUT].update(cx, |input, _| input.set_read_only(offline));
-            if offline && self.inputs[INPUT].read(cx).focus_handle(cx).is_focused(window) {
+        if self.message_box(cx).read(cx).is_read_only() != offline {
+            self.message_box(cx).update(cx, |input, _| input.set_read_only(offline));
+            if offline && self.message_box(cx).read(cx).focus_handle(cx).is_focused(window) {
                 window.blur(cx);
             }
         }
         // On a device used by touch, the return key breaks the line, and the button sends.
         let ctrl_enter_send = (self.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND) || touch::on();
-        if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
-            self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
+        if self.message_box(cx).read(cx).is_ctrl_enter_send() != ctrl_enter_send {
+            self.message_box(cx)
+                .update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
         }
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
@@ -5959,50 +5961,35 @@ impl Render for Root {
                 pages::render_session_not_shown(why, &self.tab_sort.stops, &self.parts.layers(), cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
-                let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-                let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
                 let outside_banner = live.open_session().and_then(|(m, s)| {
                     let folder = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
                     self.outside_banner_for(live, &m.id, folder)
                 });
-                let typing = self.focus(INPUT, cx).is_focused(window) && !detail.left_box;
-                let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
                     controls_room: window_controls::shown() && !self.sidebar.narrow,
                     under_tabs: dock.take_if(|_| window_controls::shown()),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
-                    // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
-                    slash: self.slash_matches(cx).filter(|_| typing),
-                    emoji: self
-                        .emoji_matches()
-                        .zip(self.emoji_typed.as_ref().map(|t| t.name.len()))
-                        .filter(|_| typing),
-                    pending,
-                    unsent: self.unsent_view(detail),
                     outside_banner,
-                    page_query: Some(self.inputs[PAGE_QUERY].clone()),
                     layers: self.parts.layers(),
                     tabs: &self.tab_sort,
-                    wide: room.width >= px(reply_card::WIDE),
-                    tall: room.height,
-                    toolbar: &self.toolbar_focus,
-                    list_active: self.list_keys.active,
-                    list_scroll: &self.list_keys.scroll,
-                    plus: self.plus_items(),
-                    focus_within,
                     panel: &self.panel,
+                    tall: room.height,
+                    #[cfg(feature = "canary")]
+                    list_active: self.lit_list_row(cx),
+                    #[cfg(feature = "canary")]
+                    list_scroll: &self.composer.read(cx).list_keys.scroll,
                     #[cfg(feature = "canary")]
                     island: self.island.spot(),
                 };
-                let transcript = self.parts.transcript();
+                let conversation = self.parts.conversation_and_box();
                 let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
                 let footer_room = footer::Room {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, &self.inputs, view, transcript, footer_room, cx).into_any_element()
+                detail::render(live, detail, view, conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -6080,7 +6067,6 @@ impl Render for Root {
                     .children(window_controls::top("page-drag", beside.map_or(0., |dock| dock.width)))
                     .children(dock),
             );
-        let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6090,7 +6076,7 @@ impl Render for Root {
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
         let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(turn_sheet).children(menu)
+        page.children(menu)
     }
 }
 
@@ -6891,7 +6877,8 @@ impl Root {
         if touch::on() {
             let device_name = self.devices.read(cx).name.clone();
             let add = self.accounts.read(cx).add.clone();
-            for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
+            let message = self.message_box(cx);
+            for input in self.inputs.iter().chain([&message, &device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
             self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));
@@ -7268,7 +7255,9 @@ impl Root {
     /// The fields of the window and of what opens over it.
     #[cfg(all(test, target_os = "linux"))]
     fn own_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
-        self.inputs.iter().chain(self.overlay.read(cx).fields.iter())
+        (self.inputs.iter())
+            .chain([&self.composer.read(cx).input])
+            .chain(self.overlay.read(cx).fields.iter())
     }
 
     fn additional_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
@@ -8916,8 +8905,7 @@ impl Root {
                 let to = if more { &*p.model } else { pickers::MORE };
                 p.models.iter().position(|m| m.id == to)
             });
-            self.list_keys.active = Some(row.unwrap_or(usize::from(more)));
-            cx.notify();
+            self.light_list_row(Some(row.unwrap_or(usize::from(more))), cx);
             return;
         }
         if let Some(detail) = self.detail_mut() {
@@ -9099,7 +9087,11 @@ impl Root {
                 detail.scroll_to_bottom();
             }
             detail.composer_height = height;
-            cx.notify();
+            self.conversation_changed(cx);
+            // The Chat page draws the conversation itself.
+            if self.chat_stops(cx).is_some() {
+                self.composer_shows(cx);
+            }
         }
     }
 
@@ -9191,7 +9183,7 @@ impl Root {
             return None;
         }
         let detail = live.detail.as_ref()?;
-        let text = self.inputs[INPUT].read(cx).text();
+        let text = self.message_box(cx).read(cx).text();
         let query = slash::query(text)?;
         if detail.slash_closed.as_deref() == Some(text) {
             return None;
@@ -9223,27 +9215,28 @@ impl Root {
     /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
     /// while it has rows.
     fn sync_slash(&mut self, cx: &mut Context<Self>) {
-        let query = slash::query(self.inputs[INPUT].read(cx).text()).map(str::to_owned);
-        if query != self.slash_query {
+        let query = slash::query(self.message_box(cx).read(cx).text()).map(str::to_owned);
+        let before = self.composer.read(cx).slash_query.clone();
+        if query != before {
             // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
             // `onCommandsOpen`).
-            if self.slash_query.is_none()
+            if before.is_none()
                 && query.is_some()
                 && let Screen::Connected(live) = &mut self.screen
             {
                 live.read_skills();
             }
-            self.slash_query = query;
+            self.update_composer(cx, |composer| composer.slash_query = query);
             if let Some(detail) = self.detail_mut() {
                 detail.slash_active = None;
                 composer::scroll_to_suggestion(&detail.slash_scroll, 0);
             }
         }
         self.sync_emoji(cx);
-        let listing = self.emoji_matches().is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
+        let listing = self.emoji_matches(cx).is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
         // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
         let shell = self.shell_input_open(cx);
-        self.inputs[INPUT].update(cx, |input, cx| {
+        self.message_box(cx).update(cx, |input, cx| {
             input.set_intercept(listing);
             input.set_markdown(!shell, cx);
         });
@@ -9251,7 +9244,7 @@ impl Root {
 
     /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
     /// it, or Esc closed it.
-    fn emoji_matches(&self) -> Option<Vec<emoji::Match>> {
+    fn emoji_matches(&self, cx: &App) -> Option<Vec<emoji::Match>> {
         let detail = self.detail_ref()?;
         // `!disabled`: none while the working server is offline.
         if let Screen::Connected(live) = &self.screen
@@ -9259,11 +9252,12 @@ impl Root {
         {
             return None;
         }
-        let typed = self.emoji_typed.as_ref()?;
+        let composer = self.composer.read(cx);
+        let typed = composer.emoji_typed.as_ref()?;
         if detail.emoji_closed.as_ref() == Some(typed) {
             return None;
         }
-        (!self.emoji_found.is_empty()).then(|| self.emoji_found.clone())
+        (!composer.emoji_found.is_empty()).then(|| composer.emoji_found.clone())
     }
 
     /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
@@ -9273,21 +9267,24 @@ impl Root {
     fn sync_emoji(&mut self, cx: &mut Context<Self>) {
         // A shell command is not prose (gasho-web's `!shellMode`).
         let shell = self.shell_input_open(cx);
-        let input = self.inputs[INPUT].read(cx);
+        let composer = self.composer.read(cx);
+        let input = composer.input.read(cx);
         let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
         let found = (!composing && !shell && at.is_empty())
             .then(|| emoji::query(&text[..at.start]))
             .flatten();
-        let changed = text != self.emoji_seen.0 || self.emoji_seen.1 && !composing;
+        let changed = text != composer.emoji_seen.0 || composer.emoji_seen.1 && !composing;
         let typed = match found {
-            Some(found) if self.emoji_typed.as_ref() == Some(&found) => Some(found),
+            Some(found) if composer.emoji_typed.as_ref() == Some(&found) => Some(found),
             found if changed => found,
             _ => None,
         };
+        let other = typed != composer.emoji_typed;
         if changed {
-            self.emoji_seen = (text.to_owned(), composing);
+            let seen = (text.to_owned(), composing);
+            self.update_composer(cx, |composer| composer.emoji_seen = seen);
         }
-        if typed != self.emoji_typed {
+        if other {
             if let Some(detail) = self.detail_mut() {
                 detail.emoji_active = 0;
                 composer::scroll_to_suggestion(&detail.emoji_scroll, 0);
@@ -9295,16 +9292,18 @@ impl Root {
                     detail.emoji_closed = None;
                 }
             }
-            self.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
-            self.emoji_typed = typed;
+            self.update_composer(cx, |composer| {
+                composer.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
+                composer.emoji_typed = typed;
+            });
         }
     }
 
     fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.emoji_matches() else {
+        let Some(found) = self.emoji_matches(cx) else {
             return;
         };
-        let typed = self.emoji_typed.clone();
+        let typed = self.composer.read(cx).emoji_typed.clone();
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -9322,12 +9321,12 @@ impl Root {
             }
             Nav::Close => detail.emoji_closed = typed,
         }
-        cx.notify();
+        self.composer_shows(cx);
     }
 
     /// Puts `emoji` in place of the ":" and name before the message box's cursor.
     fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
-        let input = self.inputs[INPUT].read(cx);
+        let input = self.message_box(cx).read(cx);
         let at = input.selected_range();
         let Some((text, cursor)) = at
             .is_empty()
@@ -9336,10 +9335,11 @@ impl Root {
         else {
             return;
         };
-        self.history_edited();
+        self.history_edited(cx);
         // As typed: Ctrl+Z takes the emoji back to its name (gasho-web's `putEmoji`).
-        self.inputs[INPUT].update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
-        cx.notify();
+        self.message_box(cx)
+            .update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
+        self.composer_shows(cx);
     }
 
     fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -9347,7 +9347,7 @@ impl Root {
             && detail.emoji_active != row
         {
             detail.emoji_active = row;
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 
@@ -9368,7 +9368,7 @@ impl Root {
         let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
             return;
         };
-        let text = self.inputs[INPUT].read(cx).text().to_owned();
+        let text = self.message_box(cx).read(cx).text().to_owned();
         let Some(detail) = self.detail_mut() else {
             return;
         };
@@ -9398,23 +9398,26 @@ impl Root {
             Nav::Close => detail.slash_closed = Some(text),
             Nav::Up | Nav::Down => {}
         }
-        cx.notify();
+        self.composer_shows(cx);
     }
 
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
-        self.history_edited();
+        self.history_edited(cx);
         self.box_rewritten(cx);
         self.set_value(INPUT, &slash::complete(skill), cx);
-        cx.notify();
+        self.composer_shows(cx);
     }
 
-    fn history_edited(&mut self) {
+    fn history_edited(&self, cx: &mut App) {
         if let Some(key) = self
             .detail_ref()
             .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
-            && let Some(history) = self.prompt_histories.get_mut(&key)
         {
-            history.on_edit();
+            self.update_composer(cx, |composer| {
+                if let Some(history) = composer.prompt_histories.get_mut(&key) {
+                    history.on_edit();
+                }
+            });
         }
     }
 
@@ -9425,16 +9428,17 @@ impl Root {
         else {
             return;
         };
-        let current = self.inputs[INPUT].read(cx).text().to_owned();
-        let Some(history) = self.prompt_histories.get_mut(&key) else {
-            return;
-        };
-        let next = match nav {
-            HistoryNav::Up => history.recall_up(&current).map(|s| (s.to_owned(), 0usize)),
-            HistoryNav::Down => history.recall_down().map(|s| (s.to_owned(), s.len())),
-        };
+        let current = self.message_box(cx).read(cx).text().to_owned();
+        let next = self.update_composer(cx, |composer| {
+            let history = composer.prompt_histories.get_mut(&key)?;
+            match nav {
+                HistoryNav::Up => history.recall_up(&current).map(|s| (s.to_owned(), 0usize)),
+                HistoryNav::Down => history.recall_down().map(|s| (s.to_owned(), s.len())),
+            }
+        });
         if let Some((text, cursor)) = next {
-            self.inputs[INPUT].update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
+            self.message_box(cx)
+                .update(cx, |input, cx| input.set_text_at(&text, cursor, cx));
             self.box_rewritten(cx);
         }
     }
@@ -9482,7 +9486,7 @@ impl Root {
             && detail.slash_active != Some(row)
         {
             detail.slash_active = Some(row);
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 }
@@ -9940,13 +9944,16 @@ mod tests {
         let inputs = [
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
         ];
         let launch = LaunchForms::new(cx);
         let overlay = {
             let root = cx.weak_entity();
             cx.new(|cx| OverlayHost::new(root, cx))
+        };
+        let composer = {
+            let root = cx.weak_entity();
+            cx.new(|cx| ComposerView::new(root, "", cx))
         };
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
@@ -10015,8 +10022,7 @@ mod tests {
             inputs,
             code: None,
             focus: cx.focus_handle(),
-            toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
-            list_keys: toolbar_keys::ListKeys::default(),
+            composer,
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
@@ -10052,18 +10058,9 @@ mod tests {
             },
             popover: None,
             dismissed: None,
-            slash_query: None,
-            emoji_typed: None,
-            emoji_found: Vec::new(),
-            emoji_seen: (String::new(), false),
-            drafts: HashMap::new(),
-            kept_picks: HashMap::new(),
-            sending_inputs: Vec::new(),
-            unsent: HashMap::new(),
             written_on: None,
             pending_inputs: HashMap::new(),
             resends: HashMap::new(),
-            prompt_histories: HashMap::new(),
             outside_dismissed: OutsideDismissed::default(),
             outside_notices: HashMap::new(),
             menu: None,
@@ -10970,16 +10967,18 @@ mod tests {
 
     /// Writes `text` into the message box with the cursor at `cursor`, as typed, and lets the lists look at it.
     fn type_into_prompt(root: &mut Root, text: &str, cursor: usize, cx: &mut Context<Root>) {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text_at(text, cursor, cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text_at(text, cursor, cx));
         root.sync_slash(cx);
     }
 
     fn prompt_text(root: &Root, cx: &App) -> String {
-        root.inputs[INPUT].read(cx).text().to_owned()
+        root.message_box(cx).read(cx).text().to_owned()
     }
 
-    fn emoji_names(root: &Root) -> Option<Vec<&'static str>> {
-        root.emoji_matches().map(|found| found.iter().map(|m| m.name).collect())
+    fn emoji_names(root: &Root, cx: &App) -> Option<Vec<&'static str>> {
+        root.emoji_matches(cx)
+            .map(|found| found.iter().map(|m| m.name).collect())
     }
 
     #[test]
@@ -10988,13 +10987,13 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 type_into_prompt(root, ":sm", 3, cx);
-                assert_eq!(root.emoji_found, emoji::matches("sm"));
+                assert_eq!(root.composer.read(cx).emoji_found, emoji::matches("sm"));
                 type_into_prompt(root, ":smi", 4, cx);
-                assert_eq!(root.emoji_found, emoji::matches("smi"));
+                assert_eq!(root.composer.read(cx).emoji_found, emoji::matches("smi"));
                 assert_ne!(emoji::matches("smi"), emoji::matches("sm"));
                 type_into_prompt(root, ":smi ", 5, cx);
-                assert!(root.emoji_found.is_empty());
-                assert_eq!(emoji_names(root), None);
+                assert!(root.composer.read(cx).emoji_found.is_empty());
+                assert_eq!(emoji_names(root, cx), None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11011,7 +11010,7 @@ mod tests {
                     let text = format!("{before}:sm");
                     type_into_prompt(root, &text, text.len(), cx);
                     assert_eq!(
-                        emoji_names(root).unwrap()[..3],
+                        emoji_names(root, cx).unwrap()[..3],
                         ["smile", "smirk", "smiley"],
                         "{before}"
                     );
@@ -11022,7 +11021,7 @@ mod tests {
                     assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
                     root.emoji_nav(Nav::Up, cx);
                     root.emoji_nav(Nav::Up, cx);
-                    let last = root.emoji_matches().unwrap().len() - 1;
+                    let last = root.emoji_matches(cx).unwrap().len() - 1;
                     assert_eq!(root.detail_ref().unwrap().emoji_active, last);
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Down, cx);
@@ -11030,29 +11029,29 @@ mod tests {
                     root.sync_slash(cx);
                     assert_eq!(prompt_text(root, cx), format!("{before}😏"));
                     assert_eq!(
-                        root.inputs[INPUT].read(cx).selected_range(),
+                        root.message_box(cx).read(cx).selected_range(),
                         text.len() - 3 + 4..text.len() - 3 + 4
                     );
-                    assert_eq!(emoji_names(root), None);
+                    assert_eq!(emoji_names(root, cx), None);
 
                     // Esc closes it and leaves the text as it is, until another name is typed.
                     let text = format!("{before}:tad");
                     type_into_prompt(root, &text, text.len(), cx);
-                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+                    assert_eq!(emoji_names(root, cx), Some(vec!["tada"]));
                     root.emoji_nav(Nav::Close, cx);
                     root.sync_slash(cx);
-                    assert_eq!(emoji_names(root), None);
+                    assert_eq!(emoji_names(root, cx), None);
                     assert_eq!(prompt_text(root, cx), text);
                     let text = format!("{before}:tada");
                     type_into_prompt(root, &text, text.len(), cx);
-                    assert_eq!(emoji_names(root), Some(vec!["tada"]));
+                    assert_eq!(emoji_names(root, cx), Some(vec!["tada"]));
 
                     // A row clicked is put in, the pointer moving the row to it first.
                     root.hover_emoji(0, cx);
                     root.pick_emoji("🎉", cx);
                     root.sync_slash(cx);
                     assert_eq!(prompt_text(root, cx), format!("{before}🎉"));
-                    assert_eq!(emoji_names(root), None);
+                    assert_eq!(emoji_names(root, cx), None);
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -11084,10 +11083,10 @@ mod tests {
             root.update(cx, |root, cx| {
                 for text in ["!echo :sm", "  !echo :tada"] {
                     type_into_prompt(root, text, text.len(), cx);
-                    assert_eq!(emoji_names(root), None, "{text}");
+                    assert_eq!(emoji_names(root, cx), None, "{text}");
                 }
                 type_into_prompt(root, "echo :sm", "echo :sm".len(), cx);
-                assert_eq!(emoji_names(root).unwrap()[..3], ["smile", "smirk", "smiley"]);
+                assert_eq!(emoji_names(root, cx).unwrap()[..3], ["smile", "smirk", "smiley"]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11101,20 +11100,20 @@ mod tests {
                 // The cursor moved into a name already written does not open it: Enter there breaks the line.
                 let text = "見て :tada と送る";
                 type_into_prompt(root, text, text.len(), cx);
-                assert_eq!(emoji_names(root), None);
+                assert_eq!(emoji_names(root, cx), None);
                 type_into_prompt(root, text, "見て :tada".len(), cx);
-                assert_eq!(emoji_names(root), None);
+                assert_eq!(emoji_names(root, cx), None);
 
                 // A time, a URL and a "/" command are not names.
                 for text in ["12:30", "https://example", "/sm", "/review"] {
                     type_into_prompt(root, text, text.len(), cx);
-                    assert_eq!(emoji_names(root), None, "{text}");
+                    assert_eq!(emoji_names(root, cx), None, "{text}");
                 }
-                assert_eq!(root.slash_query.as_deref(), Some("review"));
+                assert_eq!(root.composer.read(cx).slash_query.as_deref(), Some("review"));
 
                 // A name no emoji has shows nothing, and Enter is the box's own.
                 type_into_prompt(root, ":zzzzz", 6, cx);
-                assert_eq!(emoji_names(root), None);
+                assert_eq!(emoji_names(root, cx), None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11413,20 +11412,30 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s2", cx));
             let key_a = ("m1".to_owned(), "s1".to_owned());
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |i, cx| i.set_text("typing in B", cx));
-                root.sending_inputs
+                root.message_box(cx).update(cx, |i, cx| i.set_text("typing in B", cx));
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
                     .push(Sending::for_test(("m1", "s1"), "req-a", "hello from A"));
-                root.sending_inputs
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
                     .push(Sending::for_test(("m1", "s1"), "req-a2", "again from A"));
                 let err: CommandResult =
                     serde_json::from_value(serde_json::json!({ "ok": false, "error": "boom" })).unwrap();
                 root.handle_input_result("req-a", &err, cx);
-                assert_eq!(root.drafts.get(&key_a).map(|d| d.text.as_str()), Some("hello from A"));
-                assert_eq!(root.inputs[INPUT].read(cx).text(), "typing in B");
+                assert_eq!(
+                    root.composer.read(cx).drafts.get(&key_a).map(|d| d.text.as_str()),
+                    Some("hello from A")
+                );
+                assert_eq!(root.message_box(cx).read(cx).text(), "typing in B");
                 // A second one not taken does not write over what came back first.
                 root.handle_input_result("req-a2", &err, cx);
-                assert_eq!(root.drafts.get(&key_a).map(|d| d.text.as_str()), Some("hello from A"));
-                assert!(root.sending_inputs.is_empty());
+                assert_eq!(
+                    root.composer.read(cx).drafts.get(&key_a).map(|d| d.text.as_str()),
+                    Some("hello from A")
+                );
+                assert!(root.composer.read(cx).sending_inputs.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -11440,30 +11449,43 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let key = ("m1".to_owned(), "s1".to_owned());
             root.update(cx, |root, cx| {
-                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
-                root.sending_inputs
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "r1", "first"));
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
                     .push(Sending::for_test(("m1", "s1"), "r2", "second"));
-                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r3", "third"));
-                root.clear_inflight_inputs();
-                assert!(root.sending_inputs.is_empty());
-                let texts = |root: &Root| root.unsent[&key].iter().map(|u| u.text.clone()).collect::<Vec<_>>();
-                assert_eq!(texts(root), ["first", "second", "third"]);
-                assert_eq!(root.inputs[INPUT].read(cx).text(), "", "not put back at once");
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "r3", "third"));
+                root.clear_inflight_inputs(cx);
+                assert!(root.composer.read(cx).sending_inputs.is_empty());
+                let texts = |root: &Root, cx: &App| {
+                    root.composer.read(cx).unsent[&key]
+                        .iter()
+                        .map(|u| u.text.clone())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(texts(root, cx), ["first", "second", "third"]);
+                assert_eq!(root.message_box(cx).read(cx).text(), "", "not put back at once");
 
-                root.unsent.get_mut(&key).unwrap().drain(..2);
-                assert_eq!(texts(root), ["third"]);
+                root.composer.as_mut(cx).unsent.get_mut(&key).unwrap().drain(..2);
+                assert_eq!(texts(root, cx), ["third"]);
             });
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 // Nothing else waits: the conversation is looked through all the same.
                 assert!(root.pending_inputs.is_empty());
-                let mut show = |uuid: &str, ts: &str, text: &str| {
+                let mut show = |uuid: &str, ts: &str, text: &str| -> usize {
                     let entry = serde_json::json!({
                         "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
                     });
                     let transcript = &mut root.detail_mut().unwrap().transcript;
                     transcript.entries.push(serde_json::from_value(entry).unwrap());
-                    root.settle_open_pending();
-                    root.unsent.get(&key).map_or(0, Vec::len)
+                    root.settle_open_pending(cx);
+                    root.composer.read(cx).unsent.get(&key).map_or(0, Vec::len)
                 };
                 assert_eq!(show("u1", "2020-01-01T00:00:00Z", "third"), 1, "of before it was sent");
                 assert_eq!(show("u2", "2100-01-01T00:00:00Z", "third time"), 1, "another");

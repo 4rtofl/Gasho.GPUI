@@ -336,7 +336,7 @@ fn what_is_typed_in_a_view_s_field_goes_to_it_alone(app: &mut TestAppContext) {
     let texts = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let typed = input.read(cx).text().to_owned();
-            (typed, root.read(cx).inputs[INPUT].read(cx).text().to_owned())
+            (typed, root.read(cx).message_box(cx).read(cx).text().to_owned())
         })
     };
     // The agent goes on meanwhile, which draws the window again.

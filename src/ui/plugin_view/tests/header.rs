@@ -101,6 +101,22 @@ fn the_button_of_a_group_lists_its_panels_and_the_one_picked_opens(app: &mut Tes
     }
 }
 
+/// The row under the pointer is lit where the list is drawn: in the header, and not in the message box, which has the
+/// lists of its own buttons.
+#[gpui::test]
+fn the_list_of_a_group_is_drawn_again_as_the_pointer_goes_to_another_row(app: &mut TestAppContext) {
+    let (root, cx, _) = screen(app, json!({}), plugins());
+    click(&root, GROUP, cx);
+    for (at, id) in ["issues", "pulls"].into_iter().enumerate() {
+        let row = bounds(&format!("panel-group-git-{id}"), cx).expect(id).center();
+        let before = drawn::times(root.entity_id());
+        cx.simulate_mouse_move(row, None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |root, cx| root.lit_list_row(cx)), Some(at), "{id}");
+        assert!(drawn::times(root.entity_id()) > before, "{id} is lit where it is drawn");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#1070 (2): the list closes as its button is pressed again and as the press is elsewhere; the button
 /// of another group opens that one's in its place.
 #[gpui::test]
@@ -225,7 +241,7 @@ fn the_buttons_say_their_name_and_what_they_open_under_the_pointer(app: &mut Tes
 fn the_list_of_a_group_is_opened_and_picked_from_by_the_keys(app: &mut TestAppContext) {
     let (root, cx, _) = screen(app, json!({}), plugins());
     let button = format!("tabs:{GROUP}");
-    let lit = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.list_keys.active);
+    let lit = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.lit_list_row(cx));
     for key in ["enter", "space", "down"] {
         tab_to(&root, cx, &button);
         press_and_let_go(&root, cx, key);

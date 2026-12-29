@@ -15,7 +15,7 @@ use gpui::{App, Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers,
 
 use super::super::focus_ring::{GONE_AFTER, REPEATS_UNSAID};
 use super::super::plugin_tree_view::Act;
-use super::super::{INPUT, Root, Screen};
+use super::super::{Root, Screen};
 use super::detail_shown;
 use super::view::PluginView;
 
@@ -281,7 +281,7 @@ impl Root {
     /// has not: it is typed in by the keys that press no button.
     pub(super) fn types_in_field(&self, window: &Window, cx: &App) -> bool {
         let left = || {
-            let input = self.inputs[INPUT].read(cx);
+            let input = self.message_box(cx).read(cx);
             self.detail_ref().is_some_and(|detail| detail.left_box)
                 && input.focus_handle(cx).is_focused(window)
                 && !input.is_composing()

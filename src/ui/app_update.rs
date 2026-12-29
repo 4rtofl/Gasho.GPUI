@@ -22,7 +22,7 @@ use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
 use super::dialogs::{Dialog, primary, secondary};
 use super::tab_stops::{KeyedExt, Stops, act};
-use super::{INPUT, Root, Screen};
+use super::{Root, Screen};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -375,11 +375,12 @@ impl Root {
             }
             _ => false,
         };
+        let composer = self.composer.read(cx);
         on_the_screen
-            || !self.inputs[INPUT].read(cx).text().trim().is_empty()
-            || !self.drafts.is_empty()
-            || !self.sending_inputs.is_empty()
-            || self.unsent.values().any(|list| !list.is_empty())
+            || !composer.input.read(cx).text().trim().is_empty()
+            || !composer.drafts.is_empty()
+            || !composer.sending_inputs.is_empty()
+            || composer.unsent.values().any(|list| !list.is_empty())
             || self.unsaved_files(cx)
     }
 

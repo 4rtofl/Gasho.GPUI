@@ -49,7 +49,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
-use super::parts::RootLayers;
+use super::parts::{BoxLayers, RootLayers};
 use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
@@ -57,7 +57,7 @@ use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, opens_file};
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
+    Detail, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs, trial,
 };
 
@@ -483,7 +483,7 @@ pub struct SlashView {
     pub note: Option<SharedString>,
 }
 
-/// What the screen shows that the open session's state does not hold.
+/// What the tabs and the header of the session's screen show that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
     /// The row of the tabs is at the window's top right, where the window's buttons are ([`super::window_controls`]): the
@@ -496,6 +496,29 @@ pub struct View<'a> {
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
     pub popover: Option<Popover>,
+    pub outside_banner: Option<OutsideBanner>,
+    /// The layers the parts of the tabs and the header that go on moving are laid out over.
+    pub(super) layers: RootLayers<'a>,
+    pub(super) tabs: &'a session_tabs::TabSort,
+    /// The panel beside the session (the header lights what opens it).
+    pub(super) panel: &'a SidePanel,
+    /// The window's height (`100vh`).
+    pub tall: Pixels,
+    /// The row lit of the list of a group of panels, and how far that list is scrolled ([`BoxView::list_active`]).
+    #[cfg(feature = "canary")]
+    pub(super) list_active: Option<usize>,
+    #[cfg(feature = "canary")]
+    pub(super) list_scroll: &'a ScrollHandle,
+    /// Where the header goes as an island, while it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: Option<&'a super::parts::Spot>,
+}
+
+/// What the message box, and what is over it, show that the open session's state does not hold.
+pub struct BoxView<'a> {
+    /// As [`View::narrow`].
+    pub narrow: bool,
+    pub popover: Option<Popover>,
     /// What the "/" list shows, while it shows.
     pub slash: Option<SlashView>,
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
@@ -503,18 +526,16 @@ pub struct View<'a> {
     pub pending: &'a [Pending],
     /// The inputs of the open session that may not have been sent ([`super::Unsent`]).
     pub unsent: Option<UnsentView>,
-    pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session
     /// screen only).
     pub page_query: Option<Entity<TextInput>>,
-    /// The layers the parts of the tabs and the header that go on moving are laid out over.
-    pub(super) layers: RootLayers<'a>,
-    pub(super) tabs: &'a session_tabs::TabSort,
+    /// The layers the parts that go on moving are laid out over.
+    pub(super) layers: BoxLayers<'a>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub wide: bool,
     /// The window's height (`100vh`).
     pub tall: Pixels,
-    /// The buttons of the message box's toolbar that take the focus.
+    /// The buttons of the toolbar that take the focus.
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
@@ -524,11 +545,6 @@ pub struct View<'a> {
     pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.
     pub focus_within: bool,
-    /// The panel beside the session (the header lights what opens it).
-    pub(super) panel: &'a SidePanel,
-    /// Where the header goes as an island, while it is one (header-island).
-    #[cfg(feature = "canary")]
-    pub(super) island: Option<&'a super::parts::Spot>,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -541,7 +557,7 @@ pub struct TranscriptView<'a> {
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub working: Option<(&'a Working, WorkingSlot)>,
-    /// As [`View::page_query`].
+    /// As [`BoxView::page_query`].
     pub page_query: Option<Entity<TextInput>>,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
@@ -588,13 +604,12 @@ pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
-/// `transcript`: [`render_transcript_area`], or the view that draws it.
+/// `conversation`: where the conversation and the message box go ([`super::composer::view::ComposerView`]).
 pub fn render(
     live: &Live,
     detail: &Detail,
-    inputs: &[Entity<TextInput>],
     mut view: View<'_>,
-    transcript: AnyElement,
+    conversation: AnyElement,
     footer_room: footer::Room,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -621,14 +636,7 @@ pub fn render(
             b.child(super::trial::session_header(live, detail, &view, footer_room.width, cx))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
-        .child(render_conversation(
-            live,
-            detail,
-            inputs[INPUT].clone(),
-            &view,
-            transcript,
-            cx,
-        ))
+        .child(conversation)
         .when_some(open, |b, (machine, session)| {
             let footer = footer::FooterView {
                 popover: view.popover,
@@ -652,12 +660,13 @@ pub fn render(
     }
 }
 
-/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them.
+/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them. `transcript`:
+/// [`render_transcript_area`], or where the view that draws it goes.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -4756,9 +4765,9 @@ mod motion_tests {
 pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
-    use super::super::Screen;
     use super::super::parts::{painted_boxes, painted_lines, window_for_test};
     use super::super::tests::root_for_test;
+    use super::super::{INPUT, Screen};
     use super::*;
 
     /// How many moving parts the conversation laid out for the layer over it.
@@ -6012,7 +6021,7 @@ pub(super) mod layer_tests {
                 (
                     root.popover,
                     root.detail_ref().expect("the session is open").sent_highlight,
-                    root.inputs[INPUT].read(cx).text().to_owned(),
+                    root.message_box(cx).read(cx).text().to_owned(),
                 )
             })
         };

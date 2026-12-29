@@ -160,7 +160,7 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
 
     // On the pages, the window has the keys for the card over the message box, once the space written there is gone.
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx))
+        root.message_box(cx).update(cx, |input, cx| input.set_text("", cx))
     });
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
@@ -237,7 +237,7 @@ fn tab_passes_the_buttons_that_cannot_be_pressed(app: &mut TestAppContext) {
 #[gpui::test]
 fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAppContext) {
     let written = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+        root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
     };
     let (root, cx) = session(app, true, entries(), json!([bash("p1")]));
     let _next = hub(&root, cx, &["permission.answer"]);

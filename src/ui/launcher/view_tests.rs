@@ -123,7 +123,9 @@ fn the_dialog_s_form_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppCo
     let (root, cx) = dialog(app);
     for index in LAUNCH_FIELDS {
         let field = focus_field(&root, cx, index);
-        let window_s = root.read_with(cx, |root, _| root.inputs.contains(&field));
+        let window_s = root.read_with(cx, |root, cx| {
+            root.inputs.contains(&field) || root.message_box(cx) == field
+        });
         assert!(!window_s, "{index} is the form's");
     }
     focus_field(&root, cx, LAUNCH_NAME);

@@ -26,7 +26,7 @@ use super::icons::icon;
 use super::plus_menu::PlusItem;
 use super::theme::*;
 use super::touch::ScrollsDown as _;
-use super::{Detail, INPUT, Root, Screen, touch};
+use super::{Detail, Root, Screen, touch};
 
 /// A `schedule.create` or `schedule.cancel` the open session waits the answer to.
 pub(super) struct Waiting {
@@ -393,9 +393,7 @@ impl Root {
                         asked: Asked::Create { text: text.to_owned() },
                     });
                     let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-                    let history = self.prompt_histories.entry(key).or_default();
-                    history.on_edit();
-                    history.push(text);
+                    self.composer.update(cx, |composer, _| composer.remember(key, text));
                 }
                 Err(e) => detail.error = Some(e),
             }
@@ -427,9 +425,10 @@ impl Root {
             return;
         };
         detail.send_at = None;
-        let input = self.inputs[INPUT].read(cx);
+        let message = self.message_box(cx);
+        let input = message.read(cx);
         if input.text().trim() == text && !input.is_composing() {
-            self.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+            message.update(cx, |input, cx| input.set_text("", cx));
         }
         cx.notify();
     }
@@ -480,6 +479,7 @@ mod lost_tests {
     use gasho_gpui::ws;
     use gpui::TestAppContext;
 
+    use super::super::INPUT;
     use super::super::sidebar::heading::tests::{connect, live, machine};
     use super::super::tests::root_for_test;
     use super::*;
@@ -579,7 +579,7 @@ mod window_tests {
     fn send_later(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").send_at = Some(now() + 3_600_000);
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
             root.send_input(cx);
         });
         cx.run_until_parked();
@@ -601,13 +601,16 @@ mod window_tests {
                 ..CommandResult::default()
             };
             root.scheduled_result(sent["requestId"].as_str().expect("its id"), &taken, cx);
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert_eq!(root.message_box(cx).read(cx).text(), "");
         });
         root.update(cx, |root, cx| {
             root.recall_history(HistoryNav::Up, cx);
             let key = ("m1".to_owned(), "s1".to_owned());
-            assert_eq!(root.prompt_histories[&key].entries(), ["あとで続けて".to_owned()]);
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "あとで続けて");
+            assert_eq!(
+                root.composer.read(cx).prompt_histories[&key].entries(),
+                ["あとで続けて".to_owned()]
+            );
+            assert_eq!(root.message_box(cx).read(cx).text(), "あとで続けて");
         });
     }
 
@@ -627,7 +630,7 @@ mod window_tests {
                 detail.error.as_deref(),
                 Some("入力が長すぎます。20,000 文字までにしてください。")
             );
-            assert_eq!(root.inputs[INPUT].read(cx).text(), long);
+            assert_eq!(root.message_box(cx).read(cx).text(), long);
         });
         send_later(&root, &long[..long.len() - "あ".len()], cx);
         root.read_with(cx, |root, _| {

@@ -15,10 +15,11 @@
 //! [`Root`] again on each of its frames. GPUI draws a cached view drawn again with every cached view in it drawn
 //! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
-//! The conversation is laid out after [`Root`], which says where it goes, and painted under it, as it was painted in
-//! it before what [`Root`] draws over it (the button to the latest); what lies over the conversation and takes the
-//! mouse (the panel beside it, the viewers, the accounts) is drawn after the conversation, over it; the sidebar's drawer is
-//! egpui's, drawn deferred.
+//! The message box ([`ComposerView`]) is laid out after [`Root`], and the conversation after the box, which says where it
+//! goes, as the box's height decides it. They are painted the other way round, the conversation first: what the box
+//! draws over it (the button to the latest) and what [`Root`] draws lie over it. What lies over the conversation and
+//! takes the mouse (the panel beside it, the viewers, the accounts, the sheet of the turns) is drawn after the
+//! conversation, over it; the sidebar's drawer is egpui's, drawn deferred.
 //!
 //! A screen can be a view of its own that keeps its state ([`super::devices::DevicesView`]): [`Root`] lays out its place
 //! ([`Parts::screen`]), and [`Shell`] draws it there after [`Root`] ([`Root::screen_view`]).
@@ -38,6 +39,7 @@ use gpui::{
 
 use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
+use super::composer::view::ComposerView;
 use super::detail::{self, Files, WorkingSlot};
 use super::dock_panel::DockView;
 use super::focus_ring;
@@ -50,7 +52,7 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, plugins_grid, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    dialogs, fonts, palette, plugins_grid, session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -170,10 +172,6 @@ pub(super) struct Parts {
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
-    /// The parts of [`Root`] that go on moving under it, where it shows what lies under it: drawn after the
-    /// conversation and before [`Root`]. In [`Root`], such a part is laid out `.over(&root.parts.beneath_motion)`.
-    beneath_root: Entity<Layer>,
-    pub(super) beneath_motion: Slots,
     /// The parts that go on moving in what [`Root`] draws deferred at priority 1 (the popovers), drawn after them, over
     /// them: [`Self::over_root`] is drawn before anything deferred, under it.
     over_popovers: Entity<Layer>,
@@ -191,6 +189,20 @@ pub(super) struct Parts {
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
     pub(super) palette_motion: Slots,
+    /// Where the conversation goes with the message box over its end ([`ComposerView`]), which lays out
+    /// [`Self::conversation_spot`] in it.
+    composer_spot: Spot,
+    /// The parts of the message box that go on moving, drawn over it, and under it where it shows what lies under it:
+    /// their frames draw them, and not the box.
+    pub(super) over_composer: Entity<Layer>,
+    composer_motion: Slots,
+    beneath_composer: Entity<Layer>,
+    beneath_composer_motion: Slots,
+    /// The list of the turns up over the page in a narrow window, and what goes on moving in it: over the message box,
+    /// which is drawn after [`Root`] lays it out.
+    turn_sheet: Entity<Part>,
+    over_turn_sheet: Entity<Layer>,
+    turn_sheet_motion: Slots,
     /// Where the screen shown goes, of those that are views of their own ([`Root::screen_view`]): one shows at a time.
     screen_spot: Spot,
     /// The parts of that screen that go on moving, drawn over it: their frames draw it, and not the screen.
@@ -235,11 +247,13 @@ impl Parts {
         };
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
-        let beneath_motion = Slots::default();
         let popover_motion = Slots::default();
         let modal_motion = Slots::default();
         let launch_motion = Slots::default();
         let palette_motion = Slots::default();
+        let composer_motion = Slots::default();
+        let beneath_composer_motion = Slots::default();
+        let turn_sheet_motion = Slots::default();
         let screen_motion = Slots::default();
         let beneath_screen_motion = Slots::default();
         let sidebar_motion = Slots::default();
@@ -257,8 +271,6 @@ impl Parts {
             working_slot: WorkingSlot::default(),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
-            beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
-            beneath_motion,
             over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
             popover_motion,
             over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
@@ -267,6 +279,14 @@ impl Parts {
             launch_motion,
             over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
             palette_motion,
+            composer_spot: Spot::default(),
+            over_composer: cx.new(|_| Layer::new(composer_motion.clone())),
+            composer_motion,
+            beneath_composer: cx.new(|_| Layer::new(beneath_composer_motion.clone())),
+            beneath_composer_motion,
+            turn_sheet: part(draw_turn_sheet, cx),
+            over_turn_sheet: cx.new(|_| Layer::new(turn_sheet_motion.clone())),
+            turn_sheet_motion,
             screen_spot: Spot::default(),
             over_screen: cx.new(|_| Layer::new(screen_motion.clone())),
             screen_motion,
@@ -290,19 +310,33 @@ impl Parts {
     pub(super) fn layers(&self) -> RootLayers<'_> {
         RootLayers {
             root: &self.root_motion,
-            beneath: &self.beneath_motion,
             popovers: &self.popover_motion,
         }
     }
 
-    /// The layers the parts of a screen that is a view of its own are laid out over, as [`Self::layers`] are those of
-    /// [`Root`]'s.
-    pub(super) fn screen_layers(&self) -> RootLayers<'_> {
-        RootLayers {
-            root: &self.screen_motion,
+    /// The layers the parts of the message box of Just Chat's page are laid out over: the page is a view of its own, and
+    /// draws the box itself.
+    pub(super) fn screen_layers(&self) -> BoxLayers<'_> {
+        BoxLayers {
+            over: &self.screen_motion,
             beneath: &self.beneath_screen_motion,
-            popovers: &self.popover_motion,
         }
+    }
+
+    /// The layers the parts of the message box are laid out over, where [`ComposerView`] draws it.
+    pub(super) fn composer_layers(&self) -> BoxLayers<'_> {
+        BoxLayers {
+            over: &self.composer_motion,
+            beneath: &self.beneath_composer_motion,
+        }
+    }
+
+    /// Forgets where the message box laid out the conversation, and what moves in it, as [`Self::screen_drawn`] does in
+    /// the screen.
+    pub(super) fn composer_drawn(&self) {
+        self.conversation_spot.forget();
+        self.composer_motion.clear();
+        self.beneath_composer_motion.clear();
     }
 
     /// Forgets what moves in the screen that is a view of its own: run as it is drawn again, which lays out again what
@@ -321,18 +355,23 @@ impl Parts {
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
     /// again, which lays out again those it still has.
     pub(super) fn root_drawn(&self) {
-        self.conversation_spot.forget();
+        self.composer_spot.forget();
         self.screen_spot.forget();
         self.dock_spot.forget();
         self.sidebar_spot.forget();
         self.root_motion.clear();
-        self.beneath_motion.clear();
         self.popover_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
     pub(super) fn transcript(&self) -> AnyElement {
         self.conversation_spot.hold().flex_1().min_h_0().into_any_element()
+    }
+
+    /// Where the conversation goes with its message box, in the column of the session's screen or a Reaction's: [`Shell`]
+    /// draws them there.
+    pub(super) fn conversation_and_box(&self) -> AnyElement {
+        self.composer_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
     /// Where a screen that is a view of its own goes, in the room beside the sidebar: [`Shell`] draws it there.
@@ -395,53 +434,79 @@ impl Parts {
 
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn conversation_place(&self) -> Option<Place> {
-        self.conversation_spot.get()
+        self.conversation_at()()
+    }
+
+    /// Where the message box last laid out the conversation, while [`Root`] lays the box out.
+    fn conversation_at(&self) -> impl Fn() -> Option<Place> + Clone + use<> {
+        let (within, spot) = (self.composer_spot.clone(), self.conversation_spot.clone());
+        move || within.get().and(spot.get())
     }
 
     pub(super) fn dock_room(&self) -> f32 {
         self.dock_room.get()
     }
 
-    /// The conversation where [`Root`] laid it out, what moves in it, the work going on drawn over it, and what moves
-    /// under [`Root`].
+    /// The conversation where the message box laid it out, what moves in it, and the work going on drawn over it.
     fn under_root(&self) -> impl IntoElement + use<> {
-        let spot = self.conversation_spot.clone();
+        let at = self.conversation_at();
         let conversation = self.conversation.clone();
-        let picked = (self.conversation_spot.clone(), self.picked.clone());
-        let over_conversation = (self.conversation_spot.clone(), self.over_conversation.clone());
-        let working = (
-            self.conversation_spot.clone(),
-            self.working_slot.clone(),
-            self.working.clone(),
-        );
+        let picked = (at.clone(), self.picked.clone());
+        let over_conversation = (at.clone(), self.over_conversation.clone());
+        let working = (at.clone(), self.working_slot.clone(), self.working.clone());
         div()
             .absolute()
             .inset_0()
             // Drawn before [`Root`], Tab goes through it after the sidebar and the tabs ([`Root::tab_session`]).
             .tab_group()
             .child(drawn_at(move || {
-                let place = spot.get()?;
+                let place = at()?;
                 let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
                 Some((touch::under_box(view), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
-                let (spot, layer) = picked;
-                let place = spot.get()?;
+                let (at, layer) = picked;
+                let place = at()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
-                let (spot, layer) = over_conversation;
-                let place = spot.get()?;
+                let (at, layer) = over_conversation;
+                let place = at()?;
                 Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
-                let (spot, slot, working) = working;
-                let place = spot.get()?;
+                let (at, slot, working) = working;
+                let place = at()?;
                 let at = slot.get()?;
                 let mask = place.mask.intersect(&place.bounds);
                 Some((AnyView::from(working).into_any_element(), at, mask))
             }))
-            .child(self.beneath_root.clone())
+    }
+
+    /// The message box, `view`, where [`Root`] laid it out with the conversation, what moves in it and under it. In
+    /// groups of its own as the conversation, Tab comes to it after the conversation.
+    fn composer_under_root(&self, view: Entity<ComposerView>) -> impl IntoElement + use<> {
+        let spot = self.composer_spot.clone();
+        let layer = |layer: &Entity<Layer>| {
+            let (spot, layer) = (self.composer_spot.clone(), layer.clone());
+            drawn_at(move || {
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+            })
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(Beneath {
+                over: drawn_at(move || {
+                    let place = spot.get()?;
+                    let view = AnyView::from(view).cached(StyleRefinement::default().size_full());
+                    Some((view.into_any_element(), place.bounds, place.mask))
+                })
+                .into_any_element(),
+                under: layer(&self.beneath_composer).into_any_element(),
+            })
+            .child(layer(&self.over_composer))
     }
 
     /// Where the sidebar goes, `width` wide beside the page, or, where it is a drawer over it, none: [`Shell`] draws it there.
@@ -531,9 +596,16 @@ impl Parts {
 #[derive(Clone, Copy)]
 pub(super) struct RootLayers<'a> {
     pub(super) root: &'a Slots,
-    /// Under [`Root`], over the conversation.
-    pub(super) beneath: &'a Slots,
     pub(super) popovers: &'a Slots,
+}
+
+/// The layers that draw the parts of the message box that go on moving.
+#[derive(Clone, Copy)]
+pub(super) struct BoxLayers<'a> {
+    /// Over the view the box is drawn in.
+    pub(super) over: &'a Slots,
+    /// Under it, over the conversation.
+    pub(super) beneath: &'a Slots,
 }
 
 /// What `part` gives, laid out at its bounds and cut to its mask, over what is drawn before it. It is read as the
@@ -717,13 +789,19 @@ impl Shell {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element(),
-                under: div()
-                    .absolute()
-                    .inset_0()
-                    .child(parts.sidebar_under_root(root.sidebar_view.clone()))
-                    .child(parts.under_root())
-                    .into_any_element(),
+                under: Beneath {
+                    over: parts.composer_under_root(root.composer.clone()).into_any_element(),
+                    under: div()
+                        .absolute()
+                        .inset_0()
+                        .child(parts.sidebar_under_root(root.sidebar_view.clone()))
+                        .child(parts.under_root())
+                        .into_any_element(),
+                }
+                .into_any_element(),
             })
+            .child(AnyView::from(parts.turn_sheet.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            .child(parts.over_turn_sheet.clone())
             .when(root.overlay_shown(cx), |b| {
                 let overlay = AnyView::from(root.overlay.clone());
                 b.child(overlay.cached(StyleRefinement::default().absolute().inset_0()))
@@ -994,15 +1072,12 @@ impl Root {
         super::trial::follow_plugin_places(self, cx);
         super::trial::follow_subtasks(self, cx);
         super::trial::follow_header(self, cx);
-        let key = self.conversation_key();
-        if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
-            self.parts.conversation_key = key;
-            self.parts.conversation.update(cx, |_, cx| cx.notify());
-        }
+        self.conversation_changed(cx);
         // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
-        for part in [&self.parts.overlays, &self.parts.plugin_detail] {
+        for part in [&self.parts.overlays, &self.parts.plugin_detail, &self.parts.turn_sheet] {
             part.update(cx, |_, cx| cx.notify());
         }
+        App::notify(cx, self.composer.entity_id());
         App::notify(cx, self.dock.entity_id());
         App::notify(cx, self.sidebar_view.entity_id());
         if let Some(view) = self.screen_view() {
@@ -1016,6 +1091,15 @@ impl Root {
         }
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
+        }
+    }
+
+    /// Has the conversation drawn again if what it is drawn from changed, and not [`Root`].
+    pub(super) fn conversation_changed(&mut self, cx: &mut App) {
+        let key = self.conversation_key();
+        if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
+            self.parts.conversation_key = key;
+            self.parts.conversation.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -1125,6 +1209,16 @@ fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyE
         }
         None => Empty.into_any_element(),
     }
+}
+
+fn draw_turn_sheet(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    root.parts.turn_sheet_motion.clear();
+    let Screen::Connected(live) = &root.screen else {
+        return Empty.into_any_element();
+    };
+    let layer = &root.parts.turn_sheet_motion;
+    let sheet = session_pages::turn_sheet(live, &root.inputs[PAGE_QUERY], layer, window, cx);
+    div().size_full().children(sheet).into_any_element()
 }
 
 fn draw_plugin_detail(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
@@ -1588,7 +1682,8 @@ mod tests {
                 ("the work going on", parts.working.entity_id()),
                 ("the conversation's layer", parts.over_conversation.entity_id()),
                 ("the window's layer", parts.over_root.entity_id()),
-                ("the layer under the window's state", parts.beneath_root.entity_id()),
+                ("the message box's layer", parts.over_composer.entity_id()),
+                ("the layer under the message box", parts.beneath_composer.entity_id()),
                 ("the popovers' layer", parts.over_popovers.entity_id()),
                 ("the dialogs' layer", parts.over_modals.entity_id()),
                 ("the palette's layer", parts.over_palette.entity_id()),
@@ -1684,9 +1779,14 @@ mod tests {
         root.read_with(cx, |root, cx| root.parts.over_sidebar.read(cx).laid_out_ids())
     }
 
-    /// The ids of the parts the window's state laid out to move under it.
-    fn moving_beneath(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-        root.read_with(cx, |root, cx| root.parts.beneath_root.read(cx).laid_out_ids())
+    /// The ids of the parts the message box laid out to move over it, and under it.
+    fn moving_in_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
+        root.read_with(cx, |root, cx| {
+            (
+                root.parts.over_composer.read(cx).laid_out_ids(),
+                root.parts.beneath_composer.read(cx).laid_out_ids(),
+            )
+        })
     }
 
     fn set_session(root: &Entity<Root>, cx: &mut VisualTestContext, session: Value) {
@@ -1737,30 +1837,28 @@ mod tests {
     }
 
     #[test]
-    fn the_message_box_turns_its_ring_over_the_window_s_state_and_pulses_its_glow_under_it_while_its_session_works() {
+    fn the_message_box_turns_its_ring_over_it_and_pulses_its_glow_under_it_while_its_session_works() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         assert_eq!(moving(&root, cx), (vec![], vec![]));
-        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+        assert_eq!(moving_in_the_box(&root, cx), (vec![], vec![]));
 
         set_session(&root, cx, working());
-        let (over_root, _) = moving(&root, cx);
-        assert!(over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
-        assert_eq!(moving_beneath(&root, cx), ["composer-glow-pulse"]);
+        let (over, beneath) = moving_in_the_box(&root, cx);
+        assert!(over.iter().any(|laid| laid == "send-ring"), "{over:?}");
+        assert_eq!(beneath, ["composer-glow-pulse"]);
 
         set_session(&root, cx, idle());
-        let (over_root, _) = moving(&root, cx);
-        assert!(!over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
-        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+        assert_eq!(moving_in_the_box(&root, cx), (vec![], vec![]));
     }
 
     #[test]
     fn a_session_shown_first_at_work_turns_the_ring_and_holds_the_glow_still_as_gasho_web_does() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
-        let (over_root, _) = moving(&root, cx);
-        assert!(over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
-        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+        let (over, beneath) = moving_in_the_box(&root, cx);
+        assert!(over.iter().any(|laid| laid == "send-ring"), "{over:?}");
+        assert_eq!(beneath, Vec::<String>::new());
     }
 
     #[test]
@@ -1770,9 +1868,9 @@ mod tests {
         let mut unmanaged = working();
         unmanaged["managed"] = json!(false);
         set_session(&root, cx, unmanaged);
-        let (over_root, _) = moving(&root, cx);
-        assert!(!over_root.iter().any(|laid| laid == "send-ring"), "{over_root:?}");
-        assert_eq!(moving_beneath(&root, cx), Vec::<String>::new());
+        let (over, beneath) = moving_in_the_box(&root, cx);
+        assert!(!over.iter().any(|laid| laid == "send-ring"), "{over:?}");
+        assert_eq!(beneath, Vec::<String>::new());
     }
 
     #[test]
@@ -1787,9 +1885,9 @@ mod tests {
                 }),
             )
         });
-        let (over_root, _) = moving(&root, cx);
+        let (over, _) = moving_in_the_box(&root, cx);
         for id in ["background-spinner", "background-ping"] {
-            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+            assert!(over.iter().any(|laid| laid == id), "{id} in {over:?}");
         }
     }
 
@@ -2485,7 +2583,7 @@ mod tests {
     }
 
     #[test]
-    fn an_input_being_taken_back_turns_a_loader_in_its_button_over_the_window_s_state() {
+    fn an_input_being_taken_back_turns_a_loader_in_its_button_over_the_message_box() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| {
             let live = live(root);
@@ -2508,16 +2606,23 @@ mod tests {
             ]
             .into();
         });
-        assert_eq!(moving(&root, cx), (vec![], vec![]));
+        assert_eq!(moving_in_the_box(&root, cx), (vec![], vec![]));
         let cancelling = |root: &mut Root, input: Option<&str>| {
             root.detail_mut().expect("the session is open").cancelling = input.map(|id| ("r1".into(), id.into()));
         };
 
         change(&root, cx, |root| cancelling(root, Some("q2")));
-        assert_eq!(moving(&root, cx), (vec!["cancel-input-spinner".to_owned()], vec![]));
+        assert_eq!(
+            moving_in_the_box(&root, cx),
+            (vec!["cancel-input-spinner".to_owned()], vec![])
+        );
 
         change(&root, cx, |root| cancelling(root, None));
-        assert_eq!(moving(&root, cx), (vec![], vec![]), "taken back, nothing moves");
+        assert_eq!(
+            moving_in_the_box(&root, cx),
+            (vec![], vec![]),
+            "taken back, nothing moves"
+        );
     }
 
     #[test]
@@ -2551,7 +2656,7 @@ mod tests {
         let (_, conversation) = drawn_times(&root, cx);
         cx.simulate_input("abc");
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned()),
             "abc"
         );
         assert_eq!(drawn_times(&root, cx).1, conversation, "typed in the message box");

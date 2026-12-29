@@ -4383,8 +4383,6 @@ mod screen_tests {
     // the use of what was saved.
     #[gpui::test]
     fn ctrl_enter_send_is_switched_in_general_where_its_trial_feature_is_gashos(app: &mut TestAppContext) {
-        use super::super::INPUT;
-
         let path = config_path();
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         root.update(cx, |root, _| root.path = Ok(path.clone()));
@@ -4404,7 +4402,7 @@ mod screen_tests {
                 (
                     general.map(|row| row.value.clone()),
                     root.ctrl_enter_send,
-                    root.inputs[INPUT].read(cx).is_ctrl_enter_send(),
+                    root.message_box(cx).read(cx).is_ctrl_enter_send(),
                 )
             })
         };
