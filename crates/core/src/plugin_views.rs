@@ -18,9 +18,10 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use serde_json::{Map, Value, json};
 
 use crate::i18n;
-use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::palette::fold;
+use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When};
 use crate::plugin_host::{Ran, relays};
-use crate::state::MachineInfo;
+use crate::state::{MachineInfo, SessionInfo};
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
 /// (`view-context.slot`) and the part it belongs to (what draws it when its `parts` are left out).
@@ -299,7 +300,7 @@ pub struct Contributed {
 
 /// The contributions of `place` (gasho-plugin.json `wasm.contributes`'s key) of the plugins enabled, in the plugins'
 /// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none. A plugin for a plugin API
-/// before 2.2 has none of what came with that: its `order` stays none, at the end.
+/// before 2.2 has none of what came with that: its `order` stays none, at the end. Nor has one before 2.3 of what that added.
 pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Contributed> {
     if !wasm_on {
         return Vec::new();
@@ -316,6 +317,7 @@ pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Co
         .filter(|(_, wasm, _)| !to_list || relays(Some(&wasm.api), 2))
         .flat_map(|(p, wasm, list)| {
             let since_2_2 = relays(Some(&wasm.api), 2);
+            let since_2_3 = relays(Some(&wasm.api), 3);
             // The hub part's places are the daemon part's of a plugin with none.
             let place_part = match place_part {
                 PartKind::Hub if wasm.hub.is_none() => PartKind::Daemon,
@@ -325,6 +327,9 @@ pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Co
             let most = if to_list { 1 } else { usize::MAX };
             list.iter().take(most).map(move |c| {
                 let mut contribution = if since_2_2 { c.clone() } else { c.clone().before_2_2() };
+                if !since_2_3 {
+                    contribution = contribution.before_2_3();
+                }
                 if since_2_2 {
                     contribution.order.get_or_insert(DEFAULT_ORDER);
                 }
@@ -339,6 +344,148 @@ pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Co
             })
         })
         .collect()
+}
+
+/// Whether the button of `panel` (`sessionPanel`) is over `session`: by its agent, and by its repository.
+pub fn over_session(panel: &Contribution, session: &SessionInfo) -> bool {
+    let on_github = || session.github.is_some() || session.repos.iter().any(|repo| repo.github.is_some());
+    let of_agent = |agents: &Vec<String>| agents.iter().any(|agent| agent == session.agent());
+    (panel.when != Some(When::Github) || on_github()) && panel.agents.as_ref().is_none_or(of_agent)
+}
+
+/// Whether `item`, of the plugin `info`, is of the working server `machine`: its daemon part's component is there (one
+/// that does not run now has its view say why), or was and is away for a while, as `ran` has it, or another of its parts
+/// draws it.
+pub fn on_machine(info: &PluginInfo, item: &Contributed, machines: &[MachineInfo], ran: &Ran, machine: &str) -> bool {
+    let by_daemon = match &item.contribution.parts {
+        Some(parts) => parts.contains(&PartKind::Daemon),
+        None => item.place_part == PartKind::Daemon,
+    };
+    let away = || {
+        let server = machines.iter().find(|server| server.id == machine);
+        server.is_some_and(|server| ran.away(info, server))
+    };
+    (by_daemon && (info.daemon.get(machine).is_some_and(|daemon| daemon.wasm) || away()))
+        || !sources(info, &item.contribution, item.place_part, true, machines, Some(machine)).is_empty()
+}
+
+/// The key of `wasm.contributes` that declares the groups of the buttons over a session (plugin API 2.3). It is no place
+/// of a view's: it is not in [`PLACES`].
+const GROUPS: &str = "sessionPanelGroups";
+
+/// What the plugins put in the header over a session: the button of a panel, or several in one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeaderItem {
+    Panel(Contributed),
+    Group(PanelGroup),
+}
+
+/// Panels whose buttons are one, as the plugins say (plugin API 2.3): two of them at least.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelGroup {
+    /// The same in every plugin that declares it or has a panel in it.
+    pub id: String,
+    pub label: String,
+    pub icon: Option<String>,
+    /// What it says under the pointer.
+    pub title: Option<String>,
+    /// Its place among the items over a session.
+    pub order: f64,
+    /// In their order; each has a label.
+    pub panels: Vec<Contributed>,
+}
+
+impl HeaderItem {
+    /// Its place among the items over a session: Gasho's own are at 0 to 1000. Last, of a plugin that can give none.
+    pub fn order(&self) -> f64 {
+        match self {
+            Self::Panel(panel) => order_of(panel),
+            Self::Group(group) => group.order,
+        }
+    }
+}
+
+fn order_of(panel: &Contributed) -> f64 {
+    panel.contribution.order.unwrap_or(f64::INFINITY)
+}
+
+/// What the plugins put in the header over `session` of the working server `machine`, in its order: of the panels with a
+/// label that are for that session ([`over_session`]) and there ([`on_machine`]), those of a declared group together, and
+/// the others, or the only one of its group, on their own. Those of one order go by their plugins' names. `ran` as for
+/// [`drawn_on`].
+pub fn header_items(
+    plugins: &[PluginInfo],
+    machines: &[MachineInfo],
+    ran: &Ran,
+    machine: &str,
+    session: &SessionInfo,
+) -> Vec<HeaderItem> {
+    let info = |id: &str| plugins.iter().find(|info| info.id == id);
+    let mut panels = contributed(plugins, "sessionPanel", true);
+    panels.retain(|item| {
+        item.contribution.label.is_some()
+            && over_session(&item.contribution, session)
+            && info(&item.plugin).is_some_and(|info| on_machine(info, item, machines, ran, machine))
+    });
+    panels.sort_by_cached_key(|item| info(&item.plugin).map(|info| fold(info.name())));
+
+    let declared = declared_groups(plugins);
+    let mut items: Vec<HeaderItem> = Vec::new();
+    for panel in panels {
+        let group = panel.contribution.group.as_deref().and_then(|id| declared.get(id));
+        let Some(group) = group else {
+            items.push(HeaderItem::Panel(panel));
+            continue;
+        };
+        let at = group.order.unwrap_or_else(|| order_of(&panel));
+        let there = items.iter_mut().find_map(|item| match item {
+            HeaderItem::Group(there) if there.id == group.id => Some(there),
+            _ => None,
+        });
+        if let Some(there) = there {
+            there.order = there.order.min(at);
+            there.panels.push(panel);
+        } else {
+            items.push(HeaderItem::Group(PanelGroup {
+                id: group.id.clone(),
+                label: group.label.clone().unwrap_or_default(),
+                icon: group.icon.clone(),
+                title: group.title.clone(),
+                order: at,
+                panels: vec![panel],
+            }));
+        }
+    }
+    for item in &mut items {
+        if let HeaderItem::Group(group) = item {
+            group.panels.sort_by(|a, b| order_of(a).total_cmp(&order_of(b)));
+            if group.panels.len() == 1
+                && let Some(only) = group.panels.pop()
+            {
+                *item = HeaderItem::Panel(only);
+            }
+        }
+    }
+    items.sort_by(|a, b| a.order().total_cmp(&b.order()));
+    items
+}
+
+/// The groups the plugins enabled declare, by their ids: each as the first of them by name says. One with no label is
+/// none.
+fn declared_groups(plugins: &[PluginInfo]) -> BTreeMap<&str, &Contribution> {
+    let mut by_name: Vec<&PluginInfo> = plugins.iter().filter(|info| info.enabled).collect();
+    by_name.sort_by_cached_key(|info| fold(info.name()));
+    let mut declared = BTreeMap::new();
+    let groups = (by_name.into_iter())
+        .filter_map(|info| info.manifest.wasm.as_ref())
+        .filter(|wasm| relays(Some(&wasm.api), 3))
+        .filter_map(|wasm| wasm.contributes.get(GROUPS))
+        .flatten()
+        .filter(|group| group.label.is_some());
+    for group in groups {
+        declared.entry(group.id.as_str()).or_insert(group);
+    }
+    declared
 }
 
 /// The slot of `place` (`view-context.slot`).

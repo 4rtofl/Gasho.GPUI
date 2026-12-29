@@ -909,7 +909,7 @@ fn media_is_read_no_further_once_told_to_stop() {
 fn media_that_stops_coming_is_given_up() {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
 
@@ -950,7 +950,7 @@ fn media_that_stops_coming_is_given_up() {
             "s1",
             "/work/a.zip",
             1000,
-            &AtomicBool::new(false),
+            &Arc::default(),
         ));
         let folder = std::env::temp_dir().join(format!("gasho-gpui-still-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
