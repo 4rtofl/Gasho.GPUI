@@ -204,7 +204,9 @@ fn follow(drags: Vec<Hitbox>, held: Rc<Cell<bool>>, window: &mut Window) {
         if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
             return;
         }
-        let over = drags.iter().any(|hitbox| hitbox.is_hovered_at(event.position, window));
+        // As gpui finds the place under the pointer for Windows: through what lies over it and keeps only the hover
+        // for itself, and not through what holds the mouse ([`holds`]).
+        let over = drags.iter().any(|hitbox| hitbox.should_handle_scroll(window));
         pressed.set(over && event.click_count == 1);
         if over && event.click_count == 2 {
             double_click(window);

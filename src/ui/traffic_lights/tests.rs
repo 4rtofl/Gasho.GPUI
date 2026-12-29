@@ -319,10 +319,11 @@ fn all_laid<const N: usize>(cx: &mut VisualTestContext, ids: [&'static str; N]) 
 }
 
 /// The rows and the places kept for the buttons.
-const ADDED: [&str; 4] = [
+const ADDED: [&str; 5] = [
     "traffic-lights-row",
     "traffic-lights-band",
     "sidebar-drag",
+    "top-bar-drag",
     "window-drag-top",
 ];
 
@@ -369,7 +370,7 @@ fn on_macos_a_window_in_full_screen_is_laid_out_as_without_the_three_buttons() {
                     "{width} {folded} {home}"
                 );
                 full_screen(&root, cx);
-                assert_eq!(all_laid(cx, ADDED), [None; 4], "{width} {folded} {home} {drawer}");
+                assert_eq!(all_laid(cx, ADDED), [None; 5], "{width} {folded} {home} {drawer}");
                 for x in [20., 100., 300., 600.] {
                     assert!(!dragged(cx, point(px(x), px(6.))), "{x} at {width}");
                 }
@@ -499,7 +500,7 @@ fn without_macos_no_row_is_added_and_nothing_moves_the_window() {
     for width in [1400., 700.] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, false, width);
-        assert_eq!(all_laid(cx, ADDED), [None; 4], "{width}");
+        assert_eq!(all_laid(cx, ADDED), [None; 5], "{width}");
         for x in [20., 100., 300., 600.] {
             assert!(!dragged(cx, point(px(x), px(6.))), "{x} at {width}");
             assert!(!double_clicked(cx, point(px(x), px(6.))), "{x} at {width}");
@@ -508,7 +509,7 @@ fn without_macos_no_row_is_added_and_nothing_moves_the_window() {
         if width > sidebar::NARROW {
             fold(&root, cx);
             go(&root, cx, Route::Home);
-            assert_eq!(all_laid(cx, ADDED), [None; 4], "folded");
+            assert_eq!(all_laid(cx, ADDED), [None; 5], "folded");
             assert_eq!(laid(cx, "home-content").top(), px(0.));
         }
         assert_eq!(put(), None, "{width}");
