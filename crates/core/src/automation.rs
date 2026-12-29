@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::calendar::{civil_from_days, day_and_second};
 use crate::{i18n, local_time};
 
 /// What starts an automation's session: an event on GitHub, a time, or a session that stopped. `repo`: the repository
@@ -167,8 +168,8 @@ pub fn by_run<T>(mut items: Vec<(Option<f64>, T)>) -> Vec<T> {
 /// `at` (ms since the epoch) as the month, day and time of day `offset` seconds east of UTC: 「12/05 14:04」, as the
 /// sidebar's tooltip of a Reaction tells when it last ran.
 pub fn month_day_time(at: f64, offset: i64) -> String {
-    let seconds = (at / 1000.).floor() as i64 + offset;
-    let (_, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
+    let (day, _) = day_and_second(at, offset);
+    let (_, month, day) = civil_from_days(day);
     let day = crate::i18n::dates::month_day_in_figures(month, &format!("{day:02}"));
     format!("{day} {}", local_time::clock_time(at, offset))
 }

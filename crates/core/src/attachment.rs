@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Composer file attachments: validation, MIME/kind classification, byte formatting and base64 encoding,
-//! matching gasho-web's `ui/prompt-input.tsx` and `views/session.tsx`.
+//! Composer file attachments: validation, MIME/kind classification, and byte formatting, matching gasho-web's
+//! `ui/prompt-input.tsx` and `views/session.tsx`.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -12,6 +12,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
+
+pub use crate::base64::encode as base64_encode;
 
 use crate::i18n;
 use crate::model;
@@ -890,31 +892,6 @@ pub fn format_bytes(n: usize) -> String {
         return i18n::bytes("number-kilobytes", &kb);
     }
     i18n::bytes("number-megabytes", &format!("{:.1}", n as f64 / 1024.0 / 1024.0))
-}
-
-/// Encodes `bytes` in standard Base64 (RFC 4648 with `=` padding).
-pub fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
 }
 
 /// Returns the filename component of a slash- or backslash-separated remote path.

@@ -6,7 +6,7 @@
 //! `lib/schedule.ts` has them. A time is one instant, ms since the epoch, as gasho-daemon keeps it; the screen shows
 //! it and cuts it into 15-minute slots by the [`Clock`] where the app runs.
 
-use crate::dashboard::civil_from_days;
+use crate::calendar::{civil_from_days, days_from_civil, weekday};
 use crate::i18n::{self, dates, plain};
 use crate::state::SessionInfo;
 use crate::usage::{LimitKind, LimitRow, clamp_percent, span_name};
@@ -119,9 +119,7 @@ pub fn first_of_month(day: i64, months: i64) -> i64 {
 pub fn month_weeks(day: i64) -> Vec<[Option<i64>; 7]> {
     let first = first_of_month(day, 0);
     let next = first_of_month(day, 1);
-    // 1970-01-01 was a Thursday.
-    let weekday = (first + 4).rem_euclid(7);
-    let mut days: Vec<Option<i64>> = (0..weekday).map(|_| None).collect();
+    let mut days: Vec<Option<i64>> = (0..weekday(first)).map(|_| None).collect();
     days.extend((first..next).map(Some));
     days.resize(days.len().div_ceil(7) * 7, None);
     days.chunks(7).map(|week| std::array::from_fn(|i| week[i])).collect()
@@ -182,17 +180,6 @@ pub fn slot_label(at: i64, clock: Clock) -> String {
 fn time_of_day(at: i64, clock: Clock) -> (i64, i64) {
     let minutes = local(at, clock).rem_euclid(DAY_MS) / 60_000;
     (minutes / 60, minutes % 60)
-}
-
-/// The days since 1970-01-01 of a date (Howard Hinnant's `days_from_civil`, the inverse of [`civil_from_days`]).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 #[cfg(test)]

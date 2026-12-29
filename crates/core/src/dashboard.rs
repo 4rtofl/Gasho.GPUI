@@ -8,8 +8,12 @@
 
 use std::borrow::Cow;
 
+pub use crate::calendar::civil_from_days;
+
+use crate::calendar::iso_date;
 use crate::i18n::{self, grouped, number_units, plain};
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
+use crate::usage::{memory_amount, memory_percent};
 use crate::worktree::{basename, shown_status};
 
 const HOUR: f64 = 3_600_000.;
@@ -339,27 +343,9 @@ pub fn share(part: u64, whole: u64) -> String {
     }
 }
 
-/// The date of a number of days since 1970-01-01.
-pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
-}
-
-fn date_of(day: i64) -> String {
-    let (y, m, d) = civil_from_days(day);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// The day (YYYY-MM-DD, Japan Standard Time) a moment (ms since the epoch) falls on.
 pub fn token_day_of(at: f64) -> String {
-    date_of(((at + JST) / DAY_MS).floor() as i64)
+    iso_date(((at + JST) / DAY_MS).floor() as i64)
 }
 
 /// How far a working server's memory is used.
@@ -394,12 +380,7 @@ pub struct MemoryMeter {
 }
 
 pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
-    const GB: f64 = 1024. * 1024. * 1024.;
-    let percent = if memory.total > 0. {
-        (memory.used / memory.total * 100.).round().clamp(0., 100.) as u32
-    } else {
-        0
-    };
+    let percent = memory_percent(memory);
     let level = match percent {
         90.. => MemoryLevel::Warning,
         80.. => MemoryLevel::Caution,
@@ -408,10 +389,7 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     MemoryMeter {
         percent,
         level,
-        amount: i18n::bytes(
-            "number-gigabytes",
-            &format!("{:.1} / {:.1}", memory.used / GB, memory.total / GB),
-        ),
+        amount: memory_amount(memory),
     }
 }
 

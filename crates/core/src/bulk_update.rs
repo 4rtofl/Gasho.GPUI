@@ -13,25 +13,13 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+pub use crate::version::version_key;
+
 use crate::i18n;
 use crate::state::{LatestVersions, MachineInfo, Machines, ServerInfo, result_lost};
 
 /// How long to wait for one working server's update before going on to the next.
 pub const WAIT: Duration = Duration::from_secs(10 * 60);
-
-/// The numbers of "x.y.z" (a missing or non-numeric part is 0), to compare versions by.
-pub fn version_key(version: &str) -> [u64; 3] {
-    let mut parts = version.trim_start_matches('v').split('.');
-    std::array::from_fn(|_| {
-        parts
-            .next()
-            .and_then(|part| {
-                let end = part.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(part.len());
-                part[..end].parse::<u64>().ok()
-            })
-            .unwrap_or_default()
-    })
-}
 
 /// A gasho-hub (`machine` none) or a working server's gasho-daemon to update, or to put back to an older version.
 #[derive(Debug, Clone, PartialEq, Eq)]

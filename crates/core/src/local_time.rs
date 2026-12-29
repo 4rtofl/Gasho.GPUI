@@ -5,6 +5,8 @@
 //! The time of day where the app runs, as gasho-web's `clockTime` shows it in the browser's time zone. GPUI knows no
 //! time zones: only the offset from UTC is asked of the system, once a drawing, which follows a change to summer time.
 
+use crate::calendar::{civil_from_days, day_and_minute, day_and_second};
+
 /// Japan's, when the system does not tell its own: the home screen's days are Japan's too (`dashboard.rs`).
 const JST_SECONDS: i64 = 9 * 3600;
 
@@ -16,16 +18,15 @@ pub fn offset_seconds(at: i64) -> i64 {
 /// `at` (milliseconds since the epoch) as the time of day `offset` seconds east of UTC, two digits each: "09:07"
 /// (`toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })`).
 pub fn clock_time(at: f64, offset: i64) -> String {
-    let minutes = ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60);
+    let (_, minutes) = day_and_minute(at, offset);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// `at` (milliseconds since the epoch) as the date and time `offset` seconds east of UTC: "2026/12/14 9:07:05"
 /// (`new Date(at).toLocaleString("ja-JP")`).
 pub fn date_time(at: f64, offset: i64) -> String {
-    let seconds = (at / 1000.).floor() as i64 + offset;
-    let (year, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
-    let of_day = seconds.rem_euclid(86_400);
+    let (day, of_day) = day_and_second(at, offset);
+    let (year, month, day) = civil_from_days(day);
     format!(
         "{} {}:{:02}:{:02}",
         crate::i18n::dates::year_month_day_in_figures(year, month, day),
