@@ -431,8 +431,7 @@ impl Root {
             }
             Err(why) => {
                 let why = match why {
-                    NotSent::Said(why) => why,
-                    NotSent::Files(why) => why.into(),
+                    NotSent::Said(why) | NotSent::Files(why) => why,
                     NotSent::Nothing => i18n::text("browser-session-takes-none").into(),
                 };
                 self.notice =
