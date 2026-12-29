@@ -882,7 +882,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(m) = live.machines.list.iter().find(|m| m.id == machine) else {

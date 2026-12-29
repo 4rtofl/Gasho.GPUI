@@ -297,7 +297,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.modal_busy() {
+        if live.modal_busy(cx) {
             return;
         }
         let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {

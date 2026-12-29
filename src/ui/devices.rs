@@ -447,7 +447,7 @@ impl Root {
 
     /// Opens the dialog that renames `device`, with its name written: whether it opened.
     fn open_device_rename(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
         // As gasho-web's: the name written, selected.
@@ -462,7 +462,7 @@ impl Root {
     }
 
     fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
         self.open_dialog(Dialog::DeviceRevoke(DeviceDialog::new(device)), cx);

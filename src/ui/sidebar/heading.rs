@@ -464,17 +464,16 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         self.open_launcher(&launch.machine, &launch.cwd, LaunchPlacement::Modal, cx);
-        let Some(launcher) = self.launcher_mut() else {
-            return;
-        };
-        launcher.agent = std::iter::once(CLAUDE)
-            .chain(OTHER_AGENTS)
-            .find(|&agent| launch.agent.as_deref() == Some(agent));
-        launcher.account = launch.account.clone();
-        match error {
-            Some(error) => launcher.error = Some(error.into()),
-            None => launcher.flow = LaunchFlow::NeedsTrust { launch, warnings },
-        }
+        self.change_launcher(cx, |launcher| {
+            launcher.agent = std::iter::once(CLAUDE)
+                .chain(OTHER_AGENTS)
+                .find(|&agent| launch.agent.as_deref() == Some(agent));
+            launcher.account = launch.account.clone();
+            match error {
+                Some(error) => launcher.error = Some(error.into()),
+                None => launcher.flow = LaunchFlow::NeedsTrust { launch, warnings },
+            }
+        });
     }
 
     /// The dialog that takes the repository at `path` off `machine`, from its heading's menu (gasho-web's
@@ -697,7 +696,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             answered(root, &wire, failed, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
+            let launcher = root.launcher(cx).expect("the launcher opens");
             assert_eq!(launcher.error.as_deref(), Some("起動できない理由"));
             assert_eq!(
                 (launcher.agent, launcher.account.as_deref()),
@@ -705,7 +704,7 @@ pub(in crate::ui) mod tests {
             );
             assert_eq!(root.value(FOLDER, cx), "/app");
 
-            live(root).launcher = None;
+            root.close_launcher(cx);
             root.launch_in(&key, Some(CODEX), None, cx);
             let wire = sent().expect("session.launch");
             assert_eq!(wire["agent"], "codex");
@@ -716,7 +715,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             answered(root, &wire, trust, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
+            let launcher = root.launcher(cx).expect("the launcher opens");
             assert_eq!(launcher.agent, Some(CODEX));
             assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
                 if launch.cwd == "/app" && warnings == &["hooks".to_owned()]));
@@ -763,11 +762,11 @@ pub(in crate::ui) mod tests {
                 cx,
             );
             assert!(live(root).tab_launch.is_none());
-            let launcher = live(root).launcher.as_ref().expect("the launcher asks to trust the folder");
+            let launcher = root.launcher(cx).expect("the launcher asks to trust the folder");
             assert_eq!((launcher.agent, launcher.error.as_ref()), (Some(CODEX), None));
             assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
                 if launch.cwd == "/app-wt" && launch.agent.as_deref() == Some(CODEX) && warnings == &["hooks".to_owned()]));
-            live(root).launcher = None;
+            root.close_launcher(cx);
 
             root.launch_in_worktree_as(Some(CLAUDE), Some("a1".into()), cx);
             let wire = sent().expect("session.launch");

@@ -432,10 +432,12 @@ fn what_is_asked_to_confirm_is_said_in_the_dialog() {
         root.close_modal(cx);
         root.go(Route::Home, cx);
         root.new_session(LaunchPlacement::Modal, cx);
-        root.launcher_mut().expect("the form is open").flow = LaunchFlow::NeedsTrust {
-            launch: Launch::at("m1", "/repo"),
-            warnings: vec![],
-        };
+        root.change_launcher(cx, |launcher| {
+            launcher.flow = LaunchFlow::NeedsTrust {
+                launch: Launch::at("m1", "/repo"),
+                warnings: vec![],
+            }
+        });
     });
     assert!(at(cx, "confirm-says").size.height >= px(20.), "a folder trusted");
 }
@@ -456,8 +458,8 @@ fn the_registering_dialog_and_the_launch_form_have_their_marks() {
     press(&root, cx, "launch-folder");
     assert!(bubble(cx, "launch-folder").is_some());
     // Only Claude Code trusts folders.
-    act(&root, cx, |root, _, _| {
-        root.launcher_mut().expect("the form is open").agent = Some(CODEX)
+    act(&root, cx, |root, _, cx| {
+        root.change_launcher(cx, |launcher| launcher.agent = Some(CODEX));
     });
     assert_eq!(find(cx, "info-tip-launch-folder"), None);
 }

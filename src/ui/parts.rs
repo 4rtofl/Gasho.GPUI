@@ -40,6 +40,7 @@ use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
 use super::focus_ring;
+use super::launcher::LaunchFormView;
 use super::reading;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
@@ -181,6 +182,10 @@ pub(super) struct Parts {
     /// [`Self::root_motion`]: their layer is deferred as they are, and drawn after them, under the menus.
     over_modals: Entity<Layer>,
     pub(super) modal_motion: Slots,
+    /// The parts of the launch form's dialog that go on moving, drawn over it while it is open: apart from those of
+    /// [`Root`]'s dialogs, as the form is drawn without [`Root`].
+    pub(super) over_launch: Entity<Layer>,
+    pub(super) launch_motion: Slots,
     /// The parts of the command palette that go on moving. [`Root`] draws the palette deferred over the menus
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
@@ -228,6 +233,7 @@ impl Parts {
         let beneath_motion = Slots::default();
         let popover_motion = Slots::default();
         let modal_motion = Slots::default();
+        let launch_motion = Slots::default();
         let palette_motion = Slots::default();
         let screen_motion = Slots::default();
         let beneath_screen_motion = Slots::default();
@@ -252,6 +258,8 @@ impl Parts {
             popover_motion,
             over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
             modal_motion,
+            over_launch: cx.new(|_| Layer::new(launch_motion.clone())),
+            launch_motion,
             over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
             palette_motion,
             screen_spot: Spot::default(),
@@ -654,6 +662,11 @@ impl Shell {
                     .into_any_element(),
                 under: parts.under_root().into_any_element(),
             })
+            // Deferred next after [`Root`]'s dialogs, whose place it takes.
+            .children(
+                root.launch_dialog()
+                    .map(|form| AnyView::from(form.clone()).cached(StyleRefinement::default().absolute().inset_0())),
+            )
             .child(parts.over_root.clone())
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
             .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
@@ -671,6 +684,9 @@ impl Shell {
             .child(deferred(parts.over_popovers.clone()).with_priority(1))
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            .when(root.launch_dialog().is_some(), |b| {
+                b.child(deferred(parts.over_launch.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            })
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
             .when(lights.is_some(), |b| {
                 // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
@@ -921,8 +937,19 @@ impl Root {
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
+        if let Some(form) = self.launch_dialog() {
+            App::notify(cx, form.entity_id());
+        }
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
+        }
+    }
+
+    /// The launch form open as a dialog.
+    fn launch_dialog(&self) -> Option<&Entity<LaunchFormView>> {
+        match &self.screen {
+            Screen::Connected(live) if live.launch_open.dialog => Some(&self.launch.dialog),
+            _ => None,
         }
     }
 

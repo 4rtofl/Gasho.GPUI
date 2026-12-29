@@ -879,7 +879,7 @@ impl Root {
 
     /// Opens the clone palette at the repository, its box empty, and reads the repositories of the working servers.
     pub(super) fn open_clone_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -2440,7 +2440,7 @@ mod root_tests {
                 panic!("expected connected screen");
             };
             assert!(live.dialog.is_none());
-            assert_eq!(live.launcher.as_ref().map(|l| l.machine.as_str()), Some("m1"));
+            assert_eq!(live.launcher(cx).map(|l| l.machine.as_str()), Some("m1"));
             assert_eq!(root.value(super::super::FOLDER, cx), "/home/me/work/repo");
         });
     }

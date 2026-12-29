@@ -3481,7 +3481,7 @@ impl Root {
     /// Whether a dialog is open over the screen, and over the settings where they are in one.
     pub(super) fn dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-            if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
+            if live.dialog.is_some() || live.launch_open.dialog)
     }
 
     /// Closes the dialog open, unless something waits for its answer.
@@ -3501,7 +3501,7 @@ impl Root {
             }
             Some(dialog) if !dialog.busy() => live.dialog = None,
             Some(_) => {}
-            None if live.launcher_at(LaunchPlacement::Modal).is_some() => self.close_launcher(cx),
+            None if live.launch_open.dialog => self.close_launcher(cx),
             None => {}
         }
         cx.notify();
@@ -3515,11 +3515,10 @@ impl Root {
         // The registration's first is its ✕, as Radix's `Dialog` gives the focus to its first control.
         self.dialog_focus.opened =
             dialog.confirms() || dialog.opens_on_choices() || matches!(dialog, Dialog::DeviceRegister(_));
-        self.keep_home_launcher(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        live.launcher = None;
+        live.take_launcher(LaunchPlacement::Modal, cx);
         live.dialog = Some(dialog);
         if let Some(detail) = &mut live.detail {
             detail.stop_viewing();
@@ -3567,9 +3566,9 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        match (&live.dialog, &live.launcher) {
+        match (&live.dialog, live.launch_form()) {
             (Some(dialog), _) => dialog.stops(live, &self.inputs, &self.dialog_focus, cx),
-            (None, Some(launcher)) => Some(launcher::stops(live, launcher, self.launch_inputs(cx), cx)),
+            (None, Some(form)) => Some(launcher::stops(live, form.read(cx), cx)),
             (None, None) => None,
         }
     }
@@ -3817,7 +3816,7 @@ impl Root {
     }
 
     pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -3998,7 +3997,7 @@ impl Root {
     }
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         // gasho-web's `App.tsx`: the palette.
@@ -4006,7 +4005,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_name(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
@@ -4073,7 +4072,7 @@ impl Root {
 
     /// Opens the renaming of the worktrees `keys` together, with nothing to replace yet: whether it opened.
     pub(super) fn open_worktree_names(&mut self, keys: Vec<String>, cx: &mut Context<Self>) -> bool {
-        if self.live_mut().filter(|live| !live.modal_busy()).is_none() {
+        if self.live_mut().filter(|live| !live.modal_busy(cx)).is_none() {
             return false;
         }
         self.set_value(NAMES_SEARCH, "", cx);
@@ -4164,7 +4163,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_remove(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {

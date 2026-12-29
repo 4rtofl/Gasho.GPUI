@@ -390,7 +390,7 @@ impl Root {
     }
 
     pub(super) fn open_bulk_remove(&mut self, keys: &[String], cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let dialog = BulkRemove::new(&live.machines.list, &live.remove_in_turn, keys);

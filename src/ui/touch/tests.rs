@@ -768,12 +768,13 @@ fn a_new_folder_is_named_over_the_keyboard_on_the_home() {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.launcher = Some(Launcher {
+        let launcher = Launcher {
             // The new one is made in the one picked.
             folder: ("m1".into(), Some("/r1".into())),
             tool: Some(Tool::Folder),
             ..Launcher::new("m1", LaunchPlacement::Home)
-        });
+        };
+        live.open_launcher(launcher, "", cx);
         (root.field(FOLDER_NAME, cx).clone(), root.home.read(cx).scroll.clone())
     });
     settle(&root, cx);

@@ -31,7 +31,7 @@ fn scroll(root: &Root, cx: &App) -> ScrollHandle {
 
 /// The field `index` of the home's form, while it is open.
 fn form_field(root: &Root, index: usize, cx: &App) -> Entity<TextInput> {
-    root.home.read(cx).launch_inputs()[index].clone()
+    root.launch.home.read(cx).fields[index].clone()
 }
 
 /// The home of a working server that starts sessions in /a or /b, with 11 sessions of Gasho's: high enough that all of
@@ -124,9 +124,10 @@ fn on_the_keyboard(cx: &mut VisualTestContext) {
 fn open_form(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.new_session(LaunchPlacement::Home, cx);
-        let launcher = root.launcher_mut().expect("the form is open");
-        launcher.folder = ("m1".into(), None);
-        launcher.tool = Some(Tool::Clone);
+        root.change_launcher(cx, |launcher| {
+            launcher.folder = ("m1".into(), None);
+            launcher.tool = Some(Tool::Clone);
+        });
         root.set_value(FOLDER, "/work", cx);
     });
     // As `Root::new` listens to its fields.
@@ -288,8 +289,7 @@ fn an_order_not_kept_is_said_and_goes_back(app: &mut TestAppContext) {
 fn the_home_s_form_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppContext) {
     let (root, cx) = home(app);
     let own = |cx: &mut VisualTestContext| {
-        let field = |root: &Root, i: usize| root.inputs[i].entity_id();
-        root.read_with(cx, |root, _| LAUNCH_FIELDS.map(|i| field(root, i)))
+        root.read_with(cx, |root, _| root.inputs.each_ref().map(|field| field.entity_id()))
     };
     let window = own(cx);
     open_form(&root, cx);
@@ -392,7 +392,7 @@ fn the_keys_of_what_is_being_converted_do_not_reach_the_home(app: &mut TestAppCo
     });
     cx.simulate_keystrokes("escape ctrl-k");
     assert!(root.read_with(cx, |root, _| root.palette.is_none()), "the IME's");
-    assert!(root.update(cx, |root, _| root.launcher_mut().is_some()));
+    assert!(root.read_with(cx, |root, cx| root.launcher(cx).is_some()));
     cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
     cx.simulate_keystrokes("ctrl-k");
     assert!(root.read_with(cx, |root, _| root.palette.is_some()));
