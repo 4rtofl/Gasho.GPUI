@@ -124,9 +124,9 @@ fn drawn_by(
     (after.0 - before.0, after.1 - before.1)
 }
 
-/// What the pointer coming over another row draws at most: egpui's `SidebarRow` (0.3.7) calls `Window::refresh` for its
-/// ground and its tip, which draws every view once.
-const OVER_ANOTHER_ROW: (usize, usize) = (1, 1);
+/// What the pointer coming over another row draws beside the sidebar: nothing, as egpui's `SidebarRow` tells its own view
+/// of its ground and its tip (0.3.9), and not the window.
+const OVER_ANOTHER_ROW: (usize, usize) = (0, 0);
 
 // 完了の条件 1: サイドバーの中だけの操作では、会話の本文も、画面全体の状態も描き直されない.
 #[gpui::test]
