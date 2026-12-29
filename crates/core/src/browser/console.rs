@@ -7,7 +7,7 @@
 use serde::Deserialize;
 
 use super::address;
-use crate::i18n;
+use crate::not_shown;
 
 /// The answer to [`super::Request::ConsoleGet`]: the newest entries, the oldest of them first.
 #[derive(Clone, PartialEq, Deserialize)]
@@ -62,14 +62,9 @@ impl Level {
 /// `entries` of the page at `url` as a text: each starts a line with its level, and what follows its first line is
 /// indented, so that no text of the page's passes for an entry.
 pub fn text(url: &str, entries: &[Entry]) -> String {
-    let mut text = i18n::text_with(
-        "browser-console-of",
-        [
-            ("page", one_line(&address::shown(url)).into()),
-            ("count", entries.len().into()),
-        ],
-    );
-    text.push('\n');
+    let page = one_line(&address::shown(url));
+    // The agent is told in the same words whichever language the screens are in.
+    let mut text = not_shown!(format!("{page} の Console（{} 件）\n", entries.len()));
     for entry in entries {
         text.push_str(&format!("\n[{}] ", entry.level.name()));
         for (i, line) in entry.text.lines().enumerate() {
