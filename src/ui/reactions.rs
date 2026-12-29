@@ -32,12 +32,14 @@ pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
 pub(super) use screen::{intro, render};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, AutomationTrigger, by_run, month_day_time};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{
-    ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST, SessionInfo, SessionStatus,
+    ClientToHub, CommandResult, MachineInfo, SessionInfo, SessionStatus, not_connected, result_lost,
 };
 use gasho_gpui::usage::now_ms;
 use gpui::{Context, ScrollHandle};
@@ -58,7 +60,6 @@ pub(super) const EMOJIS: [&str; 23] = [
 /// A Reaction's name: 1 to 80 characters, as gasho-daemon takes it.
 pub(super) const MAX_NAME: usize = 80;
 const WAIT: Duration = Duration::from_secs(60);
-const NO_REPLY: &str = "応答がありませんでした。";
 
 /// The key a Reaction is known by on this machine: `<working server>/<automation>` (gasho-web's `reactionKey`).
 pub(super) fn key(machine: &str, id: &str) -> String {
@@ -132,12 +133,12 @@ impl Group {
         }
     }
 
-    pub(super) fn title(self) -> &'static str {
-        match self {
-            Self::Draft => "作りかけ",
-            Self::Enabled => "有効",
-            Self::Paused => "停止中",
-        }
+    pub(super) fn title(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Draft => "reactions-group-draft",
+            Self::Enabled => "reactions-enabled",
+            Self::Paused => "reactions-paused",
+        })
     }
 }
 
@@ -180,17 +181,18 @@ pub(super) fn stack_tip(a: &Automation, offset: i64) -> String {
 /// Why ▷ cannot run a Reaction now; none when it can (gasho-web's `cannotRunText`). A draft has nothing to do yet, one
 /// that starts in the pull request's worktree has no pull request to run for, and one that starts in the folder of the
 /// session that stopped has no such session.
-pub(super) fn cannot_run(a: &Automation) -> Option<&'static str> {
+pub(super) fn cannot_run(a: &Automation) -> Option<Cow<'static, str>> {
     if a.draft {
-        return Some("いつ何をするかが決まると動かせます");
+        return Some(i18n::text("reactions-run-undecided"));
     }
     if matches!(a.folder, Some(AutomationFolder::Worktree)) {
-        if matches!(a.trigger, Some(AutomationTrigger::Session { .. })) {
-            return Some(
-                "止まったセッションのフォルダーで動く Reaction は、止まったセッションが決まらないので、今すぐは動かせません",
-            );
-        }
-        return Some("PR のブランチの worktree で動く Reaction は、動かす PR が決まらないので、今すぐは動かせません");
+        return Some(i18n::text(
+            if matches!(a.trigger, Some(AutomationTrigger::Session { .. })) {
+                "reactions-run-needs-session"
+            } else {
+                "reactions-run-needs-pr"
+            },
+        ));
     }
     None
 }
@@ -200,13 +202,13 @@ pub(super) fn cannot_run(a: &Automation) -> Option<&'static str> {
 pub(super) fn name_problem(name: &str, automations: &[Automation], except: Option<&str>) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Some("名前を書いてください。".into());
+        return Some(i18n::text("reactions-name-empty").into());
     }
     if name.chars().count() > MAX_NAME {
-        return Some(format!("名前は {MAX_NAME} 文字までです。"));
+        return Some(i18n::text_with("reactions-name-long", [("max", i18n::plain(MAX_NAME))]));
     }
     if (automations.iter()).any(|a| Some(a.id.as_str()) != except && a.name == name) {
-        return Some("この working server に、同じ名前の Reaction があります。".into());
+        return Some(i18n::text("reactions-name-taken").into());
     }
     None
 }
@@ -279,12 +281,8 @@ impl Records {
         let records = self.machines.entry(machine.to_owned()).or_default();
         if !result.ok {
             records.read = false;
-            records.error = Some(
-                result
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "記録を読めませんでした。".into()),
-            );
+            records.error =
+                Some((result.error.clone()).unwrap_or_else(|| i18n::text("reactions-history-not-loaded").into()));
             return;
         }
         records.read = true;
@@ -546,10 +544,10 @@ impl Reactions {
         for (_, ask) in self.waiting.drain() {
             match ask {
                 Ask::Switch { key } | Ask::Run { key } | Ask::Remove { key } => {
-                    self.errors.insert(key, RESULT_LOST.into());
+                    self.errors.insert(key, result_lost().into());
                 }
                 Ask::Chat { machine, id } => {
-                    self.chat_failed.insert(self::key(&machine, &id), RESULT_LOST.into());
+                    self.chat_failed.insert(self::key(&machine, &id), result_lost().into());
                 }
                 Ask::Runs { .. } => {}
             }
@@ -796,7 +794,7 @@ impl Root {
     ) -> Result<(), String> {
         let request_id = self.request_id();
         let Screen::Connected(live) = &self.screen else {
-            return Err(NOT_CONNECTED.into());
+            return Err(not_connected().into());
         };
         live.send(&build(request_id.clone())).map_err(|e| e.to_string())?;
         self.reactions.waiting.insert(request_id.clone(), ask);
@@ -804,7 +802,7 @@ impl Root {
             cx.background_executor().timer(WAIT).await;
             this.update(cx, |this, cx| {
                 let no_reply = CommandResult {
-                    error: Some(NO_REPLY.into()),
+                    error: Some(i18n::text("common-no-reply").into()),
                     ..Default::default()
                 };
                 if this.reactions.waiting.contains_key(&request_id) {
@@ -960,8 +958,8 @@ impl Root {
         let Some(ask) = self.reactions.answered(request_id) else {
             return false;
         };
-        // gasho-web's words for each, where gasho-daemon tells no reason.
-        let failed = |default: &str| result.error.clone().unwrap_or_else(|| default.to_owned());
+        // gasho-web's words for each, by the ids of their texts, where gasho-daemon tells no reason.
+        let failed = |id: &str| (result.error.clone()).unwrap_or_else(|| i18n::text(id).into());
         match ask {
             Ask::Runs { machine: m } => {
                 if let Screen::Connected(live) = &mut self.screen {
@@ -970,12 +968,12 @@ impl Root {
             }
             Ask::Switch { key } => {
                 if !result.ok {
-                    self.reactions.errors.insert(key, failed("変えられませんでした。"));
+                    self.reactions.errors.insert(key, failed("common-not-changed"));
                 }
             }
             Ask::Run { key } => {
                 if !result.ok {
-                    self.reactions.errors.insert(key, failed("動かせませんでした。"));
+                    self.reactions.errors.insert(key, failed("reactions-not-run"));
                 }
             }
             Ask::Remove { key } => {
@@ -992,7 +990,7 @@ impl Root {
                     self.leave_reaction_chat(cx);
                     self.sync_reactions(cx);
                 } else {
-                    self.reactions.errors.insert(key, failed("削除できませんでした。"));
+                    self.reactions.errors.insert(key, failed("common-not-deleted"));
                 }
             }
             Ask::Chat { machine, id } => {
@@ -1003,8 +1001,8 @@ impl Root {
                         self.sync_reactions(cx);
                     }
                     None => {
-                        let why = result.error.as_deref().unwrap_or("会話を用意できませんでした。");
-                        self.reactions.chat_failed.insert(key, why.to_owned());
+                        let why = (result.error.clone()).unwrap_or_else(|| i18n::text("reactions-chat-failed").into());
+                        self.reactions.chat_failed.insert(key, why);
                     }
                 }
             }
@@ -1142,7 +1140,7 @@ mod tests {
         assert_eq!(stack_tip(&a, 9 * 3600), "ci-fix · 12/05 14:04");
 
         a.draft = true;
-        assert_eq!(cannot_run(&a), Some("いつ何をするかが決まると動かせます"));
+        assert_eq!(cannot_run(&a).as_deref(), Some("いつ何をするかが決まると動かせます"));
         a.draft = false;
         a.trigger = Some(
             serde_json::from_value::<AutomationTrigger>(serde_json::json!({"type": "schedule", "at": "09:00"}))
@@ -1245,13 +1243,17 @@ mod tests {
                 automation,
             })
             .collect();
-        let groups: Vec<(&str, Vec<&str>)> = groups(&list)
+        let groups: Vec<(Cow<str>, Vec<&str>)> = groups(&list)
             .into_iter()
             .map(|(g, items)| (g.title(), items.iter().map(|r| r.automation.id.as_str()).collect()))
             .collect();
         assert_eq!(
             groups,
-            [("作りかけ", vec!["d"]), ("有効", vec!["e"]), ("停止中", vec!["p"])]
+            [
+                (Cow::from("作りかけ"), vec!["d"]),
+                (Cow::from("有効"), vec!["e"]),
+                (Cow::from("停止中"), vec!["p"]),
+            ]
         );
         assert!(dim(&paused) && !dim(&draft) && !dim(&enabled));
     }

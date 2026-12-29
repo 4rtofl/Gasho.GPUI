@@ -6,6 +6,7 @@
 //! session as an orchestrator, and the model that one starts with, where gasho-daemon takes it ([`can_orchestrate`]).
 //! The orchestrator's agent and account are the form's own.
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::{CLAUDE, MachineInfo};
 use gasho_gpui::trial::orchestration::{ModelChoice, can_orchestrate, commander, orchestrates};
@@ -18,11 +19,6 @@ use super::super::select::{SelectOption, select};
 use super::super::theme::{MUTED_FG, TwText, switch};
 use super::super::{LaunchPlacement, Launcher, Live, Root, Screen};
 use super::{Drawn, selected_machine, tool_panel};
-
-const TITLE: &str = "オーケストレーション";
-const ABOUT: &str =
-    "このセッションが司令塔になり、ほかのエージェントやモデルのセッションに作業を任せて、結果をまとめます。";
-const MODEL: &str = "司令塔のモデル";
 
 /// The agent the form starts, and the models it can start with there.
 fn models<'a>(live: &'a Live, launcher: &Launcher, machine: &MachineInfo) -> (&'a str, Vec<ModelChoice>) {
@@ -71,8 +67,13 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().tw_text_sm().child(TITLE))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(ABOUT)),
+                .child(div().tw_text_sm().child(i18n::text("orchestration-title")))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("orchestration-about")),
+                ),
         )
         .child(switch("launch-orchestration-switch", on, free));
     let panel = tool_panel().gap_3().child(pressable_button(
@@ -92,13 +93,15 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
         .into_iter()
         .map(|choice| (choice.id, SelectOption::new(choice.name)))
         .unzip();
-    Some(panel.child(field_label(MODEL).child(select(
-        "launch-model",
-        drawn.handle(Control::LaunchModel),
-        options,
-        Some(selected),
-        drawn.pick(move |this, i, cx| this.pick_launch_model(&agent, ids[i].as_deref(), cx)),
-    ))))
+    Some(
+        panel.child(field_label(i18n::text("orchestration-commander-model")).child(select(
+            "launch-model",
+            drawn.handle(Control::LaunchModel),
+            options,
+            Some(selected),
+            drawn.pick(move |this, i, cx| this.pick_launch_model(&agent, ids[i].as_deref(), cx)),
+        ))),
+    )
 }
 
 /// Whether the menu of a 「＋」 that starts on `machine` has [`menu_item`].
@@ -108,7 +111,7 @@ pub(in crate::ui) fn in_menu(machine: &MachineInfo) -> bool {
 
 pub(in crate::ui) fn menu_item(lit: bool) -> Hovered<Stateful<Div>> {
     let id = "menu-launch-orchestration";
-    dialogs::menu_item(id, "workflow", "オーケストレーションで起動…", true, false, lit)
+    dialogs::menu_item(id, "workflow", i18n::text("orchestration-launch"), true, false, lit)
         .debug_selector(move || id.into())
 }
 

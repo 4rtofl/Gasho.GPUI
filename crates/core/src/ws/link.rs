@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, PING, SILENT, SILENT_WAIT, read};
+use super::{CLOSE_UNAUTHORIZED, Event, Options, PING, SILENT_WAIT, read, silent};
 use crate::hub::ProtocolMismatch;
+use crate::i18n;
 use crate::state::HubToClient;
 
 /// What is to be done, in order.
@@ -285,7 +286,7 @@ impl Link {
             return None;
         }
         self.backoff = self.options.min_backoff;
-        let steps = self.wait(SILENT.into(), SILENT_WAIT.min(self.backoff), self.backoff, now);
+        let steps = self.wait(silent(), SILENT_WAIT.min(self.backoff), self.backoff, now);
         Some([Step::Close].into_iter().chain(steps).collect())
     }
 
@@ -313,10 +314,13 @@ impl Link {
 fn closed(code: u16, reason: &str) -> String {
     match code {
         // No code came with the close, or none at all (docs/web-host.md).
-        1005 => "gasho-hub が接続を閉じました".into(),
-        1006 => "gasho-hub との接続が切れました".into(),
-        _ if reason.is_empty() => format!("gasho-hub が接続を閉じました（{code}）"),
-        _ => format!("gasho-hub が接続を閉じました（{code}: {reason}）"),
+        1005 => i18n::text("app-ws-closed").into(),
+        1006 => i18n::text("app-ws-cut").into(),
+        _ if reason.is_empty() => i18n::text_with("app-ws-closed-code", [("code", code.to_string().into())]),
+        _ => i18n::text_with(
+            "app-ws-closed-why",
+            [("code", code.to_string().into()), ("reason", reason.into())],
+        ),
     }
 }
 

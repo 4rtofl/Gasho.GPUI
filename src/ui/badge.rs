@@ -7,6 +7,7 @@
 
 use crate::ui::theme::rgb;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{SessionInfo, SessionStatus};
 use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, ElementId, Rgba, SharedString, div, prelude::*, px};
@@ -70,19 +71,20 @@ pub(super) fn status_badge(id: impl Into<ElementId>, s: &SessionInfo, failed: bo
     let id = id.into();
     if failed {
         let mark = icon("circle-alert", 12., Tone::Danger.colors().2).debug_selector(|| "status-failed".into());
-        return badge(id, Tone::Danger, None, "エラー".into(), None)
+        return badge(id, Tone::Danger, None, i18n::text("sidebar-state-failed").into(), None)
             .dot_element(mark)
             .into_any_element();
     }
-    let words = |tone, ping, words: &'static str| {
-        badge(id.clone(), tone, Some(ping), words.into(), Some(over)).into_any_element()
+    // `words`: the id of their text.
+    let words = |tone, ping, words: &str| {
+        badge(id.clone(), tone, Some(ping), i18n::text(words).into(), Some(over)).into_any_element()
     };
     if s.hibernation.as_deref() == Some("resuming") {
-        return words(Tone::Neutral, Ping::Pinging, "再開中");
+        return words(Tone::Neutral, Ping::Pinging, "sidebar-state-resuming");
     }
     match shown_status(s) {
-        SessionStatus::Waiting => words(Tone::Warning, Ping::Pinging, "確認待ち"),
-        SessionStatus::Unknown => words(Tone::Neutral, Ping::Still, "不明"),
+        SessionStatus::Waiting => words(Tone::Warning, Ping::Pinging, "sidebar-state-waiting"),
+        SessionStatus::Unknown => words(Tone::Neutral, Ping::Still, "common-unknown"),
         status => {
             let busy = status == SessionStatus::Busy;
             div()

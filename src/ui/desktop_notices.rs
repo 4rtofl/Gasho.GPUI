@@ -10,6 +10,7 @@ use std::collections::HashSet;
 #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
 use std::pin::Pin;
 
+use gasho_gpui::i18n;
 use gasho_gpui::notify::{self, Notice};
 use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
 use gasho_gpui::usage::now_ms;
@@ -138,7 +139,7 @@ impl Root {
     pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
         self.settings.notify_failed = told
             .err()
-            .map(|why| format!("この端末に通知を出せませんでした：{why}").into());
+            .map(|why| i18n::text_with("settings-notify-not-shown", [("why", why.into())]).into());
         cx.notify();
     }
 }
