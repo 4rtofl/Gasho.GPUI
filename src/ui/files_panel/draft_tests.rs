@@ -620,3 +620,117 @@ fn profile_typing_in_a_large_file() {
         );
     }
 }
+
+// After /clear, under the session's new ID (gasho-web's `moveFileDrafts`).
+
+/// notes.md of s1 being saved as `/clear` gives the session the ID s2, `elsewhere` with the session s3 open by then.
+fn cleared_while_saving(
+    app: &mut TestAppContext,
+    elsewhere: bool,
+) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>, String) {
+    let (root, cx, next) = notes(app, "after");
+    save(&root, cx);
+    let (request, ..) = sent(&next);
+    if elsewhere {
+        lists(&root, cx, true, json!([session("s1", &[]), session("s3", &[])]));
+        root.update(cx, |root, cx| root.open_session("m1", "s3", cx));
+    }
+    lists(&root, cx, true, json!([session("s2", &["s1"]), session("s3", &[])]));
+    if !elsewhere {
+        let asked = next();
+        assert_eq!(
+            (&asked["type"], &asked["sessionId"]),
+            (&json!("file.get"), &json!("s2"))
+        );
+    }
+    assert_eq!(editing(&root, cx, NOTES), None);
+    let saving = Editing {
+        saving: true,
+        ..typed("after")
+    };
+    assert_eq!(editing_in(&root, cx, "s2", NOTES), Some(saving));
+    (root, cx, next, request)
+}
+
+#[test]
+fn a_file_saved_as_its_session_is_cleared_is_no_longer_unsaved() {
+    let mut app = TestAppContext::single();
+    let (root, cx, next, request) = cleared_while_saving(&mut app, false);
+    // Read as it was before the save.
+    reads(&root, cx, "s2", NOTES, json!({}));
+    assert!(drawn(cx, "file-unsaved"));
+    save(&root, cx);
+    nothing_sent(&root, cx, &next);
+
+    answers(&root, cx, &request, written("h2"));
+    assert_eq!(editing_in(&root, cx, "s2", NOTES), Some(saved("after")));
+    assert!(!drawn(cx, "file-unsaved") && !unsaved_files(&root, cx));
+    assert!(!drawn(cx, "overwrite-panel-file"), "it changed by the save alone");
+
+    types(&root, cx, "later");
+    save(&root, cx);
+    let (_, text, base) = sent(&next);
+    assert_eq!((&*text, base.as_deref()), ("later", Some("h2")));
+}
+
+#[test]
+fn a_file_saved_as_its_session_is_cleared_with_another_open_is_no_longer_edited() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _next, request) = cleared_while_saving(&mut app, true);
+    assert!(unsaved_files(&root, cx));
+    answers(&root, cx, &request, written("h2"));
+    assert_eq!(editing_in(&root, cx, "s2", NOTES), None);
+    assert!(!unsaved_files(&root, cx));
+}
+
+#[test]
+fn a_save_not_done_as_its_session_is_cleared_says_why_under_its_new_id() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _next, request) = cleared_while_saving(&mut app, false);
+    answers(&root, cx, &request, json!({"ok": false, "conflict": true}));
+    let refused = Editing {
+        refused: true,
+        ..typed("after")
+    };
+    assert_eq!(editing_in(&root, cx, "s2", NOTES), Some(refused));
+
+    let mut app = TestAppContext::single();
+    let (root, cx, _next, _) = cleared_while_saving(&mut app, false);
+    let lost = ws::Event::Reconnecting { error: "lost".into() };
+    root.update(cx, |root, cx| root.ws_event(lost, cx));
+    let lost = Editing {
+        error: Some(result_lost().into()),
+        ..typed("after")
+    };
+    assert_eq!(editing_in(&root, cx, "s2", NOTES), Some(lost));
+}
+
+// Of many files, as which of the two stayed once went by the order of a `HashMap`.
+#[test]
+fn a_cleared_session_s_files_take_the_place_of_those_edited_under_its_new_id() {
+    let mut app = TestAppContext::single();
+    let (root, cx, next) = window(&mut app);
+    lists(&root, cx, true, json!([session("s1", &[]), session("s2", &[])]));
+    let paths: Vec<String> = (0..12).map(|i| format!("{i}.md")).collect();
+    for (session_id, text) in [("s2", "gives way"), ("s1", "moved")] {
+        root.update(cx, |root, cx| root.open_session("m1", session_id, cx));
+        for path in &paths {
+            opens(&root, cx, &next, path, json!({}));
+            click(cx, "edit-panel-file");
+            types(&root, cx, text);
+        }
+    }
+    for path in &paths {
+        assert_eq!(editing_in(&root, cx, "s2", path), Some(typed("gives way")));
+    }
+
+    lists(&root, cx, true, json!([session("s2", &["s1"])]));
+    for path in &paths {
+        assert_eq!(editing(&root, cx, path), None);
+        assert_eq!(editing_in(&root, cx, "s2", path), Some(typed("moved")), "{path}");
+    }
+    assert_eq!(
+        editor(&root, cx).read_with(cx, |input, _| input.text().to_owned()),
+        "moved"
+    );
+}
