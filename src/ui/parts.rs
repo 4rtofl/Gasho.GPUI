@@ -756,6 +756,7 @@ impl Root {
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
+        super::trial::follow_subtasks(self, cx);
         let key = self.conversation_key();
         if key.is_none() {
             // No conversation is drawn: its images are not kept for the layer.

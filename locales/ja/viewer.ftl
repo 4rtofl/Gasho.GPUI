@@ -68,7 +68,31 @@ viewer-archive-broken = ファイルを開けませんでした。圧縮ファ�
 viewer-archive-broken-file = 圧縮ファイルから取り出せませんでした。壊れている可能性があります。
 viewer-archive-no-file = リンクなど、中身を持たないものなので、開けません。
 
-## Of a file held by another, as by an archive
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = 添付 { $count } 件
+viewer-mail-no-subject = （件名なし）
+# Before what they are of, in a narrow column.
+viewer-mail-from = 差出人
+viewer-mail-to = 宛先
+viewer-mail-cc = Cc
+viewer-mail-date = 日時
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = 添付 { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = 本文に文字はありません。
+viewer-mail-only-rtf = 本文は、対応していない形式（RTF）なので表示できません。
+viewer-mail-sealed = 本文は、暗号化か電子署名の形式（S/MIME・PGP）なので表示できません。
+# Under the text.
+viewer-mail-cut = 本文が長いので、1MB までを表示しています。
+viewer-mail-broken = ファイルを開けませんでした。メールとして読めません。壊れている可能性があります。
+# Of an attachment, as those below.
+viewer-mail-broken-file = メールから取り出せませんでした。壊れている可能性があります。
+viewer-mail-no-contents = 中身がメールに入っていません。
+viewer-mail-embedded = 本文に埋め込まれた図や表なので、取り出せません。
+
+## Of a file held by another, as by an archive or a mail
 
 viewer-image-broken = 画像を表示できませんでした。壊れている可能性があります。
 viewer-image-too-large = 画像が大きすぎるので、表示しません。

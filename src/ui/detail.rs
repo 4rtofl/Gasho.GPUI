@@ -16,8 +16,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
 use gasho_gpui::state::{
-    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole,
+    MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::turns;
@@ -118,10 +118,20 @@ pub(super) enum VisualScope {
 
 impl Files {
     pub(super) fn of(live: &Live) -> Self {
-        let session = live.open_session().filter(|(m, _)| m.connected);
+        Self::of_session(live, live.open_session())
+    }
+
+    /// As [`Files::of`], of a conversation of `session`.
+    fn of_session(live: &Live, session: Option<(&MachineInfo, &SessionInfo)>) -> Self {
+        let github_refs = session.is_some_and(|(machine, session)| {
+            gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
+        });
+        let session = session.filter(|(m, _)| m.connected);
+        let in_panel = trial::Conversation::now().in_panel();
         Self {
             online: session.is_some(),
-            thumbnails: true,
+            // The panel only reads: what is opened over the window is of the open session.
+            thumbnails: !in_panel,
             at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
             narrow: false,
             wide: false,
@@ -130,9 +140,7 @@ impl Files {
             in_card: false,
             skills: false,
             data_table: gasho_gpui::trial::DATA_TABLES,
-            github_refs: live.open_session().is_some_and(|(machine, session)| {
-                gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
-            }),
+            github_refs: github_refs && !in_panel,
             visual_turn: VisualTurn::Past,
             turning: false,
         }
@@ -880,11 +888,15 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let Transcript {
+        machine, session_id, ..
+    } = &detail.transcript;
+    let session = live.machines.session(machine, session_id);
     let files = Files {
         narrow: view.narrow,
         wide: view.wide,
         window_height: view.window_height,
-        ..Files::of(live)
+        ..Files::of_session(live, session)
     };
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.as_ref().and_then(|_| live.pages()) {
@@ -1236,11 +1248,13 @@ fn render_transcript(
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
             let root = cx.entity().downgrade();
             let scroll = detail.scroll.clone();
+            let at = trial::Conversation::now();
             view.on_children_prepainted(move |_, _, cx| {
                 if near_transcript_top(scroll.offset().y, scroll.bounds().size.height) {
                     let root = root.clone();
                     cx.defer(move |cx| {
-                        root.update(cx, |root, cx| root.prefetch_older(cx)).ok();
+                        root.update(cx, |root, cx| at.on(root, |root| root.prefetch_older(cx)))
+                            .ok();
                     });
                 }
             })
@@ -1507,12 +1521,13 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
-    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
-    let under_viewer = super::trial::viewing_file(detail);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open, nor
+    // in a panel, whose list would open over the open session's conversation.
+    let hidden = trial::viewing_file(detail) || trial::Conversation::now().in_panel();
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
-            if under_viewer {
+            if hidden {
                 return;
             }
             let viewport = transcript.bounds();
@@ -2605,7 +2620,7 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let open: Option<OpenFile> = if !online {
+    let open: Option<OpenFile> = if !online || trial::Conversation::now().in_panel() {
         None
     } else if is_attached_image(name) {
         Some(Box::new(open_attachment(path, name)))
@@ -3571,9 +3586,12 @@ pub(super) fn render_markdown(
 /// Copies a code block of the open session's, which says it copied for a while.
 fn copies_code(cx: &Context<Root>) -> CopyCode {
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     Rc::new(move |key: &str, code: &str, cx: &mut App| {
-        root.update(cx, |root, cx| root.copy_code(key, code, COPIED_FOR, cx))
-            .ok();
+        root.update(cx, |root, cx| {
+            at.on(root, |root| root.copy_code(key, code, COPIED_FOR, cx))
+        })
+        .ok();
     })
 }
 
@@ -3648,8 +3666,10 @@ pub(super) fn reply_body(
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
     let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
-        root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
+        root.update(cx, |root, cx| at.on(root, |root| root.read_reply_image(src, cx)))
+            .ok();
     });
     markdown_view::body(
         key,
@@ -3740,7 +3760,11 @@ pub(super) fn render_sent(
     let (shown, listed, viewable) = sent_layout(sent);
     let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
     let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
-    let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
+    let opens = !trial::Conversation::now().in_panel();
+    let open = |path: &str| {
+        let at = viewable.iter().position(|v| v == path).filter(|_| opens);
+        at.map(|i| (viewable.clone(), i))
+    };
     let picture = |i: usize, file: &SentFile, cell: bool| {
         let id = format!("{key}-{i}");
         sent_picture(
@@ -3791,7 +3815,7 @@ pub(super) fn render_sent(
                     .gap(px(6.))
                     .children(chips.iter().enumerate().map(|(i, file)| {
                         let press = match file.kind {
-                            _ if !online => None,
+                            _ if !online || !opens => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
                             _ => Some(match opens_file(&file.path, file_name(&file.path)) {
                                 Some(open) => ChipPress::File(open),
@@ -3975,17 +3999,19 @@ fn sent_picture(
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
-                .tooltip(tooltip::text(press_to(
-                    "conversation-press-to-enlarge",
-                    file_name(path),
-                )))
-                .cursor_pointer()
-                .when_some(open, |b, (paths, index)| {
-                    stop.presses(
-                        b,
-                        BUTTON_KEYS,
-                        act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
-                    )
+                .map(|b| match open {
+                    Some((paths, index)) => stop
+                        .presses(
+                            b,
+                            BUTTON_KEYS,
+                            act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
+                        )
+                        .tooltip(tooltip::text(press_to(
+                            "conversation-press-to-enlarge",
+                            file_name(path),
+                        )))
+                        .cursor_pointer(),
+                    None => b.tooltip(tooltip::text(file_name(path).to_owned())),
                 })
                 .child(
                     canvas(

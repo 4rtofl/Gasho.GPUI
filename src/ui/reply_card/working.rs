@@ -19,20 +19,20 @@ use gasho_gpui::transcript_group::CallState;
 use gasho_gpui::turns;
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes};
 use gasho_gpui::work_steps::{self, WorkStep, WorkStepStatus};
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
+use gpui::{AnyElement, App, Context, FontWeight, Hsla, SharedString, Stateful, Window, div, prelude::*, px, relative};
 use web_time::Instant;
 
 use super::super::accordion::smooth_accordion;
 use super::super::agent_activity::{self, Activity, Look, Status};
-use super::super::anim::{self, HoverColorsExt, mix_oklab};
+use super::super::anim::{self, HoverColorsExt, Slots, mix_oklab};
 use super::super::detail::{chat_px, place, reply_body, tool_summary};
 use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::mono_text;
 use super::super::markdown_view::Look as MarkdownLook;
 use super::super::stepper::{self, Opens, StepState, StepperState};
-use super::super::tab_stops::{BUTTON_KEYS, act};
+use super::super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::super::theme::*;
-use super::super::tooltip;
+use super::super::{tooltip, trial};
 use super::{CardState, Drawn, LiveTurn, Root, Turn, WorkCall, activity_steps, call_of, closing_time, step_status};
 
 /// `leading-relaxed`.
@@ -408,7 +408,9 @@ fn work_steps_view(
                 Opens {
                     open,
                     content,
-                    toggle: Box::new(cx.listener(move |this, _, _, cx| this.toggle_work_step(&card, &step, cx))),
+                    toggle: Box::new(trial::heard(cx, move |this, _, _, cx| {
+                        this.toggle_work_step(&card, &step, cx)
+                    })),
                 }
             });
             stepper::Step {
@@ -578,7 +580,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
             .child(title),
         open,
         true,
-        cx.listener(move |this, _, _, cx| this.toggle_told(&toggle, cx)),
+        trial::heard(cx, move |this, _, _, cx| this.toggle_told(&toggle, cx)),
         body,
         cx,
     )
@@ -595,7 +597,8 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
 }
 
 /// The work the session runs in the background, in the conversation (`BackgroundList`), under `title`: each with how
-/// long it has run and its button that stops it; what the last stop said under them. None while nothing runs.
+/// long it has run and its button that stops it; what the last stop said under them, and the sessions it handed work to
+/// that are at it. None while nothing runs.
 pub(super) fn background_list(
     key: &str,
     live: &LiveTurn,
@@ -603,43 +606,20 @@ pub(super) fn background_list(
     drawn: &Drawn<'_>,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    if live.background.is_empty() {
+    let subtasks = trial::subtask_list(key, drawn, cx);
+    let runs = !live.background.is_empty();
+    if !runs && subtasks.is_none() {
         return None;
     }
     let scale = drawn.scale;
     let enabled = live.connected && live.stopping.is_none();
-    let header = div()
-        .min_h(px(32.))
-        .flex()
-        .items_center()
-        .gap_2()
-        // `motion-reduce:hidden`: the ping stays under the dot.
-        .child(place(
-            anim::pinging_dot(SharedString::from(format!("background-list-ping-{key}")), SKY_400, 8.),
-            drawn.layer,
-        ))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .tw_text_xs_by(scale)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_ON_GRAY())
-                .child(title),
-        )
-        .child(
-            div()
-                .flex_none()
-                .rounded_full()
-                .bg(alpha(FOREGROUND(), 0x14))
-                .px(px(6.))
-                .py(px(1.))
-                .text_size(px(10.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_ON_GRAY())
-                .tabular_nums()
-                .child(live.background.len().to_string()),
-        );
+    let header = list_heading(
+        format!("background-list-ping-{key}").into(),
+        title.into(),
+        live.background.len(),
+        scale,
+        drawn.layer,
+    );
     let rows = live.background.iter().map(|task| {
         let stopping = live
             .stopping
@@ -691,15 +671,53 @@ pub(super) fn background_list(
             .bg(alpha(FOREGROUND(), 0x05))
             .px_3()
             .py_2()
-            .child(header)
-            .child(div().flex().flex_col().children(rows))
+            .when(runs, |b| b.child(header).child(div().flex().flex_col().children(rows)))
             .children(said)
+            .children(subtasks)
             .into_any_element(),
     )
 }
 
-/// A task's button that stops it (`h-8 rounded-lg px-2.5 text-[12.5px] ring-1 ring-border`): red under the pointer,
-/// over `transition-[color,background-color]`; at 40% while it cannot.
+/// What heads a list of `count` that run, `title`, with its dot, which pings by the id `ping`.
+pub(in crate::ui) fn list_heading(
+    ping: SharedString,
+    title: SharedString,
+    count: usize,
+    scale: f32,
+    layer: Option<&Slots>,
+) -> gpui::Div {
+    div()
+        .min_h(px(32.))
+        .flex()
+        .items_center()
+        .gap_2()
+        // `motion-reduce:hidden`: the ping stays under the dot.
+        .child(place(anim::pinging_dot(ping, SKY_400, 8.), layer))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .tw_text_xs_by(scale)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(MUTED_ON_GRAY())
+                .child(title),
+        )
+        .child(
+            div()
+                .flex_none()
+                .rounded_full()
+                .bg(alpha(FOREGROUND(), 0x14))
+                .px(px(6.))
+                .py(px(1.))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(MUTED_ON_GRAY())
+                .tabular_nums()
+                .child(count.to_string()),
+        )
+}
+
+/// A task's button that stops it: red under the pointer.
 fn stop_button(
     key: &str,
     task: &BackgroundTask,
@@ -711,9 +729,35 @@ fn stop_button(
     let to = drawn.cards.live.session.clone();
     let name = format!("background-list-stop-{key}-{}", task.id);
     let stop = drawn.detail.stops.stop(name.clone(), cx);
-    div()
+    let button = div()
         .id(SharedString::from(name))
         .debug_selector(|| "background-list-stop".into())
+        .tooltip(tooltip::text(i18n::text("turns-task-stop-tip")));
+    row_button(
+        button,
+        SharedString::from(i18n::text(if stopping {
+            "turns-task-stopping"
+        } else {
+            "turns-task-stop"
+        })),
+        (alpha(RED_500, 0x1a).into(), DESTRUCTIVE_ON_RED().into()),
+        &stop,
+        enabled.then(|| act(cx, move |this, _, cx| this.stop_task(to.clone(), Some(id.clone()), cx))),
+    )
+}
+
+/// A button at the end of a row of the list (`h-8 rounded-lg px-2.5 text-[12.5px] ring-1 ring-border`): `button`, with
+/// its id, says `label` and does `act` at `stop`, its ground and its ink those given under the pointer, over
+/// `transition-[color,background-color]`; at 40% while it cannot (none).
+pub(in crate::ui) fn row_button<F: Fn(&mut Window, &mut App) + 'static>(
+    button: Stateful<gpui::Div>,
+    label: SharedString,
+    (ground, ink): (Hsla, Hsla),
+    stop: &Stop,
+    act: Option<F>,
+) -> impl IntoElement + use<F> {
+    let enabled = act.is_some();
+    button
         .relative()
         .flex_none()
         .h(px(32.))
@@ -724,7 +768,6 @@ fn stop_button(
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .tooltip(tooltip::text(i18n::text("turns-task-stop-tip")))
         // `ring-1 ring-border`: a line outside it, which takes no room.
         .child(
             div()
@@ -738,27 +781,15 @@ fn stop_button(
                 .border_color(border()),
         )
         // A `<button disabled>` is not tabbable.
-        .map(|b| {
-            if enabled {
-                stop.presses(
-                    b,
-                    BUTTON_KEYS,
-                    act(cx, move |this, _, cx| this.stop_task(to.clone(), Some(id.clone()), cx)),
-                )
-                .cursor_pointer()
-            } else {
-                b.opacity(0.4)
-            }
+        .map(|b| match act {
+            Some(act) => stop.presses(b, BUTTON_KEYS, act).cursor_pointer(),
+            None => b.opacity(0.4),
         })
         .hover_along(move |b, along| {
             let along = if enabled { along } else { 0. };
-            b.bg(mix_oklab(gpui::transparent_black(), alpha(RED_500, 0x1a).into(), along))
-                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE_ON_RED().into(), along))
-                .child(i18n::text(if stopping {
-                    "turns-task-stopping"
-                } else {
-                    "turns-task-stop"
-                }))
+            b.bg(mix_oklab(gpui::transparent_black(), ground, along))
+                .text_color(mix_oklab(FOREGROUND().into(), ink, along))
+                .child(label)
         })
         // `focus-visible:ring-2 focus-visible:ring-ring`.
         .focus_ring(enabled.then_some(&stop.focus))
