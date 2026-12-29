@@ -242,7 +242,9 @@ fn over_the_conversation_nothing_says_that_the_session_waits() {
         for (width, state) in [(1400., "header-state"), (700., "top-bar-state")] {
             let mut app = TestAppContext::single();
             let (root, cx, _) = window(&mut app, width, true, json!({"status": "busy"}));
-            assert!(drawn(cx, state), "{width}: that it works");
+            // Gasho Canary's header leaves the dot of one at work to its tab (4rtofl/Gasho.GPUI#1070).
+            let says = state != "header-state" || !cfg!(feature = "canary");
+            assert_eq!(drawn(cx, state), says, "{width}: that it works");
             change(&root, cx, true, waiting(request.clone()));
             for said in [state, "meta-waiting"] {
                 assert!(!drawn(cx, said), "{width}: {said}, {request}");

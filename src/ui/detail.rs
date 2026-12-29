@@ -526,6 +526,9 @@ pub struct View<'a> {
     pub focus_within: bool,
     /// The panel beside the session (the header lights what opens it).
     pub(super) panel: &'a SidePanel,
+    /// Where the header goes as an island, while it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: Option<&'a super::parts::Spot>,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -553,6 +556,8 @@ pub struct TranscriptView<'a> {
     pub(super) wide: bool,
     /// What the plugins put at the end of the latest reply's card and of the conversation.
     pub(super) ends: super::trial::ConversationEnds,
+    /// How much of its top is under the header, in px: what it holds starts under that.
+    pub(super) covered: f32,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -604,7 +609,7 @@ pub fn render(
             live,
             Some(detail),
             view.tabs,
-            (!view.narrow).then_some(view.header_open),
+            (!view.narrow && !super::trial::header_floats(&view)).then_some(view.header_open),
             view.popover,
             view.layers,
             view.controls_room,
@@ -613,7 +618,7 @@ pub fn render(
         ));
     let under = |b: Div| {
         b.when(view.header_open, |b| {
-            b.child(session_tabs::render_header(live, detail, &view, cx))
+            b.child(super::trial::session_header(live, detail, &view, footer_room.width, cx))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
@@ -901,7 +906,18 @@ pub(super) fn render_transcript_area(
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
+                live,
+                detail,
+                &pages,
+                files,
+                cards,
+                view.wide,
+                view.layer,
+                &view.ends,
+                view.covered,
+                scale,
+                clock,
+                cx,
             )
             .into_any_element()
         }
@@ -1268,7 +1284,7 @@ fn render_transcript(
         .gap_4()
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
-        .child(column(div().pt_4().child(top)))
+        .child(column(div().pt(px(16. + view.covered)).child(top)))
         .children(grouped.rows.iter().enumerate().map(|(index, row)| {
             let row = column(match (row, &view.cards) {
                 (
@@ -1421,6 +1437,7 @@ fn render_transcript(
             clock,
             detail,
             view.popover == Some(Popover::SentPrompts),
+            view.covered,
             scale,
             cx,
         ))
@@ -1505,6 +1522,7 @@ fn render_sent_prompts(
     clock: &Clock,
     detail: &Detail,
     open: bool,
+    covered: f32,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1638,7 +1656,7 @@ fn render_sent_prompts(
                 window,
                 cx,
             );
-            let pill_top = bounds.top() + px(6.);
+            let pill_top = bounds.top() + px(covered + 6.);
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),

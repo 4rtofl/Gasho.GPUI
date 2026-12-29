@@ -133,8 +133,10 @@ struct Held {
     _heads: Subscription,
 }
 
-/// The buttons and the tabs that open the views of their places, and what is drawn around them.
-pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
+/// What the plugins put in the header over a session themselves.
+pub(super) use added::header;
+/// The tabs that open the views of their place, and what is drawn around the views.
+pub(super) use panels::{heading, panel, tab_page, tabs};
 
 /// The drafts of a view on their way with a form, each by its key.
 type Drafts = Vec<(String, String)>;
@@ -164,7 +166,9 @@ pub(super) struct Views {
     told: told::Told,
     sent: deeds::Sent,
     /// Where the daemon parts ran last, for the views of a working server that is away.
-    ran: Ran,
+    pub(super) ran: Ran,
+    /// The buttons of the panels over a session.
+    pub(super) header: super::session_header::State,
     places: panels::Places,
     ends: ends::Ends,
     added: added::Added,

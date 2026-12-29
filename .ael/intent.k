@@ -45,7 +45,7 @@ ael.Constraint("three_platforms") {
     category = "platform"
     statement = "アプリは macOS（Apple シリコン）・Linux（x86_64）・Windows（x86_64）で build し、試験し、動かす。"
     description = "CI の clippy・test（linux-x64）、darwin-arm64、windows-x64 がそれぞれを確かめる（4rtofl/Gasho.GPUI#1）。"
-    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("primitives"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Constraint("builds_for_wasm32") {
@@ -53,7 +53,7 @@ ael.Constraint("builds_for_wasm32") {
     category = "platform"
     statement = "Gasho Canary（feature canary）は、wasm32-unknown-unknown でも、警告なしで組める。"
     description = "CI の Wasm（.github/workflows/wasm.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828）。"
-    scope = [ref.component("core"), ref.component("library"), ref.component("ui")]
+    scope = [ref.component("core"), ref.component("primitives"), ref.component("library"), ref.component("ui")]
 }
 
 ael.Invariant("starts_only_with_a_known_host") {

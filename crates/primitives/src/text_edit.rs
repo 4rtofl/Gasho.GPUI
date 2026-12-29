@@ -809,7 +809,7 @@ impl TextBuffer {
             return Cow::Borrowed(text);
         }
         let mut text = if self.multiline || self.keep_controls {
-            crate::file_text::normalize_newlines(text)
+            normalize_newlines(text)
         } else {
             Cow::Borrowed(text)
         };
@@ -955,6 +955,16 @@ impl TextBuffer {
             .map(|at| start + at)
             .find(|&at| at > offset)
             .unwrap_or(end)
+    }
+}
+
+/// `text` with its lines ended by `\n` alone. Not gasho-gpui-core's of the same name (`file_text`), which this crate is
+/// below.
+fn normalize_newlines(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
     }
 }
 

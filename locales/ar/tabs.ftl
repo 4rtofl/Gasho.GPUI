@@ -57,6 +57,8 @@ tabs-home = الرئيسية
 tabs-session-account = حساب هذه الجلسة (ليس الافتراضي)
 # { $model }: the model asked for through an API key.
 tabs-session-api = اتصال API لهذه الجلسة ({ $model })
+# Of a session whose account is not the default, after where it is.
+tabs-header-account = الحساب: { $account }
 tabs-files = الملفات
 tabs-files-tip = فتح الملفات في مجلد هذه الجلسة
 # { $ago }: how long ago, such as 3 hours ago.
@@ -70,9 +72,16 @@ tabs-repos = عدة مستودعات…
 tabs-repos-tip = اختر مستودعًا لفتحه على GitHub
 # Over the list of them.
 tabs-repos-count = المستودعات ({ $count })
+tabs-repo-on-github = فتح على GitHub
 tabs-repo-without-github = ليس على GitHub
 tabs-repo-without-github-tip = ليس له remote على GitHub (origin)
 tabs-branches = الفروع…
 tabs-branches-tip = فتح مخطط الفروع والتبديل بين المستودعات
 tabs-branch-tip = فتح مخطط الفروع
 tabs-branch-on-github = فتح على GitHub
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = لوحات المكوّنات الإضافية
+tabs-island-close = طي الترويسة

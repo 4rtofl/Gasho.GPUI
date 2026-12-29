@@ -46,6 +46,10 @@ settings-theme-plugin-note = يمكنك اختيار السمة في الإعد�
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = السمة سمة نظام الألوان ألوان
 
+settings-island-header = عرض الترويسة على شكل Dynamic Island
+settings-island-header-description = تطفو ترويسة شاشة الجلسة فوق المحادثة على شكل Dynamic Island. تكون مطوية عادةً، وتُفتح عند وضع المؤشر عليها. هذا الإعداد لهذا الجهاز فقط.
+settings-island-header-not-saved = تعذّر حفظ إعداد الترويسة. { $error }
+
 settings-text-size = حجم نص المحادثة
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = نص المحادثة في شاشة الجلسة. أما مربع الرسالة فلا يتغير. هذا الإعداد لهذا الجهاز فقط.

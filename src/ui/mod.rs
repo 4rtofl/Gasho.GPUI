@@ -92,6 +92,8 @@ mod screens;
 mod scrollbar;
 mod search_bar;
 mod select;
+#[cfg(feature = "canary")]
+mod session_header;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -153,7 +155,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model;
-use gasho_gpui::notify;
+use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
@@ -954,6 +956,37 @@ pub enum Popover {
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
     Plus,
+    /// The panels of a group of plugins' buttons, from its button in the header.
+    #[cfg(feature = "canary")]
+    PanelGroup,
+    /// The plugins' buttons gathered in the header as an island, from its 「…」.
+    #[cfg(feature = "canary")]
+    HeaderMore,
+}
+
+impl Popover {
+    /// Whether it took the keys from the message box as it opened, for the window's own ([`Root::key_down`]).
+    fn takes_keys(self) -> bool {
+        match self {
+            Self::SentPrompts | Self::EffortSlider | Self::Model | Self::Effort | Self::Tools | Self::Plus => true,
+            #[cfg(feature = "canary")]
+            Self::PanelGroup => true,
+            #[cfg(feature = "canary")]
+            Self::HeaderMore => false,
+            Self::History | Self::Usage | Self::Repos => false,
+        }
+    }
+
+    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
+    /// goes through.
+    fn holds_tab(self) -> bool {
+        match self {
+            Self::Usage => false,
+            #[cfg(feature = "canary")]
+            Self::HeaderMore => false,
+            _ => true,
+        }
+    }
 }
 
 /// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
@@ -1681,13 +1714,15 @@ impl Detail {
     }
 
     /// Scrolls the transcript to the message sent at `row`, as gasho-web's `scrollToSent`: smoothly, or at once where
-    /// the OS asks for less motion. Nothing scrolls when it is there already.
-    fn scroll_to_sent(&mut self, row: usize, now: Instant, reduced: bool) {
+    /// the OS asks for less motion. Nothing scrolls when it is there already. `covered`: how much of the transcript's top
+    /// is under the header.
+    fn scroll_to_sent(&mut self, row: usize, covered: Pixels, now: Instant, reduced: bool) {
         let Some(bounds) = self.scroll.bounds_for_item(row) else {
             return;
         };
         let offset = self.scroll.offset();
-        let to = detail::sent_offset(bounds.top() - self.scroll.bounds().top(), self.scroll.max_offset().y);
+        let top = bounds.top() - self.scroll.bounds().top() - covered;
+        let to = detail::sent_offset(top, self.scroll.max_offset().y);
         if (to - offset.y).abs() < px(1.) {
             return;
         }
@@ -2718,6 +2753,9 @@ pub struct Root {
     /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only where the trial feature ctrl-enter-send is Gasho's
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
+    /// The header over a session as an island, and whether it is one (header-island).
+    #[cfg(feature = "canary")]
+    island: session_header::Island,
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
@@ -2753,6 +2791,8 @@ impl Root {
         theme::set_egpui_theme(cx);
         #[cfg(feature = "canary")]
         let picked_theme = settings::themes::picked(saved.as_ref());
+        #[cfg(feature = "canary")]
+        let island = session_header::Island::new(settings::island::chosen(saved.as_ref()), cx);
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2975,6 +3015,8 @@ impl Root {
             chat_text_size,
             notify,
             ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            island,
             #[cfg(feature = "canary")]
             picked_theme,
             #[cfg(feature = "canary")]
@@ -5939,6 +5981,7 @@ impl Render for Root {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
+        trial::header_drawn(self);
         trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
@@ -6035,6 +6078,7 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
+            && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
             && !reply_visuals::table_searched(window)
@@ -6043,17 +6087,7 @@ impl Render for Root {
             && !trial::file_text_focused(self, window)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
-            && !(matches!(
-                self.popover,
-                Some(
-                    Popover::SentPrompts
-                        | Popover::EffortSlider
-                        | Popover::Model
-                        | Popover::Effort
-                        | Popover::Tools
-                        | Popover::Plus
-                )
-            ) && self.focus.is_focused(window))
+            && !(self.popover.is_some_and(Popover::takes_keys) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
             // The window has them for the card of what is asked.
@@ -6191,6 +6225,8 @@ impl Render for Root {
                     plus: self.plus_items(),
                     focus_within,
                     panel: &self.panel,
+                    #[cfg(feature = "canary")]
+                    island: self.island.spot(),
                 };
                 let transcript = self.parts.transcript();
                 let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
@@ -6480,25 +6516,25 @@ impl Root {
     fn on_notification_clicked(
         notification: &GashoNotification,
         cx: &mut Context<Self>,
-    ) -> impl FnOnce() + Send + 'static {
-        let (clicked, click) = async_channel::bounded::<()>(1);
+    ) -> impl FnOnce(Press) + Send + 'static {
+        let (clicked, click) = async_channel::bounded(1);
         let (id, machine, session_id) = (
             notification.id.clone(),
             notification.machine.clone(),
             notification.session_id.clone(),
         );
         cx.spawn(async move |this, cx| {
-            if click.recv().await.is_ok() {
+            if let Ok(press) = click.recv().await {
                 this.update(cx, |this, cx| {
-                    desktop_notices::bring_to_front(desktop_notices::ON_WINDOWS, cx);
+                    desktop_notices::bring_to_front(desktop_notices::BY_WINDOW, &press, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();
             }
         })
         .detach();
-        move || {
-            clicked.try_send(()).ok();
+        move |press| {
+            clicked.try_send(press).ok();
         }
     }
 }
@@ -7010,6 +7046,8 @@ impl Root {
             notify: &self.notify,
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
+            island: &self.island,
+            #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
             #[cfg(feature = "canary")]
             language: &self.language,
@@ -7448,8 +7486,10 @@ impl Root {
                         session,
                         &self.parts.root_motion,
                     ),
-                    toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
-                        .into_any_element(),
+                    toggle: (!trial::header_stays(self)).then(|| {
+                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
+                            .into_any_element()
+                    }),
                 }
             }
             _ => sidebar::TopBar::Logo,
@@ -7700,6 +7740,7 @@ impl Root {
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
+            "escape" if trial::escape_header(self, window, cx) => {}
             "escape" if self.popover.is_some() => self.close_popover(cx),
             // The bubble over the conversation closes, and the agent goes on.
             "escape" if trial::escape_plugin_views(self, window, cx) => {}
@@ -8848,7 +8889,9 @@ impl Root {
     }
 
     fn header_open(&self) -> bool {
-        if self.roomy() {
+        if trial::header_stays(self) {
+            true
+        } else if self.roomy() {
             self.header.roomy
         } else {
             self.header.small
@@ -8891,6 +8934,8 @@ impl Root {
                 | Popover::SentPrompts
                 | Popover::Repos
                 | Popover::Plus => {}
+                #[cfg(feature = "canary")]
+                Popover::PanelGroup | Popover::HeaderMore => {}
             }
         }
         cx.notify();
@@ -9463,8 +9508,9 @@ impl Root {
     /// Scrolls the transcript to the message sent at its `row`, and closes the list of them.
     fn pick_sent_prompt(&mut self, row: usize, cx: &mut Context<Self>) {
         let reduced = anim::motion_reduced(cx);
+        let covered = px(trial::header_over_conversation(self));
         if let Some(detail) = self.detail_mut() {
-            detail.scroll_to_sent(row, cx.background_executor().now(), reduced);
+            detail.scroll_to_sent(row, covered, cx.background_executor().now(), reduced);
         }
         self.close_popover(cx);
     }
@@ -10066,6 +10112,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            island_header: false,
                             language: None,
                             plugin_kept: Default::default(),
                             #[cfg(feature = "canary")]
@@ -10429,6 +10476,8 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            island: session_header::Island::new(false, cx),
             #[cfg(feature = "canary")]
             picked_theme: None,
             // On an OS in Japanese.

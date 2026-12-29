@@ -151,7 +151,7 @@ impl Root {
 
 /// What the plugins put in the header over the open session, after the rest of it: each as wide as what it holds, and
 /// none that holds nothing.
-pub(super) fn header(live: &Live, cx: &App) -> Vec<AnyElement> {
+pub(in crate::ui) fn header(live: &Live, cx: &App) -> Vec<AnyElement> {
     live.plugin_views
         .added
         .of(SESSION_HEADER)

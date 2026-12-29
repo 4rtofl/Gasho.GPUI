@@ -8,7 +8,7 @@
 // It needs cargo and rustup (rust-toolchain.toml), tar and curl. wasm-bindgen, of the version Cargo.lock has, and
 // wasm-opt are downloaded into target/web/tools and checked by their SHA-256.
 //
-// egpui 0.3.9 keeps std's Instant, which wasm32-unknown-unknown has none of, and compares it with GPUI's, which is
+// egpui 0.3.10 keeps std's Instant, which wasm32-unknown-unknown has none of, and compares it with GPUI's, which is
 // web-time's there: it is built from a copy of its crate that uses web-time's (4rtofl/Gasho.iOS#13). A computer's build
 // has none of this: Cargo.toml and Cargo.lock name egpui's own crate, and cargo runs here in a folder of its own
 // (target/web/workspace) with links to the source, whose Cargo.toml has the copy in egpui's place. Every other crate is
@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const WORK = path.join(ROOT, "target", "web");
 const TARGET = "wasm32-unknown-unknown";
-const EGPUI = "0.3.9";
+const EGPUI = "0.3.10";
 /** What cargo is run on: links to the repository's, beside a Cargo.toml and a Cargo.lock of its own. */
 export const LINKED = ["src", "crates", "assets", "locales", "build.rs", "rust-toolchain.toml"];
 
@@ -209,11 +209,11 @@ export function workspace(): string {
 }
 
 /**
- * How clippy is run in the folder `dir`: on both crates of the app, with the clippy.toml there. A crate in a folder of its
- * own (crates/core) is linked to the repository's, whose clippy.toml clippy would find first.
+ * How clippy is run in the folder `dir`: on the crates of the app, with the clippy.toml there. A crate in a folder of its
+ * own (in crates/) is linked to the repository's, whose clippy.toml clippy would find first.
  */
 export function clippy(dir: string): { args: string[]; env: Record<string, string> } {
-  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
+  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "-p", "gasho-gpui-primitives", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
 }
 
 function cargo(dir: string, command: string[], after: string[] = [], env: Record<string, string> = {}): void {

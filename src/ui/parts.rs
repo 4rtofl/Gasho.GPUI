@@ -79,6 +79,17 @@ pub(super) struct Part {
     draw: fn(&mut Root, &mut Window, &mut Context<Root>) -> AnyElement,
 }
 
+impl Part {
+    /// One of a feature with its own parts.
+    #[cfg(feature = "canary")]
+    pub(super) fn new(
+        root: WeakEntity<Root>,
+        draw: fn(&mut Root, &mut Window, &mut Context<Root>) -> AnyElement,
+    ) -> Self {
+        Self { root, draw }
+    }
+}
+
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
@@ -535,6 +546,7 @@ impl Shell {
                 under: parts.under_root().into_any_element(),
             })
             .child(parts.over_root.clone())
+            .children(super::trial::header_layer(root))
             .child(parts.dock_over_root())
             .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
@@ -719,6 +731,8 @@ struct ConversationKey {
     /// What the cards of Claude's replies say of the session, and what they keep of their own.
     cards: Option<reply_card::CardsOf>,
     reply_cards: u64,
+    /// How much of its top is under the header.
+    covered: f32,
 }
 
 impl Root {
@@ -770,6 +784,7 @@ impl Root {
             pages: live.shown_turns().is_some(),
             cards: reply_card::cards_of(live),
             reply_cards: detail.reply_cards.version(),
+            covered: super::trial::header_over_conversation(self),
         })
     }
 
@@ -777,6 +792,7 @@ impl Root {
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
         super::trial::follow_subtasks(self, cx);
+        super::trial::follow_header(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -832,6 +848,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
         ends: super::trial::conversation_ends(root),
+        covered: super::trial::header_over_conversation(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
@@ -1525,10 +1542,14 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
         let (over_root, over_popovers) = moving(&root, cx);
-        // Its row in the sidebar, its tab and the header over the conversation.
+        // Its row in the sidebar, its tab and, in Gasho, the header over the conversation.
         let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        for id in [row.as_str(), "tab-ping-s1", "header-ping"] {
-            assert!(over_root.iter().any(|laid| laid == id), "{id} in {over_root:?}");
+        for (id, pings) in [
+            (row.as_str(), true),
+            ("tab-ping-s1", true),
+            ("header-ping", !cfg!(feature = "canary")),
+        ] {
+            assert_eq!(over_root.iter().any(|laid| laid == id), pings, "{id} in {over_root:?}");
         }
         assert_eq!(over_popovers, Vec::<String>::new());
 
@@ -1549,7 +1570,8 @@ mod tests {
             })
         };
         for (status, hibernation, pings) in [
-            ("busy", None, true),
+            // Gasho Canary's header leaves its dot to its tab (4rtofl/Gasho.GPUI#1070).
+            ("busy", None, !cfg!(feature = "canary")),
             // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
             ("waiting", None, false),
             ("idle", Some("resuming"), true),

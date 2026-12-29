@@ -49,10 +49,10 @@ test("the folder cargo is run in has every crate of the workspace", () => {
 });
 
 // A crate's own folder leads clippy to the repository's clippy.toml, which has none of the web's lints.
-test("the web's clippy checks gasho-gpui-core too, with the lints of the web", () => {
+test("the web's clippy checks gasho-gpui-core and gasho-gpui-primitives too, with the lints of the web", () => {
   const { args, env } = clippy("/work");
   const packages = args.flatMap((arg, i) => (arg === "-p" ? [args[i + 1]] : []));
-  assert.deepEqual(packages, ["gasho-gpui", "gasho-gpui-core"]);
-  assert.ok(args.includes("--lib"), "gasho-gpui-core has a library alone");
+  assert.deepEqual(packages, ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives"]);
+  assert.ok(args.includes("--lib"), "the crates of crates/ have a library alone");
   assert.equal(env.CLIPPY_CONF_DIR, "/work");
 });
