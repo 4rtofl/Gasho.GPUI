@@ -1786,6 +1786,7 @@ mod pages {
 #[cfg(target_os = "linux")]
 pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1833,7 +1834,18 @@ pub(in crate::ui) mod window {
     /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
     /// others, as an older gasho-daemon does.
     fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::ZERO, files)
+    }
+
+    /// [`hub`], each of whose answers comes well after the window has nothing left to do: what is read of the window
+    /// before the answer came is seen to be.
+    fn slow_hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::from_millis(100), files)
+    }
+
+    fn hub_that_takes(time: Duration, files: &'static [(&'static str, &'static str)]) -> Server {
         Server::start(move |request| {
+            std::thread::sleep(time);
             match files.iter().find(|(name, _)| {
                 request.path.starts_with("/media/m1/s1?path=")
                     && request.path.trim_end_matches("&download=1").ends_with(name)
@@ -1906,6 +1918,15 @@ pub(in crate::ui) mod window {
 
     pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
         run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// The file being saved is told to go to `to`, and is there or is said not to be.
+    fn save_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: PathBuf) {
+        cx.simulate_new_path_selection(move |_| Some(to));
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().saving_file.is_none())
+        });
+        redraw(root, cx);
     }
 
     /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
@@ -2154,7 +2175,7 @@ pub(in crate::ui) mod window {
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
-        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -2170,8 +2191,7 @@ pub(in crate::ui) mod window {
         assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
-        cx.simulate_new_path_selection(|_| Some(saved.clone()));
-        redraw(&root, cx);
+        save_to(&root, cx, saved.clone());
         let said = format!("保存しました: {}", saved.display());
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(said.as_str()));
@@ -2187,6 +2207,11 @@ pub(in crate::ui) mod window {
             root.open_viewed_file_elsewhere(cx);
             root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
         });
+        // The Viewer of a.zip, which `redraw` would wait for, is gone.
+        run_until(cx, |cx| {
+            cx.opened_path()
+                .is_some_and(|file| file.file_name().unwrap() == "a.zip")
+        });
         redraw(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2198,15 +2223,14 @@ pub(in crate::ui) mod window {
     // One hid the other, and what the conversation says of anything else took their place.
     #[test]
     fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
-        let hub = hub(&[("a.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-save");
         let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
-        redraw(&root, cx);
+        save_to(&root, cx, nowhere.join("a.zip"));
         let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
         let failed = outcome(error.expect("there is no such folder").to_string());
         assert!(drawn(cx, failed), "{failed}");
@@ -6836,7 +6860,7 @@ pub(in crate::ui) mod window {
 
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             READER.set(Some(|| drawer("keys", 1, 0)));
             let text = format!("見て\n@{ATTACHED}a.PDF");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
@@ -6850,6 +6874,7 @@ pub(in crate::ui) mod window {
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-zoom 100%"));
             assert_eq!(at(&root, cx), "viewer:close");
@@ -6966,7 +6991,7 @@ pub(in crate::ui) mod window {
                 cx.notify();
             }
 
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
@@ -6983,6 +7008,7 @@ pub(in crate::ui) mod window {
             cx.update(|window, _| window.activate_window());
             tab_until(&root, cx, |at| at == "files:panel-file-viewer");
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
