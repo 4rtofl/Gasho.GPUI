@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The tests of gasho-gpui-core, in one program: each program of its own is linked with all the crate brings
+//! (4rtofl/Gasho.Epic#1730). A test that writes the environment is a program of its own beside this one, as
+//! `../app_part.rs` is.
+
+mod api_account;
+mod app_icon;
+mod attachment;
+mod browser;
+mod bulk_update;
+mod cloneable;
+mod config;
+mod dashboard;
+mod devices_cards;
+mod edition;
+mod emoji;
+mod folders;
+mod github_refs;
+mod graph_layout;
+mod http;
+mod hub;
+mod i18n;
+mod launch;
+mod markdown;
+mod model;
+mod model_catalog;
+mod orchestration;
+mod orchestration_handoff;
+mod orchestration_settings;
+mod outside;
+mod palette;
+mod pending;
+mod plugin;
+mod plugin_call;
+mod plugin_drafts;
+mod plugin_host;
+mod plugin_picker;
+mod plugin_tree;
+mod plugin_tree_2;
+mod plugin_views;
+mod prompt_history;
+mod question;
+mod reply_visual;
+mod reply_visual_check;
+mod session;
+mod session_list;
+mod slash;
+mod state;
+mod transcript_group;
+mod unified_diff;
+mod usage;
+mod worktree;
+mod ws;

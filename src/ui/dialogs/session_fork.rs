@@ -8,8 +8,10 @@
 //! stays in the dialog until 「閉じる」.
 
 use crate::ui::theme::rgb;
+use std::borrow::Cow;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::account_choices;
 use gasho_gpui::state::{AgentAccount, CODEX, ClientToHub, CommandResult, MachineInfo, SessionInfo};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*};
@@ -21,16 +23,16 @@ use super::super::input::TextInput;
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::theme::*;
 use super::super::tooltip;
-use super::{Control, Dialog, DialogFocus, LOST, Root, error_text, field_label, pressable_button, primary, secondary};
+use super::{Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary};
 
 /// The most a session's name takes, as gasho-daemon and the Gasho server check it (gasho-web's `MAX_SESSION_NAME`).
 pub const MAX_SESSION_NAME: usize = 60;
 
 /// The name a fork gets unless another is typed: the session's name and " のフォーク", as gasho-daemon names it
-/// (gasho-web's `forkName`).
+/// (gasho-web's `forkName`), in the language the screens are in.
 pub fn fork_name(of: &str) -> String {
-    const SUFFIX: &str = " のフォーク";
-    let room = MAX_SESSION_NAME - SUFFIX.encode_utf16().count();
+    let (before, after) = i18n::around("dialogs-fork-name-of", "name", []);
+    let room = MAX_SESSION_NAME.saturating_sub(before.encode_utf16().count() + after.encode_utf16().count());
     let mut units = 0;
     let kept: String = of
         .chars()
@@ -39,18 +41,18 @@ pub fn fork_name(of: &str) -> String {
             units <= room
         })
         .collect();
-    format!("{}{SUFFIX}", kept.trim_end())
+    format!("{before}{}{after}", kept.trim_end())
 }
 
 /// Why a name cannot be used, or none (gasho-web's `nameProblem`). Spaces around it do not count.
-pub fn name_problem(name: &str) -> Option<&'static str> {
+pub fn name_problem(name: &str) -> Option<Cow<'static, str>> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        Some("名前を入れてください。")
+        Some(i18n::text("dialogs-fork-name-empty"))
     } else if trimmed.encode_utf16().count() > MAX_SESSION_NAME {
-        Some("名前は60文字までです。")
+        Some(i18n::text("dialogs-fork-name-long"))
     } else if trimmed.chars().any(char::is_control) {
-        Some("名前に改行や制御文字は使えません。")
+        Some(i18n::text("dialogs-fork-name-control"))
     } else {
         None
     }
@@ -61,8 +63,9 @@ pub struct SessionFork {
     pub machine_name: String,
     pub session_id: String,
     pub cwd: String,
-    /// Where its name shows besides Gasho: Codex's own list, or the official app.
-    pub named_in: &'static str,
+    /// What its name's field is called, by its id: it says where the name shows besides Gasho, in Codex's own list or
+    /// the official app.
+    pub name_label: &'static str,
     /// The accounts it can start with, and the session's own among them (the one sent when none other is picked).
     pub accounts: Vec<(String, SharedString)>,
     pub own: Option<String>,
@@ -91,7 +94,7 @@ impl SessionFork {
             .map(|a| {
                 let name = account_choice_name(a);
                 let label = if Some(&a.id) == own.as_ref() {
-                    format!("{name}（元のセッションと同じ）")
+                    i18n::text_with("dialogs-fork-account-own", [("name", name.into())])
                 } else {
                     name
                 };
@@ -103,10 +106,10 @@ impl SessionFork {
             machine_name: machine.name.clone(),
             session_id: session.session_id.clone(),
             cwd: session.cwd.clone(),
-            named_in: if agent == CODEX {
-                "Codex にも"
+            name_label: if agent == CODEX {
+                "dialogs-fork-name-codex"
             } else {
-                "公式アプリにも"
+                "dialogs-fork-name"
             },
             accounts,
             own,
@@ -119,7 +122,7 @@ impl SessionFork {
 
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -127,14 +130,8 @@ impl SessionFork {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<(Option<String>, bool)> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            self.error = Some(
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("フォークできませんでした。")
-                    .to_owned()
-                    .into(),
-            );
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("dialogs-fork-failed").into());
+            self.error = Some(error.into());
             return Some((None, false));
         }
         self.notice = result.warning.clone().map(Into::into);
@@ -159,7 +156,10 @@ pub(super) fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let busy = d.busy.is_some();
-    let title = div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("フォーク");
+    let title = div()
+        .tw_text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(i18n::text("dialogs-fork-title"));
     if let Some(notice) = d.notice.clone() {
         return div()
             .flex()
@@ -170,7 +170,7 @@ pub(super) fn render(
                     .mt_2()
                     .tw_text_sm()
                     .text_color(MUTED_FG())
-                    .child("フォークしたセッションを開きました。"),
+                    .child(i18n::text("dialogs-fork-opened")),
             )
             .child(
                 div()
@@ -184,7 +184,7 @@ pub(super) fn render(
                     .child(notice),
             )
             .child(div().mt_5().flex().justify_end().child(pressable_button(
-                primary("session-fork-close", "閉じる", true),
+                primary("session-fork-close", i18n::text("common-close"), true),
                 focus.get(&Control::Confirm),
                 true,
                 cx,
@@ -200,7 +200,7 @@ pub(super) fn render(
     });
     let account = (!d.accounts.is_empty()).then(|| {
         div().mt_3().child(
-            field_label("アカウント").child(select(
+            field_label(i18n::text("common-account")).child(select(
                 "session-fork-account",
                 focus
                     .get(&Control::LaunchAccount)
@@ -226,7 +226,7 @@ pub(super) fn render(
                 .gap(gpui::px(6.))
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("会話をここまで引き継いだ新しいセッションを、同じフォルダーで起動します。元のセッションは、そのまま続けられます。")
+                .child(i18n::text("dialogs-fork-note"))
                 .child(
                     div()
                         .id("session-fork-place")
@@ -243,7 +243,7 @@ pub(super) fn render(
                 .mt_4()
                 // `disabled:opacity-60`, while the fork asked for waits.
                 .child(
-                    field_label(format!("新しいセッションの名前（{}この名前で出ます）", d.named_in))
+                    field_label(i18n::text(d.name_label))
                         .child(div().when(busy, |b| b.opacity(0.6)).child(field.clone())),
                 ),
         )
@@ -256,14 +256,22 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("session-fork-cancel", "キャンセル", !busy),
+                    secondary("session-fork-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary("session-fork-run", if busy { "起動しています…" } else { "フォークする" }, ready),
+                    primary(
+                        "session-fork-run",
+                        i18n::text(if busy {
+                            "dialogs-fork-running"
+                        } else {
+                            "dialogs-fork-run"
+                        }),
+                        ready,
+                    ),
                     focus.get(&Control::Confirm),
                     ready,
                     cx,
@@ -431,9 +439,12 @@ mod tests {
             fork_name(&format!("{} b", "a".repeat(53))),
             format!("{} のフォーク", "a".repeat(53))
         );
-        assert_eq!(name_problem("  "), Some("名前を入れてください。"));
-        assert_eq!(name_problem(&"a".repeat(61)), Some("名前は60文字までです。"));
-        assert_eq!(name_problem("a\u{7}b"), Some("名前に改行や制御文字は使えません。"));
+        assert_eq!(name_problem("  ").as_deref(), Some("名前を入れてください。"));
+        assert_eq!(name_problem(&"a".repeat(61)).as_deref(), Some("名前は60文字までです。"));
+        assert_eq!(
+            name_problem("a\u{7}b").as_deref(),
+            Some("名前に改行や制御文字は使えません。")
+        );
         assert_eq!(name_problem(" ok "), None);
     }
 }

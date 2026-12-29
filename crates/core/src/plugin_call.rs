@@ -12,7 +12,8 @@ use std::time::Duration;
 use serde_json::Value;
 use web_time::Instant;
 
-use crate::state::{ClientToHub, HubToClient, RESULT_LOST};
+use crate::i18n;
+use crate::state::{ClientToHub, HubToClient, result_lost};
 
 /// How long to wait for the answer: a little longer than gasho-hub waits for the longest method (120 s).
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(130);
@@ -82,8 +83,8 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Failed(why) => f.write_str(why),
-            Self::TimedOut => f.write_str("応答がありませんでした。"),
-            Self::Unknown => f.write_str(RESULT_LOST),
+            Self::TimedOut => f.write_str(&i18n::text("common-no-reply")),
+            Self::Unknown => f.write_str(&result_lost()),
         }
     }
 }

@@ -4,10 +4,11 @@
 
 //! Clearing the cookies and the data a session's browser keeps, from 「その他」 of the IntegratedBrowser.
 
+use gasho_gpui::i18n;
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::super::theme::*;
-use super::{Control, DialogFocus, LOST, Root, danger, error_text, pressable_button, secondary};
+use super::{Control, DialogFocus, Root, danger, error_text, pressable_button, secondary};
 
 pub struct BrowserData {
     /// The session's name.
@@ -41,7 +42,7 @@ impl BrowserData {
 
     pub fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(i18n::text("common-result-lost").into());
         }
     }
 }

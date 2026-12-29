@@ -6,11 +6,11 @@
 //! and the WebSocket of gasho-hub with the device's cookie, the settings kept, files, notifications and the badge. It
 //! puts them on `globalThis.gashoHost` before it starts the app; docs/web-host.md is what the two agreed on.
 
-use std::fmt::Write as _;
-
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+
+use crate::i18n;
 
 /// The `version` of docs/web-host.md this app knows.
 pub const VERSION: u32 = 1;
@@ -87,7 +87,7 @@ pub fn host() -> Result<GashoHost, String> {
     js_sys::global()
         .unchecked_into::<Page>()
         .gasho_host()
-        .ok_or_else(|| "ページに gashoHost がありません".to_owned())
+        .ok_or_else(|| i18n::text("app-page-no-host").into())
 }
 
 /// Whether this app can start in the page: its `gashoHost` is of the [`VERSION`] this app knows. Told to the page's
@@ -97,9 +97,12 @@ pub fn check() -> Result<(), String> {
     if version.as_f64() == Some(f64::from(VERSION)) {
         return Ok(());
     }
-    Err(format!(
-        "gashoHost の version が合いません（ページは {}、このアプリは {VERSION}）",
-        version.as_f64().map_or_else(|| "不明".to_owned(), |v| v.to_string())
+    let page = version
+        .as_f64()
+        .map_or_else(|| i18n::text("common-unknown"), |v| v.to_string().into());
+    Err(i18n::text_with(
+        "app-page-version",
+        [("page", page.into()), ("app", i18n::plain(VERSION))],
     ))
 }
 
@@ -118,9 +121,10 @@ pub fn tell_panics() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         before(info);
-        let mut message = String::from("アプリが止まりました: ");
-        write!(message, "{info}").ok();
-        failed(&message);
+        failed(&i18n::text_with(
+            "app-page-stopped",
+            [("error", info.to_string().into())],
+        ));
     }));
 }
 
@@ -143,7 +147,7 @@ pub fn reason(error: &JsValue) -> String {
     }
     match Reflect::get(error, &"message".into()).ok().and_then(|m| m.as_string()) {
         Some(message) if !message.is_empty() => message,
-        _ => "ページが理由を言いませんでした".to_owned(),
+        _ => i18n::text("app-page-no-reason").into(),
     }
 }
 

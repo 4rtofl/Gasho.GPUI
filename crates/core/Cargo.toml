@@ -47,7 +47,7 @@ futures = { version = "0.3", optional = true }
 # The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
 # what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
 # cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
-# wasm-plugins): Gasho is built without wasmtime (docs/canary.md). The root names it too, at the same commit.
+# wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
@@ -94,6 +94,9 @@ windows = { version = "0.61", features = ["Win32_System_Time", "Win32_UI_Windows
 # Windows, `windows` above with `Win32_System_Time`.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gasho-gpui-test-support = { path = "../test-support" }
 
 [dependencies.gasho-gpui-just-chat]
 path = "../../plugins/just-chat"

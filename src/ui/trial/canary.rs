@@ -4,6 +4,7 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
@@ -11,7 +12,7 @@ use gasho_gpui::config::Config;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -21,6 +22,8 @@ use gpui::{
 
 use super::super::anim::Hovered;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::files_panel::{Files, encoding};
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
@@ -90,7 +93,9 @@ pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
 /// those that follow).
-pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-panel")
+}
 
 /// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
 /// many buttons are at its right.
@@ -156,6 +161,90 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
+/// that follow)…
+pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
+    encoding::asked(root)
+}
+
+/// …whether the open session's working server takes one…
+pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
+    encoding::taken(live)
+}
+
+/// …the one an image of a reply is asked for in…
+pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
+    encoding::of_reply_file(live)
+}
+
+/// …whether the file is read again, as its working server comes back, only once it says it takes one…
+pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
+    encoding::awaited(root)
+}
+
+/// …which it now says…
+pub(in crate::ui) fn file_encodings_told(root: &mut Root, cx: &mut Context<Root>) {
+    encoding::told(root, cx);
+}
+
+/// …whether the answer that came for the file is not shown…
+pub(in crate::ui) fn file_answer_passed_over(
+    root: &mut Root,
+    file: Option<&FileContent>,
+    cx: &mut Context<Root>,
+) -> bool {
+    encoding::passed_over(root, file, cx)
+}
+
+/// …those picked, moved from the session `from` to `to`, its ID after /clear…
+pub(in crate::ui) fn move_file_encodings(files: &mut Files, machine: &str, from: &str, to: &str) {
+    encoding::move_picked(files, machine, from, to);
+}
+
+/// …the one picked, forgotten as the file is made anew…
+pub(in crate::ui) fn forget_file_encoding(files: &mut Files, machine: &str, session_id: &str, path: &str) {
+    encoding::forget(files, machine, session_id, path);
+}
+
+/// …whether its text is not UTF-8, which is not edited…
+pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
+    encoding::view_only(files)
+}
+
+/// …why it is not shown, where another can be picked (`offered`)…
+pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<Cow<'static, str>> {
+    encoding::unshown(files, offered)
+}
+
+/// …whether the keys are in the field where another is picked…
+pub(in crate::ui) fn file_encoding_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    encoding::focused(root, window, cx)
+}
+
+/// …and that field, in the file's line, and that the file is only looked at.
+pub(in crate::ui) fn file_encoding_in_line(
+    files: &Files,
+    offered: bool,
+    online: bool,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    encoding::in_line(files, offered, online, cx)
+}
+
+/// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
+pub(in crate::ui) use super::super::highlight::FileColors;
+
+/// …the text `text` of a code block said to be in `lang`, in its colors…
+pub(in crate::ui) fn code_text(detail: &Detail, lang: &str, text: SharedString, cx: &Context<Root>) -> MonoText {
+    let colors = detail.transcript_cache.code_colors.draw(lang, &text, cx);
+    mono_text(text).colored(colors)
+}
+
+/// …which the code blocks of `opened`, a session shown again, may have from before.
+pub(in crate::ui) fn share_code_colors(colors: &FileColors, opened: &mut Detail) {
+    opened.transcript_cache.code_colors = colors.blocks.clone();
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,

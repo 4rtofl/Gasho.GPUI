@@ -11,6 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,7 @@ use web_time::Instant;
 use crate::config::Device;
 pub use crate::http::Agent;
 use crate::http::{MAX_REDIRECTS, Response, SendError, Times, connection_cut};
+use crate::i18n;
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -130,9 +132,9 @@ pub enum ProtocolMismatch {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Unauthorized => f.write_str("この端末は登録されていません。"),
+            Error::Unauthorized => f.write_str(&i18n::text("app-hub-unauthorized")),
             Error::Protocol(mismatch) => mismatch.fmt(f),
-            Error::Unreachable => f.write_str("Gasho サーバーにつながりません。"),
+            Error::Unreachable => f.write_str(&i18n::text("app-hub-unreachable")),
             Error::NotFound(message) | Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
@@ -140,16 +142,18 @@ impl fmt::Display for Error {
 
 impl fmt::Display for ProtocolMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (protocol, reason) = match self {
-            Self::HubTooOld(protocol) => (protocol, "接続先の gasho-hub が古すぎます。"),
-            Self::HubTooNew(protocol) => (protocol, "この GPUI アプリが古すぎます。"),
+        let (id, protocol) = match self {
+            Self::HubTooOld(protocol) => ("app-hub-too-old", protocol),
+            Self::HubTooNew(protocol) => ("app-hub-too-new", protocol),
         };
-        write!(
-            f,
-            "{reason} 接続先の protocol は {protocol}、このアプリの対応範囲は {}〜{} です。",
-            PROTOCOLS.start(),
-            PROTOCOLS.end()
-        )
+        f.write_str(&i18n::text_with(
+            id,
+            [
+                ("protocol", i18n::plain(protocol)),
+                ("from", i18n::plain(PROTOCOLS.start())),
+                ("to", i18n::plain(PROTOCOLS.end())),
+            ],
+        ))
     }
 }
 
@@ -157,6 +161,24 @@ impl std::error::Error for Error {}
 
 fn other(message: impl Into<String>) -> Error {
     Error::Other(message.into())
+}
+
+/// The text `id`, which says its `$error`: `error`.
+fn failed(id: &str, error: impl fmt::Display) -> Error {
+    other(i18n::text_with(id, [("error", error.to_string().into())]))
+}
+
+/// The answer at `path` is not what gasho-hub answers there.
+fn odd_answer(path: &str) -> Error {
+    other(i18n::text_with("app-hub-odd-answer", [("path", path.into())]))
+}
+
+/// gasho-hub answered at `path` with `status`.
+fn returned(path: &str, status: u16) -> Error {
+    other(i18n::text_with(
+        "app-hub-status",
+        [("path", path.into()), ("status", i18n::plain(status))],
+    ))
 }
 
 /// An agent that hands every status back, so that 401 and gasho-hub's `{"error"}` can be read.
@@ -208,10 +230,13 @@ impl Releases {
             .agent
             .get(url)
             .call()
-            .map_err(|e| other(format!("配布元につながりません: {e}")))?;
+            .map_err(|e| failed("app-update-unreachable", e))?;
         match response.status().as_u16() {
             200 => Ok(response.into_body()),
-            status => Err(other(format!("配布元が {status} を返しました"))),
+            status => Err(other(i18n::text_with(
+                "app-update-status",
+                [("status", i18n::plain(status))],
+            ))),
         }
     }
 
@@ -221,7 +246,7 @@ impl Releases {
             .with_config()
             .limit(1 << 20)
             .read_to_string()
-            .map_err(|e| other(format!("配布元の答えを読めません: {e}")))
+            .map_err(|e| failed("app-update-answer-unread", e))
     }
 
     /// Gives `sink` what is at `url` as it comes, until it says no.
@@ -235,7 +260,7 @@ impl Releases {
                 Ok(n) if sink(&bytes[..n]) => {}
                 Ok(_) => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(other(format!("ダウンロードが途中で切れました: {e}"))),
+                Err(e) => return Err(failed("app-update-cut", e)),
             }
         }
     }
@@ -247,7 +272,7 @@ pub fn normalize_url(url: &str) -> Result<String, Error> {
     let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"));
     match rest {
         Some(rest) if !rest.is_empty() && !rest.contains(char::is_whitespace) => Ok(url.to_owned()),
-        _ => Err(other(format!("URL は http:// か https:// で始めてください: {url}"))),
+        _ => Err(other(i18n::text_with("app-hub-url", [("url", url.into())]))),
     }
 }
 
@@ -279,9 +304,6 @@ impl Lead {
         }
     }
 }
-
-/// Told where a registration is not taken by itself.
-const REGISTER_AGAIN: &str = "サーバーを移した場合は、新しい URL で登録し直してください。";
 
 /// Whether a registration at `from` may go on to `to` by itself: on the same host, whatever the port, and from http to
 /// https but not back, with no user's name in the URL.
@@ -350,13 +372,25 @@ async fn resolve_by(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
     };
     let hub = well_known(agent, &url, lead).await.map_err(|e| match e {
         Error::Unreachable => e,
-        e => other(format!("{url} は Gasho サーバーとして答えません（{first}）。{e}")),
+        e => other(i18n::text_with(
+            "app-hub-not-there",
+            [
+                ("url", url.as_str().into()),
+                ("why", first.to_string().into()),
+                ("then", e.to_string().into()),
+            ],
+        )),
     })?;
     match check_health_by(agent, &hub, lead).await {
         Ok(()) | Err(Error::Protocol(_)) => Ok(hub),
         Err(Error::Unreachable) => Err(Error::Unreachable),
-        Err(why) => Err(other(format!(
-            "{url} が案内した {hub} は Gasho サーバーとして答えません（{why}）"
+        Err(why) => Err(other(i18n::text_with(
+            "app-hub-not-where-told",
+            [
+                ("url", url.as_str().into()),
+                ("hub", hub.as_str().into()),
+                ("why", why.to_string().into()),
+            ],
         ))),
     }
 }
@@ -372,13 +406,15 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
         .map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if status != 200 {
-        return Err(other(format!("/api/health が {status} を返しました")));
+        return Err(returned("/api/health", status));
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
-    let health: Health =
-        serde_json::from_str(&body).map_err(|_| other("/api/health の答えが Gasho サーバーの形ではありません"))?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
+    let health: Health = serde_json::from_str(&body).map_err(|_| odd_answer("/api/health"))?;
     if !health.ok {
-        return Err(other("/api/health が ok: false を返しました"));
+        return Err(other(i18n::text_with(
+            "app-hub-not-ok",
+            [("path", "/api/health".into())],
+        )));
     }
     if health.protocol < *PROTOCOLS.start() {
         return Err(Error::Protocol(ProtocolMismatch::HubTooOld(health.protocol)));
@@ -396,7 +432,10 @@ pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
     let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
         return false;
     };
-    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
+    response.status() == 403
+        && read_body(&mut response)
+            .await
+            .is_ok_and(|body| body.trim() == "forbidden")
 }
 
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
@@ -406,17 +445,23 @@ async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
         .map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if is_redirection(status) {
-        return Err(other(format!(
-            "{WELL_KNOWN_PATH} の転送先には、自動では切り替えません。{REGISTER_AGAIN}"
+        return Err(other(i18n::text_with(
+            "app-hub-redirect-not-followed",
+            [("path", WELL_KNOWN_PATH.into())],
         )));
     }
     if status != 200 {
-        return Err(other(format!("{WELL_KNOWN_PATH} が {status} を返しました")));
+        return Err(returned(WELL_KNOWN_PATH, status));
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     let known: WellKnown = serde_json::from_str(&body)
-        .map_err(|_| other(format!("{WELL_KNOWN_PATH} の答えが JSON の {{\"hub\"}} ではありません")))?;
-    let no_url = || other(format!("{WELL_KNOWN_PATH} の hub が URL ではありません: {}", known.hub));
+        .map_err(|_| other(i18n::text_with("app-hub-not-json", [("path", WELL_KNOWN_PATH.into())])))?;
+    let no_url = || {
+        other(i18n::text_with(
+            "app-hub-not-url",
+            [("path", WELL_KNOWN_PATH.into()), ("value", known.hub.as_str().into())],
+        ))
+    };
     let hub = normalize_url(&known.hub).map_err(|_| no_url())?;
     // What this app asks of it is at gasho-hub's own paths (/api/…), so only its origin is kept, as gasho-web keeps of
     // the gasho-hub its /web/config.json names.
@@ -428,8 +473,9 @@ async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
             if Url::parse(url).is_ok_and(|from| stays_near(&from, &to)) {
                 Ok(hub)
             } else {
-                Err(other(format!(
-                    "{WELL_KNOWN_PATH} が案内した {hub} には、自動では切り替えません。{REGISTER_AGAIN}"
+                Err(other(i18n::text_with(
+                    "app-hub-not-followed",
+                    [("path", WELL_KNOWN_PATH.into()), ("hub", hub.into())],
                 )))
             }
         }
@@ -453,13 +499,12 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 201 {
-        return Err(refusal(&mut response));
+        return Err(refusal(&mut response).await);
     }
-    let (device_id, token) = device_cookie(response.headers("set-cookie"))
-        .ok_or_else(|| other("Gasho サーバーの答えに gasho_device の Cookie がありません"))?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
-    let paired: PairResponse =
-        serde_json::from_str(&body).map_err(|_| other("/api/pair の答えが Gasho サーバーの形ではありません"))?;
+    let (device_id, token) =
+        device_cookie(response.headers("set-cookie")).ok_or_else(|| other(i18n::text("app-hub-no-cookie")))?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
+    let paired: PairResponse = serde_json::from_str(&body).map_err(|_| odd_answer("/api/pair"))?;
     Ok(Device {
         device_id,
         token,
@@ -468,17 +513,21 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
 }
 
 /// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
-fn refusal(response: &mut Response) -> Error {
+async fn refusal(response: &mut Response) -> Error {
     let status = response.status();
     let said = read_body(response)
+        .await
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
         .map_or_else(|| response.reason().to_owned(), |b| b.error);
     match status {
-        429 => Error::Refused("試行が多すぎます。数分待ってから、もう一度入力してください。".into()),
-        _ if said.contains("code") => Error::Refused("コードが正しくないか、使用済みか、期限が切れています。".into()),
+        429 => Error::Refused(i18n::text("app-hub-refused-too-often").into()),
+        _ if said.contains("code") => Error::Refused(i18n::text("app-hub-refused-code").into()),
         401 => Error::Unauthorized,
-        status => Error::Refused(format!("エラー（{status}）：{said}")),
+        status => Error::Refused(i18n::text_with(
+            "app-hub-refused",
+            [("status", i18n::plain(status)), ("why", said.into())],
+        )),
     }
 }
 
@@ -507,10 +556,10 @@ pub async fn me(agent: &Agent, hub: &str, device: &Device) -> Result<Me, Error> 
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 200 {
-        return Err(status_error(&mut response));
+        return Err(status_error(&mut response).await);
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/me の答えが Gasho サーバーの形ではありません"))
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
+    serde_json::from_str(&body).map_err(|_| odd_answer("/api/me"))
 }
 
 /// Revokes `device`'s token at gasho-hub.
@@ -523,7 +572,7 @@ pub async fn logout(agent: &Agent, hub: &str, device: &Device) -> Result<(), Err
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 200 {
-        return Err(status_error(&mut response));
+        return Err(status_error(&mut response).await);
     }
     Ok(())
 }
@@ -536,9 +585,10 @@ pub async fn list_devices(agent: &Agent, server: &str, device: &Device) -> Resul
             .call()
             .await,
         200,
-    )?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/devices の答えが Gasho サーバーの形ではありません"))
+    )
+    .await?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
+    serde_json::from_str(&body).map_err(|_| odd_answer("/api/devices"))
 }
 
 pub async fn create_pairing_code(agent: &Agent, server: &str, device: &Device) -> Result<PairingCode, Error> {
@@ -550,9 +600,10 @@ pub async fn create_pairing_code(agent: &Agent, server: &str, device: &Device) -
             .send("{}")
             .await,
         201,
-    )?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
-    serde_json::from_str(&body).map_err(|_| other("/api/pairing-codes の答えが Gasho サーバーの形ではありません"))
+    )
+    .await?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
+    serde_json::from_str(&body).map_err(|_| odd_answer("/api/pairing-codes"))
 }
 
 pub async fn rename_device(agent: &Agent, server: &str, device: &Device, id: &str, name: &str) -> Result<(), Error> {
@@ -565,7 +616,8 @@ pub async fn rename_device(agent: &Agent, server: &str, device: &Device, id: &st
             .send(serde_json::json!({ "name": name }).to_string())
             .await,
         200,
-    )?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -580,15 +632,16 @@ pub async fn revoke_device(agent: &Agent, server: &str, device: &Device, id: &st
             .send("{}")
             .await,
         200,
-    )?;
+    )
+    .await?;
     Ok(())
 }
 
-fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
+async fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
     let mut response = response.map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if status != expected {
-        return Err(match status_error(&mut response) {
+        return Err(match status_error(&mut response).await {
             Error::Other(message) if status == 404 => Error::NotFound(message),
             error => error,
         });
@@ -658,7 +711,7 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    let stop = AtomicBool::new(false);
+    let stop = Arc::default();
     fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop).await
 }
 
@@ -667,16 +720,16 @@ pub async fn fetch_media_with_limit(
 fn cut_off(why: impl fmt::Display) -> String {
     let why = why.to_string();
     if why == connection_cut() {
-        "通信が途中で切れたか、読んでいる間にファイルが変わりました".into()
+        i18n::text("app-hub-file-cut-or-changed").into()
     } else {
         why
     }
 }
 
-/// `e`, for which gasho-hub did not begin to answer with a file: `failed`, when it had taken the request.
-fn unanswered(e: SendError, failed: &str) -> Error {
+/// `e`, for which gasho-hub did not begin to answer with a file: the text `id` of it, when it had taken the request.
+fn unanswered(e: SendError, id: &str) -> Error {
     if e.to_string() == connection_cut() {
-        other(format!("{failed}: {}", cut_off(e)))
+        failed(id, cut_off(e))
     } else {
         Error::Unreachable
     }
@@ -700,17 +753,16 @@ pub async fn media_size(
         .map_err(|_| Error::Unreachable)?;
     // An answer to HEAD has no body to say why.
     match response.status() {
-        200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
+        200 => content_length(&response).ok_or_else(|| other(i18n::text("app-hub-file-size-unknown"))),
         401 => Err(Error::Unauthorized),
-        403 => Err(Error::Refused(
-            "working server が、このファイルを読めませんでした（403）".into(),
-        )),
-        404 => Err(other("ファイルがありません（消されたか、移された）")),
-        503 => Err(other(
-            "working server がオフラインなので、ファイルを読めませんでした（503）",
-        )),
-        504 => Err(other("working server から応答がありませんでした（504）")),
-        status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
+        403 => Err(Error::Refused(i18n::text("app-hub-file-refused").into())),
+        404 => Err(other(i18n::text("app-hub-file-gone"))),
+        503 => Err(other(i18n::text("app-hub-file-offline"))),
+        504 => Err(other(i18n::text("app-hub-file-no-answer"))),
+        status => Err(other(i18n::text_with(
+            "app-hub-file-unread",
+            [("status", i18n::plain(status))],
+        ))),
     }
 }
 
@@ -725,7 +777,7 @@ pub async fn fetch_media_until(
     session_id: &str,
     path: &str,
     max_bytes: usize,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Media, Error> {
     let url = media_url(server, machine, session_id, path);
     fetch_picture(agent, url, device, max_bytes, stop).await
@@ -746,7 +798,7 @@ pub async fn fetch_plugin_asset(
         encode_uri_component(machine),
         encode_uri_component(plugin)
     );
-    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &AtomicBool::new(false)).await
+    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &Arc::default()).await
 }
 
 /// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`, and given up
@@ -756,7 +808,7 @@ async fn fetch_picture(
     url: String,
     device: &Device,
     max_bytes: usize,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Media, Error> {
     let mut response = agent
         .get(url)
@@ -764,22 +816,18 @@ async fn fetch_picture(
         .max_bytes(max_bytes as u64)
         .call()
         .await
-        .map_err(|e| unanswered(e, "ファイルを読み切れませんでした"))?;
+        .map_err(|e| unanswered(e, "app-hub-file-cut"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
     if status != 200 {
         // gasho-hub says why in plain text.
-        let why = read_body(&mut response).unwrap_or_default();
+        let why = read_body(&mut response).await.unwrap_or_default();
         let why = why.trim();
-        return Err(other(if why.is_empty() {
-            format!("ファイルを読めませんでした（{status}）")
-        } else {
-            format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
-        }));
+        return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
     }
-    read_media(&mut response, max_bytes, stop)
+    read_media(&mut response, max_bytes, stop).await
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
@@ -803,23 +851,24 @@ pub async fn fetch_component(
         .header("cookie", cookie(device))
         .call()
         .await
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|e| failed("app-hub-no-connection", e))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
     if status != 200 {
-        let why = read_body(&mut response).unwrap_or_default();
-        let why = why.trim();
-        return Err(other(if why.is_empty() {
-            format!("component を取れませんでした（{status}）")
-        } else {
-            format!("component を取れませんでした（{status}）: {}", clip(why, 200))
-        }));
+        let why = read_body(&mut response).await.unwrap_or_default();
+        return Err(refused(
+            "app-hub-component-refused",
+            "app-hub-component-refused-why",
+            status,
+            why.trim(),
+        ));
     }
     response
-        .read_to_limit(max_bytes)
-        .map_err(|e| other(format!("component を取れませんでした: {e}")))
+        .bytes_to_limit(max_bytes)
+        .await
+        .map_err(|e| failed("app-hub-component-failed", e))
 }
 
 /// An image on the web, at `url`, for a picture of Claude's Markdown: asked for as a
@@ -830,12 +879,15 @@ pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
         .max_bytes(MAX_MEDIA_BYTES as u64)
         .call()
         .await
-        .map_err(|e| other(format!("画像を読めませんでした: {e}")))?;
+        .map_err(|e| failed("app-hub-image-failed", e))?;
     let status = response.status();
     if status != 200 {
-        return Err(other(format!("画像を読めませんでした（{status}）")));
+        return Err(other(i18n::text_with(
+            "app-hub-image-unread",
+            [("status", i18n::plain(status))],
+        )));
     }
-    read_media(&mut response, MAX_MEDIA_BYTES, &AtomicBool::new(false))
+    read_media(&mut response, MAX_MEDIA_BYTES, &Arc::default()).await
 }
 
 /// How long the body of `response` is, as its server says.
@@ -845,11 +897,12 @@ fn content_length(response: &Response) -> Option<u64> {
 
 /// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
 /// set.
-fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> Result<Media, Error> {
+async fn read_media(response: &mut Response, max_bytes: usize, stop: &Arc<AtomicBool>) -> Result<Media, Error> {
     let too_large = || {
-        other(format!(
-            "ファイルが大きすぎます（上限 {} MiB）",
-            max_bytes / (1024 * 1024)
+        let limit = max_bytes / (1024 * 1024);
+        other(i18n::text_with(
+            "app-hub-file-too-large",
+            [("limit", i18n::plain(limit))],
         ))
     };
     if content_length(response).is_some_and(|l| l > max_bytes as u64) {
@@ -861,8 +914,9 @@ fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> R
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
     let bytes = response
-        .read_up_to(max_bytes as u64 + 1, stop)
-        .map_err(|e| other(format!("ファイルを読み切れませんでした: {}", cut_off(e))))?;
+        .bytes_up_to(max_bytes as u64 + 1, stop)
+        .await
+        .map_err(|e| failed("app-hub-file-cut", cut_off(e)))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
     }
@@ -887,25 +941,31 @@ pub async fn download_media(
         .header("cookie", cookie(device))
         .call()
         .await
-        .map_err(|e| unanswered(e, "ファイルを保存し切れませんでした"))?;
+        .map_err(|e| unanswered(e, "app-hub-save-cut"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
     if status != 200 {
-        let why = read_body(&mut response).unwrap_or_default();
+        let why = read_body(&mut response).await.unwrap_or_default();
         let why = why.trim();
-        return Err(other(if why.is_empty() {
-            format!("ファイルを取得できませんでした（{status}）")
-        } else {
-            format!("ファイルを取得できませんでした（{status}）: {}", clip(why, 200))
-        }));
+        return Err(refused(
+            "app-hub-download-failed",
+            "app-hub-download-failed-why",
+            status,
+            why,
+        ));
     }
-    write_whole(dest, |file| {
-        io::copy(&mut response.reader(), file)
-            .and_then(|n| file.flush().map(|()| n))
-            .map_err(|e| other(format!("ファイルを保存し切れませんでした: {}", cut_off(e))))
-    })
+    let dest = dest.to_owned();
+    response
+        .stream(move |body| {
+            write_whole(&dest, |file| {
+                io::copy(body, file)
+                    .and_then(|n| file.flush().map(|()| n))
+                    .map_err(|e| failed("app-hub-save-cut", cut_off(e)))
+            })
+        })
+        .await
 }
 
 /// Has `write` write the file `dest`, which it takes the place of once complete: it is staged into a sibling temporary
@@ -924,7 +984,7 @@ pub fn write_whole(dest: &Path, write: impl FnOnce(&mut File) -> Result<u64, Err
     drop(file);
     if let Err(e) = std::fs::rename(&tmp_path, dest) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(other(format!("保存先にファイルを配置できませんでした: {e}")));
+        return Err(failed("app-hub-save-not-placed", e));
     }
     Ok(written)
 }
@@ -949,10 +1009,20 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(other(format!("一時ファイルを作成できませんでした: {e}"))),
+            Err(e) => return Err(failed("app-hub-no-temporary-why", e)),
         }
     }
-    Err(other("一時ファイルを作成できませんでした"))
+    Err(other(i18n::text("app-hub-no-temporary")))
+}
+
+/// A file refused with `status`: the text `id`, or `id_why` with what gasho-hub says of it, `why`, where it says it.
+fn refused(id: &str, id_why: &str, status: u16, why: &str) -> Error {
+    let status = ("status", i18n::plain(status));
+    other(if why.is_empty() {
+        i18n::text_with(id, [status])
+    } else {
+        i18n::text_with(id_why, [status, ("why", clip(why, 200).into())])
+    })
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -962,22 +1032,32 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-fn status_error(response: &mut Response) -> Error {
+async fn status_error(response: &mut Response) -> Error {
     let status = response.status();
     if status == 401 {
         return Error::Unauthorized;
     }
     match read_body(response)
+        .await
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
     {
-        Some(body) => other(format!("Gasho サーバーが {status} を返しました: {}", body.error)),
-        None => other(format!("Gasho サーバーが {status} を返しました")),
+        Some(body) => other(i18n::text_with(
+            "app-hub-status-why",
+            [("status", i18n::plain(status)), ("why", body.error.into())],
+        )),
+        None => other(i18n::text_with(
+            "app-hub-status-alone",
+            [("status", i18n::plain(status))],
+        )),
     }
 }
 
-fn read_body(response: &mut Response) -> Result<String, String> {
-    response.read_to_string().map_err(|e| format!("答えを読めません: {e}"))
+async fn read_body(response: &mut Response) -> Result<String, String> {
+    response
+        .text()
+        .await
+        .map_err(|e| i18n::text_with("app-hub-answer-unread", [("error", e.into())]))
 }
 
 /// A branch's page on GitHub: each part of its name between "/" encoded, so that a "#" or a "?" in it stays in the name.

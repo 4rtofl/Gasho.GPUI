@@ -14,9 +14,10 @@
 
 use std::collections::BTreeMap;
 
+use gasho_gpui::i18n;
 use gasho_gpui::palette::fold;
-use gasho_gpui::plugin::{Contribution, PartKind, PluginAt, When};
-use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, slot, sources};
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, on_machine, over_session, slot};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::worktree;
 use gpui::{AnyElement, App, Context, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
@@ -37,8 +38,6 @@ use super::{Views, added, plugin};
 
 /// The padding of a view in its place (gasho-web's `p-4`).
 const PADDING: f32 = 16.;
-const NO_PANEL: &str = "このパネルはありません。";
-const NO_VIEW: &str = "この画面はありません。";
 
 /// The two places, each showing a view at most.
 #[derive(Clone, Copy, Debug)]
@@ -141,7 +140,7 @@ struct Opener {
 fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo>) -> Vec<Opener> {
     let mut openers: Vec<(String, Opener)> = contributed(&live.machines.plugins, place, true)
         .into_iter()
-        .filter(|item| session.is_none_or(|session| over(&item.contribution, session)))
+        .filter(|item| session.is_none_or(|session| over_session(&item.contribution, session)))
         .filter_map(|item| {
             let name = fold(plugin(live, &item.plugin)?.name());
             let label = item.contribution.label.clone()?;
@@ -176,37 +175,10 @@ impl Opener {
     }
 }
 
-/// Whether the button of a panel is over `session`: by its agent, and by its repository.
-fn over(panel: &Contribution, session: &SessionInfo) -> bool {
-    let on_github = || session.github.is_some() || session.repos.iter().any(|repo| repo.github.is_some());
-    let of_agent = |agents: &Vec<String>| agents.iter().any(|agent| agent == session.agent());
-    (panel.when != Some(When::Github) || on_github()) && panel.agents.as_ref().is_none_or(of_agent)
-}
-
-/// Whether `item` is of `machine`: its daemon part's component is there (one that does not run now has its view say why),
-/// or was and is away for a while, or another of its parts draws it.
+/// Whether `item` is of `machine` ([`on_machine`]).
 pub(super) fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
-    let Some(info) = plugin(live, &item.plugin) else {
-        return false;
-    };
-    let by_daemon = match &item.contribution.parts {
-        Some(parts) => parts.contains(&PartKind::Daemon),
-        None => item.place_part == PartKind::Daemon,
-    };
-    let away = || {
-        let server = live.machines.list.iter().find(|server| server.id == machine);
-        server.is_some_and(|server| live.plugin_views.ran.away(info, server))
-    };
-    (by_daemon && (info.daemon.get(machine).is_some_and(|daemon| daemon.wasm) || away()))
-        || !sources(
-            info,
-            &item.contribution,
-            item.place_part,
-            true,
-            &live.machines.list,
-            Some(machine),
-        )
-        .is_empty()
+    let (machines, ran) = (&live.machines.list, &live.plugin_views.ran);
+    plugin(live, &item.plugin).is_some_and(|info| on_machine(info, item, machines, ran, machine))
 }
 
 /// The contribution `at` is of, while its plugin is there and enabled.
@@ -498,7 +470,7 @@ impl Root {
         let plugin = from.plugin.clone();
         let at = PluginAt { plugin, id, params };
         if !self.has_place(Kind::Panel, &at) {
-            self.plugin_toast(NO_PANEL.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-panel").into(), cx);
             return;
         }
         let left = self.place();
@@ -539,7 +511,7 @@ impl Root {
             self.go(tab, cx);
             self.leave_plugin_detail(cx);
         } else {
-            self.plugin_toast(NO_VIEW.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-view").into(), cx);
         }
     }
 
@@ -549,7 +521,8 @@ impl Root {
 }
 
 /// The plugins' items over `session` of `machine`, each at its order among the rest of the header: the buttons that open
-/// their panels, of which `panel` is the one open, and, last, what they add to the header themselves.
+/// their panels, of which `panel` is the one open, and, last, what they add to the header themselves. Those of a group
+/// (`plugin_views::header_items`) are each on its own all the same.
 pub(in crate::ui) fn buttons(
     live: &Live,
     machine: &MachineInfo,

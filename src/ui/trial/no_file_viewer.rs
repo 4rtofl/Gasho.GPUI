@@ -4,9 +4,11 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, SharedString, Size, Window};
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size, Window,
+};
 
-use super::super::tab_stops::Stop;
+use super::super::tab_stops::{Stop, Stops};
 use super::super::{Detail, Root};
 use super::OpenFile;
 
@@ -19,7 +21,11 @@ pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
     false
 }
 
-pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
+pub(in crate::ui) fn viewing_mail(_: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window) -> bool {
     false
 }
 
@@ -27,7 +33,7 @@ pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &mut Window
     false
 }
 
-pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
+pub(in crate::ui) fn picked_of_viewed_file(_: &Root, _: &App) -> Option<String> {
     None
 }
 
@@ -70,4 +76,28 @@ pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _:
 
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Context<Root>) -> Option<AnyElement> {
     None
+}
+
+/// The panel shows a text as its lines, as Markdown or as a picture, and as nothing else.
+#[derive(Default)]
+pub(in crate::ui) struct PanelView;
+
+impl PanelView {
+    pub(in crate::ui) fn read(
+        &mut self,
+        _path: &str,
+        _text: Option<&SharedString>,
+        _: &Stops,
+        _: &ScrollHandle,
+        _: &mut Context<Root>,
+    ) {
+    }
+
+    pub(in crate::ui) fn is_drawn(&self) -> bool {
+        false
+    }
+
+    pub(in crate::ui) fn render(&self, _height: f32) -> Option<AnyElement> {
+        None
+    }
 }

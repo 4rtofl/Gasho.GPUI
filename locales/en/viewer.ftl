@@ -44,6 +44,22 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A sound
+
+viewer-play = Play
+viewer-pause = Pause
+# { $why }: one of the texts below.
+viewer-sound-not-played = Can’t play the sound. { $why }
+viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
+viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.
+viewer-sound-reader-stopped = The process that reads the sound stopped partway.
+viewer-sound-no-device = No audio output device was found.
+viewer-sound-device-busy = Another app is using the audio output device.
+# { $error }: as the OS says it.
+viewer-sound-device-failed = Couldn’t use the audio output device ({ $error }).
+# On Linux.
+viewer-sound-no-library = This device doesn’t have the library for playing sound (libasound.so.2).
+
 ## Of an archive
 
 # Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
@@ -66,7 +82,34 @@ viewer-archive-broken = Couldn’t open the file. It can’t be read as an archi
 viewer-archive-broken-file = Couldn’t extract the file from the archive. It may be damaged.
 viewer-archive-no-file = Can’t open this, because it’s a link or something else with no contents of its own.
 
-## Of a file held by another, as by an archive
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] { $count } attachment
+   *[other] { $count } attachments
+}
+viewer-mail-no-subject = (No subject)
+# Before what they are of, in a narrow column.
+viewer-mail-from = From
+viewer-mail-to = To
+viewer-mail-cc = Cc
+viewer-mail-date = Date
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = Attachment { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = There is no text in this email.
+viewer-mail-only-rtf = Can’t show the text of this email, because it’s in an unsupported format (RTF).
+viewer-mail-sealed = Can’t show the text of this email, because it’s encrypted or digitally signed (S/MIME or PGP).
+# Under the text.
+viewer-mail-cut = The text is long, so only the first 1 MB is shown.
+viewer-mail-broken = Couldn’t open the file. It can’t be read as an email, and may be damaged.
+# Of an attachment, as those below.
+viewer-mail-broken-file = Couldn’t extract the file from the email. It may be damaged.
+viewer-mail-no-contents = The contents of this file aren’t in the email.
+viewer-mail-embedded = Can’t extract this, because it’s a figure or table embedded in the text.
+
+## Of a file held by another, as by an archive or a mail
 
 viewer-image-broken = Couldn’t show the image. It may be damaged.
 viewer-image-too-large = This image is too large, so it isn’t shown.
@@ -90,6 +133,14 @@ viewer-page-drawing = Drawing the page…
 viewer-page-not-shown-short = Can’t draw
 viewer-page-drawing-short = Wait…
 
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = Couldn’t open the file. It can’t be read as a Word file, and may be damaged or in another format.
+viewer-word-no-text = Couldn’t open the file. No text can be read from it. It may be damaged, or contain only images.
+viewer-word-95 = Couldn’t open the file. Text can’t be read from files made in Word 95 in Japanese and some other languages.
+# Under the pages of a .doc.
+viewer-word-doc-note = This file is in an old Word format, so only its body text and tables are shown. It looks different from the original.
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = Zoom level
@@ -111,3 +162,13 @@ viewer-table-cut = { $count ->
     [one] This table is large, so only the first { $count } row is shown.
    *[other] This table is large, so only the first { $count } rows are shown.
 }
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = { $count ->
+    [one] This table is large, so only part of the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown, the last of them in part.
+}
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = Row { $row } · { $column }
