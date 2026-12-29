@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Listing};
 use super::mail::{self, Mail};
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, excel};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, excel, word};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,10 +71,24 @@ static FORMATS: &[Format] = &[
     },
     Format {
         id: "pdf",
-        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        takes: |name| has_extension(name, &["pdf"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(Ok),
+    },
+    Format {
+        id: "docx",
+        takes: |name| has_extension(name, &["docx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_docx),
+    },
+    Format {
+        id: "doc",
+        takes: |name| has_extension(name, &["doc"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_doc),
     },
     Format {
         id: "excel",
@@ -139,11 +153,16 @@ impl Format {
 
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
     pub(super) fn is_in(&self, text: &str) -> bool {
-        matches!(self.reads, Reads::Pages(_)) && text.contains("%PDF")
+        self.id == "pdf" && text.contains("%PDF")
     }
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// The id of what is said under the pages of a file that do not look as in the app that made it.
+    pub(super) fn note(&self) -> Option<&'static str> {
+        (self.id == "doc").then_some("viewer-word-doc-note")
     }
 }
 
