@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
@@ -31,8 +32,19 @@ use super::super::settings::{self, Page, Settings, item_look, language, modal, t
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, slash_commands, touch, week_pace,
+    scheduled, session_header as header, slash_commands, touch, week_pace,
 };
+
+/// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar).
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    header::render(live, detail, view, width, cx)
+}
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」

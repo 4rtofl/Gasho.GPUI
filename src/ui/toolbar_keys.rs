@@ -381,6 +381,8 @@ impl Root {
             Some(Popover::Effort) => Some(self.effort_menu_key(key, keystroke, window, cx)),
             Some(Popover::Tools) => Some(self.tools_menu_key(key, keystroke, window, cx)),
             Some(Popover::Plus) => Some(self.plus_menu_key(key, m.shift, window, cx)),
+            #[cfg(feature = "canary")]
+            Some(Popover::PanelGroup) => Some(self.panel_group_key(key, m.shift, window, cx)),
             _ => None,
         };
         if let Some(taken) = by_list {

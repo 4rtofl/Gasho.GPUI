@@ -84,10 +84,13 @@ fn the_header_is_one_row_of_where_the_session_is_its_state_its_use_and_the_butto
     }
 }
 
-/// 4rtofl/Gasho.GPUI#1070 (6): several repositories are picked from where the name of the one is.
+/// 4rtofl/Gasho.GPUI#1070 (6): several repositories are listed from where the name of the one is, and the one picked opens
+/// on GitHub.
 #[test]
 fn several_repositories_are_picked_from_where_the_repository_s_name_is() {
-    let repos = json!({"repos": [{"path": "/home/a/repo/a", "branch": "dev"}, {"path": "/home/a/repo/b"}]});
+    let github = json!({"owner": "o", "name": "a", "url": "https://github.com/o/a"});
+    let a = json!({"path": "/home/a/repo/a", "branch": "dev", "github": github});
+    let repos = json!({"repos": [a, {"path": "/home/a/repo/b"}]});
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, repos, json!({}));
     for width in [1400., 800.] {
@@ -102,6 +105,12 @@ fn several_repositories_are_picked_from_where_the_repository_s_name_is() {
             std::thread::sleep(std::time::Duration::from_millis(310));
         }
     }
+    cx.simulate_click(laid(cx, "meta-repos").center(), Default::default());
+    cx.run_until_parked();
+    cx.simulate_click(laid(cx, "repo-pick-0").center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/o/a"));
+    assert!(cx.debug_bounds("repos-popover").is_none());
 }
 
 /// 4rtofl/Gasho.GPUI#1070 (7).

@@ -27,7 +27,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::folders::daemon_at_least;
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
@@ -37,19 +39,25 @@ use gasho_gpui::state::{
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, WorktreeEntry, basename, shown_status};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::worktree::basename;
+use gasho_gpui::worktree::{self, WorktreeEntry, shown_status};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
     prelude::*, px, size,
 };
 
+#[cfg(not(feature = "canary"))]
+use super::SidePanel;
 use super::accounts::{account_choice_name, account_name};
-use super::anim::{
-    self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon,
-};
+#[cfg(not(feature = "canary"))]
+use super::anim::GroupHoverExt;
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon};
 use super::badge;
+#[cfg(not(feature = "canary"))]
 use super::builtin_plugins::TERMINAL_TEST;
+#[cfg(not(feature = "canary"))]
 use super::detail::View;
 use super::dialogs::Menu;
 use super::focus_ring::focus_visible;
@@ -62,7 +70,7 @@ use super::tab_stops::{KeyedExt, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::touch;
-use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
+use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
 /// each worktree's were left in.
@@ -567,6 +575,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
 }
 
 /// A round button of an icon, in the muted color that brightens under the mouse.
+#[cfg(not(feature = "canary"))]
 pub fn icon_button(
     id: impl Into<gpui::ElementId>,
     name: &'static str,
@@ -577,6 +586,7 @@ pub fn icon_button(
 }
 
 /// [`icon_button`] without its icon.
+#[cfg(not(feature = "canary"))]
 fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
     icon_face(id, box_px).hover_now(lit_icon_box)
 }
@@ -597,7 +607,7 @@ fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>
         })
 }
 
-/// [`icon_box`] at rest.
+/// The box of a button of an icon, at rest.
 fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -612,6 +622,7 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
 }
 
 /// [`icon_box`] under the pointer.
+#[cfg(not(feature = "canary"))]
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
     b.bg(HIGHLIGHT()).text_color(FOREGROUND())
 }
@@ -1792,6 +1803,8 @@ fn render_history(
         })
 }
 
+/// The header of Gasho. Gasho Canary's is `session_header`'s.
+#[cfg(not(feature = "canary"))]
 pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context<Root>) -> impl IntoElement + use<> {
     let over = view.layers.root;
     // The window is narrow: the top bar has the session's name and state.
@@ -1937,6 +1950,7 @@ pub(super) fn status_badge(
 
 /// What the session is in, under its name (gasho-web's line of the header): its repositories, or its repository and
 /// branch, its files, its pull requests, when it was last used, its cost.
+#[cfg(not(feature = "canary"))]
 fn render_meta(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -2131,9 +2145,29 @@ fn render_meta(
         .children(plugins.map(|(_, item)| item))
 }
 
-/// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
-/// picking one opens it on GitHub.
+/// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder.
+#[cfg(not(feature = "canary"))]
 fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            div()
+                .id("meta-repos")
+                .debug_selector(|| "meta-repos".into())
+                .cursor_pointer()
+                .when(open, |b| b.text_color(FOREGROUND()))
+                .tooltip(tooltip::text(i18n::text("tabs-repos-tip")))
+                .hover_now(|b| b.text_color(FOREGROUND()).underline())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
+                .child(i18n::text("tabs-repos")),
+        )
+        .when(open, |b| b.child(repo_list(repos, 16., cx)))
+}
+
+/// The repositories in the session's folder, 6px under what opened them, `under` px high: picking one opens it on
+/// GitHub.
+pub(super) fn repo_list(repos: &[SessionRepo], under: f32, cx: &Context<Root>) -> impl IntoElement + use<> {
     let text = |repo: &SessionRepo, muted: bool| {
         let detail = [
             repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
@@ -2195,69 +2229,51 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .into_any_element(),
         }
     });
-    div()
-        .relative()
-        .flex_none()
-        .child(
-            div()
-                .id("meta-repos")
-                .debug_selector(|| "meta-repos".into())
-                .cursor_pointer()
-                .when(open, |b| b.text_color(FOREGROUND()))
-                .tooltip(tooltip::text(i18n::text("tabs-repos-tip")))
-                .hover_now(|b| b.text_color(FOREGROUND()).underline())
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
-                .child(i18n::text("tabs-repos")),
-        )
-        .when(open, |b| {
-            b.child(
-                deferred(touch::fit(
-                    div()
-                        .id("repos-popover")
-                        .debug_selector(|| "repos-popover".into())
-                        .absolute()
-                        .top(px(16. + 6.))
-                        .left_0()
-                        .w(px(320.))
-                        .flex()
-                        .flex_col()
-                        .p(px(6.))
-                        .rounded(px(RADIUS_XL))
-                        .border_1()
-                        .border_color(border())
-                        .bg(SURFACE())
-                        .shadow(TwShadow::Xl.layers())
-                        .tw_text_sm()
-                        .text_color(FOREGROUND())
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-                        .child(
-                            div()
-                                .px_2()
-                                .pt_1()
-                                .pb(px(6.))
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(i18n::text_with(
-                                    "tabs-repos-count",
-                                    [("count", i18n::plain(repos.len()))],
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id("repos-list")
-                                // The popover's heading, padding and border, and its margin, beside it.
-                                .max_h(touch::at_most(320., 60.))
-                                .scroll_down()
-                                .flex()
-                                .flex_col()
-                                .children(rows),
-                        ),
-                    8.,
-                ))
-                .with_priority(1),
+    deferred(touch::fit(
+        div()
+            .id("repos-popover")
+            .debug_selector(|| "repos-popover".into())
+            .absolute()
+            .top(px(under + 6.))
+            .left_0()
+            .w(px(320.))
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(SURFACE())
+            .shadow(TwShadow::Xl.layers())
+            .tw_text_sm()
+            .text_color(FOREGROUND())
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb(px(6.))
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text_with(
+                        "tabs-repos-count",
+                        [("count", i18n::plain(repos.len()))],
+                    )),
             )
-        })
+            .child(
+                div()
+                    .id("repos-list")
+                    // The popover's heading, padding and border, and its margin, beside it.
+                    .max_h(touch::at_most(320., 60.))
+                    .scroll_down()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            ),
+        8.,
+    ))
+    .with_priority(1)
 }
 
 #[cfg(all(test, target_os = "linux"))]

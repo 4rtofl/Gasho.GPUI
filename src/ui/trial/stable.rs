@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
@@ -30,7 +31,18 @@ use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+
+/// The header over a session, as gasho-web's.
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    _width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    session_tabs::render_header(live, detail, view, cx)
+}
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
