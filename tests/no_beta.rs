@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Neither Gasho nor Gasho Canary turns Beta features on and off, nor follows gasho-hub's channel
-//! (4rtofl/Gasho.GPUI#630): Canary has the trial features built in (src/trial, src/ui/trial), and Gasho has none. The
+//! (4rtofl/Gasho.GPUI#630): Canary has the trial features built in (crates/core/src/trial, src/ui/trial), and Gasho has none. The
 //! app says nothing of them to gasho-hub, and reads none of what gasho-hub tells of them.
 
 use std::fs;

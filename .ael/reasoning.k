@@ -21,7 +21,7 @@ ael.Decision("hub_only_connection") {
 
 ael.Decision("handwritten_protocol_types") {
     title = "protocol の型を手で写す"
-    statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写して src/state.rs に手で書く。"
+    statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写して crates/core/src/state.rs に手で書く。"
     description = "4rtofl/Gasho.GPUI#1・#2 で決めた。4rtofl/Gasho.Hub#1 で protocol の crate ができたら、それに替える。"
     rationale = "使える protocol の crate がまだ無い。Gasho.Daemon の仮の gasho-protocol は gasho-daemon との間の型しかなく、HubToClient・ClientToHub を持たない。"
     governs = [ref.component("screen_state"), ref.interface("hub_api")]
@@ -36,7 +36,7 @@ ael.Decision("connection_on_its_own_thread") {
     statement = "/ws/client の接続は、デスクトップでは専用のスレッドで動き、届いたものをイベントとして画面に渡し、gpui を知らない。"
     description = "4rtofl/Gasho.GPUI#19（PR #20）で、ws::Client を専用スレッドとチャネルで作った。画面は cx.spawn でイベントを受け、接続はタスクと一緒に捨てる。"
     rationale = "つなぎ直し・ping・送るものの待ち行列を、窓を開かない試験（tests/ws.rs）で、間隔を短くして確かめられる。画面の都合で接続が止まらない。"
-    governs = [ref.component("hub_client"), ref.component("ui_support"), ref.component("platform")]
+    governs = [ref.component("hub_client"), ref.component("ui_support"), ref.component("platform"), ref.component("badge")]
     motivated_by = [ref.requirement("pair_and_stay_connected"), ref.invariant("no_stale_commands_after_reconnect")]
     rejected_alternatives = {
         connect_in_gpui_executor = "接続の試験に窓と gpui の実行器が要り、画面の遅れがつなぎ直しや pong の待ちに響く。"
@@ -45,10 +45,10 @@ ael.Decision("connection_on_its_own_thread") {
 
 ael.Decision("page_does_the_io") {
     title = "wasm32 の入出力はページに頼む"
-    statement = "wasm32 のアプリは、通信・保存・通知を自分でせず、ページの gashoHost に頼む。つなぎ直しは、別のスレッドではなくページのタスクで動かし、いつつなぐか・何を捨てるかは、時刻と出来事だけで決める Link（src/ws/link.rs）に分ける。"
+    statement = "wasm32 のアプリは、通信・保存・通知を自分でせず、ページの gashoHost に頼む。つなぎ直しは、別のスレッドではなくページのタスクで動かし、いつつなぐか・何を捨てるかは、時刻と出来事だけで決める Link（crates/core/src/ws/link.rs）に分ける。"
     description = "4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828。約束の正は docs/web-host.md。"
     rationale = "ページの JavaScript は Cookie のヘッダーを付けられず、オリジンも gasho-hub と違うので、gasho-hub の Origin の確かめを緩めないと直にはつなげない。スレッドは、安定版の Rust では wasm32 で使えない。Link を分けたので、つなぎ直しの決まりは、デスクトップの cargo test で確かめられる。"
-    governs = [ref.component("web_host"), ref.component("hub_client"), ref.component("local_config"), ref.component("platform")]
+    governs = [ref.component("web_host"), ref.component("hub_client"), ref.component("local_config"), ref.component("platform"), ref.component("badge")]
     motivated_by = [ref.requirement("runs_in_a_page"), ref.invariant("no_stale_commands_after_reconnect")]
     rejected_alternatives = {
         fetch_and_websocket_of_the_page = "gasho-hub に Cookie を送れず、Origin の確かめも緩めることになる。"
@@ -70,7 +70,7 @@ ael.Decision("state_without_io") {
 
 ael.Decision("pure_logic_apart") {
     title = "gasho-web と同じ計算を切り離す"
-    statement = "gasho-web の lib の関数を写した計算は、状態・通信・OS・gpui に依らない関数として、ライブラリの別のファイルに置く。"
+    statement = "gasho-web の lib の関数を写した計算は、状態・通信・OS・gpui に依らない関数として、画面に依らない crate の別のファイルに置く。"
     description = "1 つの Issue で決めたのではない。reply_visual（4rtofl/Gasho.Epic#647）、image_view（#222）、reply_image（#576）、api_account（#777）などが、gasho-web の lib/*.ts の写しとして同じ形をとってきた。理由は Epic の PR のレビューで確かめる。"
     rationale = "gasho-web と同じ入力と答えを、tests/ の試験でそのまま比べられる。画面や状態の作りを変えても、写しの答えは変わらない。"
     governs = [ref.component("pure_logic")]
@@ -92,7 +92,7 @@ ael.Decision("just_chat_crate_apart") {
 ael.Decision("core_without_gpui") {
     title = "画面に依らない部分は gpui を知らない crate に"
     statement = "アプリの画面に依らない部分は、gpui・gpui_platform・egpui に依らない crate gasho-gpui-core（crates/core）に置く。gpui を使うものは、根の crate gasho-gpui に置く。"
-    description = "4rtofl/Gasho.Epic#1729 で決めた。空の crate を足すのが 4rtofl/Gasho.GPUI#877、モジュールを動かすのが #878。"
+    description = "4rtofl/Gasho.Epic#1729 で決めた。空の crate を足したのが 4rtofl/Gasho.GPUI#877、モジュールを動かしたのが 4rtofl/Gasho.GPUI#878。"
     rationale = "画面に依らない部分が画面と同じ package にあると、画面に依らない統合テストも 1 本ずつ gpui ごとリンクされ、試験のビルドが重くなる。core が gpui を 1 か所でも使うと、core の試験のすべてに gpui が戻る。"
     governs = [ref.component("core")]
     rejected_alternatives = {

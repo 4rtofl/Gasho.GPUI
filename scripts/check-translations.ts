@@ -2,12 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Checks that the texts of the screens are in every language (src/i18n.rs, locales/<tag>/<screen>.ftl), without building
+// Checks that the texts of the screens are in every language (crates/core/src/i18n.rs, locales/<tag>/<screen>.ftl), without building
 // the app, in the required check fmt (.github/workflows/ci.yml):
 //   - every text is in every folder of locales/, and fills in the same names there as in Japanese
 //   - no translation is of a Japanese text changed since (locales/<tag>/translated-from.txt)
-//   - every text is asked for in src/, and every one asked for is there
-//   - no Japanese is written in src/, but in the files whose texts are not moved yet (locales/not-moved.txt), a list
+//   - every text is asked for in src/ or crates/core/src/, and every one asked for is there
+//   - no Japanese is written in them, but in the files whose texts are not moved yet (locales/not-moved.txt), a list
 //     that only gets shorter
 //
 //   node scripts/check-translations.ts [--still-fits <id>]... [--base <rev>]
@@ -28,6 +28,9 @@ import { ROOT } from "./native.ts";
 /** The language the texts are written in, and the others translated from. */
 const SOURCE = "ja";
 const NOT_MOVED = "locales/not-moved.txt";
+/** gasho-gpui-core's sources, and the file of them that builds the texts in. */
+const CORE = "crates/core/src/";
+const BUILT_IN = `${CORE}i18n.rs`;
 const RECORD = "translated-from.txt";
 const RUN = "node scripts/check-translations.ts";
 
@@ -41,7 +44,7 @@ const RECORD_HEADER = `# SPDX-FileCopyrightText: 2026 4rtofl
 
 const JAPANESE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fb\u30fc\uff01-\uff60]/u;
 
-/** The macros whose texts are on no screen: what goes to stderr, and a language's name in itself (src/i18n.rs). */
+/** The macros whose texts are on no screen: what goes to stderr, and a language's name in itself (crates/core/src/i18n.rs). */
 const NOT_SHOWN = new Set(["eprintln", "language"]);
 
 /** A text of a .ftl file. */
@@ -58,7 +61,7 @@ interface Text {
 type Names = Pick<Text, "shown" | "named">;
 
 /**
- * The texts of a .ftl file by their ids, in order. Of Fluent it reads what Language of src/i18n.rs shows: `{ $name }`,
+ * The texts of a .ftl file by their ids, in order. Of Fluent it reads what Language of crates/core/src/i18n.rs shows: `{ $name }`,
  * `{ "text" }`, and the forms of `{ $name -> [one] … *[other] … }`; anything else is an error.
  */
 function readFtl(file: string, source: string): [string, Text][] {
@@ -250,11 +253,11 @@ function textsOf(root: string): { languages: Map<string, Map<string, Text>>; pro
   return { languages, problems };
 }
 
-/** What each file of `src/` puts in the app. */
+/** What each file of `src/` and `crates/core/src/` puts in the app. */
 function sourcesOf(root: string): Map<string, Token[]> {
   const sources = new Map<string, Token[]>();
   const modules: string[] = [];
-  for (const file of fs.globSync("src/**/*.rs", { cwd: root }).map(slashes).sort()) {
+  for (const file of fs.globSync(["src/**/*.rs", `${CORE}**/*.rs`], { cwd: root }).map(slashes).sort()) {
     const { app, tests } = withoutTests(file, readRust(read(root, file)));
     sources.set(file, app);
     modules.push(...tests);
@@ -268,7 +271,7 @@ function sourcesOf(root: string): Map<string, Token[]> {
 /** The ids the app asks for texts by, with where; and every string it could ask by, but those that name an element. */
 function idsIn(sources: Map<string, Token[]>, tags: Iterable<string>): { asked: Map<string, string>; strings: Set<string> } {
   // Put together from the tag in Language::name_in.
-  const asked = new Map([...tags].map((tag) => [`language-name-${tag}`, "src/i18n.rs"]));
+  const asked = new Map([...tags].map((tag) => [`language-name-${tag}`, BUILT_IN]));
   const strings = new Set(asked.keys());
   for (const [file, app] of sources) {
     app.forEach((token, i) => {
@@ -313,11 +316,11 @@ export function check(root: string, { locked = false, base = "origin/main", stil
     if (without.length > 0) {
       problems.push(`${id} is not in ${without.join(", ")}: add it there (${text ? `in ${at(text)} it is ${quoted(text.source)}` : `${asked.get(id)} asks for it`})`);
     }
-    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/: delete it from every language (${at(text)})`);
+    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/ or ${CORE}: delete it from every language (${at(text)})`);
   }
-  const built = read(root, "src/i18n.rs");
+  const built = read(root, BUILT_IN);
   for (const name of new Set([...languages.values()].flatMap((own) => [...own.values()].map((text) => path.posix.basename(text.file))))) {
-    if (!built.includes(`/${name}"`)) problems.push(`locales/*/${name} is not built into the app: add it to language! in src/i18n.rs`);
+    if (!built.includes(`/${name}"`)) problems.push(`locales/*/${name} is not built into the app: add it to language! in ${BUILT_IN}`);
   }
 
   // Each translation fills in the names the Japanese does, and is of the Japanese there is now.
@@ -358,14 +361,18 @@ export function check(root: string, { locked = false, base = "origin/main", stil
   for (const [file, found] of inSource) {
     if (listed.has(file)) continue;
     for (const { value, line } of found) {
-      problems.push(`${file}:${line}: ${quoted(value)} is written in the source: put it in every language of locales/, first in locales/${SOURCE}/, and ask for it by its id (src/i18n.rs)`);
+      problems.push(`${file}:${line}: ${quoted(value)} is written in the source: put it in every language of locales/, first in locales/${SOURCE}/, and ask for it by its id (${BUILT_IN})`);
     }
   }
   const before = fromBase(root, base);
   const had = before(NOT_MOVED);
+  // What draws no screen moved from src/ to crates/core/src/ at once (4rtofl/Gasho.GPUI#878), and is no file added. That is
+  // over once the base's list has any file there: one moved later is a new file, as any renamed.
+  const split = had !== null && listOf(had).some((file) => file.startsWith(CORE));
   for (const file of listed) {
+    const was = !split && file.startsWith(CORE) ? `src/${file.slice(CORE.length)}` : file;
     // One with Japanese in the base came in past this check, as from a pull request checked before the list was made.
-    if (had === null || listOf(had).includes(file) || japanese(withoutTests(file, readRust(before(file) ?? "")).app).length > 0) continue;
+    if (had === null || listOf(had).includes(was) || japanese(withoutTests(was, readRust(before(was) ?? "")).app).length > 0) continue;
     problems.push(`${file} is added to ${NOT_MOVED}, a list that only gets shorter: put its texts in locales/ instead`);
   }
   keep(NOT_MOVED, list.split("\n").filter((line) => !listed.has(line) || inSource.get(line)?.length).join("\n"));
