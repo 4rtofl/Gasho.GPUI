@@ -5,7 +5,12 @@
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
 use crate::i18n::{JAPANESE, Language};
-use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN, SessionInfo};
+
+/// The tabs of a worktree have each session in it, whatever started it (no orchestration).
+pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
+    true
+}
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;

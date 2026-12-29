@@ -21,6 +21,10 @@ pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
     false
 }
 
+pub(in crate::ui) fn viewing_mail(_: &Detail) -> bool {
+    false
+}
+
 pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window) -> bool {
     false
 }

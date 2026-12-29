@@ -21,6 +21,8 @@ mod formats;
 mod grid;
 mod inner;
 mod local;
+mod mail;
+mod mail_pane;
 mod memory;
 mod page_layout;
 mod page_pane;
@@ -57,6 +59,7 @@ use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name,
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
+use self::mail_pane::MailPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
@@ -186,6 +189,7 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Archive(Box<ArchivePane>),
+    Mail(Box<MailPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
     /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
@@ -235,12 +239,14 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
-    /// The file's kind and its size, and those of the files it holds.
+    /// The file's kind and its size, and what files it holds.
     fn facts(&self) -> String {
         let mut facts = vec![kind(&self.name)];
         facts.extend(self.size.map(format_bytes));
-        if let Stage::Archive(pane) = &self.stage {
-            facts.push(pane.facts());
+        match &self.stage {
+            Stage::Archive(pane) => facts.push(pane.facts()),
+            Stage::Mail(pane) => facts.extend(pane.facts()),
+            _ => {}
         }
         facts.join(" · ")
     }
@@ -357,6 +363,12 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
+/// Whether a mail is what is seen in the Viewer, and no image of it.
+pub(super) fn is_mail(detail: &Detail) -> bool {
+    let viewing = &detail.file_viewing;
+    viewing.image.is_none() && (viewing.open.as_ref()).is_some_and(|viewer| matches!(viewer.stage, Stage::Mail(_)))
+}
+
 /// Whether the text or the pages of the file open in the Viewer have the keys, or, while nothing is open over the
 /// window, what the file panel draws one as.
 pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
@@ -367,6 +379,7 @@ pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
     match &detail.file_viewing.open {
         Some(viewer) => match &viewer.stage {
             Stage::Pages(pane) => pane.is_focused(window),
+            Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
             stage => stage.text(source).is_some_and(|pane| pane.is_focused(window)),
         },
         None => {
@@ -382,10 +395,16 @@ pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
 
 /// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
 pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
-    let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    let viewing = &root.detail_ref()?.file_viewing;
+    let viewer = viewing.open.as_ref()?;
     let source = root.files.source;
     if let Some(pane) = viewer.stage.text(source) {
         return pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap);
+    }
+    if let Stage::Mail(pane) = &viewer.stage {
+        // Under an image of the mail, it is not seen.
+        let seen = viewing.image.is_none().then(|| pane.text()).flatten();
+        return seen?.picked(false, true);
     }
     // An empty cell leaves what was copied before.
     Some(viewer.stage.table(source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
@@ -559,6 +578,9 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Archive(listing), bytes)) => {
                 Stage::Archive(Box::new(ArchivePane::new(format, bytes, listing)))
             }
+            Ok(ReadFile::Whole(Contents::Mail(mail), bytes)) => {
+                Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx)))
+            }
             Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
                 Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, keys, cx)))
             }
@@ -582,12 +604,13 @@ impl Root {
         cx.notify();
     }
 
-    /// The text shown, also of a file that may be drawn as what it says.
+    /// The text open, a file's own or a mail's, also that of a file that may be drawn as what it says.
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
         let source = self.files.source;
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
+            Stage::Mail(pane) => pane.text_mut(),
             _ => None,
         }
     }
@@ -595,6 +618,13 @@ impl Root {
     fn viewed_archive(&mut self) -> Option<&mut ArchivePane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Archive(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    fn viewed_mail(&mut self) -> Option<&mut MailPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Mail(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -784,7 +814,7 @@ impl Root {
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
     /// panel's all the same, which says why it does not show it. One with pages is opened for them, also where all that
-    /// is in it is text, which the panel shows.
+    /// is in it is text, which the panel shows; and so is an eml ([`Format::opens_over_text`]), unless it is empty.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -796,7 +826,7 @@ impl Root {
         };
         let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
         let paged = Format::of(path).is_some_and(|format| text.is_some_and(|text| format.is_in(text)));
-        let shown = shown && !paged;
+        let shown = shown && !paged && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -809,8 +839,9 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
+        let is_empty = text.is_some_and(|text| nothing_in(path, text));
         let checking = PanelFileAt::Checking {
-            opens: asked == Some(PanelFileAt::Asked),
+            opens: asked == Some(PanelFileAt::Asked) && !is_empty,
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
@@ -845,7 +876,7 @@ impl Root {
                 // what is written in it.
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
-                    // A PDF that is all text can be opened on what was written of it before.
+                    // A PDF that is all text, or an eml, can be opened on what was written of it before.
                     && this.panel_file_input().is_none()
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
@@ -1035,6 +1066,7 @@ fn render_stage(
             // The app keeps its window at least 720px wide, but not every window manager does.
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
+        Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
         Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
