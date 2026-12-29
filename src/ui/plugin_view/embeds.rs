@@ -10,12 +10,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gasho_gpui::attachment::{AttachmentQueue, validate_send};
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
-use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, not_connected};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Window};
 
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
     By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
@@ -299,7 +300,7 @@ impl PluginView {
         let mut talk = (kept.filter(goes_on)).unwrap_or_else(|| Talk::new(wanted.session.clone()));
         talk.reads = wanted.transcript.is_some();
         if let Some(Part::MessageInput { placeholder, .. }) = input.map(|id| &tree.nodes[id].part) {
-            let placeholder = placeholder.clone().unwrap_or_else(|| "メッセージを入力…".into());
+            let placeholder = (placeholder.clone()).map_or(Placeholder::Text("composer-chat-placeholder"), Into::into);
             match &talk.input {
                 Some(input) => input.update(cx, |input, cx| input.set_placeholder(placeholder, cx)),
                 None => {
@@ -480,7 +481,10 @@ impl PluginView {
         let goes_on = talk.is_some();
         let Some(Message { n, text, .. }) = message else {
             if let Some(talk) = talk.filter(|_| !result.ok) {
-                let why = result.error.clone().unwrap_or_else(|| "止められませんでした。".into());
+                let why = result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
                 talk.say(why, true);
             }
             return None;
@@ -969,8 +973,8 @@ impl Root {
         let session = &from.session;
         let refused = match (may_not_send(live, &plugin), talkable(live, session)) {
             (Some(why), _) | (None, Err(why)) => Some(why),
-            (None, Ok((machine, _))) if !machine.connected => Some("working server がオフラインです。".into()),
-            _ if !matches!(live.link, Link::Online) => Some(NOT_CONNECTED.into()),
+            (None, Ok((machine, _))) if !machine.connected => Some(i18n::text("common-working-server-offline").into()),
+            _ if !matches!(live.link, Link::Online) => Some(not_connected().into()),
             _ => None,
         };
         let refused = refused.or_else(|| {
@@ -1018,7 +1022,7 @@ impl Root {
         };
         if let Some(why) = why {
             let name = plugin(live, &sent.plugin).map_or(sent.plugin.as_str(), PluginInfo::name);
-            let words = format!("{name}：{why}");
+            let words = i18n::text_with("plugins-says", [("plugin", name.into()), ("why", why.into())]);
             self.plugin_toast(words, cx);
         }
     }

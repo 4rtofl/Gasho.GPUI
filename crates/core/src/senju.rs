@@ -6,33 +6,36 @@
 //! 4rtofl/Gasho.Epic#782), as gasho-web's `lib/senju.ts` has them: the levels of a session's screen tools, a Senju's
 //! policy, its desktop and how it stands; and what a question with `screen` offers to answer.
 
+use std::borrow::Cow;
+
 use crate::dashboard::session_label;
 use crate::devices_cards::{CardNote, Tone};
+use crate::i18n;
 use crate::state::{
     MachineInfo, PermissionDecision, ScreenAsk, ScreenGrant, ScreenLevel, ScreenSession, SenjuInfo, SenjuPolicy,
 };
 
 /// A level, as a question, a grant and the grant dialog say it.
-pub fn level_text(level: ScreenLevel) -> &'static str {
-    match level {
-        ScreenLevel::View => "見る",
-        ScreenLevel::Operate => "操作する",
-        ScreenLevel::Unknown => "使う",
-    }
+pub fn level_text(level: ScreenLevel) -> Cow<'static, str> {
+    i18n::text(match level {
+        ScreenLevel::View => "senju-level-view",
+        ScreenLevel::Operate => "senju-level-operate",
+        ScreenLevel::Unknown => "senju-level-use",
+    })
 }
 
 /// What a level lets a session do, for the grant dialog.
-pub fn level_note(level: ScreenLevel) -> &'static str {
-    match level {
-        ScreenLevel::View => "画面を撮り、拡大して見ます",
-        ScreenLevel::Operate | ScreenLevel::Unknown => "押す・打つ・スクロールなど、画面を操作します（見るのも含む）",
-    }
+pub fn level_note(level: ScreenLevel) -> Cow<'static, str> {
+    i18n::text(match level {
+        ScreenLevel::View => "senju-level-view-note",
+        ScreenLevel::Operate | ScreenLevel::Unknown => "senju-level-operate-note",
+    })
 }
 
 /// The levels the grant dialog offers, in its order.
 pub const LEVELS: [ScreenLevel; 2] = [ScreenLevel::View, ScreenLevel::Operate];
 
-/// A Senju's policy, with what it means.
+/// A Senju's policy, with the ids of the texts of its name and of what it means.
 pub struct Policy {
     pub id: SenjuPolicy,
     pub label: &'static str,
@@ -43,23 +46,23 @@ pub struct Policy {
 pub const POLICIES: [Policy; 4] = [
     Policy {
         id: SenjuPolicy::Off,
-        label: "使わせない",
-        note: "どのセッションにも使わせません。聞きもしません",
+        label: "senju-policy-off",
+        note: "senju-policy-off-note",
     },
     Policy {
         id: SenjuPolicy::Ask,
-        label: "毎回聞く",
-        note: "見るのも操作するのも、セッションごとに聞きます",
+        label: "senju-policy-ask",
+        note: "senju-policy-ask-note",
     },
     Policy {
         id: SenjuPolicy::View,
-        label: "見るのは聞かない",
-        note: "見るのは聞かずに許し、操作するときは聞きます",
+        label: "senju-policy-view",
+        note: "senju-policy-view-note",
     },
     Policy {
         id: SenjuPolicy::Operate,
-        label: "聞かずに操作させる",
-        note: "見るのも操作するのも、聞かずに許します",
+        label: "senju-policy-operate",
+        note: "senju-policy-operate-note",
     },
 ];
 
@@ -72,12 +75,12 @@ pub fn policy_of(senju: &SenjuInfo) -> SenjuPolicy {
 }
 
 /// The desktop a Senju runs on, as the screen names it; none for one this app does not know.
-pub fn platform_text(platform: &str) -> Option<&'static str> {
+pub fn platform_text(platform: &str) -> Option<Cow<'static, str>> {
     Some(match platform {
-        "windows" => "Windows",
-        "macos" => "macOS",
-        "x11" => "Linux（X11）",
-        "wayland" => "Linux（Wayland）",
+        "windows" => "Windows".into(),
+        "macos" => "macOS".into(),
+        "x11" => i18n::text("senju-platform-x11"),
+        "wayland" => i18n::text("senju-platform-wayland"),
         _ => return None,
     })
 }
@@ -103,13 +106,13 @@ pub fn senju_state(senju: &SenjuInfo) -> SenjuState {
     }
 }
 
-pub fn state_text(state: SenjuState) -> &'static str {
-    match state {
-        SenjuState::Offline => "オフライン",
-        SenjuState::Stopped => "止まっています",
-        SenjuState::NeedsHuman => "人の操作が要ります",
-        SenjuState::Ready => "接続中",
-    }
+pub fn state_text(state: SenjuState) -> Cow<'static, str> {
+    i18n::text(match state {
+        SenjuState::Offline => "common-offline",
+        SenjuState::Stopped => "senju-stopped",
+        SenjuState::NeedsHuman => "senju-needs-human",
+        SenjuState::Ready => "common-connected",
+    })
 }
 
 /// What a Senju's card says when something keeps it from being used: its kill switch, and what it waits for the person
@@ -123,9 +126,7 @@ pub fn notes(senju: &SenjuInfo) -> Vec<CardNote> {
     };
     let mut notes = vec![];
     if senju_state(senju) == SenjuState::Stopped {
-        notes.push(warn(
-            "止めるスイッチが入っています。画面の道具の呼び出しはすべて断り、許可も消えました。".to_owned(),
-        ));
+        notes.push(warn(i18n::text("senju-stopped-note").into()));
     }
     if let Some(needs) = senju.needs_human.as_ref().filter(|_| senju.connected) {
         notes.push(warn(needs.clone()));
@@ -135,7 +136,7 @@ pub fn notes(senju: &SenjuInfo) -> Vec<CardNote> {
 
 /// A grant, as the session's card says it: 「DELL-PC・操作する」.
 pub fn grant_text(grant: &ScreenGrant) -> String {
-    format!("{}・{}", grant.device_name, level_text(grant.level))
+    i18n::dotted([grant.device_name.as_str(), &level_text(grant.level)])
 }
 
 /// A session that uses a Senju, by its name, else the start of its id; with its working server's, when known.
@@ -148,7 +149,10 @@ pub fn screen_session_name(session: &ScreenSession, machines: &[MachineInfo]) ->
         (None, None) => session.session_id.chars().take(8).collect(),
     };
     match machine {
-        Some(m) => format!("{name}（{}）", m.name),
+        Some(m) => i18n::text_with(
+            "senju-session-on",
+            [("session", name.into()), ("machine", m.name.as_str().into())],
+        ),
         None => name,
     }
 }
@@ -176,36 +180,52 @@ pub fn first_grantable(devices: &[SenjuInfo]) -> Option<&SenjuInfo> {
     devices.iter().find(|d| policy_of(d) != SenjuPolicy::Off)
 }
 
+/// What a question with `screen` asks for: 「DELL-PC の画面を操作する」.
+pub fn ask_text(ask: &ScreenAsk) -> String {
+    let id = match ask.level {
+        ScreenLevel::View => "senju-ask-view",
+        ScreenLevel::Operate => "senju-ask-operate",
+        ScreenLevel::Unknown => "senju-ask-use",
+    };
+    i18n::text_with(id, [("device", ask.device_name.as_str().into())])
+}
+
 /// A button of a question with `screen`: its answer, and what it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenAnswer {
     pub decision: PermissionDecision,
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     /// What it says of itself under the pointer.
     pub title: String,
 }
 
 /// What a question with `screen` offers, in order, besides 断る (deny): this once and for the rest of the session;
 /// while another session operates the Senju (`holder`), moving the grant to this one only. `always` is the question's
-/// own words for "always", when it has them.
+/// own words for "always", when it has them: gasho-daemon has them in Japanese alone, and on a screen in another
+/// language what the app says stands in for them.
 pub fn screen_answers(ask: &ScreenAsk, always: Option<&str>) -> Vec<ScreenAnswer> {
-    let level = level_text(ask.level);
+    let always = always.filter(|_| *i18n::in_use() == i18n::JAPANESE);
+    let always_title = |id: &str| always.map_or_else(|| i18n::text(id).into(), str::to_owned);
     match &ask.holder {
         Some(_) => vec![ScreenAnswer {
             decision: PermissionDecision::Always,
-            label: "このセッションに移す",
-            title: always.map_or_else(|| "操作する許可を、このセッションに移します".to_owned(), str::to_owned),
+            label: i18n::text("senju-answer-move"),
+            title: always_title("senju-answer-move-tip"),
         }],
         None => vec![
             ScreenAnswer {
                 decision: PermissionDecision::Allow,
-                label: "今回だけ",
-                title: "この 1 回だけ許します".to_owned(),
+                label: i18n::text("senju-answer-once"),
+                title: i18n::text("senju-answer-once-tip").into(),
             },
             ScreenAnswer {
                 decision: PermissionDecision::Always,
-                label: "このセッションのあいだ",
-                title: always.map_or_else(|| format!("このセッションのあいだ、画面を{level}"), str::to_owned),
+                label: i18n::text("senju-answer-session"),
+                title: always_title(match ask.level {
+                    ScreenLevel::View => "senju-answer-session-view-tip",
+                    ScreenLevel::Operate => "senju-answer-session-operate-tip",
+                    ScreenLevel::Unknown => "senju-answer-session-use-tip",
+                }),
             },
         ],
     }
@@ -297,7 +317,7 @@ mod tests {
     fn a_question_offers_this_once_and_the_session_or_only_moving_it_from_its_holder() {
         let plain = ask(json!({"device": "s1", "deviceName": "DELL-PC", "level": "view"}));
         let answers = screen_answers(&plain, Some("このセッションのあいだ、画面を見る"));
-        let offered: Vec<_> = answers.iter().map(|a| (a.decision, a.label)).collect();
+        let offered: Vec<_> = answers.iter().map(|a| (a.decision, &*a.label)).collect();
         assert_eq!(
             offered,
             [

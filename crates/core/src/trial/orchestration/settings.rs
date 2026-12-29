@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::i18n;
 use crate::model::MODELS;
 use crate::plugin::compare_versions;
 use crate::state::{CLAUDE, MachineInfo, OTHER_AGENTS, agent_name};
@@ -314,7 +315,7 @@ impl Settings {
 /// The tags typed in a field, with 、 or a comma between them: each once.
 pub fn split_tags(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    text.split(['、', ',', '，'])
+    text.split(crate::not_shown!(['、', ',', '，']))
         .map(str::trim)
         .filter(|tag| !tag.is_empty() && seen.insert(*tag))
         .map(str::to_owned)
@@ -442,9 +443,9 @@ pub fn known(machines: &[MachineInfo]) -> Vec<Known> {
 
 /// What `of` is called: as it is listed, else Claude Code's name of its alias, else its id.
 pub fn name(known: &[Known], of: &ModelRef) -> String {
-    let alias = || (MODELS.into_iter()).find(|&(id, ..)| of.agent == CLAUDE && id == of.model);
+    let alias = || (MODELS.into_iter()).find(|m| of.agent == CLAUDE && m.id == of.model);
     (known.iter().find(|k| k.of == *of).map(|k| k.name.clone()))
-        .or_else(|| alias().map(|(_, name, _)| name.to_owned()))
+        .or_else(|| alias().map(|m| m.name().into_owned()))
         .unwrap_or_else(|| of.model.clone())
 }
 
@@ -468,13 +469,13 @@ pub enum Standing {
 impl Standing {
     /// Why `of` cannot be used; none where it can, or where that is not known yet.
     pub fn why(self, of: &ModelRef) -> Option<String> {
-        let agent = agent_name(&of.agent);
+        let agent = [("agent", agent_name(&of.agent).into())];
         Some(match self {
-            Self::NotInstalled => format!("{agent} が入っていません"),
-            Self::LoggedOut => format!("{agent} にログインしていません"),
-            Self::Untold => format!("{agent} の状態を確かめられませんでした"),
-            Self::NoAccount => "この API 接続がありません".to_owned(),
-            Self::NotListed => "どの working server の一覧にもありません".to_owned(),
+            Self::NotInstalled => i18n::text_with("orchestration-not-installed", agent),
+            Self::LoggedOut => i18n::text_with("orchestration-logged-out", agent),
+            Self::Untold => i18n::text_with("orchestration-untold", agent),
+            Self::NoAccount => i18n::text("orchestration-no-account").into(),
+            Self::NotListed => i18n::text("settings-model-not-anywhere").into(),
             Self::Unread | Self::Usable => return None,
         })
     }

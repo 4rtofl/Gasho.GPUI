@@ -23,8 +23,10 @@ use gpui::{
 use super::super::anim::Hovered;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
@@ -76,15 +78,16 @@ pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<
 }
 
 /// Where the clone's screen says a repository it could not register can be.
-pub(in crate::ui) const REGISTER_HINT: &str =
-    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-menu")
+}
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
 pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
-        .tooltip(tooltip::text("リポジトリを clone"))
+        .tooltip(tooltip::text(i18n::text("sidebar-clone")))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);
@@ -205,6 +208,27 @@ pub(in crate::ui) fn file_encoding_in_line(
 ) -> Vec<AnyElement> {
     Vec::new()
 }
+
+/// The file the files panel shows is in one color (no code-highlight)…
+#[derive(Default)]
+pub(in crate::ui) struct FileColors;
+
+impl FileColors {
+    pub(in crate::ui) fn draw(&self, _path: &str, _: &SharedString, _: &Context<Root>) {}
+
+    pub(in crate::ui) fn lines_from(&self, _first: usize, drawn: PickText) -> PickText {
+        drawn
+    }
+
+    pub(in crate::ui) fn pause(&self) {}
+}
+
+/// …as is a code block.
+pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
+    mono_text(text)
+}
+
+pub(in crate::ui) fn share_code_colors(_: &FileColors, _: &mut Detail) {}
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
 /// picked…

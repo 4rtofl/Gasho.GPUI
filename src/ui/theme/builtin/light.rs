@@ -36,4 +36,15 @@ pub(super) const VALUES: &[(&str, &str)] = &[
     ("neutral-900", "oklch(0.97 0 0)"),
     // `--sidebar`.
     ("neutral-950", "oklch(0.985 0 0)"),
+    // Of a code, which gasho-web has no colors for: a gray, and of the colors of the dark the shades Light has in their
+    // place.
+    ("code-comment", "#5c5c5c"),
+    ("code-string", "#006045"),
+    ("code-keyword", "#7008e7"),
+    ("code-constant", "#973c00"),
+    ("code-function", "#1447e6"),
+    ("code-type", "#005f78"),
+    ("code-tag", "#c10007"),
+    ("code-deleted", "#c10007"),
+    ("code-inserted", "#006045"),
 ];

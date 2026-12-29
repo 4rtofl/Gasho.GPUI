@@ -5,6 +5,8 @@
 //! What the models cost on their makers' APIs, for the weight of one beside another as a default is picked
 //! (4rtofl/Gasho.Epic#1143). Kept by hand: read again from the makers' tables as they change them.
 
+use gasho_gpui::i18n;
+
 /// What a model costs on its maker's API, in US dollars for a million tokens, as its maker's table writes it: without a
 /// discount, and of a short prompt where a long one costs more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +27,10 @@ impl Price {
 
     /// As a row of the models says it.
     pub(super) fn words(self) -> String {
-        format!("入力 ${}・出力 ${}", self.input, self.output)
+        i18n::text_with(
+            "settings-defaults-price",
+            [("input", self.input.into()), ("output", self.output.into())],
+        )
     }
 }
 

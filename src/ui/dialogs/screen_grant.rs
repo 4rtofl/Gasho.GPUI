@@ -6,7 +6,10 @@
 //! feature senju): picks a Senju and a level, and lets the session use it for the rest of the session
 //! (`screen.grant`). Operating a Senju that another session operates moves the grant from it.
 
+use std::borrow::Cow;
+
 use crate::ui::theme::rgb;
+use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, LEVELS};
 use gasho_gpui::state::{ClientToHub, CommandResult, ScreenLevel, SenjuInfo, SenjuPolicy};
 use gpui::{Context, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -15,7 +18,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::radios::Radios;
 use super::super::screens::{radio, shown_senju};
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary};
+use super::{Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary};
 use crate::ui::Live;
 
 pub struct ScreenGrant {
@@ -32,7 +35,7 @@ pub struct ScreenGrant {
 impl ScreenGrant {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -42,8 +45,8 @@ impl ScreenGrant {
         if result.ok {
             return Some(true);
         }
-        let error = result.error.as_deref().unwrap_or("許せませんでした。");
-        self.error = Some(error.to_owned().into());
+        let error = (result.error.clone()).map_or_else(|| i18n::text("senju-not-granted"), Into::into);
+        self.error = Some(error.into());
         Some(false)
     }
 
@@ -136,7 +139,7 @@ pub(super) fn render(
     let picked = d.picked(devices);
     let from = picked.and_then(|p| senju::moves_from(p, d.level, &d.machine, &d.session_id));
     let from_name = from.map(|from| senju::screen_session_name(from, &live.machines.list));
-    let legend = |text: &'static str| div().mb(px(6.)).tw_text_xs().text_color(MUTED_FG()).child(text);
+    let legend = |text: Cow<'static, str>| div().mb(px(6.)).tw_text_xs().text_color(MUTED_FG()).child(text);
     let usable = |s: &SenjuInfo| free && senju::policy_of(s) != SenjuPolicy::Off;
     let ids: Vec<String> = devices.iter().map(|s| s.id.clone()).collect();
     let senjus = Radios::new(
@@ -160,19 +163,20 @@ pub(super) fn render(
             .mt_4()
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("Senju の端末がありません。")
+            .child(i18n::text("senju-grant-no-device"))
     } else {
         div()
             .mt_4()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(legend("端末"))
+            .child(legend(i18n::text("senju-grant-device")))
             .children(devices.iter().enumerate().map(|(i, s)| {
                 let note = if senju::policy_of(s) == SenjuPolicy::Off {
-                    format!("端末の設定が「{}」です", senju::POLICIES[0].label)
+                    let policy = i18n::text(senju::POLICIES[0].label);
+                    i18n::text_with("senju-grant-device-off", [("policy", policy.into())]).into()
                 } else {
-                    senju::state_text(senju::senju_state(s)).to_owned()
+                    senju::state_text(senju::senju_state(s))
                 };
                 senjus.option(
                     i,
@@ -192,7 +196,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(legend("できること"))
+        .child(legend(i18n::text("senju-grant-level")))
         .children(LEVELS.iter().enumerate().map(|(i, &level)| {
             kinds.option(
                 i,
@@ -208,9 +212,9 @@ pub(super) fn render(
         }));
     let ready = free && picked.is_some();
     let confirm = match (&d.busy, &from_name) {
-        (Some(_), _) => "送信中…".to_owned(),
-        (None, Some(name)) => format!("{name} から移す"),
-        (None, None) => "許す".to_owned(),
+        (Some(_), _) => i18n::text("common-sending"),
+        (None, Some(name)) => i18n::text_with("senju-grant-move", [("session", name.as_str().into())]).into(),
+        (None, None) => i18n::text("senju-grant-confirm"),
     };
     div()
         .flex()
@@ -219,11 +223,15 @@ pub(super) fn render(
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("画面を許す"),
+                .child(i18n::text("senju-grant-heading")),
         )
-        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(
-            "このセッションのあいだ、選んだ端末の画面を使わせます。セッションのカードから、いつでもやめさせられます。",
-        ))
+        .child(
+            div()
+                .mt_2()
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child(i18n::text("senju-grant-note")),
+        )
         .child(device_list)
         .child(levels)
         .when_some(from_name, |b, name| {
@@ -233,9 +241,7 @@ pub(super) fn render(
                     .mt_3()
                     .text_size(px(13.))
                     .text_color(rgb(AMBER_400))
-                    .child(format!(
-                        "今は「{name}」が操作しています。許すと、このセッションに移ります。"
-                    )),
+                    .child(i18n::text_with("senju-grant-moves", [("session", name.into())])),
             )
         })
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
@@ -246,7 +252,7 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("screen-grant-cancel", "キャンセル", free),
+                    secondary("screen-grant-cancel", i18n::text("common-cancel"), free),
                     focus.get(&Control::Cancel),
                     free,
                     cx,

@@ -2,9 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::borrow::Cow;
+
 use gasho_gpui::{
     file_text::{base_name, parent_path},
-    state::{ClientToHub, HubToClient, NOT_CONNECTED},
+    i18n,
+    state::{ClientToHub, HubToClient},
 };
 use gpui::{
     AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
@@ -21,10 +24,10 @@ use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
-/// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
-const UNREAD: &str = "読み込めませんでした。";
-/// What a panel says when it is read while the app is not connected to the Gasho server (gasho-web's store).
-const UNCONNECTED: &str = NOT_CONNECTED;
+/// The text of a panel when the Gasho server said no more of why it could not read it (gasho-web's store).
+const UNREAD: &str = "common-not-loaded";
+/// The text of a panel when it is read while the app is not connected to the Gasho server (gasho-web's store).
+const UNCONNECTED: &str = "common-not-connected";
 const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
@@ -228,7 +231,7 @@ impl Root {
                 }
                 live.send(&message).map_err(|e| e.to_string())
             }
-            _ => Err(UNCONNECTED.into()),
+            _ => Err(i18n::text(UNCONNECTED).into()),
         };
         *loading = result.is_ok();
         *error = result.err();
@@ -238,7 +241,7 @@ impl Root {
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.terminal_disconnected(cx);
-        self.cancel_panel_loads(UNCONNECTED);
+        self.cancel_panel_loads(&i18n::text(UNCONNECTED));
         self.panel_file_connection_lost(cx);
     }
 
@@ -277,7 +280,7 @@ impl Root {
                     self.graph.show(graph);
                     self.graph.error = None;
                 } else {
-                    self.graph.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.graph.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             HubToClient::Dir {
@@ -298,7 +301,7 @@ impl Root {
                     self.files.error = None;
                 } else {
                     // What was read before stays, with the error (gasho-web's store).
-                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             HubToClient::Dir {
@@ -331,7 +334,7 @@ impl Root {
                     self.files.error = None;
                     self.panel_file_received(file, cx);
                 } else {
-                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             _ => return,
@@ -378,7 +381,8 @@ impl Root {
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
-                (!machine.connected).then(|| format!("{} はオフラインです。", machine.name)),
+                (!machine.connected)
+                    .then(|| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
                 repo.as_deref(),
                 &self.graph,
                 width,
@@ -433,7 +437,7 @@ impl Root {
     pub(super) fn keep_panel_width(&mut self) {
         let width = self.panel_width.map(|w| w as u16);
         if let Err(e) = self.save_config(|saved| saved.panel_width = width) {
-            self.notice = Some(format!("パネルの幅を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("files-panel-width-not-kept", [("error", e.into())]).into());
         }
     }
 
@@ -541,7 +545,6 @@ impl Heading {
         at_top: bool,
         close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        const CLOSE: &str = "閉じる（Esc）";
         div()
             .debug_selector(|| "panel-heading".into())
             .flex_none()
@@ -587,7 +590,7 @@ impl Heading {
                     .justify_center()
                     .rounded(px(RADIUS_MD))
                     .cursor_pointer()
-                    .tooltip(tooltip::text(CLOSE))
+                    .tooltip(tooltip::text(i18n::text("common-close-esc")))
                     .hover_group("panel-close")
                     .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
@@ -602,13 +605,16 @@ impl Heading {
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
     fn in_top_bar(self, cx: &Context<Root>) -> TopBar {
-        self.in_top_bar_back("セッションに戻る", cx.listener(|this, _, _, cx| this.close_panel(cx)))
+        self.in_top_bar_back(
+            i18n::text("files-back-to-session"),
+            cx.listener(|this, _, _, cx| this.close_panel(cx)),
+        )
     }
 
     /// As [`Self::in_top_bar`], the button back, whose tooltip is `back`, doing `close`.
     pub(super) fn in_top_bar_back(
         self,
-        back: &'static str,
+        back: Cow<'static, str>,
         close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> TopBar {
         let grows = self.own.is_some();
@@ -740,9 +746,9 @@ impl Root {
 /// The heading of the graph or the files of a session not found: their title only (gasho-web's `Missing`).
 fn not_found_heading(panel: &SidePanel) -> Heading {
     let title = match panel {
-        SidePanel::Folder { .. } => files_panel::TITLE.into(),
+        SidePanel::Folder { .. } => i18n::text("files-title").into(),
         SidePanel::File { path } => base_name(path).to_owned().into(),
-        _ => graph_panel::TITLE.into(),
+        _ => i18n::text("graph-title").into(),
     };
     Heading {
         title,
@@ -756,13 +762,10 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
 /// until the Gasho server's first snapshot (`synced`), then why, by the name of its working server, `machine`, where
 /// it is known.
 fn session_not_found(received: bool, machine: Option<&str>) -> String {
-    if received {
-        format!(
-            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
-            machine.unwrap_or("この working server")
-        )
-    } else {
-        "読み込み中…".into()
+    match machine {
+        _ if !received => i18n::text("common-loading").into(),
+        Some(machine) => i18n::text_with("files-session-not-found", [("name", machine.into())]),
+        None => i18n::text("files-session-not-found-unnamed").into(),
     }
 }
 
@@ -827,7 +830,7 @@ mod tests {
         let folder = not_found_heading(&SidePanel::Folder { path: "docs".into() });
         assert_eq!(folder.title.as_ref(), "ファイル");
         let graph = not_found_heading(&SidePanel::Graph { repo: None });
-        assert_eq!(graph.title.as_ref(), graph_panel::TITLE);
+        assert_eq!(graph.title.as_ref(), "ブランチグラフ");
     }
 
     #[test]

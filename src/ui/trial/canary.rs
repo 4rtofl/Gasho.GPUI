@@ -23,6 +23,7 @@ use gpui::{
 use super::super::anim::Hovered;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::{Files, encoding};
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
@@ -92,7 +93,9 @@ pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
 /// those that follow).
-pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-panel")
+}
 
 /// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
 /// many buttons are at its right.
@@ -228,6 +231,20 @@ pub(in crate::ui) fn file_encoding_in_line(
     cx: &Context<Root>,
 ) -> Vec<AnyElement> {
     encoding::in_line(files, offered, online, cx)
+}
+
+/// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
+pub(in crate::ui) use super::super::highlight::FileColors;
+
+/// …the text `text` of a code block said to be in `lang`, in its colors…
+pub(in crate::ui) fn code_text(detail: &Detail, lang: &str, text: SharedString, cx: &Context<Root>) -> MonoText {
+    let colors = detail.transcript_cache.code_colors.draw(lang, &text, cx);
+    mono_text(text).colored(colors)
+}
+
+/// …which the code blocks of `opened`, a session shown again, may have from before.
+pub(in crate::ui) fn share_code_colors(colors: &FileColors, opened: &mut Detail) {
+    opened.transcript_cache.code_colors = colors.blocks.clone();
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,
