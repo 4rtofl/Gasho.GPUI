@@ -20,7 +20,7 @@ use super::{Course, Timing};
 /// One value of what comes and goes: where it enters from, where it shows and where it goes, and how it moves in and
 /// how it moves out.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::ui) struct Way {
+pub struct Way {
     pub from: f32,
     pub to: f32,
     pub gone: f32,
@@ -30,7 +30,7 @@ pub(in crate::ui) struct Way {
 
 /// `Context::listener` for what a presence draws as it lays itself out, after the view's `render`: listeners of the
 /// view `V`, through a weak handle to it.
-pub(in crate::ui) struct Listeners<V>(WeakEntity<V>);
+pub struct Listeners<V>(WeakEntity<V>);
 
 impl<V> Clone for Listeners<V> {
     fn clone(&self) -> Self {
@@ -39,11 +39,11 @@ impl<V> Clone for Listeners<V> {
 }
 
 impl<V: 'static> Listeners<V> {
-    pub(in crate::ui) fn of(cx: &Context<V>) -> Self {
+    pub fn of(cx: &Context<V>) -> Self {
         Self(cx.weak_entity())
     }
 
-    pub(in crate::ui) fn listener<E: ?Sized>(
+    pub fn listener<E: ?Sized>(
         &self,
         f: impl Fn(&mut V, &E, &mut Window, &mut Context<V>) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
@@ -162,7 +162,7 @@ fn step_swap<T, const N: usize>(
 /// What `draw` draws of `shown`, under `key`, giving way to what is shown under another as framer-motion's
 /// `AnimatePresence mode="wait"` lets it: what showed goes by `ways`, and only then does the new one come. Shown at once
 /// as it is first drawn (`initial={false}`).
-pub(in crate::ui) fn swap<T: 'static, const N: usize>(
+pub fn swap<T: 'static, const N: usize>(
     id: impl Into<ElementId>,
     key: usize,
     shown: T,
@@ -179,7 +179,7 @@ pub(in crate::ui) fn swap<T: 'static, const N: usize>(
 }
 
 /// What gives way to another ([`swap`]).
-pub(in crate::ui) struct Swap<T, const N: usize> {
+pub struct Swap<T, const N: usize> {
     id: ElementId,
     key: usize,
     shown: Option<T>,
@@ -251,7 +251,7 @@ impl<T: 'static, const N: usize> Element for Swap<T, N> {
 mod tests {
     use std::time::Duration;
 
-    use gasho_gpui::motion::{Tween, ease};
+    use gasho_gpui_primitives::motion::{Tween, ease};
 
     use super::*;
 

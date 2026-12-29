@@ -4,7 +4,7 @@
 
 # Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、画面の部品の土台の crate
 # `gasho-gpui-primitives`（crates/primitives）、その 2 つを再輸出し、gpui の要るモジュールを足す
-# ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、窓を描くバイナリ（src/main.rs と src/ui/）、
+# ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、画面の見た目の土台の crate `gasho-gpui-ui-kit`（crates/ui-kit）、窓を描くバイナリ（src/main.rs と src/ui/）、
 # 配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
 
 import ael
@@ -46,6 +46,7 @@ ael.Component("core") {
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
         ael.Forbid(ref.component("primitives")) {per = [ref.decision("core_without_gpui")]}
+        ael.Forbid(ref.component("ui_kit")) {per = [ref.decision("core_without_gpui")]}
     ]
 }
 
@@ -72,6 +73,7 @@ ael.Component("primitives") {
     forbids = [
         ael.Forbid(ref.component("core")) {per = [ref.decision("primitives_below_core")]}
         ael.Forbid(ref.component("library")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("ui_kit")) {per = [ref.decision("primitives_below_core")]}
         ael.Forbid(ref.component("ui")) {per = [ref.decision("primitives_below_core")]}
     ]
 }
@@ -90,6 +92,38 @@ ael.Component("primitives_crate") {
 
 impl.Bind(ref.component("primitives_crate")) {
     packages = ["gasho_gpui_primitives"]
+}
+
+ael.Component("ui_kit") {
+    title = "画面の見た目の土台の crate"
+    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim` の名前で再輸出する。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
+    uses = [
+        ael.Use(ref.component("primitives_crate")) {purpose = "動きの曲線とばねを使う。"}
+        ael.Use(ref.component("gpui")) {purpose = "描くものの型と、egpui の動く部品を使う。"}
+    ]
+    preserves = [ref.invariant("only_hub_client_speaks_http")]
+    forbids = [
+        ael.Forbid(ref.component("core")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("library")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("ui")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("hub_only_connection")]}
+    ]
+}
+
+impl.Bind(ref.component("ui_kit")) {
+    owns = [impl.glob("crates/ui-kit/src/**")]
+}
+
+ael.Component("ui_kit_crate") {
+    title = "画面の見た目の土台の crate の名前"
+    statement = "package 名 gasho-gpui-ui-kit で名指しする import を、ディレクトリ ui-kit の component に結ぶための外の component。"
+    parent = ref.component("ui_kit")
+    external = True
+}
+
+impl.Bind(ref.component("ui_kit_crate")) {
+    packages = ["gasho_gpui_ui_kit"]
 }
 
 ael.Component("test_support") {
@@ -474,6 +508,7 @@ ael.Component("ui") {
     consumes = [ref.interface("hub_api")]
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
+        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動きを、元の名前のまま再輸出して使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]

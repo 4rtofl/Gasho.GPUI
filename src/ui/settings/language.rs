@@ -517,7 +517,7 @@ impl Root {
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
-        window.set_layout_direction(reading::direction());
+        reading::turn(window);
         // Made in the language before: the sample of a conversation.
         self.settings.sample = OnceCell::new();
         self.language.error = self
