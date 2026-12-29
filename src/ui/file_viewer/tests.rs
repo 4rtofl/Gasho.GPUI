@@ -1786,6 +1786,7 @@ mod pages {
 #[cfg(target_os = "linux")]
 pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1917,6 +1918,15 @@ pub(in crate::ui) mod window {
 
     pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
         run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// The file being saved is told to go to `to`, and is there or is said not to be.
+    fn save_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: PathBuf) {
+        cx.simulate_new_path_selection(move |_| Some(to));
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().saving_file.is_none())
+        });
+        redraw(root, cx);
     }
 
     /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
@@ -2181,8 +2191,7 @@ pub(in crate::ui) mod window {
         assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
-        cx.simulate_new_path_selection(|_| Some(saved.clone()));
-        redraw(&root, cx);
+        save_to(&root, cx, saved.clone());
         let said = format!("保存しました: {}", saved.display());
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(said.as_str()));
@@ -2197,6 +2206,11 @@ pub(in crate::ui) mod window {
             root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(2), cx);
             root.open_viewed_file_elsewhere(cx);
             root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
+        });
+        // The Viewer of a.zip, which `redraw` would wait for, is gone.
+        run_until(cx, |cx| {
+            cx.opened_path()
+                .is_some_and(|file| file.file_name().unwrap() == "a.zip")
         });
         redraw(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
@@ -2216,8 +2230,7 @@ pub(in crate::ui) mod window {
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-save");
         let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
-        redraw(&root, cx);
+        save_to(&root, cx, nowhere.join("a.zip"));
         let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
         let failed = outcome(error.expect("there is no such folder").to_string());
         assert!(drawn(cx, failed), "{failed}");
@@ -6861,6 +6874,7 @@ pub(in crate::ui) mod window {
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-zoom 100%"));
             assert_eq!(at(&root, cx), "viewer:close");
@@ -6994,6 +7008,7 @@ pub(in crate::ui) mod window {
             cx.update(|window, _| window.activate_window());
             tab_until(&root, cx, |at| at == "files:panel-file-viewer");
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
