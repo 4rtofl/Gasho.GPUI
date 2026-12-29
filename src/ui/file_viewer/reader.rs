@@ -4,9 +4,9 @@
 
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
-//! format's name, the most memory it may hold and the language of the screens, which what it writes on a page itself is
-//! in, and the bytes on its standard input, and answers the contents as JSON on its standard output. One that reads pages
-//! goes on: `pages.rs`.
+//! format's name, the most memory it may hold, which part of the file is asked for and the language of the screens, which
+//! what it writes on a page itself is in, and the bytes on its standard input, and answers the contents as JSON on its
+//! standard output. One that reads pages goes on: `pages.rs`.
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
@@ -23,8 +23,8 @@ use gasho_gpui::trial::LANGUAGES;
 use super::formats::{Contents, Format, Reads};
 use super::{memory, pages};
 
-/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
-/// tag of the language of the screens.
+/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold, the
+/// part of the file and the tag of the language of the screens.
 const READ_FILE: &str = "--read-file";
 /// How long a file is read before it is given up.
 pub(super) const WITHIN: Duration = Duration::from_secs(30);
@@ -58,19 +58,22 @@ impl Failure {
 
 #[cfg(test)]
 thread_local! {
-    /// What reads the files of a test in place of the app, which a test is not.
+    /// What reads the files of a test in place of the app, which a test is not. `$PART` tells it the part of the file.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
-/// What starts this app to read a file of `format`: more than once, for one read as pages.
-pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 'static {
+/// What starts this app to read a file of `format`: more than once, for one read as pages. The part `part` of it, from
+/// 0, where it is shown a part at a time.
+pub(super) fn command(format: &'static Format, part: usize) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
     let reader = READER.get();
     let language = i18n::in_use().tag;
     move || {
         #[cfg(test)]
         if let Some(reader) = reader {
-            return reader();
+            let mut reader = reader();
+            reader.env("PART", part.to_string());
+            return reader;
         }
         // On Linux, the file the app runs from, also after an update put another in its place.
         let app: PathBuf = if cfg!(target_os = "linux") {
@@ -83,6 +86,7 @@ pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 
             .arg(READ_FILE)
             .arg(format.id)
             .arg(MAX_MEMORY.to_string())
+            .arg(part.to_string())
             .arg(language);
         command
     }
@@ -91,7 +95,7 @@ pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 
 /// What `command` ([`command`]) reads `bytes` into, given `within` to do it, and ended once `stop` is set.
 pub(super) fn read(
     mut command: Command,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     within: Duration,
     stop: &AtomicBool,
 ) -> Result<Contents, Failure> {
@@ -141,18 +145,18 @@ pub(super) fn read(
 pub(super) fn run_if_asked() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|first| first == READ_FILE) {
-        let (format, max_memory) = (args.next(), args.next());
+        let (format, max_memory, part) = (args.next(), args.next(), args.next());
         let language = args.next();
         let tag = language.as_ref().and_then(|tag| tag.to_str());
         if let Some(language) = LANGUAGES.iter().copied().find(|its| Some(its.tag) == tag) {
             i18n::use_language(language);
         }
-        let read = answer(format, max_memory);
+        let read = answer(format, max_memory, part);
         std::process::exit(if read.is_some() { 0 } else { 1 });
     }
 }
 
-fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> {
+fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
     if let Some(within) = ends_within(&format.reads) {
         end_after(within);
@@ -162,10 +166,11 @@ fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> 
         Reads::Whole(read) => read,
         Reads::Pages(to_pdf) => return pages::serve(to_pdf),
     };
+    let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
-    serde_json::to_writer(&mut output, &read(bytes)).ok()?;
+    serde_json::to_writer(&mut output, &read(bytes, part)).ok()?;
     output.flush().ok()
 }
 

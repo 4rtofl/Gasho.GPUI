@@ -13,7 +13,9 @@
 //! the Viewer stops both.
 
 mod doc;
+mod excel;
 mod formats;
+mod grid;
 mod local;
 mod memory;
 mod office;
@@ -24,6 +26,8 @@ mod pdf;
 mod powerpoint;
 mod ppt;
 mod reader;
+mod sheets;
+mod table;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -46,8 +50,10 @@ use gpui::{
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, Reads, is_text_name, kind};
+use self::grid::TablePane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
+use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -64,6 +70,10 @@ const MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// The ids of what is said of a larger one, and of one no format reads.
 const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
+/// The id of the table shown among the stops of the Viewer.
+const TABLE: &str = "table";
+/// The text of the cell picked in it.
+const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -157,13 +167,15 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Pages(Box<PagePane>),
+    Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
 
 /// What the bytes of a file were read into.
 enum ReadFile {
-    Whole(Contents),
+    /// The contents, and the bytes they were read from, which a file shown a part at a time is read from again.
+    Whole(Contents, Arc<Vec<u8>>),
     Pages(Pages, Vec<PageSize>),
 }
 
@@ -282,11 +294,13 @@ pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     }
 }
 
-/// What is picked of the text of the file open in the Viewer.
+/// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
     match &viewer.stage {
         Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        // An empty cell leaves what was copied before.
+        Stage::Sheets(pane) => Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty()),
         _ => None,
     }
 }
@@ -367,7 +381,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -376,15 +390,19 @@ impl Root {
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
                     match format.reads {
-                        Reads::Whole(_) => reader::read(command(), bytes, reader::WITHIN, &stopped)
-                            .map(ReadFile::Whole)
-                            .map_err(|failure| failure.said().into_owned()),
+                        Reads::Whole(_) => {
+                            let bytes = Arc::new(bytes);
+                            reader::read(command(), bytes.clone(), reader::WITHIN, &stopped)
+                                .map(|contents| ReadFile::Whole(contents, bytes))
+                                .map_err(|failure| failure.said().into_owned())
+                        }
                         Reads::Pages(_) => pages::open(command, bytes, reader::WITHIN, stopped)
                             .map(|(pages, sizes)| ReadFile::Pages(pages, sizes)),
                     }
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
@@ -423,22 +441,32 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<ReadFile, String>, cx: &mut Context<Self>) {
+    /// Shows what the file was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<ReadFile, String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(ReadFile::Whole(Contents::Text(text))) if nothing_in(&viewer.name, &text) => {
+            Ok(ReadFile::Whole(Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
-            Ok(ReadFile::Whole(Contents::Text(text))) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(ReadFile::Whole(Contents::Unknown)) if is_text_name(&viewer.name) => {
+            Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+            }
+            Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
-            Ok(ReadFile::Whole(Contents::Unknown)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok(ReadFile::Whole(Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
             Ok(ReadFile::Pages(pages, sizes)) => {
-                let slides = Format::of(&viewer.name).is_some_and(Format::has_slides);
-                Stage::Pages(Box::new(PagePane::new(pages, sizes, slides, cx)))
+                Stage::Pages(Box::new(PagePane::new(pages, sizes, format.has_slides(), cx)))
             }
             Err(why) => Stage::Said(why.into()),
         };
@@ -450,6 +478,18 @@ impl Root {
             Stage::Text(pane) => Some(pane.as_mut()),
             _ => None,
         }
+    }
+
+    fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sheets(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// The table shown, whatever file it is of.
+    fn viewed_table(&mut self) -> Option<&mut TablePane> {
+        self.viewed_sheets()?.table_mut()
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -829,6 +869,7 @@ fn render_stage(
         }
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
         Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
+        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => i18n::text("viewer-loading").into(),
     };

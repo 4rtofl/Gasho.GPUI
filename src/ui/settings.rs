@@ -126,7 +126,7 @@ impl Section {
     /// the versions, nor of what the agents' categories have cards of their own for ([`claude_cards`]).
     fn says(self) -> Option<SharedString> {
         let says = match self {
-            Self::Text => return Some(i18n::text("settings-text-size-description").into()),
+            Self::Text => return Some(trial::text_size_says()),
             Self::Notify => concat!(
                 "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
                 "Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。"
@@ -465,7 +465,7 @@ impl Root {
         config::save(path, &saved).map_err(|e| e.to_string())
     }
 
-    fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
+    pub(super) fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
         if self.task.is_some() || self.chat_text_size == size {
             return;
         }
@@ -475,6 +475,8 @@ impl Root {
             .err()
             .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
         cx.notify();
+        // The views of the plugins are drawn again only for what is their own.
+        cx.refresh_windows();
     }
 
     fn set_ctrl_enter_send(&mut self, on: bool, cx: &mut Context<Self>) {
