@@ -7,7 +7,7 @@
 
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::{attachment::base64_encode, i18n, ws};
-use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Focusable, Task, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::parts::window_for_test;
@@ -561,30 +561,57 @@ fn what_was_read_as_the_connection_was_lost_is_asked_for_again_over_the_next() {
     assert_eq!(panel(&root, cx), read("one"));
 }
 
+fn connection(root: &mut Root) -> &mut super::Live {
+    let Screen::Connected(live) = &mut root.screen else {
+        unreachable!("the tests' window is connected")
+    };
+    live
+}
+
+/// Nothing can be sent until the connection taken away is put back.
+fn cut_off(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<(ws::Client, Task<()>)> {
+    root.update(cx, |root, _| connection(root).ws.take())
+}
+
 #[test]
 fn what_cannot_be_sent_says_so_and_is_asked_for_afresh() {
     let mut app = TestAppContext::single();
     let (root, cx, next) = window(&mut app);
-    let connection = |root: &mut Root| match &mut root.screen {
-        Screen::Connected(live) => live.ws.take(),
-        _ => unreachable!("the tests' window is connected"),
-    };
-    let ws = root.update(cx, |root, _| connection(root));
+    let ws = cut_off(&root, cx);
     open_file(&root, cx, NOTES);
     draw_shot(&root, cx);
     let said = panel(&root, cx);
     assert!(said.error.is_some() && !said.loading, "{said:?}");
     assert_eq!(shot(&root, cx), Some(Shot::Unread));
 
-    root.update(cx, |root, _| {
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.ws = ws;
-    });
+    root.update(cx, |root, _| connection(root).ws = ws);
     read_again(&root, cx);
     assert_eq!(asked(&next), get("file.get", "s1", NOTES));
     assert_eq!(panel(&root, cx), reading(None));
+}
+
+#[test]
+fn what_cannot_be_asked_for_again_says_so_to_all_who_wait() {
+    let mut app = TestAppContext::single();
+    let (root, cx, next) = window(&mut app);
+    open_file(&root, cx, SHOT);
+    draw_shot(&root, cx);
+    asked(&next);
+    asked(&next);
+    // Asked for again as the working server is back, both wait for the answer from before to come first.
+    working_server(&root, cx, false);
+    working_server(&root, cx, true);
+    draw_shot(&root, cx);
+    assert_eq!(shot(&root, cx), Some(Shot::Loading));
+    let ws = cut_off(&root, cx);
+    refused(&root, cx, "file", SHOT);
+    let said = panel(&root, cx);
+    assert!(said.error.is_some() && !said.loading, "{said:?}");
+    assert_eq!(shot(&root, cx), Some(Shot::Unread));
+
+    root.update(cx, |root, _| connection(root).ws = ws);
+    read_again(&root, cx);
+    assert_eq!(asked(&next), get("file.get", "s1", SHOT));
 }
 
 #[test]

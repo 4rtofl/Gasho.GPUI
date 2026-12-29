@@ -48,7 +48,7 @@ fn live(root: &mut Root) -> &mut super::super::Live {
 }
 
 fn told(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
-    root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
+    root.update(cx, |root, cx| root.answered_for_test(hub_event(message), cx));
     cx.run_until_parked();
 }
 

@@ -59,7 +59,7 @@ fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, file: Value) {
     told.as_object_mut().unwrap().extend(file.as_object().unwrap().clone());
     let event =
         hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": told["path"], "file": told}));
-    root.update(cx, |root, cx| root.ws_event(event, cx));
+    root.update(cx, |root, cx| root.answered_for_test(event, cx));
     cx.run_until_parked();
 }
 
@@ -183,12 +183,14 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     next();
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     for (path, encoding) in [("b.txt", "auto"), ("a.txt", "EUC-JP")] {
         root.update(cx, |root, cx| root.open_file(path.into(), cx));
         let asked = next();
         assert_eq!((&asked["path"], &asked["encoding"]), (&json!(path), &json!(encoding)));
     }
 
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     root.update(cx, |root, cx| {
         list(
             root,
@@ -221,6 +223,9 @@ fn a_file_made_anew_is_read_in_no_encoding_picked_before() {
         let made = json!({"ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}});
         root.panel_file_result("make", &serde_json::from_value(made).unwrap(), cx);
     });
+    // Of the file that was there: let go, what was read before stays under the editor until the new one is read.
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("ﾆ・ﾜｸ・"));
     assert_eq!(next()["encoding"], "auto");
 }
 

@@ -35,6 +35,7 @@ mod dialogs;
 mod dock_panel;
 mod effort_slider;
 mod enter;
+mod file_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod file_reads_tests;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
@@ -184,6 +185,7 @@ use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
 use gasho_gpui::connection_controller::Attempt;
 use gasho_gpui::emoji;
+use gasho_gpui::file_router::{FileKey, FileSource};
 use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices};
 use gasho_gpui::github_refs::Reading;
@@ -226,6 +228,7 @@ use web_time::Instant;
 
 use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
+use file_reads::{FileReads, Reader};
 use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
@@ -2393,6 +2396,8 @@ pub struct Root {
     next_request: u64,
     /// For the generation of the next image asked for.
     next_media: u64,
+    /// The folders and files being read: whose answers are waited for, and by what.
+    file_reads: FileReads,
     /// Monotonic id for async file dialog / download operations.
     next_file_op: u64,
     /// The images read and drawn, until [`Self::release_images`] drops them.
@@ -2704,6 +2709,7 @@ impl Root {
             starting_tick: None,
             next_request: 0,
             next_media: 0,
+            file_reads: FileReads::default(),
             next_file_op: 0,
             images: vec![],
             header,
@@ -3112,11 +3118,11 @@ impl Root {
                 if live.plugin_views.answer(&message) {
                     return;
                 }
-                if matches!(
-                    message,
-                    HubToClient::GitGraph { .. } | HubToClient::Dir { .. } | HubToClient::File { .. }
-                ) {
-                    self.reply_file_received(&message, cx);
+                if matches!(message, HubToClient::Dir { .. } | HubToClient::File { .. }) {
+                    self.file_answered(message, cx);
+                    return;
+                }
+                if matches!(message, HubToClient::GitGraph { .. }) {
                     self.panel_message(message, cx);
                     return;
                 }
@@ -3149,6 +3155,7 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let were_connected = machines_changed.then(|| file_reads::connected(&live.machines));
                 let encodings_were_taken = check_panel_connection && trial::file_encodings_taken(live);
                 let device_count = live.machines.list.len();
                 // A notification gasho-hub sends again is not news.
@@ -3318,6 +3325,9 @@ impl Root {
                 }
                 if self.sync_pending_for_machines(cx) {
                     self.schedule_pending_cleanup(cx);
+                }
+                if let Some(were_connected) = were_connected {
+                    self.files_lost_with(&were_connected, cx);
                 }
                 if panel_was_connected && !panel_connected {
                     // The panel says the working server is offline, as gasho-web's, without an error of its own.
@@ -3930,20 +3940,18 @@ impl Root {
     fn ask_reply_file(&mut self, abs: String, rel: String, cx: &mut Context<Self>) {
         self.next_media += 1;
         let generation = self.next_media;
-        let Screen::Connected(live) = &mut self.screen else {
+        let Some(detail) = self.detail_ref() else {
             return;
         };
-        let Some(detail) = &live.detail else {
-            return;
-        };
-        let message = ClientToHub::FileGet {
+        let key = FileKey {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
-            encoding: trial::reply_file_encoding(live),
         };
-        let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
-        let Some(detail) = &mut live.detail else {
+        let encoding = trial::reply_file_encoding(self, &key, cx);
+        let source = FileSource::File(key);
+        let sent = (self.read_source(source, encoding.as_deref(), Reader::Reply(generation))).is_ok();
+        let Some(detail) = self.detail_mut() else {
             return;
         };
         if sent {
@@ -9860,6 +9868,7 @@ mod tests {
             starting_tick: None,
             next_request: 0,
             next_media: 0,
+            file_reads: FileReads::default(),
             next_file_op: 0,
             images: vec![],
             header: SessionHeader {

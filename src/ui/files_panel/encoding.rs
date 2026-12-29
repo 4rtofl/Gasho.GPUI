@@ -6,11 +6,12 @@
 //! alone): gasho-daemon is asked to tell a text's own. One that is not UTF-8 has its name in the file's line, where
 //! another is picked for the file to be read in, and is only looked at: a save writes UTF-8.
 
-use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
-use gasho_gpui::{i18n, state::FileContent};
+use gasho_gpui::{file_router::FileSource, i18n, state::FileContent};
 use gpui::{AnyElement, App, Context, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
+use super::super::file_reads::Reader;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::{AMBER_400, rgb};
 use super::super::{Live, Root, Screen, SidePanel, tooltip};
@@ -41,9 +42,6 @@ fn label(choice: usize) -> Cow<'static, str> {
 pub(in crate::ui) struct Encodings {
     /// The one of [`CHOICES`] picked for a file, kept while the app runs.
     picked: HashMap<FileKey, usize>,
-    /// The file being read was asked for in no encoding, or in one picked before the last, and is asked for again once
-    /// it is answered: gasho-daemon's answers come in any order.
-    again: Cell<bool>,
 }
 
 impl Files {
@@ -71,21 +69,27 @@ impl Files {
 
 impl Root {
     fn pick_file_encoding(&mut self, choice: usize, cx: &mut Context<Self>) {
-        let read_now = self.dock.update(cx, |dock, _| {
-            let files = &mut dock.files;
-            let key = files.key(false)?.clone();
-            files.encodings.picked.insert(key, choice);
-            if files.loading {
-                files.encodings.again.set(true);
-            }
-            Some(!files.loading)
-        });
-        match read_now {
-            Some(true) => self.reload_panel(cx),
-            Some(false) => self.panel_shows(cx),
-            None => {}
-        }
+        let Some(key) = self.dock.read(cx).files.key(false).cloned() else {
+            return;
+        };
+        self.dock
+            .update(cx, |dock, _| dock.files.encodings.picked.insert(key, choice));
+        read_as_asked(self, cx);
     }
+}
+
+/// Reads the file open in the encoding it is to be asked for in by now, also while it is being read in another, whose
+/// answer is then let go.
+fn read_as_asked(root: &mut Root, cx: &mut Context<Root>) {
+    let files = &root.dock.read(cx).files;
+    let (true, Some(key)) = (files.loading, files.key(false).cloned()) else {
+        return root.reload_panel(cx);
+    };
+    let encoding = asked(root, cx);
+    // It is on its way already: nothing is sent now that could fail.
+    root.read_source(FileSource::File(key), encoding.as_deref(), Reader::Panel)
+        .ok();
+    root.panel_shows(cx);
 }
 
 /// Whether the working server of the session open has a gasho-daemon that reads a file in the encoding asked for; one
@@ -103,17 +107,19 @@ pub(in crate::ui) fn asked(root: &Root, cx: &App) -> Option<String> {
         return None;
     };
     let files = &root.dock.read(cx).files;
-    if !files.loading {
-        // The read that was to be followed by another was given up: another file opened, or the connection lost.
-        files.encodings.again.set(false);
-    }
     let choice = files.picked_encoding().unwrap_or(AUTO);
     taken(live).then(|| CHOICES[choice].to_owned())
 }
 
-/// The encoding an image of a reply is asked for in, as the panel, with the same file open, takes the answer too.
-pub(in crate::ui) fn of_reply_file(live: &Live) -> Option<String> {
-    taken(live).then(|| CHOICES[AUTO].to_owned())
+/// The encoding an image of a reply, the file at `key`, is asked for in, as the panel, with the same file open, takes the
+/// answer too. While the panel reads it, any will do: it is read in the one picked.
+pub(in crate::ui) fn of_reply_file(root: &Root, key: &FileKey, cx: &App) -> Option<String> {
+    let Screen::Connected(live) = &root.screen else {
+        return None;
+    };
+    let files = &root.dock.read(cx).files;
+    let read_by_panel = files.loading && files.key(false) == Some(key);
+    (!read_by_panel && taken(live)).then(|| CHOICES[AUTO].to_owned())
 }
 
 /// Whether the file open is not to be read yet as its working server comes back: gasho-hub, just started, tells that it
@@ -132,23 +138,12 @@ pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
     if !matches!(&root.panel, SidePanel::File { path } if !is_previewed_image(path)) {
         return;
     }
-    let files = &root.dock.read(cx).files;
-    if files.loading {
-        files.encodings.again.set(true);
-    } else {
-        root.reload_panel(cx);
-    }
+    read_as_asked(root, cx);
 }
 
 /// Whether the panel does not show the answer that came for the file open. What is picked of the text shown goes as one
 /// read in another encoding takes its place.
 pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx: &mut Context<Root>) -> bool {
-    if root.dock.read(cx).files.encodings.again.take() {
-        root.dock.update(cx, |dock, _| dock.files.loading = false);
-        root.reload_panel(cx);
-        cx.notify();
-        return true;
-    }
     let read = file.and_then(|file| file.encoding.as_deref());
     let files = &root.dock.read(cx).files;
     let picked = files.picked_encoding().filter(|&choice| choice != AUTO);

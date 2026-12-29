@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -206,7 +207,7 @@ pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
 }
 
 /// …an image of a reply neither…
-pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+pub(in crate::ui) fn reply_file_encoding(_: &Root, _: &FileKey, _: &App) -> Option<String> {
     None
 }
 
