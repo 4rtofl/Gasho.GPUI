@@ -351,6 +351,9 @@ app-ws-closed-why = gasho-hub が接続を閉じました（{ $code }: { $reason
 app-ws-cut = gasho-hub との接続が切れました
 app-ws-kind = この種類の接続は待てません
 app-ws-address = { $host } のアドレスが見つかりません
+# Too much waits to be sent.
+app-ws-full = gasho-hub への送信が詰まっているため、送れませんでした
+app-ws-too-large = メッセージが大きすぎるため、送れませんでした
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

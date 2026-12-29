@@ -11,7 +11,7 @@ use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::object::dict::keys::USER_UNIT;
 use hayro::hayro_syntax::page::Page;
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -22,7 +22,7 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The ids of why one cannot be opened.
 const BROKEN: &str = "viewer-pdf-broken";
-const LOCKED: &str = "viewer-pdf-locked";
+pub(super) const LOCKED: &str = "viewer-pdf-locked";
 const UNKNOWN_LOCK: &str = "viewer-pdf-unknown-lock";
 
 /// The longest side of a page, in points: one that is longer is shown smaller. Acrobat makes none over 14,400, but what
@@ -30,7 +30,7 @@ const UNKNOWN_LOCK: &str = "viewer-pdf-unknown-lock";
 const MAX_POINTS: f32 = 100_000.;
 
 /// The PDF `bytes` are, or the id of why it cannot be opened.
-pub(super) fn open(bytes: Vec<u8>) -> Result<Pdf, String> {
+pub(super) fn open(bytes: impl Into<PdfData>) -> Result<Pdf, String> {
     let why = match Pdf::new(bytes) {
         Ok(pdf) if !pdf.pages().is_empty() => return Ok(pdf),
         Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => LOCKED,

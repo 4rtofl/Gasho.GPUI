@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub সংযোগ বন্ধ করে দিয�
 app-ws-cut = gasho-hub-এর সঙ্গে সংযোগ বিচ্ছিন্ন হয়ে গেছে
 app-ws-kind = এই ধরনের সংযোগের জন্য অপেক্ষা করা যায় না
 app-ws-address = { $host }-এর কোনো ঠিকানা খুঁজে পাওয়া যাচ্ছে না
+app-ws-full = gasho-hub বার্তা নিচ্ছে না, তাই পাঠানো যায়নি
+app-ws-too-large = বার্তাটি খুব বড়, তাই পাঠানো যায়নি
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

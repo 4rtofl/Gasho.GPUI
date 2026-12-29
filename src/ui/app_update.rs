@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::devices_cards::{CardNote, Missed, NotUpdated, Part, Tone};
 use gasho_gpui::edition;
+use gasho_gpui::http::on_worker;
 use gasho_gpui::i18n;
 pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
@@ -230,10 +231,8 @@ impl Root {
         self.updates.looking = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (feed, place) = (feed.clone(), place.clone());
-                let found = cx
-                    .background_executor()
-                    .spawn(async move { self_update::look(&feed, place.as_ref(), &Identity::of_this_build().version) })
-                    .await;
+                let look = move || self_update::look(&feed, place.as_ref(), &Identity::of_this_build().version);
+                let found = on_worker(look).await;
                 // One that could not be read says nothing: it is looked for again.
                 if let Ok(Some(offer)) = found
                     && this.update(cx, |this, cx| this.update_found(offer, cx)).is_err()
@@ -291,7 +290,7 @@ impl Root {
         let version = offer.version;
         let total = archive.size;
         let (told, steps) = async_channel::unbounded();
-        let work = cx.background_executor().spawn(async move {
+        let work = on_worker(move || {
             self_update::prepare(
                 &feed,
                 &place,

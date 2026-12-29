@@ -360,6 +360,9 @@ app-ws-closed-why = gasho-hub closed the connection ({ $code }: { $reason })
 app-ws-cut = The connection to gasho-hub was lost
 app-ws-kind = Can’t wait on this kind of connection
 app-ws-address = Can’t find an address for { $host }
+# Too much waits to be sent.
+app-ws-full = Couldn’t send it, as gasho-hub isn’t taking messages
+app-ws-too-large = Couldn’t send the message, as it’s too large
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

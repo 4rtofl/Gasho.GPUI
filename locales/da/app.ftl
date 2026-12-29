@@ -312,6 +312,8 @@ app-ws-closed-why = gasho-hub lukkede forbindelsen ({ $code }: { $reason })
 app-ws-cut = Forbindelsen til gasho-hub blev afbrudt
 app-ws-kind = Kan ikke vente på denne type forbindelse
 app-ws-address = Kan ikke finde en adresse for { $host }
+app-ws-full = Kunne ikke sende, fordi gasho-hub ikke tager imod beskeder
+app-ws-too-large = Kunne ikke sende beskeden, fordi den er for stor
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

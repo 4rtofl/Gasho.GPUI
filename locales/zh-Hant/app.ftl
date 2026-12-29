@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub 關閉了連線（{ $code }：{ $reason }）
 app-ws-cut = 與 gasho-hub 的連線已中斷
 app-ws-kind = 無法等待這種連線
 app-ws-address = 找不到 { $host } 的位址
+app-ws-full = gasho-hub 目前不接收訊息，因此無法傳送
+app-ws-too-large = 訊息太大，因此無法傳送
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

@@ -312,6 +312,8 @@ app-ws-closed-why = O gasho-hub fechou a ligação ({ $code }: { $reason })
 app-ws-cut = A ligação ao gasho-hub foi perdida
 app-ws-kind = Não é possível esperar por este tipo de ligação
 app-ws-address = Não foi possível encontrar um endereço para { $host }
+app-ws-full = Não foi possível enviar porque o gasho-hub não está a aceitar mensagens
+app-ws-too-large = Não foi possível enviar a mensagem porque é demasiado grande
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

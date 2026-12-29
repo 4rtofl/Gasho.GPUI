@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub 关闭了连接（{ $code }：{ $reason }）
 app-ws-cut = 与 gasho-hub 的连接已断开
 app-ws-kind = 无法等待此类连接
 app-ws-address = 找不到 { $host } 的地址
+app-ws-full = gasho-hub 目前不接收消息，因此无法发送
+app-ws-too-large = 消息太大，因此无法发送
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

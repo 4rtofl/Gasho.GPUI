@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub가 연결을 닫았습니다({ $code }: { $reason 
 app-ws-cut = gasho-hub와의 연결이 끊어졌습니다
 app-ws-kind = 이 종류의 연결은 기다릴 수 없습니다
 app-ws-address = { $host }의 주소를 찾을 수 없습니다
+app-ws-full = gasho-hub가 메시지를 받지 않아 보내지 못했습니다
+app-ws-too-large = 메시지가 너무 커서 보내지 못했습니다
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

@@ -318,6 +318,8 @@ app-ws-closed-why = gasho-hub закрыл соединение ({ $code }: { $r
 app-ws-cut = Соединение с gasho-hub прервалось
 app-ws-kind = Соединения этого типа не поддерживают ожидание
 app-ws-address = Не удаётся найти адрес { $host }
+app-ws-full = Не удалось отправить: gasho-hub не принимает сообщения
+app-ws-too-large = Не удалось отправить сообщение: оно слишком большое
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

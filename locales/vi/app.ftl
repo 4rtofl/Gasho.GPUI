@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub đã đóng kết nối ({ $code }: { $reason })
 app-ws-cut = Đã mất kết nối với gasho-hub
 app-ws-kind = Không thể chờ loại kết nối này
 app-ws-address = Không tìm thấy địa chỉ của { $host }
+app-ws-full = Không thể gửi vì gasho-hub không nhận tin nhắn
+app-ws-too-large = Không thể gửi tin nhắn vì quá lớn
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

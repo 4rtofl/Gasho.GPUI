@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub menutup koneksi ({ $code }: { $reason })
 app-ws-cut = Koneksi ke gasho-hub terputus
 app-ws-kind = Tidak dapat menunggu pada jenis koneksi ini
 app-ws-address = Alamat untuk { $host } tidak ditemukan
+app-ws-full = Gagal mengirim karena gasho-hub tidak menerima pesan
+app-ws-too-large = Gagal mengirim pesan karena terlalu besar
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

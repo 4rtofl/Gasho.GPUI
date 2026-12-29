@@ -42,7 +42,7 @@ use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, window_controls,
+    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -517,6 +517,8 @@ impl Shell {
     /// All the window shows, in `el`, which is as large as what is seen of it.
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
+        // On macOS: where the window's three buttons lie over it, and where it is dragged by.
+        let lights = traffic_lights::lay(root, window);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -537,6 +539,19 @@ impl Shell {
             // Of the same priority, it is drawn after the dialogs, which `Root` deferred before it.
             .child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
             .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
+            .when(lights.is_some(), |b| {
+                // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
+                b.when(lights == Some(traffic_lights::Place::Top), |b| {
+                    b.child(
+                        traffic_lights::row("window-drag-top", traffic_lights::ROW)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0(),
+                    )
+                })
+                .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
+            })
             .when(window_controls::shown(), |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
@@ -895,6 +910,12 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
+    /// Draws again what is open over the window, and nothing else of it.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn redraw_overlays(&self, cx: &mut Context<Self>) {
+        self.parts.overlays.update(cx, |_, cx| cx.notify());
+    }
+
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
@@ -919,6 +940,12 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    // A screen may ask the server (none is there), and the thread of the request (`http::on_worker`) wakes the app's: gpui
+    // fails a test for that, unless parking was allowed once. Whether it is allowed now stays as the test says.
+    if !app.dispatcher.scheduler().parking_allowed() {
+        app.executor().allow_parking();
+        app.executor().forbid_parking();
+    }
     let (shell, cx) = app.add_window_view(|_, cx| Shell {
         root: cx.new(root),
         typed: None,
@@ -934,6 +961,20 @@ pub(super) fn window_for_test(
         })
     });
     (root, cx)
+}
+
+/// Runs the app until `done`, which waits for another thread: the app's executor alone does not know of it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn run_until(cx: &mut gpui::VisualTestContext, mut done: impl FnMut(&mut gpui::VisualTestContext) -> bool) {
+    let start = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "still waiting");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The pointer the window shows once the mouse is moved to `at`: the arrow where nothing asks for another.

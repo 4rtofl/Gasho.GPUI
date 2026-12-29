@@ -303,6 +303,8 @@ app-ws-closed-why = gasho-hub bağlantıyı kapattı ({ $code }: { $reason })
 app-ws-cut = gasho-hub ile bağlantı kesildi
 app-ws-kind = Bu tür bir bağlantı için beklenemiyor
 app-ws-address = { $host } için adres bulunamıyor
+app-ws-full = gasho-hub mesaj almadığından gönderilemedi
+app-ws-too-large = Mesaj çok büyük olduğundan gönderilemedi
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

@@ -303,6 +303,8 @@ app-ws-closed-why = A gasho-hub lezárta a kapcsolatot ({ $code }: { $reason })
 app-ws-cut = Megszakadt a kapcsolat a gasho-hubbal
 app-ws-kind = Ilyen típusú kapcsolatra nem lehet várakozni
 app-ws-address = Nem található cím ehhez: { $host }
+app-ws-full = Nem sikerült elküldeni, mert a gasho-hub nem fogad üzeneteket
+app-ws-too-large = Nem sikerült elküldeni az üzenetet, mert túl nagy
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

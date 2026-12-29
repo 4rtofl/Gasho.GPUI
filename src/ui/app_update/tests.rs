@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
 use super::super::dialogs::{AccountAdd, account_add::Added};
-use super::super::parts::window_for_test;
+use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
@@ -141,6 +141,12 @@ fn state(root: &Entity<Root>, cx: &VisualTestContext) -> &'static str {
     root.read_with(cx, |root, _| root.update_state())
 }
 
+/// Waits for the download under way to end.
+fn downloaded(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    run_until(cx, |cx| state(root, cx) != "working");
+    settle(root, cx);
+}
+
 /// What the card's note says, how it looks, and the button beside it.
 fn card(state: &State) -> (Option<(Tone, String)>, Option<String>) {
     let Card { note, action, .. } = state.card(false);
@@ -186,6 +192,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
     // 「更新する」 downloads, and what went wrong is told with this version as it was.
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert!(!drawn(cx, "device-update-run"));
     assert_eq!(state(&root, cx), "failed");
     assert_eq!(*asked.lock().unwrap(), [format!("GET /{NEW}/a.zip HTTP/1.1")]);
@@ -195,6 +202,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
 
     // 「もう一度」 downloads again.
     click(&root, cx, "app-retry");
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 2);
     assert_eq!(state(&root, cx), "failed");
 }
@@ -211,8 +219,31 @@ fn an_update_asked_for_twice_is_downloaded_once() {
         root.start_update(cx);
         assert_eq!(root.update_state(), "working");
     });
-    settle(&root, cx);
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+// 4rtofl/Gasho.Epic#1859: a download that stands still holds none of the threads the app does all else on.
+#[test]
+fn a_download_that_waits_for_its_server_does_not_hold_the_app_s_executor() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let feed = Feed::at(&format!("http://{}", listener.local_addr().unwrap()));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        // At most: an executor that is held is seen, and the test ends.
+        answered.recv_timeout(Duration::from_secs(3)).ok();
+        drop(stream);
+    });
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place("held")), None));
+    found(&root, cx, offer(None));
+    root.update(cx, |root, cx| root.start_update(cx));
+    settle(&root, cx);
+    assert_eq!(state(&root, cx), "working");
+    answer.send(()).unwrap();
+    run_until(cx, |cx| state(&root, cx) == "failed");
 }
 
 // 完了の条件 2: what is at the top of a screen stays where it is.
@@ -547,6 +578,7 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert_eq!(state(&root, cx), "waiting");
     assert_eq!(buttons(cx), ["app-leave"]);
     assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
