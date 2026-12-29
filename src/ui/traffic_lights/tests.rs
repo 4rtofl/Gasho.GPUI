@@ -436,8 +436,11 @@ fn on_macos_the_window_moves_by_the_rows_at_its_top_where_nothing_is_pressed() {
     assert_eq!(laid(cx, "tab-s1").left(), s3.left(), "the last");
     assert_eq!(told::moves(), moves, "over what is empty too");
 
-    // The top of a screen with no row of tabs, as on Windows.
+    // The top of a screen with no row of tabs, as on Windows. What the tabs pressed and put in order could not send, with
+    // no gasho-hub, is told over the page: without it, the page is at the window's top.
+    root.update(cx, |root, _| root.notice = None);
     go(&root, cx, Route::Home);
+    assert_eq!(laid(cx, "home-content").top(), px(0.));
     let left = px(root.read_with(cx, |root, _| root.sidebar.shown_width()));
     assert!(dragged(cx, point(left + px(8.), px(8.))), "the home's top");
     let launch = laid(cx, "home-launch").center();
