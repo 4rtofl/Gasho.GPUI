@@ -24,7 +24,7 @@ use super::super::anim::hover_seen;
 use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
-use super::super::parts::window_for_test;
+use super::super::parts::{run_until, window_for_test};
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::settings::Category;
@@ -1106,6 +1106,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
     let dir = temp_dir("shut-out");
     let path = dir.join("gpui.json");
     let mut app = TestAppContext::single();
+    app.executor().allow_parking();
     let (root, cx) = registering(&mut app, touch, Some(&server.url));
     root.update(cx, |root, cx| {
         root.path = Ok(path.clone());
@@ -1114,7 +1115,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
         code.update(cx, |code, cx| code.set_value("ABCDEF23", cx));
         root.pair(cx);
     });
-    cx.run_until_parked();
+    run_until(cx, |cx| root.read_with(cx, |root, _| root.task.is_none()));
     let (said, open) = root.read_with(cx, |root, _| (root.message.clone(), root.show_server));
     assert!(open, "the server's URL is one to check");
     assert!(!path.exists(), "nothing is kept");

@@ -37,7 +37,7 @@ mod sheets;
 mod sound;
 mod table;
 #[cfg(test)]
-mod tests;
+pub(in crate::ui) mod tests;
 mod text;
 mod word;
 
@@ -282,7 +282,7 @@ fn too_large(format: &Format, name: &str, size: u64) -> &'static str {
     }
 }
 
-/// A file on a working server, read through gasho-hub, on the thread that asks: not the window's.
+/// A file on a working server, read through gasho-hub.
 struct Remote {
     server: String,
     device: Device,
@@ -292,20 +292,21 @@ struct Remote {
 }
 
 impl Remote {
-    fn size(&self) -> Result<u64, hub::Error> {
+    async fn size(&self) -> Result<u64, hub::Error> {
         // It waits for longer than gasho-hub does for the working server (15 seconds), which then says so.
-        block_on(hub::media_size(
+        hub::media_size(
             &hub::download_agent(),
             &self.server,
             &self.device,
             &self.machine,
             &self.session_id,
             &self.path,
-        ))
+        )
+        .await
     }
 
-    fn read(&self, max_bytes: u64, stop: &AtomicBool) -> Result<Vec<u8>, hub::Error> {
-        block_on(hub::fetch_media_until(
+    async fn read(&self, max_bytes: u64, stop: &Arc<AtomicBool>) -> Result<Vec<u8>, hub::Error> {
+        hub::fetch_media_until(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -314,10 +315,12 @@ impl Remote {
             &self.path,
             max_bytes as usize,
             stop,
-        ))
+        )
+        .await
         .map(|media| media.bytes)
     }
 
+    /// Holds the thread that asks until it is saved.
     fn save(&self, to: &Path) -> Result<u64, hub::Error> {
         block_on(hub::download_media(
             &hub::download_agent(),
@@ -451,7 +454,7 @@ impl Root {
                 Some(size) => Ok(size),
                 None => {
                     let remote = remote.clone();
-                    cx.background_executor().spawn(async move { remote.size() }).await
+                    cx.background_executor().spawn(async move { remote.size().await }).await
                 }
             };
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
@@ -464,6 +467,7 @@ impl Root {
                 .spawn(async move {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
+                        .await
                         .map_err(|error| error.to_string())?;
                     read_file(format, command, bytes, stopped)
                 })
@@ -645,9 +649,13 @@ impl Root {
             viewer.opening = true;
         }
         cx.notify();
-        let kept = cx.background_executor().spawn(async move { local::keep(&name, save) });
+        // On a thread of its own, which `save` holds for as long as the file takes to come.
+        let (tell, kept) = async_channel::bounded(1);
+        std::thread::spawn(move || tell.try_send(local::keep(&name, save)));
         cx.spawn(async move |this, cx| {
-            let kept = kept.await;
+            let Ok(kept) = kept.recv().await else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 if let Some(viewer) = this.file_viewer_of(&stop) {
                     viewer.opening = false;
@@ -789,7 +797,7 @@ impl Root {
         let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
         let size = cx
             .background_executor()
-            .spawn(async move { (remote.size(), remote.path) });
+            .spawn(async move { (remote.size().await, remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {

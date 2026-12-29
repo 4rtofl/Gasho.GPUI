@@ -940,6 +940,12 @@ pub(super) fn window_for_test(
     app: &mut gpui::TestAppContext,
     root: impl FnOnce(&mut Context<Root>) -> Root,
 ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    // A screen may ask the server (none is there), and the thread of the request (`http::on_worker`) wakes the app's: gpui
+    // fails a test for that, unless parking was allowed once. Whether it is allowed now stays as the test says.
+    if !app.dispatcher.scheduler().parking_allowed() {
+        app.executor().allow_parking();
+        app.executor().forbid_parking();
+    }
     let (shell, cx) = app.add_window_view(|_, cx| Shell {
         root: cx.new(root),
         typed: None,
@@ -955,6 +961,20 @@ pub(super) fn window_for_test(
         })
     });
     (root, cx)
+}
+
+/// Runs the app until `done`, which waits for another thread: the app's executor alone does not know of it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn run_until(cx: &mut gpui::VisualTestContext, mut done: impl FnMut(&mut gpui::VisualTestContext) -> bool) {
+    let start = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "still waiting");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The pointer the window shows once the mouse is moved to `at`: the arrow where nothing asks for another.
