@@ -29,7 +29,7 @@ impl BrowserData {
 
     /// It was asked as `request`; none, it could not be.
     pub fn asked(&mut self, request: Option<String>) {
-        self.error = request.is_none().then(|| "ブラウザーが開いていません。".into());
+        self.error = request.is_none().then(|| i18n::text("browser-data-not-open").into());
         self.busy = request;
     }
 
@@ -56,11 +56,11 @@ pub(super) fn render(d: &BrowserData, focus: &DialogFocus, cx: &Context<Root>) -
             div()
                 .tw_text_base()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("cookie と保存したデータを消しますか？"),
+                .child(i18n::text("browser-data-title")),
         )
-        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(format!(
-            "「{}」のブラウザーで開いたサイトから、ログアウトします。",
-            d.session
+        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(i18n::text_with(
+            "browser-data-note",
+            [("session", d.session.as_str().into())],
         )))
         .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
         .child(
@@ -70,14 +70,22 @@ pub(super) fn render(d: &BrowserData, focus: &DialogFocus, cx: &Context<Root>) -
                 .justify_end()
                 .gap(px(8.))
                 .child(pressable_button(
-                    secondary("browser-data-cancel", "キャンセル", free),
+                    secondary("browser-data-cancel", i18n::text("common-cancel"), free),
                     focus.get(&Control::Cancel),
                     free,
                     cx,
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    danger("browser-data-clear", if free { "消す" } else { "消しています…" }, free),
+                    danger(
+                        "browser-data-clear",
+                        i18n::text(if free {
+                            "browser-data-clear-now"
+                        } else {
+                            "browser-data-clearing"
+                        }),
+                        free,
+                    ),
                     focus.get(&Control::Confirm),
                     free,
                     cx,

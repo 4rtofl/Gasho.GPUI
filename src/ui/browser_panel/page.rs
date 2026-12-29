@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, Pace};
 use gasho_gpui::browser::{History, Input, PageSpace, PageWidth, Rect, Request};
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, EntityInputHandler,
     HitboxBehavior, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -445,7 +446,7 @@ impl Root {
         };
         let text = text.replace("\r\n", "\n");
         if text.len() > MAX_TEXT {
-            self.notice = Some("貼り付ける文字が長すぎます（64 KB まで）。".into());
+            self.notice = Some(i18n::text("browser-paste-too-long").into());
             cx.notify();
         } else {
             self.page_text(text, cx);

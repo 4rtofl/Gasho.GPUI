@@ -8,12 +8,14 @@ use url::{Host, Url};
 
 /// gasho-hub's bound.
 const MAX: usize = 8192;
-const OTHER_SCHEME: &str = "開けるのは、http か https のアドレスだけです。";
-const UNREADABLE: &str = "アドレスを読み取れません。";
-const TOO_LONG: &str = "アドレスが長すぎます。";
+// Why an address is not opened, by the ids of the texts ([`crate::i18n`]).
+const OTHER_SCHEME: &str = "browser-only-web";
+const UNREADABLE: &str = "browser-address-unreadable";
+const TOO_LONG: &str = "browser-address-too-long";
 
 /// The address `typed` stands for: a port alone is this working server's (`5173`), and what names no scheme is opened
 /// over https, or over http where a certificate is not to be expected (localhost, an IP address, a name with no dot).
+/// Where it stands for none, the id of the text that says why.
 pub fn read(typed: &str) -> Result<String, &'static str> {
     let typed = typed.trim();
     if typed.is_empty() {
