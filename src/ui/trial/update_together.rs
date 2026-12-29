@@ -29,8 +29,8 @@ use super::super::dialogs::{self, Dialog, MenuAction, pressable_button, primary,
 use super::super::icons::icon;
 use super::super::screens;
 use super::super::theme::{
-    BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb,
-    spinning,
+    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText,
+    border, rgb, spinning,
 };
 use super::super::touch::ScrollsDown as _;
 use super::super::{Link, Live, Root, Screen, ScrollFocus, tooltip};
@@ -807,6 +807,19 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
             .text_color(MUTED_FG())
             .child(format!("{finished}/{total}"))
     });
+    // Before the title, as the prototype has it: whether it goes on, went well, or left something behind.
+    let title_mark = match active.phase {
+        Phase::Running | Phase::Leaving => spinning(
+            "update-lock-title-busy",
+            "loader-circle",
+            16.,
+            MUTED_FG(),
+            1.,
+            &root.parts.modal_motion,
+        ),
+        Phase::Done | Phase::Ready => icon("check", 16., rgb(EMERALD_400)).into_any_element(),
+        Phase::Failed { .. } => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),
+    };
     let head = div()
         .flex()
         .flex_col()
@@ -814,6 +827,12 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
         .child(
             row()
                 .gap_3()
+                .child(
+                    div()
+                        .debug_selector(|| "update-lock-title-mark".into())
+                        .flex_none()
+                        .child(title_mark),
+                )
                 .child(
                     div()
                         .debug_selector(|| "update-lock-title".into())
