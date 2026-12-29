@@ -4,8 +4,12 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::i18n::{self, ENGLISH, JAPANESE, Language};
+use crate::i18n::{self, ARABIC, ENGLISH, HEBREW, JAPANESE, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+
+/// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
+/// conversation shows them.
+pub use super::orchestration::subtasks::in_tabs;
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -81,7 +85,7 @@ pub const GITHUB_REF_CARDS: bool = true;
 
 /// display-language (4rtofl/Gasho.Epic#1286): the languages the screens can be in, picked in 設定 › 表示, in the order of
 /// their own names.
-pub static LANGUAGES: [&Language; 2] = [&ENGLISH, &JAPANESE];
+pub static LANGUAGES: [&Language; 4] = [&ENGLISH, &HEBREW, &ARABIC, &JAPANESE];
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…

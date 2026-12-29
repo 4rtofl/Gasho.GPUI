@@ -414,7 +414,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
             view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned()),
             "書きかけ"
         );
-        let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        let focus = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
         assert!(
             cx.update(|window, cx| focus.contains_focused(window, cx)),
             "the keys go on in it"
@@ -577,7 +577,6 @@ fn the_working_server_shown_stays_the_page_s_with_none_picked(app: &mut TestAppC
 }
 
 /// 4rtofl/Gasho.GPUI#843 (9): while this app's own Chat is there, the page of the plugin just-chat has no item.
-#[cfg(feature = "just-chat")]
 #[gpui::test]
 fn just_chat_has_one_item(app: &mut TestAppContext) {
     let chat = |api: &str| {
@@ -585,7 +584,7 @@ fn just_chat_has_one_item(app: &mut TestAppContext) {
             "name": "Just Chat", "version": "2.0.0", "api": api, "wasm": {"api": "2.0", "hub": "hub.wasm",
                 "contributes": {"page": [{"id": "chat", "label": "Chat"}]}}}}])
     };
-    let (root, cx, _) = with(app, chat(gasho_gpui_just_chat::JustChat::API));
+    let (root, cx, _) = with(app, chat(gasho_gpui::just_chat::JustChat::API));
     let chats = |cx: &mut VisualTestContext| {
         root.update(cx, |root, _| {
             let mut chats = items::first(live(root));

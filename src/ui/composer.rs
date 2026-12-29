@@ -51,6 +51,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
+use super::reading;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
@@ -61,6 +62,7 @@ use super::tooltip;
 use super::touch;
 use super::touch::prompt;
 use super::touch::row::{Name, Row, Word};
+use super::trial::heard;
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
     input_len, over_limit,
@@ -122,11 +124,13 @@ pub fn render(
             );
             let note = buttons.note();
             let background = offers_background(live, paged);
+            let subtasks = super::trial::subtasks_at_work(live);
             let queued = session.queued_inputs.as_ref().is_some_and(|queued| !queued.is_empty());
             prompt::set_lists([
                 !detail.attachments.is_empty(),
                 pages.is_some() && (queued || !view.pending.is_empty()),
                 background_over_box(session, detail, background),
+                super::trial::subtasks_over_box(live, background),
                 super::trial::scheduled_over_box(machine, session, detail),
             ]);
             let said = bubble::said(machine, session, detail, view.unsent, pages.is_some());
@@ -135,9 +139,11 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .when(background_over_box(session, detail, background), |b| {
-                    b.child(render_background(machine, session, detail, view.layers.root, cx))
-                })
+                .children(background_panel(
+                    background_over_box(session, detail, background)
+                        .then(|| render_background(machine, session, detail, view.layers.root, cx)),
+                    super::trial::render_subtasks_over_box(live, background, view.layers.root, cx),
+                ))
                 .children(render_hibernation(machine, session, detail, cx))
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
@@ -148,6 +154,7 @@ pub fn render(
                     let toolbar = Toolbar {
                         buttons,
                         background,
+                        subtasks,
                         top,
                         asking,
                     };
@@ -305,7 +312,7 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
 /// turn asks, while the pages show another one: each heading says it first ([`headed`]). In a window `tall` high.
 /// `screens`: the working servers, while the trial feature senju is enabled, for the questions of screen tools to have
 /// cards of their own ([`screen_cards`]).
-fn render_requests(
+pub(super) fn render_requests(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
@@ -373,8 +380,8 @@ fn render_requests(
                 .when(under || i > 0, |b| b.border_t_1().border_color(border()))
                 .child(asked)
         }))
-        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
-        .on_mouse_down_out(cx.listener(Root::press_out_of_card))
+        .on_mouse_down(MouseButton::Left, heard(cx, Root::press_card_text))
+        .on_mouse_down_out(heard(cx, Root::press_out_of_card))
         .child(detail.card_picks.over(detail.permission_scroll.clone()))
         .scrollbars()
         .handle(&detail.permission_scroll)
@@ -1331,8 +1338,10 @@ fn render_questions(
         .tooltip(tooltip::text(stop_questions_title(agent)))
         .when(can_stop, |b| {
             b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.answer(&stop_id, PermissionDecision::Deny, cx)))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                .on_click(heard(cx, move |this, _, _, cx| {
+                    this.answer(&stop_id, PermissionDecision::Deny, cx)
+                }))
+                .on_key_down(heard(cx, move |this, event: &KeyDownEvent, _, cx| {
                     if pressed(event) {
                         this.answer(&stop_key_id, PermissionDecision::Deny, cx);
                         cx.stop_propagation();
@@ -1373,8 +1382,8 @@ fn render_questions(
         .when(ready, |b| {
             b.track_focus(&controls.answer.handle)
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&answer_id, cx)))
-                .on_key_down(cx.listener(move |this, event, _, cx| {
+                .on_click(heard(cx, move |this, _, _, cx| this.answer_questions(&answer_id, cx)))
+                .on_key_down(heard(cx, move |this, event, _, cx| {
                     this.question_answer_key(&answer_key_id, event, cx);
                 }))
         })
@@ -1539,7 +1548,7 @@ fn render_question(
             .when(on, |b| b.bg(overlay(CHOSEN)))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
-            .on_key_down(cx.listener(move |this, event, window, cx| {
+            .on_key_down(heard(cx, move |this, event, window, cx| {
                 this.question_option_key(
                     &keyboard_id,
                     (q, at, multi),
@@ -1550,8 +1559,9 @@ fn render_question(
             }))
             // `<fieldset disabled>` while the answer is sent, and once it was taken.
             .when(!held, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                b.cursor_pointer().on_click(heard(cx, move |this, _, _, cx| {
+                    this.toggle_option(&permission, q, at, cx)
+                }))
             })
     };
     let options = question.options.iter().enumerate().map(|(o, option)| {
@@ -1609,7 +1619,7 @@ fn render_question(
                     .debug_selector(move || format!("option-{q}-{at}"))
                     .track_focus(&focus.clone().tab_stop(stops_at(at)))
                     .track_scroll(&controls.others[q].layout)
-                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                    .on_key_down(heard(cx, move |this, event, window, cx| {
                         this.question_option_key(
                             &keyboard_id,
                             (q, at, multi),
@@ -1619,8 +1629,9 @@ fn render_question(
                         );
                     }))
                     .when(!held, |b| {
-                        b.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                        b.cursor_pointer().on_click(heard(cx, move |this, _, _, cx| {
+                            this.toggle_option(&permission, q, at, cx)
+                        }))
                     })
                     .child(icon(
                         "pen-line",
@@ -1690,7 +1701,7 @@ fn render_question(
             let key = format!("preview-{permission_id}-{q}");
             let scroll = picks.scroll_of(key.clone());
             let preview = picks.within(&scroll).mono_block(key, preview);
-            b.child(
+            b.child(reading::left_to_right(
                 div()
                     .id(SharedString::from(format!("preview-{index}-{q}")))
                     .debug_selector(move || format!("question-preview-{q}"))
@@ -1718,7 +1729,7 @@ fn render_question(
                     )
                     .scrollbars()
                     .handle(&scroll),
-            )
+            ))
         })
 }
 
@@ -2075,6 +2086,20 @@ fn render_plan(
         })
 }
 
+/// The panel over the message box of the work that goes on: what the session runs in the background, over the sessions it
+/// handed work to. None with neither.
+fn background_panel(background: Option<Div>, subtasks: Option<AnyElement>) -> Option<impl IntoElement + use<>> {
+    (background.is_some() || subtasks.is_some()).then(|| {
+        motion::panel(
+            "background-panel",
+            div().mb_2().flex().flex_col().p(px(1.)),
+            panel_face(),
+            RADIUS_2XL,
+            div().flex().flex_col().children(background).children(subtasks),
+        )
+    })
+}
+
 /// The work a session started from Gasho runs in the background, each to stop, and all at once when there are several.
 fn render_background(
     machine: &MachineInfo,
@@ -2082,7 +2107,7 @@ fn render_background(
     detail: &Detail,
     layer: &Slots,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Div {
     let tasks = &session.background;
     let enabled = machine.connected && detail.stopping.is_none();
     let stopping_all = matches!(&detail.stopping, Some((_, None)));
@@ -2120,7 +2145,7 @@ fn render_background(
             })
             .child(label)
     };
-    let body = div()
+    div()
         .flex()
         .flex_col()
         .child(
@@ -2265,14 +2290,7 @@ fn render_background(
                 .tw_text_xs()
                 .text_color(rgb(if *error { RED_400 } else { AMBER_400 }))
                 .child(said.clone())
-        }));
-    motion::panel(
-        "background-panel",
-        div().mb_2().flex().flex_col().p(px(1.)),
-        panel_face(),
-        RADIUS_2XL,
-        body,
-    )
+        }))
 }
 
 fn task_icon(task: &BackgroundTask) -> &'static str {
@@ -2372,6 +2390,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     let offers = offers_background(live, true);
     machine.connected
         && !background_over_box(session, detail, offers)
+        && !super::trial::subtasks_over_box(live, offers)
         && hibernation_note(machine, session, None).is_none()
         && !super::trial::scheduled_over_box(machine, session, detail)
 }
@@ -2492,6 +2511,8 @@ struct Toolbar {
     buttons: Buttons,
     /// The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
     background: bool,
+    /// How many of the sessions it handed work to are at it.
+    subtasks: usize,
     /// The pages' parts at the top of the box ([`page_top`]): over what is asked, while something is.
     top: Option<AnyElement>,
     /// Something is asked over the box: the frame round both is [`render_asking`]'s.
@@ -2586,9 +2607,11 @@ pub(super) fn offers_background(live: &Live, paged: bool) -> bool {
     !chat && !reply_card::background_in_conversation(live, paged)
 }
 
-/// Whether the box has the background tasks' button (`views/session.tsx`), where it `offers` the work in the background.
-pub(super) fn background_toggle(machine: &MachineInfo, session: &SessionInfo, offers: bool) -> bool {
-    session.managed && machine.can_do(session.agent(), "background") && !session.background.is_empty() && offers
+/// Whether the box has the background tasks' button (`views/session.tsx`), where it `offers` the work in the background:
+/// the session runs some, or as many as `subtasks` it handed work to are at it.
+pub(super) fn background_toggle(machine: &MachineInfo, session: &SessionInfo, subtasks: usize, offers: bool) -> bool {
+    let runs = machine.can_do(session.agent(), "background") && !session.background.is_empty();
+    session.managed && (runs || subtasks > 0) && offers
 }
 
 /// Whether the send button stops the agent's work (`stopShown`), and whether it sends what the box holds, `text`
@@ -2777,60 +2800,63 @@ fn render_prompt(
                     Buttons::Session(Some(of)) | Buttons::Chat(Some(of)) => pickers::in_row(b, of, pickers, &names),
                     _ => b,
                 })
-                .when(background_toggle(machine, session, toolbar.background), |b| {
-                    let background_spinner =
-                        spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
-                    let background_count = session.background.len();
-                    let tip = i18n::text(if detail.background_open {
-                        "composer-background-hide"
-                    } else {
-                        "composer-background-show"
-                    });
-                    let holder = div()
-                        .id("toggle-background-tip")
-                        .flex_none()
-                        .tooltip(tooltip::text(tip));
-                    b.child(
-                        act_on_key_down(
-                            holder,
-                            &view.toolbar.background,
-                            act(cx, |this, _, cx| this.toggle_background(cx)),
+                .when(
+                    background_toggle(machine, session, toolbar.subtasks, toolbar.background),
+                    |b| {
+                        let background_spinner =
+                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
+                        let background_count = session.background.len() + toolbar.subtasks;
+                        let tip = i18n::text(if detail.background_open {
+                            "composer-background-hide"
+                        } else {
+                            "composer-background-show"
+                        });
+                        let holder = div()
+                            .id("toggle-background-tip")
+                            .flex_none()
+                            .tooltip(tooltip::text(tip));
+                        b.child(
+                            act_on_key_down(
+                                holder,
+                                &view.toolbar.background,
+                                act(cx, |this, _, cx| this.toggle_background(cx)),
+                            )
+                            // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
+                            // list is open. Tab comes to it, and Enter and Space press it as they go down
+                            // ([`act_on_key_down`]).
+                            .child(
+                                PromptToolButton::new("toggle-background")
+                                    .focus_handle(&view.toolbar.background)
+                                    .lit(detail.background_open)
+                                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                        if !event.is_keyboard() {
+                                            this.toggle_background(cx);
+                                        }
+                                    }))
+                                    .colors(tool_colors)
+                                    .metrics(|m| {
+                                        m.height = px(36.);
+                                        m.radius = Some(px(12.));
+                                        m.padding_left = px(10.);
+                                        m.padding_right = px(10.);
+                                        m.gap = px(6.);
+                                        m.text_size = Some(px(13.));
+                                        m.font_weight = Some(FontWeight::MEDIUM);
+                                    })
+                                    .selectors(|s| s.button = Some("toggle-background".into()))
+                                    .content(move |_| {
+                                        vec![
+                                            background_spinner.into_any_element(),
+                                            div()
+                                                .tabular_nums()
+                                                .child(format!("{background_count}"))
+                                                .into_any_element(),
+                                        ]
+                                    }),
+                            ),
                         )
-                        // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
-                        // list is open. Tab comes to it, and Enter and Space press it as they go down
-                        // ([`act_on_key_down`]).
-                        .child(
-                            PromptToolButton::new("toggle-background")
-                                .focus_handle(&view.toolbar.background)
-                                .lit(detail.background_open)
-                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    if !event.is_keyboard() {
-                                        this.toggle_background(cx);
-                                    }
-                                }))
-                                .colors(tool_colors)
-                                .metrics(|m| {
-                                    m.height = px(36.);
-                                    m.radius = Some(px(12.));
-                                    m.padding_left = px(10.);
-                                    m.padding_right = px(10.);
-                                    m.gap = px(6.);
-                                    m.text_size = Some(px(13.));
-                                    m.font_weight = Some(FontWeight::MEDIUM);
-                                })
-                                .selectors(|s| s.button = Some("toggle-background".into()))
-                                .content(move |_| {
-                                    vec![
-                                        background_spinner.into_any_element(),
-                                        div()
-                                            .tabular_nums()
-                                            .child(format!("{background_count}"))
-                                            .into_any_element(),
-                                    ]
-                                }),
-                        ),
-                    )
-                }),
+                    },
+                ),
         )
         .child(
             div()

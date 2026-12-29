@@ -5,6 +5,7 @@
 //! The numbers the session screen's footer and its usage details show, as gasho-web's `lib/plan-usage.ts` and
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
+use crate::calendar::{civil_from_days, day_and_minute, days_from_civil, iso_date, weekday};
 use crate::i18n::{self, dates, plain};
 use crate::state::{
     ANTIGRAVITY, AntigravityUsage, CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory,
@@ -285,10 +286,10 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     };
     let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
-        rows.iter()
-            .map(|r| format!("{} {}%", r.short_label(false), clamp_percent(r.percent)))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        i18n::in_a_row(rows.iter().map(|r| {
+            let percent = format!("{}%", clamp_percent(r.percent));
+            format!("{} {}", r.short_label(false), i18n::apart(&percent))
+        }))
     })
 }
 
@@ -345,9 +346,12 @@ pub fn antigravity_usage_lines(known: Option<&MachineUsage>, now: f64) -> Vec<St
             };
             let parts: Vec<_> = antigravity_rows(Some(&one), None)
                 .iter()
-                .filter_map(|r| Some(format!("{} {}%", r.short_label(false), r.shown_percent(now)?)))
+                .filter_map(|r| {
+                    let percent = format!("{}%", r.shown_percent(now)?);
+                    Some(format!("{} {}", r.short_label(false), i18n::apart(&percent)))
+                })
                 .collect();
-            (!parts.is_empty()).then(|| format!("{} {}", g.name, parts.join(" · ")))
+            (!parts.is_empty()).then(|| format!("{} {}", i18n::starting(&g.name), i18n::in_a_row(parts)))
         })
         .collect()
 }
@@ -598,19 +602,17 @@ pub fn reset_label_in(resets_at: f64, now: f64, offset: i64) -> String {
     if resets_at <= now {
         return i18n::text("usage-reset-done").into();
     }
-    let (day, minute) = local_minute(to_minute(resets_at), offset);
+    let (day, minute) = day_and_minute(to_minute(resets_at), offset);
     let time = format!("{}:{:02}", minute / 60, minute % 60);
-    if day == local_minute(now, offset).0 {
+    if day == day_and_minute(now, offset).0 {
         return i18n::text_with("usage-reset-at", [("time", time.into())]);
     }
-    let (_, month, date) = crate::dashboard::civil_from_days(day);
-    // 1970-01-01 was a Thursday.
-    let weekday = dates::weekday((day + 4).rem_euclid(7) as usize);
+    let (_, month, date) = civil_from_days(day);
     i18n::text_with(
         "usage-reset-on",
         [
             ("date", dates::month_day(month, date).into()),
-            ("weekday", weekday.into()),
+            ("weekday", dates::weekday(weekday(day)).into()),
             ("time", time.into()),
         ],
     )
@@ -634,11 +636,11 @@ pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) ->
         let time = format!("{}h{:02}m", minutes / 60, minutes % 60);
         return i18n::text_with("usage-reset-in", [("time", time.into())]);
     }
-    let (day, minute) = local_minute(to_minute(resets_at), offset);
-    let until = if day == local_minute(now, offset).0 {
+    let (day, minute) = day_and_minute(to_minute(resets_at), offset);
+    let until = if day == day_and_minute(now, offset).0 {
         format!("{}:{:02}", minute / 60, minute % 60)
     } else {
-        let (_, month, date) = crate::dashboard::civil_from_days(day);
+        let (_, month, date) = civil_from_days(day);
         format!("{month}/{date}")
     };
     i18n::text_with("usage-reset-until", [("time", until.into())])
@@ -648,12 +650,6 @@ pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) ->
 /// 14:00:00, which are the same.
 fn to_minute(at: f64) -> f64 {
     (at / MINUTE_MS).round() * MINUTE_MS
-}
-
-/// The day (since 1970-01-01) and the minute of it of `at`, `offset` seconds east of UTC.
-fn local_minute(at: f64, offset: i64) -> (i64, i64) {
-    let minutes = (at / MINUTE_MS).floor() as i64 + offset.div_euclid(60);
-    (minutes.div_euclid(1440), minutes.rem_euclid(1440))
 }
 
 /// An ISO 8601 time in UTC or with an offset ("2026-01-02T03:04:05.678Z"), as ms since the epoch.
@@ -680,14 +676,7 @@ pub fn parse_iso(ts: &str) -> Option<f64> {
             sign * (oh.parse::<i64>().ok()? * 60 + om)
         }
     };
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let y = if mo <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (mo + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = days_from_civil(y, mo, d);
     let minutes = days * 1440 + h * 60 + mi - offset_minutes;
     Some(minutes as f64 * 60_000. + s * 1000.)
 }
@@ -697,18 +686,9 @@ pub fn parse_iso(ts: &str) -> Option<f64> {
 pub fn iso_time(at: f64) -> String {
     let ms = at.floor() as i64;
     let (days, ms) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    // The civil date of the days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
     format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        iso_date(days),
         ms / 3_600_000,
         ms / 60_000 % 60,
         ms / 1000 % 60,

@@ -133,8 +133,10 @@ struct Held {
     _heads: Subscription,
 }
 
-/// The buttons and the tabs that open the views of their places, and what is drawn around them.
-pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
+/// What the plugins put in the header over a session themselves.
+pub(super) use added::header;
+/// The tabs that open the views of their place, and what is drawn around the views.
+pub(super) use panels::{heading, panel, tab_page, tabs};
 
 /// The drafts of a view on their way with a form, each by its key.
 type Drafts = Vec<(String, String)>;
@@ -164,7 +166,9 @@ pub(super) struct Views {
     told: told::Told,
     sent: deeds::Sent,
     /// Where the daemon parts ran last, for the views of a working server that is away.
-    ran: Ran,
+    pub(super) ran: Ran,
+    /// The buttons of the panels over a session.
+    pub(super) header: super::session_header::State,
     places: panels::Places,
     ends: ends::Ends,
     added: added::Added,
@@ -1125,13 +1129,13 @@ impl Root {
 
     /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
     /// ([`PluginView::detail`]) is not under that.
-    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>, cx: &App) -> bool {
         let within =
             detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
         if within {
-            self.keys_over_dialogs()
+            self.keys_over_dialogs(cx)
         } else {
-            self.own_keys()
+            self.own_keys(cx)
         }
     }
 
@@ -1146,7 +1150,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.is_over_plugin_view(view.read(cx).detail()) {
+        if self.is_over_plugin_view(view.read(cx).detail(), cx) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -1186,7 +1190,7 @@ impl Root {
             views.all().find_map(|view| {
                 let view = view.read(cx);
                 let around = view.window_in_focus(window, cx)?;
-                (!self.is_over_plugin_view(view.detail())).then_some(around)
+                (!self.is_over_plugin_view(view.detail(), cx)).then_some(around)
             })
         });
         let Some(around) = around else { return false };
@@ -1203,7 +1207,7 @@ impl Root {
         let mut within: Vec<_> = views.all().cloned().collect();
         within.retain(|view| {
             let detail = view.read(cx).detail();
-            detail.is_some() && !self.is_over_plugin_view(detail)
+            detail.is_some() && !self.is_over_plugin_view(detail, cx)
         });
         (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
@@ -1221,7 +1225,7 @@ impl Root {
         keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
             || self.close_bubble(cx)
             || self.escape_plugin_panel(window, cx)
-            || (!self.keys_owned() && self.close_page_panel(cx))
+            || (!self.keys_owned(cx) && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.

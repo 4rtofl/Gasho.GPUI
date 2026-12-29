@@ -2,12 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The HTTP requests of [`crate::hub`], sent the same way everywhere: with ureq on a computer, where each waits on the
-//! thread that polls it, and by the page (`gashoHost.http`, docs/web-host.md) on the web, where nothing may wait. The
-//! rest of the app does not know which.
+//! The HTTP requests of [`crate::hub`], sent the same way everywhere: with ureq on a computer, where each waits on a
+//! thread of its own, and by the page (`gashoHost.http`, docs/web-host.md) on the web. Neither holds the thread that polls
+//! it, and the rest of the app does not know which.
 
 use std::borrow::Cow;
 use std::fmt;
+#[cfg(target_family = "wasm")]
+use std::sync::Arc;
+#[cfg(target_family = "wasm")]
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::i18n;
@@ -16,11 +20,15 @@ use crate::i18n;
 mod native;
 #[cfg(target_family = "wasm")]
 mod web;
+#[cfg(not(target_family = "wasm"))]
+mod worker;
 
 #[cfg(not(target_family = "wasm"))]
 pub use native::{Agent, Response, block_on};
 #[cfg(target_family = "wasm")]
 pub use web::{Agent, Response};
+#[cfg(not(target_family = "wasm"))]
+pub use worker::on_worker;
 
 /// How many redirects a request follows.
 pub(crate) const MAX_REDIRECTS: u32 = 10;
@@ -141,5 +149,17 @@ impl Request<'_> {
     pub async fn send(mut self, body: impl Into<String>) -> Result<Response, SendError> {
         self.body = Some(body.into());
         self.perform().await
+    }
+}
+
+/// The page has read the body whole: nothing is left to wait for.
+#[cfg(target_family = "wasm")]
+impl Response {
+    pub(crate) async fn text(&mut self) -> Result<String, String> {
+        self.read_to_string()
+    }
+
+    pub(crate) async fn bytes_up_to(&mut self, max: u64, stop: &Arc<AtomicBool>) -> Result<Vec<u8>, String> {
+        self.read_up_to(max, stop)
     }
 }

@@ -51,6 +51,8 @@ tabs-home = Home
 tabs-session-account = This session’s account (not the default)
 # { $model }: the model asked for through an API key.
 tabs-session-api = This session’s API connection ({ $model })
+# Of a session whose account is not the default, after where it is.
+tabs-header-account = Account: { $account }
 tabs-files = Files
 tabs-files-tip = Open the files in this session’s folder
 # { $ago }: how long ago, such as 3 hours ago.
@@ -64,9 +66,16 @@ tabs-repos = Several repositories…
 tabs-repos-tip = Pick a repository to open on GitHub
 # Over the list of them.
 tabs-repos-count = Repositories ({ $count })
+tabs-repo-on-github = Open on GitHub
 tabs-repo-without-github = Not on GitHub
 tabs-repo-without-github-tip = It has no GitHub remote (origin)
 tabs-branches = Branches…
 tabs-branches-tip = Open the branch graph and switch between repositories
 tabs-branch-tip = Open the branch graph
 tabs-branch-on-github = Open on GitHub
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = Plugin panels
+tabs-island-close = Fold the header

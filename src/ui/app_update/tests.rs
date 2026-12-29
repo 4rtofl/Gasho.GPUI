@@ -15,12 +15,12 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
-use super::super::dialogs::{AccountAdd, account_add::Added};
-use super::super::parts::window_for_test;
+use super::super::dialogs::{AccountAdd, AddField, account_add::Added};
+use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::{API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL, Answer, Live, Pressed, Route};
+use super::super::{Answer, Live, Pressed, Route};
 use super::*;
 
 const NEW: &str = "999.0.0";
@@ -141,6 +141,12 @@ fn state(root: &Entity<Root>, cx: &VisualTestContext) -> &'static str {
     root.read_with(cx, |root, _| root.update_state())
 }
 
+/// Waits for the download under way to end.
+fn downloaded(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    run_until(cx, |cx| state(root, cx) != "working");
+    settle(root, cx);
+}
+
 /// What the card's note says, how it looks, and the button beside it.
 fn card(state: &State) -> (Option<(Tone, String)>, Option<String>) {
     let Card { note, action, .. } = state.card(false);
@@ -186,6 +192,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
     // 「更新する」 downloads, and what went wrong is told with this version as it was.
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert!(!drawn(cx, "device-update-run"));
     assert_eq!(state(&root, cx), "failed");
     assert_eq!(*asked.lock().unwrap(), [format!("GET /{NEW}/a.zip HTTP/1.1")]);
@@ -195,6 +202,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
 
     // 「もう一度」 downloads again.
     click(&root, cx, "app-retry");
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 2);
     assert_eq!(state(&root, cx), "failed");
 }
@@ -211,8 +219,31 @@ fn an_update_asked_for_twice_is_downloaded_once() {
         root.start_update(cx);
         assert_eq!(root.update_state(), "working");
     });
-    settle(&root, cx);
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+// 4rtofl/Gasho.Epic#1859: a download that stands still holds none of the threads the app does all else on.
+#[test]
+fn a_download_that_waits_for_its_server_does_not_hold_the_app_s_executor() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let feed = Feed::at(&format!("http://{}", listener.local_addr().unwrap()));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        // At most: an executor that is held is seen, and the test ends.
+        answered.recv_timeout(Duration::from_secs(3)).ok();
+        drop(stream);
+    });
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place("held")), None));
+    found(&root, cx, offer(None));
+    root.update(cx, |root, cx| root.start_update(cx));
+    settle(&root, cx);
+    assert_eq!(state(&root, cx), "working");
+    answer.send(()).unwrap();
+    run_until(cx, |cx| state(&root, cx) == "failed");
 }
 
 // 完了の条件 2: what is at the top of a screen stays where it is.
@@ -528,6 +559,7 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert_eq!(state(&root, cx), "waiting");
     assert_eq!(buttons(cx), ["app-leave"]);
     assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
@@ -709,14 +741,15 @@ fn a_field_of_a_plugin_s_view_nobody_wrote_in_is_not_seen_when_its_value_changes
 fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, Updates::default());
-    let write = |cx: &mut VisualTestContext, field: usize, text: &str| {
-        root.update(cx, |root, cx| root.set_value(field, text, cx));
+    let write = |cx: &mut VisualTestContext, field: AddField, text: &str| {
+        let input = root.read_with(cx, |root, cx| root.accounts.read(cx).add[field].clone());
+        input.update(cx, |input, cx| input.set_text(text, cx));
         redraw(&root, cx);
     };
     let form = |cx: &mut VisualTestContext, change: fn(&mut AccountAdd)| {
         root.update(cx, |root, _| {
             match root.live_mut().and_then(|live| live.dialog.as_mut()) {
-                Some(Dialog::AccountAdd(d)) => change(d),
+                Some(Dialog::AccountAdd(d, _)) => change(d),
                 _ => panic!("the form is open"),
             }
         });
@@ -733,16 +766,16 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     };
 
     // Left in a field while no form is open, it is nothing being written.
-    write(cx, API_NAME, "社内");
+    write(cx, AddField::Name, "社内");
     assert!(!written(&root, cx), "no form is open");
     open_form(cx);
     assert!(!written(&root, cx), "it opens empty");
     for (field, text) in [
-        (API_NAME, "社内"),
-        (API_URL, "https://api.example.com"),
-        (API_MODEL, "qwen3"),
-        (API_TOKENS, "200000"),
-        (API_KEY, "k-1"),
+        (AddField::Name, "社内"),
+        (AddField::Url, "https://api.example.com"),
+        (AddField::Model, "qwen3"),
+        (AddField::Tokens, "200000"),
+        (AddField::Key, "k-1"),
     ] {
         write(cx, field, text);
         assert!(written(&root, cx), "{text}");
@@ -751,7 +784,7 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     }
 
     // Added: what the fields still hold is the working server's.
-    write(cx, API_NAME, "社内");
+    write(cx, AddField::Name, "社内");
     assert!(written(&root, cx));
     form(cx, |d| {
         d.added = Some(Added {

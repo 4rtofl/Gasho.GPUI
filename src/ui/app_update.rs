@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::devices_cards::{CardNote, Missed, NotUpdated, Part, Tone};
 use gasho_gpui::edition;
+use gasho_gpui::http::on_worker;
 use gasho_gpui::i18n;
 pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
@@ -20,7 +21,7 @@ use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 
 use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
 use super::dialogs::{Dialog, primary, secondary};
-use super::tab_stops::{KeyedExt, act};
+use super::tab_stops::{KeyedExt, Stops, act};
 use super::{INPUT, Root, Screen};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
@@ -227,10 +228,8 @@ impl Root {
         self.updates.looking = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (feed, place) = (feed.clone(), place.clone());
-                let found = cx
-                    .background_executor()
-                    .spawn(async move { self_update::look(&feed, place.as_ref(), &Identity::of_this_build().version) })
-                    .await;
+                let look = move || self_update::look(&feed, place.as_ref(), &Identity::of_this_build().version);
+                let found = on_worker(look).await;
                 // One that could not be read says nothing: it is looked for again.
                 if let Ok(Some(offer)) = found
                     && this.update(cx, |this, cx| this.update_found(offer, cx)).is_err()
@@ -288,7 +287,7 @@ impl Root {
         let version = offer.version;
         let total = archive.size;
         let (told, steps) = async_channel::unbounded();
-        let work = cx.background_executor().spawn(async move {
+        let work = on_worker(move || {
             self_update::prepare(
                 &feed,
                 &place,
@@ -370,7 +369,7 @@ impl Root {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
-                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d)) if d.form_written(&self.inputs, cx))
+                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d, fields)) if d.form_written(fields, cx))
                     || (live.detail.as_ref())
                         .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
             }
@@ -385,17 +384,17 @@ impl Root {
     }
 
     /// What this app's card on the 端末 screen shows of its update.
-    pub(super) fn app_update(&self, cx: &Context<Self>) -> AppUpdate {
+    pub(super) fn app_update(&self, stops: &Stops, cx: &Context<Self>) -> AppUpdate {
         let Card { note, action, done } = self.updates.state.card(self.unsaved_files(cx));
         AppUpdate {
             part: self.updates.part(),
             note,
-            action: action.map(|action| self.app_update_button(action, cx)),
+            action: action.map(|action| self.app_update_button(action, stops, cx)),
             done,
         }
     }
 
-    fn app_update_button(&self, action: Action, cx: &Context<Self>) -> AnyElement {
+    fn app_update_button(&self, action: Action, stops: &Stops, cx: &Context<Self>) -> AnyElement {
         let label = action.label();
         let id = match action {
             Action::Update(_) => "app-update",
@@ -414,7 +413,7 @@ impl Root {
             .text_size(px(13.))
             .on_click(cx.listener(move |this, _, window, cx| this.press_app_update(action, window, cx)))
             .keyed(
-                &self.devices.stops.stop(id, cx),
+                &stops.stop(id, cx),
                 act(cx, move |this, window, cx| this.press_app_update(action, window, cx)),
             )
             .into_any_element()

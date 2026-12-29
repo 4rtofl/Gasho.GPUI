@@ -26,11 +26,11 @@ mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
-mod screen_tests;
+pub(super) mod screen_tests;
 
 pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
-pub(super) use screen::{intro, render};
+pub(super) use screen::{intro, render, runs_pane};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -173,7 +173,7 @@ pub(super) fn unread(opened: Option<f64>, a: &Automation) -> bool {
 /// (gasho-web's `stackTip`).
 pub(super) fn stack_tip(a: &Automation, offset: i64) -> String {
     match a.last_run_at.filter(|at| *at > 0.) {
-        Some(at) => format!("{} · {}", a.name, month_day_time(at, offset)),
+        Some(at) => i18n::in_a_row([&a.name, &month_day_time(at, offset)]),
         None => a.name.clone(),
     }
 }

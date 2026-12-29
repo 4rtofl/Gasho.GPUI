@@ -19,6 +19,7 @@ use gpui::{
 use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::TextInput;
+use super::reading;
 use super::tab_stops::focusable;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
@@ -188,7 +189,10 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 i18n::text("app-register-note"),
             ))
             .children(root.code.clone().map(|code| {
-                let boxes = field(i18n::text("app-registration-code"), code.clone());
+                let boxes = field(
+                    i18n::text("app-registration-code"),
+                    reading::left_to_right(code.clone()),
+                );
                 if !touch::on() {
                     return boxes.into_any_element();
                 }

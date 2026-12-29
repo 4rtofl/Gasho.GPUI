@@ -7,13 +7,13 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::chat_availability::chat_availability;
+use gasho_gpui::just_chat::{
+    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
+};
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
 use gasho_gpui::state::SessionProfile;
 use gasho_gpui::usage::now_ms;
-use gasho_gpui_just_chat::{
-    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
-};
 use gpui::{AnyElement, FontWeight, SharedString, px};
 use serde_json::{Value, json};
 
@@ -1710,9 +1710,9 @@ mod tests {
                 "覚えられませんでした：値を保存できませんでした。",
             ),
         ] {
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let at = (JustChat::ID.to_owned(), WORKING_SERVER.to_owned());
-                root.plugins.setting_errors.insert(at, error.into());
+                root.change_plugins(cx, |page| page.setting_errors.insert(at, error.into()));
             });
             redraw(&root, cx);
             assert!(written.drew(said), "{said}");

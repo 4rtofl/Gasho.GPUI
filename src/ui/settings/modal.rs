@@ -114,11 +114,11 @@ impl Root {
         }
     }
 
-    fn settings_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+    fn settings_inputs<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
         [SETTINGS_QUERY, HEADING_NEW, HEADING_TITLE]
             .into_iter()
             .map(|i| &self.inputs[i])
-            .chain(self.plugins.setting_inputs(&self.settings))
+            .chain(self.plugins_page(cx).setting_inputs(&self.settings))
             .chain(self.settings.orchestration.fields())
             .chain(language::field(self))
     }
@@ -126,7 +126,7 @@ impl Root {
     /// Whether a control or a field of the settings has the focus.
     fn settings_focused(&self, window: &Window, cx: &App) -> bool {
         self.settings.focused(window)
-            || (self.settings_inputs()).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || (self.settings_inputs(cx)).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Before each drawing: the window's own keys are theirs as they open, and what had the focus has it again once
@@ -175,7 +175,7 @@ impl Root {
             return true;
         }
         // The IME's own, if it did not take it.
-        if self.settings_inputs().any(|input| input.read(cx).is_composing()) {
+        if self.settings_inputs(cx).any(|input| input.read(cx).is_composing()) {
             return true;
         }
         let renaming = self.settings.renaming.is_some();
@@ -219,7 +219,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
     if !root.settings_modal_open() {
         return None;
     }
-    let page = root.settings_page(live);
+    let page = root.settings_page(live, cx);
     let rows = nav::categories(live, page.size, page.notify, page.ctrl_enter_send);
     let shown = page.settings.nav.shown(&rows, page.narrow);
     let column = || div().flex().flex_col().min_h_0();
@@ -315,6 +315,10 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
         .when(!full && window_controls::shown(), |b| {
             b.py(px(window_controls::HEIGHT + 8.))
         })
+        // …and of the three buttons of macOS, at the window's top left.
+        .when(!full && crate::ui::traffic_lights::over_window(), |b| {
+            b.py(px(crate::ui::traffic_lights::ROW + 8.))
+        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -406,6 +410,10 @@ fn bar(front: Option<AnyElement>, page: &Page, cx: &Context<Root>) -> Div {
         // Left of the window's buttons, which are drawn over all the rest.
         .when(page.narrow && window_controls::shown(), |b| {
             b.pr(px(window_controls::WIDTH))
+        })
+        // Right of the three buttons of macOS.
+        .when(page.narrow && crate::ui::traffic_lights::over_window(), |b| {
+            b.pl(px(crate::ui::traffic_lights::ROOM))
         })
 }
 

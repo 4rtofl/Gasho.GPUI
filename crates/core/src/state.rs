@@ -18,9 +18,9 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::automation::{Automation, AutomationRun};
-use crate::bulk_update::version_key;
 use crate::i18n;
 use crate::plugin::{PluginCatalog, PluginInfo};
+use crate::version::version_key;
 use crate::worktree::{self, WorktreeEntry};
 
 /// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
@@ -96,6 +96,10 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
         path: String,
+        /// The encoding to read a text in, by its name, or `auto` to have it told ([`FileContent::encoding`]). Only where
+        /// [`MachineInfo::can_read_file_encodings`]: gasho-hub refuses it for an older gasho-daemon.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        encoding: Option<String>,
     },
     #[serde(rename = "file.write", rename_all = "camelCase")]
     FileWrite {
@@ -1241,6 +1245,9 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `file.get`'s `encoding` (4rtofl/Gasho.Daemon#376). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_file_encodings: bool,
     /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_orchestration: bool,
@@ -1782,6 +1789,8 @@ pub struct FileContent {
     pub mtime: f64,
     pub hash: Option<String>,
     pub text: Option<String>,
+    /// The name of the encoding `text` was read in, when `file.get` asked for one.
+    pub encoding: Option<String>,
     pub image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
@@ -2391,6 +2400,10 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
+    /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub subtask: Option<crate::trial::orchestration::subtasks::Subtask>,
 }
 
 impl SessionInfo {
@@ -2717,6 +2730,16 @@ pub struct TranscriptEntry {
     /// Not of the shape this app reads: kept without its blocks, so that its row says it cannot be shown.
     #[serde(skip)]
     pub unreadable: bool,
+}
+
+impl TranscriptEntry {
+    /// Whether the person said it: not the results of the agent's tool calls, which are the user's too, nor what Claude
+    /// told a subagent (a user's entry of its sidechain).
+    pub fn sent_by_person(&self) -> bool {
+        self.role == TranscriptRole::User
+            && !self.is_sidechain
+            && !(self.blocks.iter()).all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
+    }
 }
 
 /// A turn of a conversation: one instruction of the person's, and what came of it until the next (Gasho.Hub's

@@ -23,28 +23,39 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text or the pages of the file open in the Viewer have the keys, which the window then leaves to them.
-pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
-    viewer::text_focused(detail, window)
+/// Whether a mail is what is seen in the Viewer, which Space goes on in.
+pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
+    viewer::is_mail(detail)
 }
 
-/// The keys that scroll the text, the list or the pages of the file open in the Viewer, and pick all of the text, or go
-/// from cell to cell of its table: whether `keystroke` was one.
+/// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+pub(in crate::ui) use super::super::file_viewer::PanelView;
+
+/// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
+/// the window then leaves them to it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
+    viewer::text_focused(root, window)
+}
+
+/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
+/// go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx)
+    root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_text_key(keystroke, window, cx)
         || root.viewed_archive_key(keystroke, cx)
+        || root.viewed_mail_key(keystroke, window, cx)
         || root.viewed_pages_key(keystroke, window, cx)
-        || root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_sound_key(keystroke, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
-pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
-    viewer::picked_text(root)
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root, cx: &App) -> Option<String> {
+    viewer::picked_text(root, cx)
 }
 
 /// The conversation was just told what came of saving the file at `path`.
@@ -56,7 +67,8 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
-/// Closes a file or an image opened from an archive in the Viewer, which is then shown again: false when none is open.
+/// Closes a file or an image opened from an archive or a mail in the Viewer, which is then shown again: false when none
+/// is open.
 pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
     viewer::close_inner(detail)
 }
@@ -103,7 +115,7 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
     root.panel_file_read(path, shown, cx);
 }
 
-/// …and opens it again, once closed, from under what the panel says of it.
+/// …and opens it again, once closed, from beside what the panel says or shows of it.
 pub(in crate::ui) fn panel_file_button(
     detail: &Detail,
     path: &str,

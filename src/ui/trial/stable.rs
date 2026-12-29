@@ -12,7 +12,7 @@ use gasho_gpui::config::Config;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -21,7 +21,9 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
@@ -29,7 +31,48 @@ use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+
+/// The header over a session, as gasho-web's.
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    _width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    session_tabs::render_header(live, detail, view, cx)
+}
+
+/// The header is a row that can be hidden (no header-island)…
+pub(in crate::ui) fn header_stays(_: &Root) -> bool {
+    false
+}
+
+/// …never over the conversation, nor apart from [`Root`].
+pub(in crate::ui) fn header_floats(_: &View<'_>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn header_over_conversation(_: &Root) -> f32 {
+    0.
+}
+
+pub(in crate::ui) fn header_drawn(_: &Root) {}
+
+pub(in crate::ui) fn follow_header(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn header_layer(_: &Root) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn header_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn escape_header(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -151,6 +194,63 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
 }
 
+/// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
+pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+    None
+}
+
+/// …wherever it is…
+pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
+    false
+}
+
+/// …an image of a reply neither…
+pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+    None
+}
+
+/// …nor is one waited for…
+pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_encodings_told(_: &mut Root, _: &mut Context<Root>) {}
+
+/// …so every answer is shown…
+pub(in crate::ui) fn file_answer_passed_over(_: &mut Root, _: Option<&FileContent>, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// …or picked…
+pub(in crate::ui) fn move_file_encodings(_: &mut Files, _machine: &str, _from: &str, _to: &str) {}
+
+pub(in crate::ui) fn forget_file_encoding(_: &mut Files, _machine: &str, _session_id: &str, _path: &str) {}
+
+/// …so any text shown is UTF-8…
+pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
+    false
+}
+
+/// …what is not is not shown, for the reason every file has…
+pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<Cow<'static, str>> {
+    None
+}
+
+/// …no field takes the keys…
+pub(in crate::ui) fn file_encoding_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+/// …and the file's line has nothing of it.
+pub(in crate::ui) fn file_encoding_in_line(
+    _: &Files,
+    _offered: bool,
+    _online: bool,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
+}
+
 /// The file the files panel shows is in one color (no code-highlight)…
 #[derive(Default)]
 pub(in crate::ui) struct FileColors;
@@ -183,11 +283,6 @@ pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<
     super::super::theme::of_plugins(plugins)
 }
 
-/// Every theme is drawn as a dark one, a light theme plugin too.
-pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
-    false
-}
-
 /// 設定 › 表示 has no themes to pick from.
 pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
@@ -218,6 +313,15 @@ pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
 }
 
 pub(in crate::ui) fn language_words() -> String {
+    String::new()
+}
+
+/// …nor whether the header is an island (no header-island).
+pub(in crate::ui) fn island_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn island_words() -> String {
     String::new()
 }
 

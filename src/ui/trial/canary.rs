@@ -12,7 +12,7 @@ use gasho_gpui::config::Config;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -21,17 +21,75 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, language, modal, themes};
+use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, slash_commands, touch, week_pace,
+    scheduled, session_header as header, slash_commands, touch, week_pace,
 };
+
+/// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
+/// settings, the place of the island over the conversation (header-island, as are those that follow).
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    match view.island {
+        Some(spot) => header::island::place(live, spot).into_any_element(),
+        None => header::render(live, detail, view, width, cx).into_any_element(),
+    }
+}
+
+/// Whether the header is always there, as an island: nothing hides it.
+pub(in crate::ui) fn header_stays(root: &Root) -> bool {
+    root.island.on
+}
+
+pub(in crate::ui) fn header_floats(view: &View<'_>) -> bool {
+    view.island.is_some()
+}
+
+/// How much of the conversation's top is under the header, in px.
+pub(in crate::ui) fn header_over_conversation(root: &Root) -> f32 {
+    header::island::over_conversation(root)
+}
+
+/// [`Root`] is drawn again, and lays out again where the header goes.
+pub(in crate::ui) fn header_drawn(root: &Root) {
+    if let Some(spot) = root.island.spot() {
+        spot.forget();
+    }
+}
+
+/// [`Root`] was told to be drawn again: so is the header it does not draw.
+pub(in crate::ui) fn follow_header(root: &mut Root, cx: &mut Context<Root>) {
+    header::island::follow(root, cx);
+}
+
+/// The header [`Root`] does not draw, over it.
+pub(in crate::ui) fn header_layer(root: &Root) -> Option<AnyElement> {
+    header::island::layer(root)
+}
+
+/// Whether the keys are in it.
+pub(in crate::ui) fn header_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    header::island::focused(root, window, cx)
+}
+
+/// Esc in it, or in one of its lists: true where it closed something.
+pub(in crate::ui) fn escape_header(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_island(window, cx)
+}
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -162,6 +220,76 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
 }
 
+/// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
+/// that follow)…
+pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
+    encoding::asked(root)
+}
+
+/// …whether the open session's working server takes one…
+pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
+    encoding::taken(live)
+}
+
+/// …the one an image of a reply is asked for in…
+pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
+    encoding::of_reply_file(live)
+}
+
+/// …whether the file is read again, as its working server comes back, only once it says it takes one…
+pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
+    encoding::awaited(root)
+}
+
+/// …which it now says…
+pub(in crate::ui) fn file_encodings_told(root: &mut Root, cx: &mut Context<Root>) {
+    encoding::told(root, cx);
+}
+
+/// …whether the answer that came for the file is not shown…
+pub(in crate::ui) fn file_answer_passed_over(
+    root: &mut Root,
+    file: Option<&FileContent>,
+    cx: &mut Context<Root>,
+) -> bool {
+    encoding::passed_over(root, file, cx)
+}
+
+/// …those picked, moved from the session `from` to `to`, its ID after /clear…
+pub(in crate::ui) fn move_file_encodings(files: &mut Files, machine: &str, from: &str, to: &str) {
+    encoding::move_picked(files, machine, from, to);
+}
+
+/// …the one picked, forgotten as the file is made anew…
+pub(in crate::ui) fn forget_file_encoding(files: &mut Files, machine: &str, session_id: &str, path: &str) {
+    encoding::forget(files, machine, session_id, path);
+}
+
+/// …whether its text is not UTF-8, which is not edited…
+pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
+    encoding::view_only(files)
+}
+
+/// …why it is not shown, where another can be picked (`offered`)…
+pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<Cow<'static, str>> {
+    encoding::unshown(files, offered)
+}
+
+/// …whether the keys are in the field where another is picked…
+pub(in crate::ui) fn file_encoding_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    encoding::focused(root, window, cx)
+}
+
+/// …and that field, in the file's line, and that the file is only looked at.
+pub(in crate::ui) fn file_encoding_in_line(
+    files: &Files,
+    offered: bool,
+    online: bool,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    encoding::in_line(files, offered, online, cx)
+}
+
 /// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
 pub(in crate::ui) use super::super::highlight::FileColors;
 
@@ -189,11 +317,6 @@ pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, 
 /// enabled, as the app has them.
 pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
     themes::in_use(root.picked_theme, plugins).values()
-}
-
-/// Whether a theme's `values` are a light one's: Light's.
-pub(in crate::ui) fn is_light(values: &BTreeMap<String, String>) -> bool {
-    values.get("color-scheme").is_some_and(|scheme| scheme == "light")
 }
 
 /// The card to pick it in 設定 › 表示, which is found by these words too.
@@ -232,6 +355,15 @@ pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Di
 
 pub(in crate::ui) fn language_words() -> String {
     language::words()
+}
+
+/// The card in 設定 › 表示 that makes the header an island, which is found by these words too.
+pub(in crate::ui) fn island_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(island::card(page, cx))
+}
+
+pub(in crate::ui) fn island_words() -> String {
+    island::words()
 }
 
 pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {

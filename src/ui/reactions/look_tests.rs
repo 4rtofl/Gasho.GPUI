@@ -524,7 +524,8 @@ fn the_records_are_found_and_sorted_by_the_name_a_reaction_has_now(app: &mut Tes
             .told("m1", run("p1", T, Some("CI を直しました。")));
         live.reaction_records.told("m1", other);
         root.open_reaction_runs(cx);
-        root.automations.change_sort(Column::Name);
+        root.automations
+            .update(cx, |automations, _| automations.page.change_sort(Column::Name));
     });
     redraw(&root, cx);
     let (zebra, epic) = ("automation-name-m1-p1", "automation-name-m1-p2");

@@ -16,6 +16,7 @@ use gpui::{
 use serde_json::json;
 
 use super::super::detail::layer_tests::Written;
+use super::super::file_viewer::tests::window::hub_answered;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
@@ -39,12 +40,16 @@ mod ends;
 mod fills;
 /// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
 mod fingers;
+/// The buttons of the panels in the header over a session, and those of a group (4rtofl/Gasho.GPUI#1070).
+mod header;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
 mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
+/// The header over a session as an island (4rtofl/Gasho.GPUI#1071).
+mod island;
 /// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
 mod keys;
 /// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
@@ -774,6 +779,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
         pressed(root, &hub, cx);
     });
+    hub_answered(&root, cx);
     redraw(&root, cx);
     assert!(cx.debug_bounds("file-viewer").is_some());
     let menu_open = root.update(cx, |root, cx| {
@@ -799,6 +805,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         });
         cx.run_until_parked();
         root.update(cx, |root, cx| pressed(root, &hub, cx));
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
         assert_eq!(bubble_open(&root, cx), written, "written: {written}");
@@ -826,6 +833,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
                 }
             });
         });
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
     }

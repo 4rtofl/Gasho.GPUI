@@ -47,8 +47,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
+    CLONE_QUERY, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root, Route,
+    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -74,6 +74,7 @@ mod text_tests;
 use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
+pub(super) use account_add::{AddField, AddFields};
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
 pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
@@ -124,7 +125,7 @@ fn not_removed(name: &str, error: &str) -> String {
 pub enum Dialog {
     Repos(Repos),
     /// Adding an account to a working server (unified-accounts, [`account_add`]): boxed, as it keeps a login's steps.
-    AccountAdd(Box<AccountAdd>),
+    AccountAdd(Box<AccountAdd>, AddFields),
     /// The clone dialog ([`super::clone_palette`]).
     ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
@@ -132,7 +133,8 @@ pub enum Dialog {
     WorktreeRemove(WorktreeRemove),
     BulkRemove(BulkRemove),
     EndOutside(EndOutside),
-    DeviceRename(DeviceDialog),
+    /// With the field its new name is typed in, the 端末 screen's own.
+    DeviceRename(DeviceDialog, Entity<TextInput>),
     DeviceRevoke(DeviceDialog),
     DeviceUpdate(devices::UpdateDialog),
     /// Registering a browser or a working server, from a 「＋」 of the 端末 screen.
@@ -374,12 +376,10 @@ impl Dialog {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
-            Self::DeviceRename(d) if !d.busy => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
-            Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
     }
@@ -392,11 +392,11 @@ impl Dialog {
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::SessionFork(d) => d.busy.is_some(),
-            Self::AccountAdd(d) => d.busy(),
+            Self::AccountAdd(d, _) => d.busy(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
-            Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::DeviceRename(d, _) | Self::DeviceRevoke(d) => d.busy,
             Self::DeviceUpdate(d) => d.busy(),
             Self::DeviceRegister(_) => false,
             Self::RepoUnregister(d) => d.busy.is_some(),
@@ -447,7 +447,7 @@ impl Dialog {
                 }
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
-            Self::DeviceRename(_) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
+            Self::DeviceRename(..) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
             Self::DeviceUpdate(d) => {
                 if d.request.take().is_some() {
                     d.error = Some(lost());
@@ -456,7 +456,7 @@ impl Dialog {
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
             Self::SessionFork(d) => d.connection_lost(),
-            Self::AccountAdd(d) => d.connection_lost(),
+            Self::AccountAdd(d, _) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::Reaction(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
@@ -560,6 +560,10 @@ pub enum Stop {
     Search(String),
     /// The field of a folder typed in to register with a working server.
     RepoField(String),
+    /// The new name of a registered device ([`Dialog::DeviceRename`]).
+    DeviceName,
+    /// A field of the dialog that adds an account ([`Dialog::AccountAdd`]).
+    AccountAdd(AddField),
 }
 
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
@@ -744,8 +748,9 @@ pub(super) fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
-/// The names the dialogs send, typed in their fields: renaming a session, forking it and renaming a device.
-const SENT_NAMES: [usize; 3] = [SESSION_NAME, FORK_NAME, DEVICE_NAME];
+/// The names the dialogs send, typed in [`Root`]'s fields: renaming a session and forking it. A device's is the 端末
+/// screen's own.
+const SENT_NAMES: [usize; 2] = [SESSION_NAME, FORK_NAME];
 
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
@@ -907,11 +912,11 @@ impl Dialog {
                 stops.push(control(Control::Cancel, d.busy.is_empty()));
                 stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
             }
-            Self::AccountAdd(d) => stops.extend(d.stops(matches!(live.link, super::Link::Online), inputs, cx)),
-            Self::DeviceRename(d) => {
-                stops.push((Stop::Field(DEVICE_NAME), !d.busy));
+            Self::AccountAdd(d, fields) => stops.extend(d.stops(matches!(live.link, super::Link::Online), fields, cx)),
+            Self::DeviceRename(d, name) => {
+                stops.push((Stop::DeviceName, !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
-                stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
+                stops.push(control(Control::Confirm, devices::rename_ready(d, name, cx)));
             }
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
@@ -1185,12 +1190,13 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 /// Where a plugin's detail (its dialog, or its sheet) is drawn among what is deferred: with the popovers (1), not
 /// over them as the other dialogs are. Its 「外す」 is in the menu of egpui's split button, which draws it at 1 and
 /// cannot be told otherwise (egpui 0.3.5). gpui 0.3.0 draws what is deferred by its priority, a menu deferred in a
-/// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of one
-/// priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
-/// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it: the
-/// popovers of Root and the cards' peek cards. The layer drawn after Root at 1 holds what moves in the popover of the
-/// past conversations of a session's tabs, which are not on that screen. Once egpui's split button can be given the
-/// priority of its menu, this can be [`MODAL_PRIORITY`] again, with [`MENU_PRIORITY`] given to the menu.
+/// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of
+/// one priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
+/// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it, which
+/// [`super::parts::Shell`] draws after them: the popovers of Root and the cards' peek cards. The layer drawn after
+/// Root at 1 holds what moves in the popover of the past conversations of a session's tabs, which are not on that
+/// screen. Once egpui's split button can be given the priority of its menu, this can be [`MODAL_PRIORITY`] again,
+/// with [`MENU_PRIORITY`] given to the menu.
 pub(super) const PLUGIN_DETAIL_PRIORITY: usize = 1;
 
 /// The widest the bubble of a 「i」 is in a dialog.
@@ -1453,10 +1459,10 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::AccountAdd(d) => modal(
+        Dialog::AccountAdd(d, fields) => modal(
             "account-add",
             448.,
-            account_add::render(d, inputs, matches!(live.link, super::Link::Online), focus, layer, cx),
+            account_add::render(d, fields, matches!(live.link, super::Link::Online), focus, layer, cx),
             None,
             cx,
         ),
@@ -1483,10 +1489,10 @@ pub fn render(
         ),
         Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, focus, cx), None, cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, focus, layer, cx), None, cx),
-        Dialog::DeviceRename(d) => modal(
+        Dialog::DeviceRename(d, name) => modal(
             "device-rename",
             448.,
-            devices::render_rename(d, inputs, focus, cx),
+            devices::render_rename(d, name, focus, cx),
             None,
             cx,
         ),
@@ -1699,7 +1705,10 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                                         .flex_none()
                                                         .tw_text_xs()
                                                         .text_color(MUTED_FG())
-                                                        .child(format!(" · {}", worktrees(r.worktrees.len() as u64))),
+                                                        .child(i18n::in_a_row([
+                                                            "",
+                                                            &worktrees(r.worktrees.len() as u64),
+                                                        ])),
                                                 ),
                                         )
                                         .child(
@@ -1895,7 +1904,7 @@ fn render_worktree_name(
                 .tw_text_xs()
                 .text_color(MUTED_FG())
                 .tooltip(super::tooltip::text(d.path.clone()))
-                .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
+                .child(mono_text(i18n::in_a_row([&d.origin, &d.machine_name]))),
         )
         .child(
             div()
@@ -2956,7 +2965,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
                     let label = match item.account_name {
-                        Some(name) => format!("{} · {name}", item.label),
+                        Some(name) => format!("{}{}", item.label, i18n::in_a_row(["", &name])),
                         None => item.label.to_string(),
                     };
                     let muted = from..label.len();
@@ -2979,7 +2988,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 return div().into_any_element();
             };
             let problem = worktree::unregister_problem(m, path);
-            let place = format!("{} · {path}", m.name);
+            let place = i18n::in_a_row([&m.name, path]);
             div()
                 .child(
                     div()
@@ -3394,7 +3403,7 @@ impl Root {
             return;
         };
         match &live.dialog {
-            Some(Dialog::AccountAdd(d)) if !d.busy() => {
+            Some(Dialog::AccountAdd(d, _)) if !d.busy() => {
                 self.account_add_closing(cx);
                 if let Some(live) = self.live_mut() {
                     live.dialog = None;
@@ -3488,7 +3497,7 @@ impl Root {
             .into_iter()
             .filter_map(|(stop, _)| match stop {
                 Stop::Control(control) => Some(control),
-                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) => None,
+                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) | Stop::DeviceName | Stop::AccountAdd(_) => None,
             })
             .collect();
         let focus = &mut self.dialog_focus;
@@ -3628,11 +3637,15 @@ impl Root {
                 .get(machine)
                 .map(|field| field.read(cx).focus_handle(cx))
         };
+        let device_name = self.devices.read(cx).name.read(cx).focus_handle(cx);
+        let add = self.accounts.read(cx).add.clone();
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
+            Stop::DeviceName => device_name.is_focused(window),
+            Stop::AccountAdd(field) => add[*field].focus_handle(cx).is_focused(window),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
         if at.is_none() && !self.dialog_open() {
@@ -3656,6 +3669,8 @@ impl Root {
                     window.focus(&focus, cx);
                 }
             }
+            Some(Stop::DeviceName) => window.focus(&device_name, cx),
+            Some(Stop::AccountAdd(field)) => window.focus(&add[*field].focus_handle(cx), cx),
             None => {}
         }
         true
@@ -3783,19 +3798,21 @@ impl Root {
     /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
     /// the names of the others can be typed in.
     pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
-        let waiting = match &self.screen {
-            Screen::Connected(live) => match &live.dialog {
-                Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
-                Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
-                Some(Dialog::DeviceRename(d)) if d.busy => Some(DEVICE_NAME),
-                _ => None,
-            },
+        let dialog = match &self.screen {
+            Screen::Connected(live) => live.dialog.as_ref(),
             _ => None,
         };
-        for index in SENT_NAMES {
-            let read_only = waiting == Some(index);
-            if self.inputs[index].read(cx).is_read_only() != read_only {
-                self.inputs[index].update(cx, |field, cx| {
+        let waiting = match dialog {
+            Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
+            Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
+            _ => None,
+        };
+        let device_waits = matches!(dialog, Some(Dialog::DeviceRename(d, _)) if d.busy);
+        let device_name = self.devices.read(cx).name.clone();
+        let sent = SENT_NAMES.map(|index| (&self.inputs[index], waiting == Some(index)));
+        for (field, read_only) in sent.into_iter().chain([(&device_name, device_waits)]) {
+            if field.read(cx).is_read_only() != read_only {
+                field.update(cx, |field, cx| {
                     field.set_read_only(read_only);
                     cx.notify();
                 });
@@ -3811,6 +3828,7 @@ impl Root {
             .repo_fields
             .values()
             .chain(SENT_NAMES.iter().map(|&index| &self.inputs[index]))
+            .chain([&self.devices.read(cx).name])
             .any(|field| {
                 let field = field.read(cx);
                 field.is_read_only() && field.focus_handle(cx).is_focused(window)
@@ -4406,7 +4424,7 @@ impl Root {
         };
         match dialog {
             // Answered by [`Root::account_add_result`].
-            Dialog::AccountAdd(_) => return,
+            Dialog::AccountAdd(..) => return,
             Dialog::Repos(d) => {
                 let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
                     return;
@@ -4573,7 +4591,7 @@ impl Root {
                 }
             }
             // Answered over HTTP, in `devices`.
-            Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
+            Dialog::DeviceRename(..) | Dialog::DeviceRevoke(_) => return,
             // Answered in `devices`.
             Dialog::DeviceUpdate(_) | Dialog::DeviceRegister(_) => return,
             Dialog::RepoUnregister(d) => match d.answered(request_id, result) {

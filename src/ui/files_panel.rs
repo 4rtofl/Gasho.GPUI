@@ -50,6 +50,7 @@ use super::{
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
+    reading,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
@@ -59,6 +60,9 @@ use super::{
     },
     tooltip, trial,
 };
+
+#[cfg(feature = "canary")]
+pub(super) mod encoding;
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 pub(super) const MAX_NUMBERED_LINES: usize = 5000;
@@ -219,7 +223,9 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
+    /// What that text is drawn as, beside its Markdown and its picture.
+    pub(super) view: trial::PanelView,
     pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
@@ -252,8 +258,23 @@ pub(super) struct Files {
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
-    /// The folders over the list or the file, and the rows of the list.
+    #[cfg(feature = "canary")]
+    encodings: encoding::Encodings,
+    /// The folders over the list or the file, the rows of the list, and the parts of what a file is drawn as.
     pub(super) stops: Stops,
+}
+
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`.
+fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
+    *kept = std::mem::take(kept)
+        .into_iter()
+        .map(|(mut key, of_file)| {
+            if key.machine == machine && key.session_id == from {
+                key.session_id = to.to_owned();
+            }
+            (key, of_file)
+        })
+        .collect();
 }
 
 impl Files {
@@ -285,6 +306,13 @@ impl Files {
             .map(|(key, _)| key)
     }
 
+    /// Reads the text now shown for what it is drawn as.
+    fn read_view(&mut self, cx: &mut Context<Root>) {
+        let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
+        let text = self.shown.as_ref().map(|shown| &shown.text);
+        self.view.read(&path, text, &self.stops, &self.scroll, cx);
+    }
+
     fn draft(&self) -> Option<&Draft> {
         self.drafts.get(self.key(false)?)
     }
@@ -303,18 +331,11 @@ impl Files {
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
     }
 
-    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
-    /// `moveFileDrafts`).
+    /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
+    /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        self.drafts = std::mem::take(&mut self.drafts)
-            .into_iter()
-            .map(|(mut key, draft)| {
-                if key.machine == machine && key.session_id == from {
-                    key.session_id = to.to_owned();
-                }
-                (key, draft)
-            })
-            .collect();
+        move_kept(&mut self.drafts, machine, from, to);
+        trial::move_file_encodings(self, machine, from, to);
     }
 
     pub(super) fn forget_drafts(&mut self) {
@@ -457,7 +478,11 @@ impl Root {
         self.files.active = active;
         self.files.dir = dir;
         self.files.at = at;
+        self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        // The one before may be of the same path in another session.
+        self.files.view = Default::default();
+        self.files.read_view(cx);
         self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
@@ -470,7 +495,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
@@ -491,6 +515,7 @@ impl Root {
         }
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
+        self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
@@ -1005,6 +1030,7 @@ impl Root {
         match self.files.writes.remove(request_id) {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
+                    trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
                     self.open_file(path, cx);
                     // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
                     if let Some(key) = self.files.key(false).cloned() {
@@ -1064,6 +1090,9 @@ impl Root {
                     }
                 }
                 if active {
+                    if result.ok {
+                        self.files.read_view(cx);
+                    }
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
                     } else if result.ok && is_svg(&key.path) {
@@ -1210,7 +1239,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
+    let subtitle = session.map(|(machine, session)| i18n::in_a_row([&machine.name, &session.cwd]).into());
     let online = root.files_online();
     let (title, actions) = match &root.panel {
         SidePanel::Folder { .. } => (
@@ -1254,6 +1283,7 @@ pub(super) fn render(
             .map(|(machine, _)| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
+        encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1305,7 +1335,7 @@ fn shows_times(panel_width: f32, bar: f32) -> bool {
 fn entry_facts(entry: &DirEntry, now: f64, times: bool) -> Option<String> {
     let size = entry.size.filter(|_| entry.kind == "file" && !entry.outside)?;
     Some(match entry.mtime.filter(|_| times) {
-        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        Some(at) => i18n::in_a_row([format_bytes(size), relative_time(at, now)]),
         None => format_bytes(size),
     })
 }
@@ -1317,6 +1347,8 @@ struct Shows {
     now: f64,
     /// A file's row says when it was changed.
     times: bool,
+    /// The working server reads a file in the encoding asked for.
+    encodings: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1374,9 +1406,11 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
+    let editable = |file: &&FileContent| file.text.is_some() && !trial::file_view_only(files);
+    let edit = files.file.as_ref().filter(editable).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
+            .debug_selector(|| "edit-panel-file".into())
             .text_color(FOREGROUND())
             .tooltip(tooltip::text(i18n::text(if file.writable {
                 "files-edit-tip"
@@ -1807,11 +1841,17 @@ fn render_file(
                     b.child(
                         div()
                             .id("panel-file-crlf")
-                            .tooltip(tooltip::text(i18n::text("files-crlf")))
+                            .debug_selector(|| "panel-file-crlf".into())
+                            .tooltip(tooltip::text(i18n::text(if trial::file_view_only(files) {
+                                "files-crlf-view-only"
+                            } else {
+                                "files-crlf"
+                            })))
                             .child("CRLF"),
                     )
                 })
-                .when(!file.writable, |b| {
+                .children(trial::file_encoding_in_line(files, shows.encodings, shows.online, cx))
+                .when(!file.writable && !trial::file_view_only(files), |b| {
                     b.child(div().text_color(rgb(AMBER_400)).child(i18n::text("files-read-only")))
                 })
                 .when(dirty, |b| {
@@ -1822,7 +1862,8 @@ fn render_file(
                     )
                 })
                 .when(lines.is_some(), |b| {
-                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
+                    let drawn = has_views(path) || files.view.is_drawn();
+                    b.child(view_options(files, drawn && draft.is_none(), cx))
                 }),
         );
     }
@@ -1853,7 +1894,7 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
     }
     body.child(rest).into_any_element()
 }
@@ -2094,6 +2135,7 @@ fn file_view(
     path: &str,
     file: &FileContent,
     detail: &Detail,
+    encodings: bool,
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -2133,11 +2175,23 @@ fn file_view(
                 .into_any_element(),
         };
     }
+    if let Some(why) = trial::file_unshown(files, encodings) {
+        // A zip or a PDF is no text in any encoding, and is what the Viewer opens.
+        return div()
+            .debug_selector(|| "file-unshown".into())
+            .child(not_shown(why, files, detail, path, cx))
+            .into_any_element();
+    }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return not_shown(i18n::text("files-not-text"), files, detail, path, cx);
     };
     if shown.text.is_empty() {
         return notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element();
+    }
+    if !files.source
+        && let Some(view) = files.view.render(stage)
+    {
+        return view;
     }
     if is_markdown(path) && !files.source {
         files.picks.forget_drawn();
@@ -2158,7 +2212,7 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    let text = text_view(files, path, shown, cx);
+    let text = reading::left_to_right(text_view(files, path, shown, cx));
     let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
     match trial::panel_file_button(detail, path, &stop, cx) {
         Some(button) => div()
@@ -2930,6 +2984,46 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // Condition 1 of 4rtofl/Gasho.GPUI#731: the text of a table is edited as any other's.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_csv_is_edited_as_its_text_and_is_then_a_table_of_the_text_saved() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("a.csv".into(), cx);
+            root.panel_message(file("a.csv", "a,b\n1,2\n"), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 2").is_some());
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            let draft = root.files.draft().expect("the editor is open");
+            assert_eq!(draft.input.read(cx).text(), "a,b\n1,2\n");
+        });
+        for part in ["panel-file-view", "file-source-0"] {
+            assert!(cx.debug_bounds(part).is_none(), "{part} while edited");
+        }
+
+        root.update(cx, |root, cx| {
+            let key = root.files.key(false).unwrap().clone();
+            root.files.writes.insert(
+                "save".into(),
+                Write::Save {
+                    key: key.clone(),
+                    value: "a,b\n1,3\n".into(),
+                },
+            );
+            let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
+            root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
+            root.finish_discard(&key, false, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 3").is_some());
     }
 
     #[test]

@@ -30,6 +30,7 @@ use web_time::Instant;
 use super::dialogs::Dialog;
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::reading;
 use super::{History, INPUT, Popover, Root, Screen, trial};
 
 /// The buttons of the toolbar that take the focus.
@@ -93,8 +94,9 @@ impl Root {
                 .or_else(|| {
                     let open = matches!(&self.screen, Screen::Connected(live)
                         if matches!(live.dialog, Some(Dialog::PluginDetail(_))));
-                    (open && self.plugins.grid.stops.focused(window))
-                        .then(|| self.plugins.grid.detail_focus.clone())
+                    let grid = &self.plugins_page(cx).grid;
+                    (open && grid.stops.focused(window))
+                        .then(|| grid.detail_focus.clone())
                         .flatten()
                 }),
         };
@@ -118,7 +120,7 @@ impl Root {
             || self.tab_sort.stops.focused(window)
             || self.files.stops.focused(window)
             || self.chat_stops().is_some_and(|chat| chat.focused(window))
-            || (self.reactions_open() && self.automations.stops.focused(window))
+            || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))
             || (trial::settings_modal_open(self) && self.settings.focused(window))
         {
             window.blur(cx);
@@ -231,7 +233,8 @@ impl Root {
         }
         // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
         let offers = super::composer::offers_background(live, live.shown_turns().is_some());
-        if super::composer::background_toggle(machine, session, offers) {
+        let subtasks = super::trial::subtasks_at_work(live);
+        if super::composer::background_toggle(machine, session, subtasks, offers) {
             stops.push(Stop::Background);
         }
         let (stop, ready) = super::composer::send_ready(machine, session, detail, text);
@@ -380,6 +383,8 @@ impl Root {
             Some(Popover::Effort) => Some(self.effort_menu_key(key, keystroke, window, cx)),
             Some(Popover::Tools) => Some(self.tools_menu_key(key, keystroke, window, cx)),
             Some(Popover::Plus) => Some(self.plus_menu_key(key, m.shift, window, cx)),
+            #[cfg(feature = "canary")]
+            Some(Popover::PanelGroup) => Some(self.panel_group_key(key, m.shift, window, cx)),
             _ => None,
         };
         if let Some(taken) = by_list {
@@ -439,7 +444,7 @@ impl Root {
         }
         let at = self.list_keys.active.unwrap_or(0).min(n - 1);
         let within = pickers.models[0].id == BACK;
-        let to = match key {
+        let to = match reading::along(key) {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,

@@ -69,6 +69,8 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page none.
         #[cfg(target_os = "macos")]
         gasho_gpui::app_icon::show();
+        #[cfg(target_os = "windows")]
+        gasho_gpui::notify::register();
         ui::fonts::load(cx);
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
@@ -93,19 +95,17 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
 
 #[cfg(not(target_family = "wasm"))]
 fn window_options(cx: &App) -> WindowOptions {
-    use gpui::{Bounds, TitlebarOptions, WindowBounds, px, size};
+    use gpui::{Bounds, WindowBounds, px, size};
 
     let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
         app_id: Some(gasho_gpui::edition::APP_ID.into()),
-        titlebar: Some(TitlebarOptions {
-            title: Some(gasho_gpui::edition::NAME.into()),
-            // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`).
-            appears_transparent: ui::window_controls::hides_system_titlebar(),
-            ..Default::default()
-        }),
+        // On Windows, the app draws the titlebar in place of the system's (`ui::window_controls`). On macOS the system's
+        // is hidden too, its three buttons over the app, which moves the window itself (`ui::traffic_lights`).
+        titlebar: Some(ui::traffic_lights::titlebar(gasho_gpui::edition::NAME.into())),
+        app_owns_titlebar_drag: ui::traffic_lights::owns_titlebar_drag(),
         ..Default::default()
     }
 }

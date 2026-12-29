@@ -16,8 +16,8 @@ use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
 use gasho_gpui::state::{
-    SentFile, SentFileKind, SentFiles, SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole,
+    MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::turns;
@@ -50,6 +50,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::parts::RootLayers;
+use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
@@ -57,7 +58,7 @@ use super::tooltip;
 use super::trial::{OpenFile, opens_file};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs, trial,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -116,10 +117,20 @@ pub(super) enum VisualScope {
 
 impl Files {
     pub(super) fn of(live: &Live) -> Self {
-        let session = live.open_session().filter(|(m, _)| m.connected);
+        Self::of_session(live, live.open_session())
+    }
+
+    /// As [`Files::of`], of a conversation of `session`.
+    fn of_session(live: &Live, session: Option<(&MachineInfo, &SessionInfo)>) -> Self {
+        let github_refs = session.is_some_and(|(machine, session)| {
+            gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
+        });
+        let session = session.filter(|(m, _)| m.connected);
+        let in_panel = trial::Conversation::now().in_panel();
         Self {
             online: session.is_some(),
-            thumbnails: true,
+            // The panel only reads: what is opened over the window is of the open session.
+            thumbnails: !in_panel,
             at_work: session.is_some_and(|(_, s)| matches!(s.status, SessionStatus::Busy | SessionStatus::Waiting)),
             narrow: false,
             wide: false,
@@ -128,9 +139,7 @@ impl Files {
             in_card: false,
             skills: false,
             data_table: gasho_gpui::trial::DATA_TABLES,
-            github_refs: live.open_session().is_some_and(|(machine, session)| {
-                gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
-            }),
+            github_refs: github_refs && !in_panel,
             visual_turn: VisualTurn::Past,
         }
     }
@@ -517,6 +526,9 @@ pub struct View<'a> {
     pub focus_within: bool,
     /// The panel beside the session (the header lights what opens it).
     pub(super) panel: &'a SidePanel,
+    /// Where the header goes as an island, while it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: Option<&'a super::parts::Spot>,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -544,6 +556,8 @@ pub struct TranscriptView<'a> {
     pub(super) wide: bool,
     /// What the plugins put at the end of the latest reply's card and of the conversation.
     pub(super) ends: super::trial::ConversationEnds,
+    /// How much of its top is under the header, in px: what it holds starts under that.
+    pub(super) covered: f32,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -595,7 +609,7 @@ pub fn render(
             live,
             Some(detail),
             view.tabs,
-            (!view.narrow).then_some(view.header_open),
+            (!view.narrow && !super::trial::header_floats(&view)).then_some(view.header_open),
             view.popover,
             view.layers,
             view.controls_room,
@@ -604,7 +618,7 @@ pub fn render(
         ));
     let under = |b: Div| {
         b.when(view.header_open, |b| {
-            b.child(session_tabs::render_header(live, detail, &view, cx))
+            b.child(super::trial::session_header(live, detail, &view, footer_room.width, cx))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
@@ -877,18 +891,33 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let Transcript {
+        machine, session_id, ..
+    } = &detail.transcript;
+    let session = live.machines.session(machine, session_id);
     let files = Files {
         narrow: view.narrow,
         wide: view.wide,
         window_height: view.window_height,
-        ..Files::of(live)
+        ..Files::of_session(live, session)
     };
     let scale = chat_scale(view.chat_text_size);
     match view.page_query.as_ref().and_then(|_| live.pages()) {
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
+                live,
+                detail,
+                &pages,
+                files,
+                cards,
+                view.wide,
+                view.layer,
+                &view.ends,
+                view.covered,
+                scale,
+                clock,
+                cx,
             )
             .into_any_element()
         }
@@ -1233,11 +1262,13 @@ fn render_transcript(
         .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
             let root = cx.entity().downgrade();
             let scroll = detail.scroll.clone();
+            let at = trial::Conversation::now();
             view.on_children_prepainted(move |_, _, cx| {
                 if near_transcript_top(scroll.offset().y, scroll.bounds().size.height) {
                     let root = root.clone();
                     cx.defer(move |cx| {
-                        root.update(cx, |root, cx| root.prefetch_older(cx)).ok();
+                        root.update(cx, |root, cx| at.on(root, |root| root.prefetch_older(cx)))
+                            .ok();
                     });
                 }
             })
@@ -1253,7 +1284,7 @@ fn render_transcript(
         .gap_4()
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
-        .child(column(div().pt_4().child(top)))
+        .child(column(div().pt(px(16. + view.covered)).child(top)))
         .children(grouped.rows.iter().enumerate().map(|(index, row)| {
             let row = column(match (row, &view.cards) {
                 (
@@ -1406,6 +1437,7 @@ fn render_transcript(
             clock,
             detail,
             view.popover == Some(Popover::SentPrompts),
+            view.covered,
             scale,
             cx,
         ))
@@ -1429,7 +1461,7 @@ fn sent_entry(item: &Item, entries: &[TranscriptEntry]) -> bool {
         return false;
     };
     let entry = &entries[*entry];
-    !entry.unreadable && !entry.interrupted && sent_by_person(entry)
+    !entry.unreadable && !entry.interrupted && entry.sent_by_person()
 }
 
 fn sent_prompts(items: &[Item], rows: &[Row], entries: &[TranscriptEntry]) -> Vec<SentPrompt> {
@@ -1490,6 +1522,7 @@ fn render_sent_prompts(
     clock: &Clock,
     detail: &Detail,
     open: bool,
+    covered: f32,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1504,12 +1537,13 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
-    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
-    let under_viewer = super::trial::viewing_file(detail);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open, nor
+    // in a panel, whose list would open over the open session's conversation.
+    let hidden = trial::viewing_file(detail) || trial::Conversation::now().in_panel();
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
-            if under_viewer {
+            if hidden {
                 return;
             }
             let viewport = transcript.bounds();
@@ -1622,7 +1656,7 @@ fn render_sent_prompts(
                 window,
                 cx,
             );
-            let pill_top = bounds.top() + px(6.);
+            let pill_top = bounds.top() + px(covered + 6.);
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
@@ -2262,17 +2296,6 @@ fn sidechain_label(scale: f32) -> impl IntoElement {
         .child(i18n::text("conversation-subagent"))
 }
 
-/// Whether an entry is what the person sent, shown in a bubble of their own: not the results of Claude's tool calls,
-/// nor what Claude told a subagent (a user's entry of its sidechain).
-fn sent_by_person(entry: &TranscriptEntry) -> bool {
-    entry.role == TranscriptRole::User
-        && !entry.is_sidechain
-        && !entry
-            .blocks
-            .iter()
-            .all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))
-}
-
 /// The time of day an entry was recorded (gasho-web's `clockTime`).
 pub(super) fn time_of(entry: &TranscriptEntry, clock: &Clock) -> Option<String> {
     entry.ts.as_deref().and_then(parse_iso).map(|at| clock.time_of_day(at))
@@ -2382,7 +2405,7 @@ fn render_entry(
                 _ => div().into_any_element(),
             },
         });
-    if sent_by_person(entry) {
+    if entry.sent_by_person() {
         return div()
             // Left padding of 15% fixes the column container's inner width to 85% on every pass, so height
             // measurement and final paint wrap at the same width while short bubbles shrink to content on the right.
@@ -2602,7 +2625,7 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let open: Option<OpenFile> = if !online {
+    let open: Option<OpenFile> = if !online || trial::Conversation::now().in_panel() {
         None
     } else if is_attached_image(name) {
         Some(Box::new(open_attachment(path, name)))
@@ -2754,7 +2777,7 @@ fn shell_card(
             .bg(bubble_ground())
             .tw_text_sm_by(scale)
             .when_some(command, |b, command| {
-                b.child(
+                b.child(reading::left_to_right(
                     div()
                         .flex()
                         .items_start()
@@ -2772,7 +2795,7 @@ fn shell_card(
                                 .child("!"),
                         )
                         .child(div().flex_1().min_w_0().child(command)),
-                )
+                ))
             })
             .when_some(output, |b, (stdout, stderr)| {
                 let scroll = picks.scroll_of(key.to_owned());
@@ -3568,9 +3591,12 @@ pub(super) fn render_markdown(
 /// Copies a code block of the open session's, which says it copied for a while.
 fn copies_code(cx: &Context<Root>) -> CopyCode {
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     Rc::new(move |key: &str, code: &str, cx: &mut App| {
-        root.update(cx, |root, cx| root.copy_code(key, code, COPIED_FOR, cx))
-            .ok();
+        root.update(cx, |root, cx| {
+            at.on(root, |root| root.copy_code(key, code, COPIED_FOR, cx))
+        })
+        .ok();
     })
 }
 
@@ -3645,8 +3671,10 @@ pub(super) fn reply_body(
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
     let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
-        root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
+        root.update(cx, |root, cx| at.on(root, |root| root.read_reply_image(src, cx)))
+            .ok();
     });
     markdown_view::body(
         key,
@@ -3734,7 +3762,11 @@ pub(super) fn render_sent(
     let (shown, listed, viewable) = sent_layout(sent);
     let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
     let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
-    let open = |path: &str| viewable.iter().position(|v| v == path).map(|i| (viewable.clone(), i));
+    let opens = !trial::Conversation::now().in_panel();
+    let open = |path: &str| {
+        let at = viewable.iter().position(|v| v == path).filter(|_| opens);
+        at.map(|i| (viewable.clone(), i))
+    };
     let picture = |i: usize, file: &SentFile, cell: bool| {
         let id = format!("{key}-{i}");
         sent_picture(
@@ -3784,7 +3816,7 @@ pub(super) fn render_sent(
                     .gap(px(6.))
                     .children(chips.iter().enumerate().map(|(i, file)| {
                         let press = match file.kind {
-                            _ if !online => None,
+                            _ if !online || !opens => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
                             _ => Some(match opens_file(&file.path, file_name(&file.path)) {
                                 Some(open) => ChipPress::File(open),
@@ -3965,17 +3997,19 @@ fn sent_picture(
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
-                .tooltip(tooltip::text(press_to(
-                    "conversation-press-to-enlarge",
-                    file_name(path),
-                )))
-                .cursor_pointer()
-                .when_some(open, |b, (paths, index)| {
-                    stop.presses(
-                        b,
-                        BUTTON_KEYS,
-                        act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
-                    )
+                .map(|b| match open {
+                    Some((paths, index)) => stop
+                        .presses(
+                            b,
+                            BUTTON_KEYS,
+                            act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
+                        )
+                        .tooltip(tooltip::text(press_to(
+                            "conversation-press-to-enlarge",
+                            file_name(path),
+                        )))
+                        .cursor_pointer(),
+                    None => b.tooltip(tooltip::text(file_name(path).to_owned())),
                 })
                 .child(
                     canvas(
@@ -5364,6 +5398,35 @@ pub(super) mod layer_tests {
         assert!(copied(&root, cx).is_none(), "and no longer");
     }
 
+    // 4rtofl/Gasho.Epic#1310: its words and its numbers as they are read, and Gasho's own under it as the screens are.
+    #[test]
+    fn a_figure_in_english_starts_at_the_left_over_what_is_in_arabic() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut drawn = |title: &str| {
+            let block = format!(
+                r#"{{"component": "bar-chart", "title": "{title}", "source": "log",
+                "series": [{{"key": "a", "label": "A"}}], "data": [{{"label": "1", "a": 1}}, {{"label": "2", "a": 2}}]}}"#
+            );
+            root.update(cx, |root, _| {
+                sending(root, true, &[], vec![]);
+                replied(root, &format!("```gasho-ui\n{block}\n```"));
+                follow(root);
+            });
+            redraw(&root, cx);
+            let mut at = |name| cx.debug_bounds(name).expect(name);
+            let (tile, title) = (at("figure-tile"), at("figure-title"));
+            let (source, copy) = (at("figure-source"), at("figure-copy-json"));
+            assert!(copy.right() < source.left(), "{copy:?} {source:?}");
+            assert!(source.right() > tile.right() - px(5.), "{source:?} {tile:?}");
+            (title.left() - tile.left(), tile.right() - title.right())
+        };
+        assert_eq!(drawn("Requests").0, px(20.));
+        assert_eq!(drawn("الطلبات").1, px(20.));
+    }
+
     #[test]
     fn the_figures_replace_their_tables_in_a_reply() {
         for (selector, fields) in [
@@ -5510,12 +5573,62 @@ pub(super) mod layer_tests {
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
             (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
-            gpui::NoopTextSystem.layout_line(text, font_size, runs)
+            as_shown(text, gpui::NoopTextSystem.layout_line(text, font_size, runs))
         }
 
         fn recommended_rendering_mode(&self, font_id: gpui::FontId, font_size: Pixels) -> gpui::TextRenderingMode {
             gpui::NoopTextSystem.recommended_rendering_mode(font_id, font_size)
         }
+    }
+
+    /// `layout`, the letters of `text` in its order, in the order a platform shows them: those read from right to left
+    /// that way, and the pieces of the line from the side its first letter is read from.
+    fn as_shown(text: &str, mut layout: gpui::LineLayout) -> gpui::LineLayout {
+        use gpui::LayoutDirection::{self, LeftToRight, RightToLeft};
+        let line = LayoutDirection::of_text(text).unwrap_or_default();
+        let read = |c: char| match LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) {
+            None if c.is_ascii_digit() => LeftToRight,
+            read => read.unwrap_or(line),
+        };
+        let runs = layout
+            .runs
+            .iter_mut()
+            .filter(|_| text.chars().any(|c| read(c) == RightToLeft));
+        for run in runs {
+            let mut at = Pixels::ZERO;
+            let glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            let ends = glyphs
+                .iter()
+                .skip(1)
+                .map(|glyph| glyph.position.x)
+                .chain([layout.width]);
+            let widths: Vec<_> = glyphs
+                .iter()
+                .zip(ends)
+                .map(|(glyph, end)| end - glyph.position.x)
+                .collect();
+            let mut letters: Vec<_> = glyphs.into_iter().zip(widths).collect();
+            let direction =
+                |(glyph, _): &(gpui::ShapedGlyph, Pixels)| read(text[glyph.index..].chars().next().expect("a letter"));
+            if line == RightToLeft {
+                letters.reverse();
+            }
+            // The pieces read the other way than the line.
+            for piece in letters.chunk_by_mut(|a, b| direction(a) == direction(b)) {
+                if direction(&piece[0]) != line {
+                    piece.reverse();
+                }
+            }
+            run.glyphs = letters
+                .into_iter()
+                .map(|(mut glyph, width)| {
+                    glyph.position.x = at;
+                    at += width;
+                    glyph
+                })
+                .collect();
+        }
+        layout
     }
 
     // 4rtofl/Gasho.Epic#1073: a candlestick chart names the company and the exchange its block writes, and no others
