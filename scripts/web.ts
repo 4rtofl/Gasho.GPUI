@@ -27,7 +27,7 @@ const WORK = path.join(ROOT, "target", "web");
 const TARGET = "wasm32-unknown-unknown";
 const EGPUI = "0.3.8";
 /** What cargo is run on: links to the repository's, beside a Cargo.toml and a Cargo.lock of its own. */
-const LINKED = ["src", "assets", "plugins", "locales", "build.rs", "rust-toolchain.toml"];
+export const LINKED = ["src", "crates", "assets", "plugins", "locales", "build.rs", "rust-toolchain.toml"];
 
 /** What the tools are downloaded as, by the machine they run on. */
 const WASM_BINDGEN: Record<string, [target: string, sha256: string]> = {
@@ -187,13 +187,6 @@ disallowed-methods = [
 ]
 `;
 
-/** Cargo.toml with egpui from the folder `egpui`, in the table of what it already takes in the place of crates.io's. */
-export function withEgpuiFrom(manifest: string, egpui: string): string {
-  const table = "[patch.crates-io]\n";
-  const line = `egpui = { path = ${JSON.stringify(egpui)} }\n`;
-  return manifest.includes(`\n${table}`) ? manifest.replace(`\n${table}`, () => `\n${table}${line}`) : `${manifest}\n${table}${line}`;
-}
-
 /** The folder cargo is run in. */
 export function workspace(): string {
   const lock = fs.readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
@@ -205,7 +198,7 @@ export function workspace(): string {
     if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.symlinkSync(path.join(ROOT, name), link);
   }
   const manifest = fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8");
-  fs.writeFileSync(path.join(dir, "Cargo.toml"), withEgpuiFrom(manifest, egpui));
+  fs.writeFileSync(path.join(dir, "Cargo.toml"), `${manifest}\n[patch.crates-io]\negpui = { path = ${JSON.stringify(egpui)} }\n`);
   fs.writeFileSync(path.join(dir, "clippy.toml"), CLIPPY);
   fs.writeFileSync(path.join(dir, "Cargo.lock"), lock);
   // Takes the copy into Cargo.lock: what else cargo would change is told before anything is built.
@@ -215,11 +208,18 @@ export function workspace(): string {
   return dir;
 }
 
-function cargo(command: string[], after: string[] = []): void {
-  const dir = workspace();
+/**
+ * How clippy is run in the folder `dir`: on both crates of the app, with the clippy.toml there. A crate in a folder of its
+ * own (crates/core) is linked to the repository's, whose clippy.toml clippy would find first.
+ */
+export function clippy(dir: string): { args: string[]; env: Record<string, string> } {
+  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
+}
+
+function cargo(dir: string, command: string[], after: string[] = [], env: Record<string, string> = {}): void {
   execFileSync("rustup", ["target", "add", TARGET], { cwd: ROOT, stdio: "inherit" });
   const args = [...command, "--locked", "--target", TARGET, "--features", "canary", "--bin", "gasho-gpui", ...after];
-  execFileSync("cargo", args, { cwd: dir, stdio: "inherit", env: { ...process.env, CARGO_TARGET_DIR: path.join(ROOT, "target") } });
+  execFileSync("cargo", args, { cwd: dir, stdio: "inherit", env: { ...process.env, ...env, CARGO_TARGET_DIR: path.join(ROOT, "target") } });
 }
 
 function build(out: string): void {
@@ -233,7 +233,7 @@ function build(out: string): void {
   if (locked !== WASM_BINDGEN_VERSION) {
     throw new Error(`Cargo.lock has wasm-bindgen ${locked}: scripts/web.ts is to download that version's program, not ${WASM_BINDGEN_VERSION}'s`);
   }
-  cargo(["build", "--profile", "web"]);
+  cargo(workspace(), ["build", "--profile", "web"]);
 
   const tools = path.join(WORK, "tools");
   const bindgen = `wasm-bindgen-${WASM_BINDGEN_VERSION}-${bindgenTarget}`;
@@ -256,7 +256,9 @@ if (import.meta.main) {
   if (positionals.length === 0) {
     build(path.resolve(values.out ?? path.join(ROOT, "dist", "web")));
   } else if (positionals.length === 1 && positionals[0] === "clippy" && values.out === undefined) {
-    cargo(["clippy", "--no-deps"], ["--", "-D", "warnings"]);
+    const dir = workspace();
+    const { args, env } = clippy(dir);
+    cargo(dir, args, ["--", "-D", "warnings"], env);
   } else {
     console.error("usage: node scripts/web.ts [--out <folder>] | node scripts/web.ts clippy");
     process.exit(2);

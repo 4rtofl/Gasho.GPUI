@@ -8,6 +8,7 @@
 use gasho_gpui::unified_diff::{File, Line, LineKind};
 use gpui::{AnyElement, Rgba, div, prelude::*, px};
 
+use super::super::detail::chat_px;
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::{expand_tabs, sideways_only};
@@ -18,7 +19,7 @@ use super::super::touch::ScrollsAcross as _;
 use super::{Drawing, NodeId};
 
 const LINE_HEIGHT: f32 = 18.;
-/// A digit's width at the lines' 12px, in the monospace font.
+/// A digit's width at the lines' standard 12px, in the monospace font.
 const DIGIT: f32 = 12. * 0.6;
 
 /// What a line is drawn on, what it starts with, and its color.
@@ -32,12 +33,13 @@ fn look(kind: LineKind) -> (Option<Rgba>, &'static str, Rgba) {
     }
 }
 
-fn line(line: &Line, digits: usize) -> AnyElement {
+/// `line`, `scale` times its standard size ([`Drawing::scale`]), after its numbers of `digits`.
+fn line(line: &Line, digits: usize, scale: f32) -> AnyElement {
     let (ground, sign, color) = look(line.kind);
     let number = |number: Option<u32>| {
         div()
             .flex_none()
-            .w(px(digits as f32 * DIGIT + 8.))
+            .w(px(digits as f32 * DIGIT * scale + 8.))
             .flex()
             .justify_end()
             .text_color(SUBTLE_FG())
@@ -50,7 +52,7 @@ fn line(line: &Line, digits: usize) -> AnyElement {
     };
     div()
         .w_full()
-        .h(px(LINE_HEIGHT))
+        .h(chat_px(LINE_HEIGHT, scale))
         .flex()
         .items_center()
         .pr(px(12.))
@@ -77,7 +79,7 @@ fn line(line: &Line, digits: usize) -> AnyElement {
 }
 
 /// A file's path (after the one it had), and how many lines it gained and lost.
-fn heading(file: &File) -> Option<impl IntoElement + use<>> {
+fn heading(file: &File, scale: f32) -> Option<impl IntoElement + use<>> {
     let path = file.path.clone()?;
     let named = match &file.from {
         Some(from) if *from != path => format!("{from} → {path}"),
@@ -93,7 +95,7 @@ fn heading(file: &File) -> Option<impl IntoElement + use<>> {
             .border_b_1()
             .border_color(border())
             .bg(alpha(FOREGROUND(), 0x08))
-            .tw_text_xs()
+            .tw_text_xs_by(scale)
             .child(icon("file", 14., MUTED_FG()))
             .child(div().flex_1().min_w_0().truncate().font_family(MONO).child(named))
             .child(
@@ -131,6 +133,7 @@ impl Drawing {
     pub(super) fn diff(&self, id: NodeId, text: &str) -> AnyElement {
         let key = self.tree.state_key(id);
         let files = self.kept.diff_of(key, text);
+        let scale = self.scale;
         let boxes = (0..files.len()).map(|n| {
             let file = &files[n];
             let digits = file.last_number().map_or(0, |last| last.to_string().len());
@@ -139,7 +142,7 @@ impl Drawing {
                 .map_or(0, |(i, _)| i);
             let of = files.clone();
             let lines = lazy_rows(file.lines.len(), move |rows, _, _| {
-                rows.map(|i| line(&of[n].lines[i], digits)).collect()
+                rows.map(|i| line(&of[n].lines[i], digits, scale)).collect()
             })
             .width_from(move |_, _| widest);
             let scroll = self.kept.scroll_of(key, n);
@@ -152,14 +155,14 @@ impl Drawing {
                 .border_color(border())
                 .bg(BACKGROUND())
                 .overflow_hidden()
-                .children(heading(file))
+                .children(heading(file, scale))
                 .child(
                     div()
                         .id(self.id(&format!("diff{n}"), id))
                         .py(px(4.))
                         .font_family(MONO)
-                        .text_size(px(12.))
-                        .line_height(px(LINE_HEIGHT))
+                        .text_size(chat_px(12., scale))
+                        .line_height(chat_px(LINE_HEIGHT, scale))
                         .scroll_across()
                         .track_scroll(&scroll)
                         .map(sideways_only)

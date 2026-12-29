@@ -19,6 +19,7 @@ use gpui::{AnyElement, App, FontWeight, ObjectFit, Rgba, SharedString, canvas, d
 use super::super::MediaEntry;
 use super::super::anim::{self, HoverColorsExt};
 use super::super::conversation_pick::{Kind, TextPicks};
+use super::super::detail::chat_px;
 use super::super::icons::icon;
 use super::super::markdown_view::{self, CheckTask, CopyCode, Look, Md, OfPlugin, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
@@ -206,7 +207,7 @@ impl Drawing {
                 as CheckTask
         });
         let md = Md {
-            scale: 1.,
+            scale: self.scale,
             look: Look::Text,
             stops: &self.kept.stops,
             copied: copied.as_deref(),
@@ -250,11 +251,13 @@ impl Drawing {
                     .min_w_0()
                     .text_color(if muted { MUTED_FG() } else { tone_color(*tone) });
                 let shown = match style {
-                    TextStyle::Normal | TextStyle::Muted => shown.tw_text_sm(),
-                    TextStyle::Strong => shown.tw_text_sm().font_weight(FontWeight::SEMIBOLD),
-                    TextStyle::Small => shown.tw_text_xs(),
-                    TextStyle::Heading => shown.text_size(px(16.)).font_weight(FontWeight::SEMIBOLD),
-                    TextStyle::Mono => shown.tw_text_xs().font_family(MONO),
+                    TextStyle::Normal | TextStyle::Muted => shown.tw_text_sm_by(self.scale),
+                    TextStyle::Strong => shown.tw_text_sm_by(self.scale).font_weight(FontWeight::SEMIBOLD),
+                    TextStyle::Small => shown.tw_text_xs_by(self.scale),
+                    TextStyle::Heading => shown
+                        .text_size(chat_px(16., self.scale))
+                        .font_weight(FontWeight::SEMIBOLD),
+                    TextStyle::Mono => shown.tw_text_xs_by(self.scale).font_family(MONO),
                 };
                 let shown = shown.when_some(*max_lines, |b, n| b.line_clamp(n as usize).text_ellipsis());
                 let text = match max_lines {
@@ -301,7 +304,7 @@ impl Drawing {
                 div()
                     .id(self.id("time", id))
                     .flex_none()
-                    .tw_text_xs()
+                    .tw_text_xs_by(self.scale)
                     .text_color(MUTED_FG())
                     .child(time_text(*at, *format, self.now, self.offset))
                     .tooltip(tooltip::text(whole))
@@ -320,7 +323,7 @@ impl Drawing {
                     .gap(px(6.))
                     .px(px(8.))
                     .py(px(4.))
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(color)
                     .child(div().flex_none().child(self.moves(id, spin)))
                     .children(label.clone())
@@ -336,7 +339,9 @@ impl Drawing {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .children((label.clone()).map(|label| div().tw_text_xs().text_color(MUTED_FG()).child(label)))
+                .children(
+                    (label.clone()).map(|label| div().tw_text_xs_by(self.scale).text_color(MUTED_FG()).child(label)),
+                )
                 .child(
                     div().h(px(6.)).w_full().rounded_full().bg(SURFACE_RAISED()).child(
                         div()
@@ -371,12 +376,12 @@ impl Drawing {
                 )
                 .child(
                     div()
-                        .tw_text_sm()
+                        .tw_text_sm_by(self.scale)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
                         .child(title.clone()),
                 )
-                .children((body.clone()).map(|body| div().tw_text_xs().text_color(MUTED_FG()).child(body)))
+                .children((body.clone()).map(|body| div().tw_text_xs_by(self.scale).text_color(MUTED_FG()).child(body)))
                 .when(!actions.is_empty(), |b| {
                     b.child(
                         div()
@@ -424,14 +429,14 @@ impl Drawing {
             .gap(px(4.))
             .children((title.clone()).map(|title| {
                 div()
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tone_color(*tone))
                     .child(title)
             }))
             .children((body.clone()).map(|body| {
                 div()
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(FOREGROUND())
                     .child(SharedString::from(body))
             }))
@@ -517,7 +522,7 @@ impl Drawing {
             .py(px(2.))
             .rounded(px(RADIUS_SM))
             .cursor_pointer()
-            .tw_text_xs()
+            .tw_text_xs_by(self.scale)
             .text_color(MUTED_FG())
             .hover_now(|s| s.text_color(FOREGROUND()))
             .child(i18n::text_with(says, [("count", i18n::plain(more))]));
@@ -598,7 +603,7 @@ impl Drawing {
                 )
             }
             None => div()
-                .tw_text_xs()
+                .tw_text_xs_by(self.scale)
                 .text_color(MUTED_FG())
                 .child(alt.clone())
                 .into_any_element(),
@@ -692,7 +697,7 @@ impl Drawing {
             .py(px(2.))
             .rounded(px(4.))
             .bg(ground)
-            .text_size(px(11.))
+            .text_size(chat_px(11., self.scale))
             .line_height(relative(1.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)

@@ -49,6 +49,7 @@ settings-theme-words = ערכת נושא ערכת צבעים צבעים
 settings-text-size = גודל הטקסט בשיחה
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = הטקסט של השיחה במסך הסשן. תיבת ההודעה לא משתנה. ההגדרה הזאת חלה רק במכשיר הזה.
+settings-text-size-description-plugins = הטקסט של השיחה במסך הסשן והטקסט שקוראים במסכי התוספים. תיבת ההודעה והכפתורים לא משתנים. ההגדרה הזו חלה רק על המכשיר הזה.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(ברירת מחדל)
 settings-text-size-reset = איפוס לברירת המחדל

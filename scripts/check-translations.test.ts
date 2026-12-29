@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What check-translations.ts finds in a small copy of this repository's src/ and locales/, and that this repository's own
-// pass: node --test scripts/*.test.ts
+// What check-translations.ts finds in a small copy of this repository's src/, crates/core/src/ and locales/, and that this
+// repository's own pass: node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,8 +16,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-translations-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const SOURCES = {
-  "src/i18n.rs": `macro_rules! language {
-    ($tag:literal, $name:literal) => { &[include_str!(concat!("../locales/", $tag, "/home.ftl"))] };
+  "crates/core/src/i18n.rs": `macro_rules! language {
+    ($tag:literal, $name:literal) => { &[include_str!(concat!("../../../locales/", $tag, "/home.ftl"))] };
 }
 pub static ENGLISH: Language = language!("en", "English");
 pub static JAPANESE: Language = language!("ja", "日本語");
@@ -152,8 +152,11 @@ test("a file of translations that cannot be read fails, with its line", () => {
 test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    project.write("src/new.rs", `fn save() {\n    button(${text})\n}\n`);
-    only(project.problems(), "src/new.rs:2", "locales/ja/");
+    for (const file of ["src/new.rs", "crates/core/src/new.rs"]) {
+      project.write(file, `fn save() {\n    button(${text})\n}\n`);
+      only(project.problems(), `${file}:2`, "locales/ja/");
+      project.write(file, "");
+    }
   }
   const project = new Project();
   project.edit("src/home.rs", 'i18n::text("home-title").into()', '{ i18n::text("home-title"); "ホーム".into() }');
@@ -215,7 +218,7 @@ test("a text asked for that no language has fails", () => {
 
 test("a language added is checked as the others are", () => {
   const project = new Project();
-  project.edit("src/i18n.rs", "pub static JAPANESE", 'pub static FRENCH: Language = language!("fr", "Français");\npub static JAPANESE');
+  project.edit("crates/core/src/i18n.rs", "pub static JAPANESE", 'pub static FRENCH: Language = language!("fr", "Français");\npub static JAPANESE');
   project.write("locales/fr/home.ftl", "home-title = Accueil\nlanguage-name-en = anglais\nlanguage-name-ja = japonais\n");
   const missing = project.problems({ locked: false });
   for (const says of [/home-waiting.*locales\/fr\//, /language-name-fr.*locales\/en\//, /language-name-fr.*locales\/ja\//]) {
@@ -238,7 +241,7 @@ test("a file of translations the app does not build in fails", () => {
     project.edit(`locales/${tag}/home.ftl`, tag === "en" ? "home-title = Home\n" : "home-title = ホーム\n", "");
     project.write(`locales/${tag}/about.ftl`, "about-title = Gasho\n");
   }
-  only(project.problems({ locked: false }), "about.ftl", "src/i18n.rs");
+  only(project.problems({ locked: false }), "about.ftl", "crates/core/src/i18n.rs");
 });
 
 test("this repository passes", () => {

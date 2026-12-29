@@ -17,7 +17,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    Stateful, StatefulInteractiveElement, Window,
+    SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
@@ -182,6 +182,11 @@ pub(in crate::ui) fn plugin_status(
 ) -> Vec<(String, Tone)> {
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: there are no views of the plugins (no wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description").into()
 }
 
 /// 設定 › 表示 has no languages to pick from (no display-language).

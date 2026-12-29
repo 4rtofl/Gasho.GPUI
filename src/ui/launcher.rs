@@ -11,11 +11,10 @@ use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, HIGHLIGHT, alpha, rgb, soft,
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use fluent_bundle::FluentValue;
 use gasho_gpui::folders::{
     child_path, daemon_at_least, folder_choices, folder_name_problem, repo_folder_name, repo_problem,
 };
-use gasho_gpui::i18n;
+use gasho_gpui::i18n::{self, FluentValue};
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
 use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};

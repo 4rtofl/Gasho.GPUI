@@ -10,13 +10,17 @@ publish = false
 description = "Gasho's native app, built with GPUI"
 license = "MPL-2.0"
 
+# Not src/lib.rs: git takes crates/core/src/lib.rs for the file moved from there, and puts a `pub mod` that a branch from
+# before the move added into it. A src/lib.rs left here would get that line instead, or conflict (4rtofl/Gasho.GPUI#878).
+[lib]
+path = "src/gasho_gpui.rs"
+
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.8"
-# The texts of the screens in each language (src/i18n.rs, locales/): Project Fluent's files, with the forms a number
-# gives a text in each language.
-fluent-bundle = "0.16"
+# What the app does apart from its screens (crates/core). Its features are the root's below, not its own default.
+gasho-gpui-core = { path = "crates/core", default-features = false }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
@@ -24,90 +28,67 @@ gpui_platform = { version = "0.3.0", default-features = false, features = ["x11"
 # Japanese as Chromium's, and the characters a field's keys go over and delete (src/text_edit.rs): the version and the
 # data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
-# What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
-# crate already brings in Cargo.lock, through idna.
-icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
-# The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
-# they come: the version gpui 0.3.0 already brings in Cargo.lock.
-indexmap = "2.14"
+# The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
 markdown = "1.0.0"
 serde = { version = "1", features = ["derive"] }
-# The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
-# order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-# The language the OS is set to (src/i18n.rs): the version gpui 0.3.0 already brings in Cargo.lock.
-sys-locale = "0.3"
+serde_json = "1"
 url = "2.5"
+# The terminal's screen, drawn (src/ui/terminal.rs).
 vt100 = "0.18.1"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
 web-time = "1.1"
 
-# What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
-# WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
-# sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
-flate2 = "1.1"
-# The app parts' stores take what is asked of them and answer over channels, and wait on both at once
-# (src/app_part.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the app parts.
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+encoding_rs = { version = "0.8", optional = true }
+# The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
+# version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
+# encoding it says the number of: `codepage`, at calamine's version too, tells which.
+calamine = { version = "0.40.0", optional = true }
+cfb = { version = "0.17", optional = true }
+codepage = { version = "0.1.3", optional = true }
+# The parts of an xlsx that calamine does not read, at crates/core/Cargo.toml's version.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"], optional = true }
+# The app parts' answers come over its channels (src/ui/plugin_view/app.rs): the version gpui 0.3.0 already brings in
+# Cargo.lock. Gasho Canary's alone, as the app parts.
 futures = { version = "0.3", optional = true }
-# The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
-# what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
-# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
-# wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
+# For tests/app_part.rs alone, which reads the host's own words and limits: a dev-dependency cannot be optional, and Gasho
+# is built without wasmtime. At the commit of crates/core/Cargo.toml, which has the app parts.
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
-notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
-# The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
-# already brings in Cargo.lock.
-polling = "3.12"
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-sha2 = "0.11"
-tar = { version = "0.4", default-features = false }
-# The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
-# and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
-# alone.
-tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-ureq = "3"
-webpki-roots = "1"
-# Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
-zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+# The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
+hayro = { version = "0.10.0", optional = true }
+# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), how large an image of an archive is
+# once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the version and the formats gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+image = { version = "0.25", default-features = false, optional = true }
+# A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
+# otherwise, and no password. Gasho Canary's alone, as the Viewer.
+sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
+# The archives of the Viewer (src/ui/file_viewer/archive.rs), at crates/core/Cargo.toml's versions.
+flate2 = { version = "1.1", optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
-# Cargo.lock. `http` names a status as ureq's does.
+# Cargo.lock.
 [target.'cfg(target_family = "wasm")'.dependencies]
 # To say which of the browser's fonts stand in for the app's (src/main.rs).
 gpui_platform_web = { version = "0.3.0", default-features = false }
-http = "1"
 js-sys = "0.3"
-# The browser's language, for the language the OS is set to (src/i18n.rs): sys-locale returns none on the web without `js`.
-sys-locale = { version = "0.3", features = ["js"] }
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["MediaQueryList", "Window", "console"] }
 
-# Whether the OS asks for less motion (src/reduced_motion.rs), read by the crates gpui 0.3.0 already reads the OS with,
-# at its versions and features: gpui reads nothing of it.
+# The app icon's badge (src/app_badge.rs), told to the OS by the crates gpui 0.3.0 already talks to it with, at its
+# versions.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 
-# On Windows, also the app icon's badge (src/app_badge.rs), the taskbar's overlay icon: `Win32_UI_Shell` and
-# `Win32_System_Com`, features of the same `windows`, which bring no crate to Cargo.lock.
+# The taskbar's overlay icon: `Win32_UI_Shell` and `Win32_System_Com`, features of the same `windows`, which bring no crate
+# to Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = [
-    "Win32_System_Com",
-    "Win32_System_Time",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
-] }
-
-# The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
-# Windows, `windows` above with `Win32_System_Time`.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # The icon and the version in the Windows exe (build.rs): the version gpui 0.3.0 already links its manifest with.
 [build-dependencies]
@@ -123,24 +104,52 @@ ttf-parser = "0.25"
 # 0.3.0 already brings in Cargo.lock.
 usvg = { version = "0.49", default-features = false }
 
+# What the tests stand in for gasho-hub and the releases with, at crates/core/Cargo.toml's versions.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+flate2 = "1.1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+ureq = "3"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+
+# The signal a test's app is killed by (tests/config.rs).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 # The app the tests of the updates replace (tests/self_update.rs): a program that starts, or fails to, as it is told.
 [[example]]
 name = "self_update_app"
 path = "tests/self_update/app.rs"
 
 [features]
-default = ["just-chat"]
-just-chat = ["dep:gasho-gpui-just-chat"]
+# gasho-gpui-core's are turned on with the root's: src/gasho_gpui.rs does not build when they differ. Its default is here
+# too, so that a build with --workspace and one without have the same features, and share what they built.
+default = ["just-chat", "gasho-gpui-core/default"]
+just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-# wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = [
+    "dep:encoding_rs",
+    "dep:gasho-wasm-host",
+    "dep:futures",
+    "dep:hayro",
+    "dep:image",
+    "dep:sevenz-rust2",
+    "dep:calamine",
+    "dep:cfb",
+    "dep:codepage",
+    "dep:flate2",
+    "dep:tar",
+    "dep:zip",
+    "gasho-gpui-core/canary",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
 optional = true
 
 [workspace]
-members = ["plugins/just-chat"]
+members = ["crates/core", "plugins/just-chat"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]
@@ -148,12 +157,29 @@ version = "0.1.0"
 
 # markdown 1.0.0, the latest on crates.io, panics on a list after an item of another kind of list whose code block is not
 # closed (4rtofl/Gasho.Epic#1779): this is 1.0.0 with the fix alone, https://github.com/wooorm/markdown-rs/pull/267. A
-# computer's app catches the panic (src/markdown.rs), but the web's cannot (`panic = "abort"` below). To be taken out once
-# crates.io has a version with the fix. A table of its own: scripts/web.ts adds `[patch.crates-io]` after it, which may be
-# there once only.
+# computer's app catches the panic (crates/core/src/markdown.rs), but the web's cannot (`panic = "abort"` below). To be
+# taken out once crates.io has a version with the fix. A table of its own: scripts/web.ts adds `[patch.crates-io]` after
+# it, which may be there once only.
 [patch.crates-io.markdown]
 git = "https://github.com/wooorm/markdown-rs"
 rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
+
+# gpui 0.3.0 on crates.io does not forward touchscreen input on Wayland or Windows and hit-tests Windows custom
+# titlebar controls using the last mouse position (4rtofl/Gasho.Epic#1934), nor does it lay windows out from right to
+# left (4rtofl/Gasho.Epic#1310): this pins 4rtofl/gpui's v0.3.0-rtl, which has both, for egpui too. FORK.md there lists
+# what it changes. To be taken out once crates.io has a gpui release with these. Separate tables so scripts/web.ts can
+# still append `[patch.crates-io]` once.
+[patch.crates-io.gpui]
+git = "https://github.com/4rtofl/gpui"
+rev = "ad4229a596515897f0f21dd846da5162363b152f"
+
+[patch.crates-io.gpui_platform]
+git = "https://github.com/4rtofl/gpui"
+rev = "ad4229a596515897f0f21dd846da5162363b152f"
+
+[patch.crates-io.gpui_platform_web]
+git = "https://github.com/4rtofl/gpui"
+rev = "ad4229a596515897f0f21dd846da5162363b152f"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"
@@ -169,10 +195,3 @@ strip = "none"
 # wasm-bindgen reads what the linker would strip; scripts/web.ts drops the rest with wasm-opt.
 [profile.web.package.gasho-gpui]
 strip = "none"
-
-# gpui 0.3.0 and what lays windows out from right to left (4rtofl/Gasho.Epic#1310), for egpui too. FORK.md there lists
-# what it changes; the fork goes once a gpui on crates.io lays windows out so.
-[patch.crates-io]
-gpui = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }
-gpui_platform = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }
-gpui_platform_web = { git = "https://github.com/4rtofl/gpui", rev = "6323f04862eec36dd78056f7697d9d234a92480a" }

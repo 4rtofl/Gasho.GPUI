@@ -49,6 +49,7 @@ settings-theme-words = السمة سمة نظام الألوان ألوان
 settings-text-size = حجم نص المحادثة
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = نص المحادثة في شاشة الجلسة. أما مربع الرسالة فلا يتغير. هذا الإعداد لهذا الجهاز فقط.
+settings-text-size-description-plugins = نص المحادثة في شاشة الجلسة والنص الذي تقرؤه في شاشات الإضافات. لا يتغير مربع الرسالة ولا الأزرار. هذا الإعداد لهذا الجهاز فقط.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(افتراضي)
 settings-text-size-reset = استعادة الإعداد الافتراضي

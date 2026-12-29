@@ -23,11 +23,11 @@ use super::super::pick_text::Pick;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::theme::MONO;
 use super::super::touch::ScrollsDown as _;
-use super::super::{Detail, Root};
+use super::super::{Detail, Root, reading};
 
-/// How far an arrow scrolls the text, and how much of what is seen of it Page Down does, as Chromium.
-const ARROW: f32 = 40.;
-const PAGE: f32 = 0.875;
+/// How far an arrow scrolls the text, a list or the pages, and how much of what is seen of it Page Down does, as Chromium.
+pub(super) const ARROW: f32 = 40.;
+pub(super) const PAGE: f32 = 0.875;
 
 /// What the ids of the Markdown drawn begin with, those of its links and its code among them.
 const MARKDOWN: &str = "file-viewer";
@@ -46,6 +46,23 @@ pub(super) struct TextPane {
     /// Has the keys once the text is pressed, for Space to scroll it and press no button.
     focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+}
+
+/// Scrolls what `scroll` does as `key` does a page in a browser: whether it is a key that does.
+pub(super) fn scroll_by(scroll: &ScrollHandle, key: &str) -> bool {
+    let (at, end) = (scroll.offset(), scroll.max_offset().y);
+    let page = scroll.bounds().size.height * PAGE;
+    let y = match key {
+        "up" => at.y + px(ARROW),
+        "down" => at.y - px(ARROW),
+        "pageup" => at.y + page,
+        "pagedown" => at.y - page,
+        "home" => px(0.),
+        "end" => -end,
+        _ => return false,
+    };
+    scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
+    true
 }
 
 impl TextPane {
@@ -96,23 +113,6 @@ impl TextPane {
         }
     }
 
-    /// Scrolls the text as `key` does a page in a browser: whether it is a key that does.
-    fn scroll_by(&self, key: &str) -> bool {
-        let (at, end) = (self.scroll.offset(), self.scroll.max_offset().y);
-        let page = self.scroll.bounds().size.height * PAGE;
-        let y = match key {
-            "up" => at.y + px(ARROW),
-            "down" => at.y - px(ARROW),
-            "pageup" => at.y + page,
-            "pagedown" => at.y - page,
-            "home" => px(0.),
-            "end" => -end,
-            _ => return false,
-        };
-        self.scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
-        true
-    }
-
     /// Whether `at`, out of the text, is on the scrollbar beside it.
     fn on_scrollbar(&self, at: Point<Pixels>) -> bool {
         let frame = self.scroll.bounds();
@@ -159,7 +159,7 @@ impl TextPane {
                 .into_any_element()
         } else {
             self.markdown_picks.clear();
-            self.lines(files.wrap, cx)
+            reading::left_to_right(self.lines(files.wrap, cx))
         };
         div()
             .id("file-viewer-text")
@@ -329,8 +329,8 @@ impl Root {
                 true
             }
             "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
-            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
-            key => !modifiers.modified() && pane.scroll_by(key),
+            "space" => scroll_by(&pane.scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && scroll_by(&pane.scroll, key),
         };
         if taken {
             cx.notify();

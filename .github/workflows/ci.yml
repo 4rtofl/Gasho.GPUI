@@ -10,7 +10,8 @@
 # Windows), so a build on one says little about the others.
 #
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
-# with the cargo feature canary. The checks keep their names, which the ruleset requires.
+# with the cargo feature canary, each with every crate of the workspace (--workspace). The checks keep their names, which
+# the ruleset requires.
 #
 # Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
 # build is started on Ubuntu 22.04 and 24.04 (launch).
@@ -77,12 +78,12 @@ jobs:
         include:
           - command: clippy
             run: |
-              cargo clippy --all-targets --locked -- -D warnings
-              cargo clippy --all-targets --locked --features canary -- -D warnings
+              cargo clippy --workspace --all-targets --locked -- -D warnings
+              cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
           - command: test
             run: |
-              cargo test --locked
-              cargo test --locked --features canary
+              cargo test --workspace --locked
+              cargo test --workspace --locked --features canary
     steps:
       # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
@@ -117,6 +118,11 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
+      # The programs of both apps' tests, each with its debug info, leave no room on the runner's disk for the archive. The
+      # dependencies stay, for the build below.
+      - if: matrix.command == 'test'
+        name: room for the archive
+        run: cargo clean --locked -p gasho-gpui
       # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
       # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
       # (scripts/check-release.ts). The job launch starts it.
@@ -190,18 +196,18 @@ jobs:
         with:
           node-version: 24
       - name: clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: clippy (canary)
-        run: cargo clippy --all-targets --locked --features canary -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
       # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
       # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
       - name: the tests' component
         shell: bash
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - name: test (canary)
-        run: cargo test --locked --features canary
+        run: cargo test --workspace --locked --features canary
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.

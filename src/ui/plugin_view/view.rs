@@ -33,6 +33,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::super::anim;
+use super::super::detail::chat_scale;
 use super::super::dialogs::{PluginAsks, PluginButtonAsk};
 use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
@@ -2022,6 +2023,9 @@ impl PluginView {
         let columns = boards
             .filter_map(|(id, _)| Some((id, self.columns_of(tree, id)?)))
             .collect();
+        let root = self.root.upgrade();
+        let scale = (root.as_ref()).map_or(1., |root| chat_scale(root.read(cx).chat_text_size));
+        self.kept.read_at(scale);
         Some(Rc::new(Drawing {
             tree: tree.clone(),
             state: self.state.clone(),
@@ -2029,7 +2033,8 @@ impl PluginView {
             key: format!("plugin-view-{}", self.instance).into(),
             plugin: self.key.plugin.clone(),
             in_detail: self.detail().is_some(),
-            root: self.root.upgrade(),
+            scale,
+            root,
             act: Rc::new(move |act, cx: &mut App| {
                 view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
             }),

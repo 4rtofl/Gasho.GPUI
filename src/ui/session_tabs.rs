@@ -937,6 +937,9 @@ struct Tabbed {
     reactions: Vec<AnyElement>,
 }
 
+/// How high the row of the tabs is, with its line.
+pub(super) const ROW: f32 = 37.;
+
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, the sessions' tabs and "+", which scroll
 /// together sideways in `sort`'s, where it `scrolls`. With `room`, it ends where the window's buttons begin
 /// ([`super::window_controls`]), and its tabs scroll in what is left. Its sides are `px-2 md:px-4`: 8px in a `narrow`
@@ -1094,7 +1097,7 @@ fn tab_bar(
     div()
         .debug_selector(|| "tab-bar".into())
         .flex_none()
-        .h(px(37.))
+        .h(px(ROW))
         .flex()
         .items_center()
         .when(room, |b| b.pr(px(super::window_controls::WIDTH)))
