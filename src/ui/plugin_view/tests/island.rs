@@ -465,6 +465,8 @@ fn the_list_is_over_the_instruction_being_read_until_it_has_closed(app: &mut Tes
     assert_eq!(open(&root, cx).1, None, "the island is still over it");
 
     rest(&root, cx);
+    // That press was on a row of the list going away, whose panel narrows the conversation: the pill has moved.
+    let pill = laid(cx, "sent-prompts-pill").center();
     assert!(!laid(cx, ISLAND).contains(&pill));
     cx.simulate_click(pill, Modifiers::none());
     redraw(&root, cx);
