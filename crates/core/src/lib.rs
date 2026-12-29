@@ -82,6 +82,7 @@ pub mod sidebar_items;
 pub mod slash;
 pub mod state;
 pub mod terminal;
+pub mod terminal_controller;
 pub mod transcript_group;
 pub mod trial;
 pub mod turns;
