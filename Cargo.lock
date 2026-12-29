@@ -2522,6 +2522,7 @@ dependencies = [
  "gasho-gpui-core",
  "gasho-gpui-primitives",
  "gasho-gpui-test-support",
+ "gasho-gpui-ui-kit",
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
@@ -2615,6 +2616,18 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tungstenite",
+]
+
+[[package]]
+name = "gasho-gpui-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "egpui",
+ "gasho-gpui-primitives",
+ "gpui",
+ "serde_json",
+ "ttf-parser",
+ "web-time",
 ]
 
 [[package]]

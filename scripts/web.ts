@@ -213,7 +213,7 @@ export function workspace(): string {
  * own (in crates/) is linked to the repository's, whose clippy.toml clippy would find first.
  */
 export function clippy(dir: string): { args: string[]; env: Record<string, string> } {
-  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "-p", "gasho-gpui-primitives", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
+  return { args: ["clippy", "--no-deps", "-p", "gasho-gpui", "-p", "gasho-gpui-core", "-p", "gasho-gpui-primitives", "-p", "gasho-gpui-ui-kit", "--lib"], env: { CLIPPY_CONF_DIR: dir } };
 }
 
 function cargo(dir: string, command: string[], after: string[] = [], env: Record<string, string> = {}): void {

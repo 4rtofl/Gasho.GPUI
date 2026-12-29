@@ -11,19 +11,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
-use gasho_gpui::i18n;
-use gasho_gpui::motion::Tween;
+use gasho_gpui_primitives::motion::Tween;
 use gpui::{
-    AnyElement, App, BoxShadow, ClipboardItem, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba,
-    SharedString, Styled, div, hsla, point, prelude::*, px, relative, rems,
+    AnyElement, App, BoxShadow, ElementId, FontFeatures, Hsla, IntoElement, ParentElement, Rgba, SharedString, Styled,
+    div, hsla, point, prelude::*, px, relative, rems,
 };
 
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt};
-use super::fonts::mono_text;
-use super::icons::icon;
+use crate::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots, TransitionExt};
+use crate::icons::icon;
 
-#[cfg(feature = "canary")]
-pub(super) mod builtin;
 mod palette;
 mod shades;
 pub use palette::*;
@@ -77,7 +73,6 @@ pub const RED_300: Shade = Shade::washing(0xffa2a2, 0xc10007);
 pub const RED_400: Shade = Shade::washing(0xff6467, 0xc10007);
 pub const RED_500: Shade = Shade::washing(0xfb2c36, 0xe7000b);
 pub const RED_600: u32 = 0xe7000b;
-#[cfg(any(test, feature = "canary"))]
 pub const ROSE_300: Shade = Shade::new(0xffa1ad, 0xc70036);
 pub const ROSE_500: Shade = Shade::washing(0xff2056, 0xc70036);
 pub const ROSE_600: u32 = 0xec003f;
@@ -167,7 +162,7 @@ impl<E: Styled> TwText for E {}
 
 /// Draws every window in the theme's `values` from now on ([`set`]), egpui's components with them. Whether a color
 /// changed.
-pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool {
+pub fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool {
     let changed = set(values);
     if changed {
         set_egpui_theme(cx);
@@ -177,7 +172,7 @@ pub(super) fn draw_with(values: &BTreeMap<String, String>, cx: &mut App) -> bool
 }
 
 /// Sets egpui's theme, which its components draw with, in the colors in use: run it again as [`set`] changes them.
-pub(super) fn set_egpui_theme(cx: &mut App) {
+pub fn set_egpui_theme(cx: &mut App) {
     cx.set_global(egpui_theme());
 }
 
@@ -208,7 +203,7 @@ fn egpui_theme() -> egpui::Theme {
         accent_ring: ring,
         indicator_active: ring,
         destructive: DESTRUCTIVE().into(),
-        font_sans: super::fonts::sans().into(),
+        font_sans: crate::fonts::sans().into(),
         font_mono: MONO.into(),
         // egpui's `rounded_sm` to `rounded_2xl` are then Gasho's `RADIUS_SM` to `RADIUS_2XL`.
         radius: px(RADIUS_LG),
@@ -336,43 +331,6 @@ fn button_base(
         .child(label.into())
 }
 
-/// A command to run on a machine, copied with a click (gasho-web's `CommandLine`, `components/command-line.tsx`): 6px
-/// under what it follows, as gasho-web's own `mt-1.5`, so that the screens using it add no room of their own.
-pub(super) fn command_line(id: impl Into<ElementId>, command: String) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let color = alpha(FOREGROUND(), 0xcc);
-    div()
-        .id(id)
-        .mt(px(6.))
-        .flex()
-        .items_start()
-        .gap_2()
-        .w_full()
-        .px_2()
-        .py(px(6.))
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .bg(BACKGROUND())
-        .font_family(MONO)
-        .text_size(px(11.))
-        .text_color(color)
-        .cursor_pointer()
-        .tooltip(super::tooltip::text(i18n::text("common-copy")))
-        .hover_colors(HoverColors::default().border(border(), border_hover()))
-        .child(
-            div()
-                .debug_selector(|| "command-line-text".into())
-                .flex_1()
-                .min_w_0()
-                .child(mono_text(command.clone())),
-        )
-        .child(
-            icon("copy", 14., color)
-                .debug_selector(|| "command-line-copy".into())
-                .mt(px(2.)),
-        )
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())))
-}
-
 /// The primary button: white, with black text. Under the pointer it is drawn at 90% at once (gasho-web's
 /// `BUTTON_PRIMARY`, whose `transition-colors` leaves its opacity out).
 pub fn button(
@@ -384,7 +342,7 @@ pub fn button(
 }
 
 /// [`button`] with `mark` before its label, 6px from it as gasho-web puts an icon there (`mr-1.5`, `gap-1.5`).
-pub(super) fn button_marked(
+pub fn button_marked(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     mark: Option<AnyElement>,
@@ -420,7 +378,7 @@ pub fn quiet_button(
 /// on, with a knob 16 across that slides from 3px in at its left to 3px in at its right as it turns on. The track's
 /// color moves with the knob (`transition-colors`, `transition-transform`); the knob's own color changes at once.
 /// Disabled, it is drawn at half.
-pub(super) fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+pub fn switch(id: impl Into<ElementId>, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
     let knob = rgb(if on { PRIMARY_FG() } else { FOREGROUND() });
     div()
         .id(id)
@@ -458,20 +416,20 @@ pub fn dot(color: impl Tint) -> impl IntoElement {
 /// Whether the dot of a state pings: while the state is one of work (gasho-web's `StatusDot` while busy or waiting,
 /// `Badge`'s `pulse`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Ping {
+pub enum Ping {
     Still,
     Pinging,
 }
 
 impl Ping {
-    pub(super) fn if_working(working: bool) -> Self {
+    pub fn if_working(working: bool) -> Self {
         if working { Self::Pinging } else { Self::Still }
     }
 }
 
 /// The round mark of a state, `size` across, pinging or still. A pinging one is laid out `over` the layer of the cached
 /// view it is drawn in, where there is one, as [`anim::Motion::over`]; `id` names its ping there among the layer's.
-pub(super) fn state_dot(
+pub fn state_dot(
     id: impl Into<ElementId>,
     color: impl Tint,
     size: f32,
@@ -494,7 +452,7 @@ pub(super) fn state_dot(
 /// bell in its place while a response or a question has not been seen yet, or the mark of an error where one stopped
 /// the session.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum StatusDot {
+pub enum StatusDot {
     Dot { color: Rgba, ping: Ping },
     Bell,
     Failed,
@@ -503,7 +461,7 @@ pub(super) enum StatusDot {
 /// `dot`, `size` across (a bell spills out of it), laid out `over` the layer of the cached view it is drawn in, where
 /// there is one, when it moves. `id` names its ping among the layer's parts; its bell is named apart from it, for the
 /// bell that comes in place of a pinging dot to shake as it comes.
-pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, over: Option<&Slots>) -> AnyElement {
+pub fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, over: Option<&Slots>) -> AnyElement {
     match dot {
         StatusDot::Dot { color, ping } => state_dot(id, color, size, ping, over),
         StatusDot::Failed => {
@@ -514,12 +472,7 @@ pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, ov
                 .relative()
                 .flex_none()
                 .size(px(size))
-                .child(
-                    super::icons::icon("circle-alert", MARK, rgb(RED_400))
-                        .absolute()
-                        .left(from)
-                        .top(from),
-                )
+                .child(icon("circle-alert", MARK, rgb(RED_400)).absolute().left(from).top(from))
                 .into_any_element()
         }
         StatusDot::Bell => {
@@ -534,7 +487,7 @@ pub(super) fn status_dot(id: impl Into<ElementId>, dot: StatusDot, size: f32, ov
 
 /// `animate-spin` on the Lucide icon `name`, `size` across, in what is drawn at `opacity`. It is laid out `over` the
 /// layer of the cached view it is drawn in, which draws it apart from what it is in: the opacity is put in its color.
-pub(super) fn spinning(
+pub fn spinning(
     id: impl Into<ElementId>,
     name: &'static str,
     size: f32,
@@ -687,8 +640,8 @@ mod tests {
 
     /// The dark themes, as their plugins set them, Gasho's own first.
     fn dark_themes() -> Vec<BTreeMap<String, String>> {
-        let ayu = include_str!("../../tests/fixtures/themes/ayu-dark.json");
-        let vscode = include_str!("../../tests/fixtures/themes/vscode-dark-2026.json");
+        let ayu = include_str!("../../../tests/fixtures/themes/ayu-dark.json");
+        let vscode = include_str!("../../../tests/fixtures/themes/vscode-dark-2026.json");
         let values = |manifest: &str| {
             let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
             serde_json::from_value(manifest["theme"].clone()).unwrap()
@@ -764,179 +717,6 @@ mod tests {
             assert_eq!(overlay(0xff), gpui::rgb(0xffffff));
             assert_eq!(well(0x4d), gpui::rgba(0x0000004d));
             assert_eq!(shadow(hsla(0., 0., 0., 0.6)), hsla(0., 0., 0., 0.6));
-        }
-    }
-
-    /// `over` as it is drawn on the opaque `ground`.
-    #[cfg(feature = "canary")]
-    fn drawn_on(ground: Rgba, over: Rgba) -> Rgba {
-        let mixed = |over_channel: f32, channel: f32| over_channel * over.a + channel * (1. - over.a);
-        Rgba {
-            r: mixed(over.r, ground.r),
-            g: mixed(over.g, ground.g),
-            b: mixed(over.b, ground.b),
-            a: 1.,
-        }
-    }
-
-    /// WCAG 2's contrast ratio of two opaque colors.
-    #[cfg(feature = "canary")]
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let luminance = |color: Rgba| {
-            let [r, g, b] = [color.r, color.g, color.b].map(|x| {
-                if x <= 0.04045 {
-                    x / 12.92
-                } else {
-                    ((x + 0.055) / 1.055).powf(2.4)
-                }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3), on the grounds a screen, a card and the sidebar have,
-    /// and a state's on the ground of its mark.
-    #[cfg(feature = "canary")]
-    #[test]
-    fn light_s_text_stands_out_from_its_ground() {
-        set(&builtin::BuiltinTheme::Light.values());
-        let read = |name: &str, text: Rgba, ground: Rgba| {
-            let ratio = contrast(drawn_on(ground, text), ground);
-            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
-        };
-        let grounds = [BACKGROUND(), CARD(), SURFACE(), SURFACE_RAISED(), SIDEBAR_BG()];
-        let texts = [
-            ("foreground", FOREGROUND()),
-            ("muted-foreground", MUTED_FG()),
-            ("destructive", DESTRUCTIVE()),
-            ("neutral-300", NEUTRAL_300()),
-            ("neutral-400", NEUTRAL_400()),
-            ("neutral-500", SUBTLE_FG()),
-            ("amber-50", rgb(AMBER_50)),
-            ("amber-100", rgb(AMBER_100)),
-            ("amber-200", rgb(AMBER_200)),
-            ("amber-300", rgb(AMBER_300)),
-            ("amber-400", rgb(AMBER_400)),
-            ("amber-500", rgb(AMBER_TEXT)),
-            ("cyan-200", rgb(CYAN_200)),
-            ("cyan-300", rgb(CYAN_300)),
-            ("emerald-300", rgb(EMERALD_300)),
-            ("emerald-400", rgb(EMERALD_400)),
-            ("emerald-500", rgb(EMERALD_TEXT)),
-            ("sky-200", rgb(SKY_200)),
-            ("sky-300", rgb(SKY_300)),
-            ("sky-400", rgb(SKY_400)),
-            ("violet-200", rgb(VIOLET_200)),
-            ("violet-300", rgb(VIOLET_300)),
-            ("violet-400", rgb(VIOLET_400)),
-            ("blue-300", rgb(BLUE_300)),
-            ("blue-400", rgb(BLUE_400)),
-            ("red-300", rgb(RED_300)),
-            ("red-400", rgb(RED_400)),
-            ("rose-500", rgb(ROSE_500)),
-        ];
-        read("foreground", FOREGROUND(), HIGHLIGHT());
-        for ground in grounds {
-            for (name, text) in texts {
-                read(name, text, ground);
-            }
-            for (name, text, mark) in [
-                ("amber-200", rgb(AMBER_200), alpha(AMBER, 0x1a)),
-                ("amber-300", rgb(AMBER_300), alpha(AMBER, 0x26)),
-                ("amber-400", rgb(AMBER_400), alpha(AMBER, 0x1a)),
-                ("cyan-200", rgb(CYAN_200), alpha(CYAN, 0x26)),
-                ("cyan-300", rgb(CYAN_300), alpha(CYAN, 0x1a)),
-                ("emerald-300", rgb(EMERALD_300), alpha(EMERALD, 0x26)),
-                ("emerald-400", rgb(EMERALD_400), alpha(EMERALD, 0x1a)),
-                ("sky-300", rgb(SKY_300), alpha(SKY, 0x26)),
-                ("violet-200", rgb(VIOLET_200), alpha(VIOLET, 0x26)),
-                ("violet-300", rgb(VIOLET_300), alpha(VIOLET, 0x1a)),
-                ("red-300", rgb(RED_300), alpha(RED_500, 0x33)),
-                ("red-400", rgb(RED_400), alpha(RED_500, 0x1a)),
-                ("red-400", rgb(RED_400), alpha(ROSE_500, 0x1a)),
-                ("destructive", DESTRUCTIVE_ON_RED(), alpha(RED_500, 0x1a)),
-            ] {
-                read(name, text, drawn_on(ground, mark));
-            }
-        }
-    }
-
-    /// As [`light_s_text_stands_out_from_its_ground`], on what is laid over those grounds: a card, a row picked or under
-    /// the pointer, and a chip on it.
-    #[cfg(feature = "canary")]
-    #[test]
-    fn light_s_text_stands_out_from_what_is_laid_over_a_ground() {
-        use gasho_gpui::turns::TurnState;
-
-        use super::super::bubble::GROUND;
-        use super::super::detail::bubble_ground;
-        use super::super::graph_panel::head_background;
-        use super::super::session_pages::turn_color;
-        use super::super::{clone_palette, markdown_view};
-
-        set(&builtin::BuiltinTheme::Light.values());
-        let read = |name: &str, text: Rgba, ground: Rgba| {
-            let ratio = contrast(drawn_on(ground, text), ground);
-            assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
-        };
-        // A session's card on the home screen, and under the pointer.
-        let cards = [0x08, 0x0d].map(|over| drawn_on(BACKGROUND(), overlay(over)));
-        let chips = cards.map(|card| drawn_on(card, overlay(0x0f)));
-        // A row picked in a list of the sidebar's color, the darkest a row gets.
-        let rows = [0x0a, 0x14].map(|over| drawn_on(SURFACE(), overlay(over)));
-        let plain = [HIGHLIGHT(), SECONDARY(), NEUTRAL_900(), head_background()];
-        // What the person sent, and what lies sunk: a plan or a question's own answer in the panel of what is asked, what
-        // a command printed in what the person sent.
-        let sent = drawn_on(BACKGROUND(), bubble_ground());
-        let sunk = [(SURFACE(), 0x33), (SURFACE(), 0x4d), (sent, 0x40)].map(|(on, deep)| drawn_on(on, well(deep)));
-        for ground in [&[BACKGROUND(), SURFACE(), CARD(), sent][..], &sunk].concat() {
-            read("a list's number and a quote", markdown_view::quiet(), ground);
-            // On white it is 1.26.
-            let line = contrast(drawn_on(ground, markdown_view::line()), ground);
-            assert!(line >= 1.2, "a quote's line: {line:.2} on #{:06x}", to_hex(ground));
-        }
-        read("a step not come to yet", clone_palette::dimmed(), SURFACE());
-        for ground in [&cards[..], &chips, &rows, &plain, &[sent], &sunk].concat() {
-            read("muted-foreground", MUTED_ON_GRAY(), ground);
-            read("neutral-500", SUBTLE_ON_GRAY(), ground);
-            read("destructive", DESTRUCTIVE_ON_RED(), ground);
-        }
-        for card in cards {
-            for (name, text, mark) in [
-                ("amber-200", rgb(AMBER_200), alpha(AMBER, 0x1a)),
-                ("cyan-200", rgb(CYAN_200), alpha(CYAN, 0x26)),
-                ("violet-200", rgb(VIOLET_200), alpha(VIOLET, 0x26)),
-            ] {
-                read(name, text, drawn_on(card, mark));
-            }
-        }
-        for state in [
-            TurnState::Done,
-            TurnState::Ask,
-            TurnState::Work,
-            TurnState::Post,
-            TurnState::None,
-        ] {
-            let (text, mark) = (rgb(turn_color(state)), alpha(turn_color(state), 0x1f));
-            for ground in [&[BACKGROUND(), SURFACE(), NEUTRAL_900()][..], &rows].concat() {
-                read(&format!("{state:?}"), text, drawn_on(ground, mark));
-            }
-        }
-        for ground in [BACKGROUND(), SURFACE()] {
-            read("a line's number", faint(MUTED_FG(), 0x80), ground);
-            read("a hint", faint(MUTED_FG(), 0xcc), ground);
-            read("amber-100", faint(AMBER_100, 0xb3), drawn_on(ground, soft(AMBER)));
-        }
-        // The bubbles are dark in Light too.
-        for (name, text) in [
-            ("foreground", FOREGROUND_ON_DARK()),
-            ("muted-foreground", MUTED_ON_DARK()),
-            ("amber-400", AMBER_400.on_dark()),
-            ("red-400", RED_400.on_dark()),
-        ] {
-            read(name, text, rgb(GROUND));
         }
     }
 
@@ -1038,48 +818,6 @@ mod tests {
                 "on: {on}"
             );
         }
-    }
-
-    /// A command line under a part 10 high, 300 across, on lines of 16px.
-    struct Commanded;
-
-    impl gpui::Render for Commanded {
-        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(300.))
-                .flex()
-                .flex_col()
-                .line_height(px(16.))
-                .child(part("above", 300.))
-                .child(command_line("command", "gasho-daemon attach".into()).debug_selector(|| "command-line".into()))
-        }
-    }
-
-    // gasho-web's `CommandLine`: `mt-1.5 … items-start gap-2 … border … px-2 py-1.5`, its command `flex-1` and its icon
-    // `mt-0.5 size-3.5`; the screens using it add no room above it.
-    #[test]
-    fn a_command_line_is_laid_out_as_gasho_web_s() {
-        let mut app = gpui::TestAppContext::single();
-        let (_, cx) = app.add_window_view(|_, _| Commanded);
-        let [line, text, copy] = ["command-line", "command-line-text", "command-line-copy"]
-            .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn")));
-        assert_eq!(line.origin, point(px(0.), px(16.)));
-        assert_eq!(line.size, gpui::size(px(300.), px(30.)));
-        assert_eq!(text.origin - line.origin, point(px(9.), px(7.)));
-        assert_eq!(copy.origin - line.origin, point(px(300. - 9. - 14.), px(9.)));
-        assert_eq!(copy.size, gpui::size(px(14.), px(14.)));
-        assert_eq!(copy.left() - text.right(), px(8.));
-    }
-
-    // gasho-web's `CommandLine`: `bg-background font-mono text-[11px] text-foreground/80`, its icon in the text's color.
-    #[test]
-    fn a_command_line_is_colored_as_gasho_web_s() {
-        let mut line = command_line("command", "gasho-daemon attach".into());
-        assert_eq!(line.style().background, Some(BACKGROUND().into()));
-        let text = line.text_style().clone();
-        assert_eq!(text.color, Some(alpha(FOREGROUND(), 0xcc).into()));
-        assert_eq!(text.font_size, Some(px(11.).into()));
-        assert_eq!(text.font_family, Some(MONO.into()));
     }
 
     #[test]

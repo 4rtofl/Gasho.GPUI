@@ -406,7 +406,7 @@ impl Shell {
 
     /// The view of `window` over `root`, from the side that the language in use is read from.
     fn over(root: Entity<Root>, window: &mut Window) -> Self {
-        window.set_layout_direction(reading::direction());
+        reading::turn(window);
         Self { root, typed: None }
     }
 }
@@ -1057,26 +1057,9 @@ pub(super) fn painted_lines(cx: &mut gpui::VisualTestContext) -> Vec<(gpui::Boun
         .collect()
 }
 
-/// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
+/// How many times each view was drawn: a layer of gasho-gpui-ui-kit counts itself among them.
 #[cfg(all(test, target_os = "linux"))]
-pub(super) mod drawn {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-
-    use gpui::EntityId;
-
-    thread_local! {
-        static TIMES: RefCell<HashMap<EntityId, usize>> = RefCell::default();
-    }
-
-    pub(in super::super) fn count(view: EntityId) {
-        TIMES.with_borrow_mut(|times| *times.entry(view).or_default() += 1);
-    }
-
-    pub(in super::super) fn times(view: EntityId) -> usize {
-        TIMES.with_borrow(|times| times.get(&view).copied().unwrap_or(0))
-    }
-}
+pub(super) use super::anim::drawn;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

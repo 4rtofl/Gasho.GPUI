@@ -48,7 +48,7 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 
 ### フォント
 
-UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせたフォント。SIL OFL 1.1）で出します。[配布元](https://github.com/yamatoiizuka/gen-interface-jp)の v0.8.0（Web 版が使う npm の `gen-interface-jp` と同じ版）の `GenInterfaceJP-Regular.ttf`・`-Medium.ttf`・`-SemiBold.ttf` を `assets/fonts/` に置き、プログラムに埋めています（`src/ui/fonts.rs`）。使用許諾の文面は `assets/licenses/gen-interface-jp-OFL.txt` にあり、リリースのアーカイブにも入ります。
+UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせたフォント。SIL OFL 1.1）で出します。[配布元](https://github.com/yamatoiizuka/gen-interface-jp)の v0.8.0（Web 版が使う npm の `gen-interface-jp` と同じ版）の `GenInterfaceJP-Regular.ttf`・`-Medium.ttf`・`-SemiBold.ttf` を `assets/fonts/` に置き、プログラムに埋めています（`crates/ui-kit/src/fonts.rs`）。使用許諾の文面は `assets/licenses/gen-interface-jp-OFL.txt` にあり、リリースのアーカイブにも入ります。
 
 等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
 

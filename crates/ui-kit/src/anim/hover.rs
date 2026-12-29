@@ -9,7 +9,7 @@
 //! In place of `.hover(|b| b.bg(..))` on an element with an id, give the colors it has at rest and under the pointer
 //! (gpui does not let the color an element was given be read back, so the one at rest is given again):
 //!
-//! ```ignore
+//! ```text
 //! div()
 //!     .id("row")
 //!     .when(active, |b| b.bg(rgb(SECONDARY)))
@@ -31,13 +31,13 @@
 use egpui::motion::ColorSpace;
 use gpui::{Hsla, SharedString, StyleRefinement};
 
-pub(in crate::ui) use egpui::hover::{GroupHoverExt, GroupLit, Hovered};
-pub(in crate::ui) use egpui::motion::mix_oklab;
+pub use egpui::hover::{GroupHoverExt, GroupLit, Hovered};
+pub use egpui::motion::mix_oklab;
 
 /// The colors an element has at rest and under the pointer: each pair `(at rest, under the pointer)`, mixed in Oklab, as
 /// Chromium mixes gasho-web's oklch colors.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::ui) struct HoverColors(egpui::hover::HoverColors);
+pub struct HoverColors(egpui::hover::HoverColors);
 
 impl Default for HoverColors {
     fn default() -> Self {
@@ -47,23 +47,23 @@ impl Default for HoverColors {
 
 impl HoverColors {
     /// The background (`hover:bg-*`).
-    pub(in crate::ui) fn bg(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
+    pub fn bg(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
         Self(self.0.bg(rest, hovered))
     }
 
     /// The text's color (`hover:text-*`), which what it holds takes unless given its own.
-    pub(in crate::ui) fn text(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
+    pub fn text(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
         Self(self.0.text(rest, hovered))
     }
 
     /// The border's color (`hover:border-*`).
-    pub(in crate::ui) fn border(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
+    pub fn border(self, rest: impl Into<Hsla>, hovered: impl Into<Hsla>) -> Self {
         Self(self.0.border(rest, hovered))
     }
 }
 
 /// gpui's `hover`, with the colors changing over time: egpui's [`egpui::hover::HoverColorsExt`], given [`HoverColors`].
-pub(in crate::ui) trait HoverColorsExt: egpui::hover::HoverColorsExt {
+pub trait HoverColorsExt: egpui::hover::HoverColorsExt {
     /// The element with `colors` at rest, moving to theirs under the pointer and back over Tailwind's
     /// `transition-colors`. It keeps where they are under its id.
     fn hover_colors(self, colors: HoverColors) -> Hovered<Self> {
@@ -98,13 +98,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use egpui::hover::{frames, seen};
-    use gasho_gpui::motion::Tween;
+    use gasho_gpui_primitives::motion::Tween;
     use gpui::{
         Context, Modifiers, Pixels, Render, TestAppContext, VisualTestContext, Window, div, prelude::*, px, rgba,
     };
 
     use super::*;
-    use crate::ui::anim::Course;
+    use crate::anim::Course;
 
     #[test]
     fn colors_are_mixed_in_oklab_as_chromium_mixes_gasho_web_s_oklch_colors() {

@@ -9,7 +9,6 @@ mod accordion;
 mod accounts;
 mod agent_activity;
 mod anchored_list;
-mod anim;
 #[cfg(not(target_family = "wasm"))]
 mod app_update;
 #[cfg(target_family = "wasm")]
@@ -37,7 +36,6 @@ mod enter;
 pub mod file_viewer;
 mod files_panel;
 mod focus_ring;
-pub mod fonts;
 mod footer;
 mod gauge;
 mod graph_panel;
@@ -45,7 +43,6 @@ mod heatmap;
 #[cfg(feature = "canary")]
 mod highlight;
 mod home;
-pub mod icons;
 mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
@@ -114,7 +111,6 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
-mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
@@ -130,7 +126,41 @@ mod week_pace;
 pub mod window_controls;
 
 pub use app_update::Back;
+pub use gasho_gpui_ui_kit::fonts;
 pub use parts::Shell;
+
+/// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
+mod anim {
+    mod reduced_motion;
+
+    pub(super) use gasho_gpui_ui_kit::anim::*;
+    pub(super) use reduced_motion::read_reduced_motion;
+}
+
+/// gasho-gpui-ui-kit's icons, tested against the operations' of gasho-gpui-core.
+pub mod icons {
+    #[cfg(test)]
+    mod tests;
+
+    pub use gasho_gpui_ui_kit::icons::*;
+}
+
+/// gasho-gpui-ui-kit's theme, with what takes the plugins of gasho-gpui-core or a tooltip.
+mod theme {
+    #[cfg(feature = "canary")]
+    pub(super) mod builtin;
+    mod command_line;
+    #[cfg(all(test, feature = "canary"))]
+    mod light_tests;
+    #[cfg(any(test, not(feature = "canary")))]
+    mod plugins;
+
+    pub(super) use command_line::command_line;
+    pub(super) use gasho_gpui_ui_kit::theme::*;
+    // In Gasho Canary, the tests of 設定 › 表示 alone take it, on Linux.
+    #[cfg(any(all(test, target_os = "linux"), not(feature = "canary")))]
+    pub(super) use plugins::of_plugins;
+}
 
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};

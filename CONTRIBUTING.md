@@ -22,7 +22,7 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 画面に依らない試験は、`crates/core/tests/suite/` に足し、`mod` の行を `main.rs` に書きます（書き忘れると、その試験は走りません。CI の `scripts` が落ちて知らせます）。1 つのバイナリにまとまり、gpui はリンクしません。環境変数を書き換える試験だけは、`crates/core/tests/app_part.rs` のように、別のバイナリにします。根の `tests/` に置くのは、できたアプリを動かす試験（`self_update.rs`・`file_viewer.rs`）、リポジトリのすべてのソースを読む試験（`no_beta.rs`）だけです。偽の gasho-hub は `crates/test-support`（crate `gasho-gpui-test-support`）にあり、画面の試験からも使います。`dev-dependencies` だけに書き、アプリには入れません。
 
-画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
+画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）があり、`src/ui/mod.rs` が元の名前のまま再輸出します。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きなど）は `src/ui/theme/`・`src/ui/anim/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
@@ -99,7 +99,7 @@ node scripts/web.ts
 
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
-- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives` を見ます。時計は `web_time` のものを使います
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives`・`gasho-gpui-ui-kit` を見ます。時計は `web_time` のものを使います
 - `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すことと、ブラウザーの言語と選んだ言語で画面が出ること（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
@@ -109,7 +109,7 @@ gh run download <run> -R 4rtofl/Gasho.GPUI -n web-shots -D web-shots
 node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   # Artifact web を、別の大きさで撮る
 ```
 
-ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`src/ui/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
+ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`crates/ui-kit/src/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
 
 egpui 0.3.9 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 

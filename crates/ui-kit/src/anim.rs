@@ -2,12 +2,13 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! gasho-web's moving parts, moved by [`gasho_gpui::motion`]: a spinner, a ping and a pulse, which go on for as long as
-//! they are drawn, and a bell that shakes as it comes ([`Motion`]); a value that moves to where it is set, as a CSS
-//! transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; and what gives
-//! way to another as framer-motion's `AnimatePresence` lets it ([`swap`]). The value's course, the colors under the
-//! pointer, an icon turned into another and a place moved as what is laid out changes are egpui's (`egpui::motion`,
-//! `egpui::hover`, `egpui::MorphingIcon`, `egpui::layout_motion`), given gasho-web's curves and springs.
+//! gasho-web's moving parts, moved by [`gasho_gpui_primitives::motion`]: a spinner, a ping and a pulse, which go on for
+//! as long as they are drawn, and a bell that shakes as it comes ([`Motion`]); a value that moves to where it is set,
+//! as a CSS transition or framer-motion moves it ([`TransitionExt::with_transition`]), which turns the chevrons; and
+//! what gives way to another as framer-motion's `AnimatePresence` lets it ([`swap`]). The value's course, the colors
+//! under the pointer, an icon turned into another and a place moved as what is laid out changes are egpui's
+//! (`egpui::motion`, `egpui::hover`, `egpui::MorphingIcon`, `egpui::layout_motion`), given gasho-web's curves and
+//! springs.
 //!
 //! GPUI 0.3.0 draws a view again on each frame an animation drawn in it asks for (`Window::request_animation_frame`
 //! notifies the view being drawn), and a notified view makes the views it is drawn in dirty, cached or not
@@ -17,7 +18,7 @@
 //! moving where it was laid out: its frames draw the layer again, and not the cached view. A transition stays in the
 //! view it is drawn in, which it draws again for its few frames only.
 //!
-//! The window draws `Root` cached ([`super::Shell`]): a part that goes on moving in `Root` is laid out
+//! gasho-gpui's window draws `Root` cached (`Shell`, src/ui/parts.rs): a part that goes on moving in `Root` is laid out
 //! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
 //! `root.parts.popover_motion`, whose layer is deferred after it, one in a dialog `Root` draws
 //! `.over(&root.parts.modal_motion)`, one in the command palette over `root.parts.palette_motion`, one that `Root`
@@ -36,37 +37,36 @@
 //! do, and not from `Instant::now()`: tests move that clock on (`advance_clock`), and see each part at a set time on
 //! however slow a machine.
 
-use crate::ui::theme::rgb;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::{Icon, MorphingIcon};
-use gasho_gpui::i18n;
-use gasho_gpui::motion::{self, DurationSpring, Ping, Spring, Tween};
+use gasho_gpui_primitives::motion::{self, DurationSpring, Ping, Spring, Tween};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Context, ElementId, Empty, Global, GlobalElementId,
     Hsla, InspectorElementId, LayoutId, Pixels, Render, Svg, Transformation, Window, canvas, div, percentage,
     prelude::*, px, radians,
 };
 
-use super::icons::{self, icon};
-use super::theme::{AMBER, FOREGROUND, Tint};
+use crate::icons::{self, icon};
+use crate::reading;
+use crate::theme::{AMBER, FOREGROUND, Tint, rgb};
 
 mod focus;
 mod hover;
 mod presence;
 mod press;
 
-#[cfg(all(test, target_os = "linux"))]
-pub(super) use egpui::hover::{frames as hover_frames, seen as hover_seen};
-pub(super) use focus::lit_along;
-pub(super) use hover::{GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, mix_oklab};
-pub(super) use presence::{Listeners, Way, swap};
-pub(super) use press::{PressExt, Pressed, pressed_icon};
+#[cfg(any(test, feature = "test-support"))]
+pub use egpui::hover::{frames as hover_frames, seen as hover_seen};
+pub use focus::lit_along;
+pub use hover::{GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Hovered, mix_oklab};
+pub use presence::{Listeners, Way, swap};
+pub use press::{PressExt, Pressed, pressed_icon};
 
-/// Whether the OS asks for less motion, as read last ([`read_reduced_motion`]).
+/// Whether the OS asks for less motion, as read last ([`reduced_motion_read`]).
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ReducedMotion {
+struct ReducedMotion {
     reduce: bool,
     /// Whether it failed to be read before, and that was logged.
     failed: bool,
@@ -75,49 +75,42 @@ pub(super) struct ReducedMotion {
 impl Global for ReducedMotion {}
 
 /// Whether the OS asks for less motion (`prefers-reduced-motion: reduce`): not, before it is read or where it cannot be.
-pub(super) fn motion_reduced(cx: &App) -> bool {
+pub fn motion_reduced(cx: &App) -> bool {
     cx.try_global::<ReducedMotion>().is_some_and(|motion| motion.reduce)
 }
 
-/// Has the window's OS ask for less motion, or not, as [`read_reduced_motion`] would have read it.
-#[cfg(test)]
-pub(super) fn set_motion_reduced(cx: &mut App, reduce: bool) {
+/// Has the window's OS ask for less motion, or not, as [`reduced_motion_read`] would have been told.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_motion_reduced(cx: &mut App, reduce: bool) {
     cx.set_global(ReducedMotion { reduce, failed: false });
 }
 
-/// Asks the OS whether it asks for less motion, and draws the windows again if that changed: run as the window comes
-/// to the front, after the OS's settings may have been changed. Not read, motion is not reduced; only the first failure
-/// is logged, as it fails alike each time.
-pub(super) fn read_reduced_motion(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        let read = gasho_gpui::reduced_motion::os_reduces_motion().await;
-        cx.update(|cx| {
-            let was = cx.try_global::<ReducedMotion>().copied().unwrap_or_default();
-            let now = match read {
-                Ok(reduce) => ReducedMotion { reduce, ..was },
-                Err(e) => {
-                    if !was.failed {
-                        eprintln!("OS の「動きを減らす」の設定を読めませんでした。動きは減らしません: {e}");
-                    }
-                    ReducedMotion {
-                        reduce: false,
-                        failed: true,
-                    }
-                }
-            };
-            cx.set_global(now);
-            if now.reduce != was.reduce {
-                cx.refresh_windows();
+/// Takes whether the OS asks for less motion, or why that could not be `read`, and draws the windows again if it changed.
+/// Not read, motion is not reduced; only the first failure is logged, as it fails alike each time.
+pub fn reduced_motion_read(read: Result<bool, String>, cx: &mut App) {
+    let was = cx.try_global::<ReducedMotion>().copied().unwrap_or_default();
+    let now = match read {
+        Ok(reduce) => ReducedMotion { reduce, ..was },
+        Err(e) => {
+            if !was.failed {
+                eprintln!("OS の「動きを減らす」の設定を読めませんでした。動きは減らしません: {e}");
             }
-        })
-    })
-    .detach();
+            ReducedMotion {
+                reduce: false,
+                failed: true,
+            }
+        }
+    };
+    cx.set_global(now);
+    if now.reduce != was.reduce {
+        cx.refresh_windows();
+    }
 }
 
 /// A part that moves for as long as it is drawn, as a CSS animation that repeats, or once as it is first drawn, by an
 /// animation run once. Drawn as an element where nothing around it is cached; in a cached view, [`Self::over`] it.
 #[derive(Clone)]
-pub(super) struct Motion {
+pub struct Motion {
     id: ElementId,
     animation: Animation,
     draw: Rc<dyn Fn(f32) -> AnyElement>,
@@ -127,11 +120,7 @@ pub(super) struct Motion {
 
 impl Motion {
     /// The part `draw` draws at each delta of `animation`.
-    pub(super) fn new(
-        id: impl Into<ElementId>,
-        animation: Animation,
-        draw: impl Fn(f32) -> AnyElement + 'static,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, animation: Animation, draw: impl Fn(f32) -> AnyElement + 'static) -> Self {
         Self {
             id: id.into(),
             animation,
@@ -143,7 +132,7 @@ impl Motion {
     /// The part drawn still at `delta` where the OS asks for less motion, as gasho-web stops it there
     /// (`motion-reduce:animate-none`). A part not so set moves all the same, as gasho-web's `animate-spin` does where
     /// it is not told otherwise.
-    pub(super) fn reduced_to(self, delta: f32) -> Self {
+    pub fn reduced_to(self, delta: f32) -> Self {
         Self {
             reduced: Some(delta),
             ..self
@@ -151,7 +140,7 @@ impl Motion {
     }
 
     /// The part laid out in a cached view, still and not drawn, for `layer` to draw it moving there.
-    pub(super) fn over(self, layer: &Slots) -> impl IntoElement + use<> {
+    pub fn over(self, layer: &Slots) -> impl IntoElement + use<> {
         let at = Rc::new(Cell::new(None));
         let still = (self.draw)(0.);
         layer.0.borrow_mut().push(Slot {
@@ -184,7 +173,7 @@ impl Element for Motion {
         let mut part = match self.reduced.filter(|_| motion_reduced(cx)) {
             Some(delta) => (self.draw)(delta),
             None => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 moving::count(window.current_view());
                 let draw = self.draw.clone();
                 Empty
@@ -224,8 +213,8 @@ impl Element for Motion {
 
 /// How many parts each view drew moving, each of which asks for frames for it: the tests' measure of the parts drawn
 /// still.
-#[cfg(test)]
-pub(super) mod moving {
+#[cfg(any(test, feature = "test-support"))]
+pub mod moving {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
@@ -239,13 +228,35 @@ pub(super) mod moving {
         TIMES.with_borrow_mut(|times| *times.entry(view).or_default() += 1);
     }
 
-    pub(in super::super) fn times(view: EntityId) -> usize {
+    pub fn times(view: EntityId) -> usize {
         TIMES.with_borrow(|times| times.get(&view).copied().unwrap_or(0))
     }
 
     /// Forgets the counts, for a new app whose views take the ids of the last one's.
+    #[cfg(test)]
     pub(super) fn forget() {
         TIMES.with_borrow_mut(HashMap::clear);
+    }
+}
+
+/// How many times each view was drawn, for the tests to tell a view drawn anew from one gpui drew from its cache.
+#[cfg(any(test, feature = "test-support"))]
+pub mod drawn {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use gpui::EntityId;
+
+    thread_local! {
+        static TIMES: RefCell<HashMap<EntityId, usize>> = RefCell::default();
+    }
+
+    pub fn count(view: EntityId) {
+        TIMES.with_borrow_mut(|times| *times.entry(view).or_default() += 1);
+    }
+
+    pub fn times(view: EntityId) -> usize {
+        TIMES.with_borrow(|times| times.get(&view).copied().unwrap_or(0))
     }
 }
 
@@ -259,11 +270,11 @@ struct Slot {
 
 /// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them.
 #[derive(Clone, Default)]
-pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>);
+pub struct Slots(Rc<RefCell<Vec<Slot>>>);
 
 impl Slots {
     /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
-    pub(super) fn clear(&self) {
+    pub fn clear(&self) {
         self.0.borrow_mut().clear();
     }
 
@@ -339,18 +350,18 @@ impl Element for Held {
 
 /// Draws the moving parts of a cached view, where the view laid them out, over it. It is drawn after the view, and
 /// out of it: as it reads where the parts are once the view has laid them out, it draws them in the same frame.
-pub(super) struct Layer {
+pub struct Layer {
     slots: Slots,
     /// How many parts it drew in its last frame.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(any(test, feature = "test-support"))]
     drew: Rc<Cell<usize>>,
 }
 
 impl Layer {
-    pub(super) fn new(slots: Slots) -> Self {
+    pub fn new(slots: Slots) -> Self {
         Self {
             slots,
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(any(test, feature = "test-support"))]
             drew: Rc::default(),
         }
     }
@@ -358,10 +369,10 @@ impl Layer {
 
 impl Render for Layer {
     fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(all(test, target_os = "linux"))]
-        super::parts::drawn::count(_cx.entity_id());
+        #[cfg(any(test, feature = "test-support"))]
+        drawn::count(_cx.entity_id());
         let slots = self.slots.clone();
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(any(test, feature = "test-support"))]
         let drew = self.drew.clone();
         canvas(
             move |_, window, cx| {
@@ -379,7 +390,7 @@ impl Render for Layer {
                     .collect::<Vec<_>>()
             },
             move |_, parts, window, cx| {
-                #[cfg(all(test, target_os = "linux"))]
+                #[cfg(any(test, feature = "test-support"))]
                 drew.set(parts.len());
                 for (mut part, clip) in parts {
                     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
@@ -392,7 +403,7 @@ impl Render for Layer {
 }
 
 /// `animate-spin`: a Lucide icon turning once a second.
-pub(super) fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, color: impl Into<Hsla>) -> Motion {
+pub fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, color: impl Into<Hsla>) -> Motion {
     let color = color.into();
     Motion::new(id, motion::spin(), move |turn| {
         icon(name, size, color)
@@ -402,7 +413,7 @@ pub(super) fn spinner(id: impl Into<ElementId>, name: &'static str, size: f32, c
 }
 
 /// `color` as a disabled button (`disabled:opacity-50`) shows it, for a part a layer draws over the button.
-pub(super) fn dimmed(color: impl Tint) -> Hsla {
+pub fn dimmed(color: impl Tint) -> Hsla {
     Hsla::from(color.tint()).opacity(0.5)
 }
 
@@ -412,7 +423,7 @@ const PING_OPACITY: f32 = 0.6;
 /// A round dot of a state, `size` across, that pings: behind it, `animate-ping` grows a dot of its color to twice its
 /// size and fades it out, each second. Where the OS asks for less motion, the ping stays under the dot, as large
 /// (`motion-reduce:animate-none`).
-pub(super) fn pinging_dot(id: impl Into<ElementId>, color: impl Tint, size: f32) -> Motion {
+pub fn pinging_dot(id: impl Into<ElementId>, color: impl Tint, size: f32) -> Motion {
     Motion::new(id, motion::ping(), move |delta| {
         let (grown, opacity) = ping_grown(size, delta);
         let from = px((size - grown) / 2.);
@@ -442,7 +453,7 @@ const BELL_SIZE: f32 = 14.;
 /// The bell gasho-web's `StatusDot` shows in place of a dot `size` across while what the dot stands for has a
 /// notification not read yet: Lucide's `Bell` in amber, over the dot's place, shaking once as it comes, unless the OS
 /// asks for less motion (`useReducedMotion`).
-pub(super) fn shaking_bell(id: impl Into<ElementId>, size: f32) -> Motion {
+pub fn shaking_bell(id: impl Into<ElementId>, size: f32) -> Motion {
     Motion::new(id, motion::bell_shake(), move |delta| {
         let from = px((size - BELL_SIZE) / 2.);
         div()
@@ -469,7 +480,7 @@ fn ping_grown(size: f32, delta: f32) -> (f32, f32) {
 }
 
 /// `animate-pulse`: what `draw` draws, of an `opacity` of its own, dimming to half and back every two seconds.
-pub(super) fn pulse<E: Styled + IntoElement>(
+pub fn pulse<E: Styled + IntoElement>(
     id: impl Into<ElementId>,
     opacity: f32,
     draw: impl Fn() -> E + 'static,
@@ -479,15 +490,15 @@ pub(super) fn pulse<E: Styled + IntoElement>(
     })
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(test, feature = "test-support"))]
 impl Layer {
     /// How many moving parts the view under it laid out for it.
-    pub(super) fn laid_out(&self) -> usize {
+    pub fn laid_out(&self) -> usize {
         self.slots.0.borrow().len()
     }
 
     /// The ids of the moving parts the view under it laid out for it, in the order it laid them out.
-    pub(super) fn laid_out_ids(&self) -> Vec<String> {
+    pub fn laid_out_ids(&self) -> Vec<String> {
         self.slots
             .0
             .borrow()
@@ -497,7 +508,7 @@ impl Layer {
     }
 
     /// How many of them it drew in its last frame.
-    pub(super) fn drew(&self) -> usize {
+    pub fn drew(&self) -> usize {
         self.drew.get()
     }
 }
@@ -510,9 +521,9 @@ fn pulsed(opacity: f32, delta: f32) -> f32 {
 }
 
 /// How a value moves to where it is set: as a CSS transition, or as framer-motion moves a value it animates. The four of
-/// egpui's [`egpui::motion::Timing`], over gasho-web's curves and springs ([`gasho_gpui::motion`]).
+/// egpui's [`egpui::motion::Timing`], over gasho-web's curves and springs ([`gasho_gpui_primitives::motion`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Timing {
+pub enum Timing {
     /// A CSS transition (a [`Tween`] is one): set back to where it set off from while it moves, it goes back in as
     /// much of its time as it had come (CSS Transitions Level 1).
     Css(Tween),
@@ -557,11 +568,11 @@ impl From<Timing> for egpui::motion::Timing {
 
 // Where a transitioned value is going, and how it gets there, and an element drawn at values that move to where they
 // are set ([`TransitionExt::with_transition`]): egpui's.
-pub(super) use egpui::motion::{Course, Transitioned};
+pub use egpui::motion::{Course, Transitioned};
 
 /// An element with a value that moves to where it is set: drawn first at it, and moving from where it is by `timing`
 /// each time it is set elsewhere. egpui's [`egpui::motion::TransitionExt`], given [`Timing`]s.
-pub(super) trait TransitionExt: IntoElement + Sized + 'static {
+pub trait TransitionExt: IntoElement + Sized + 'static {
     /// `animator` draws the element at the value, which goes to `to`. `id` keeps where the value is, among the
     /// element's siblings: it does not change with `to`.
     fn with_transition(
@@ -592,7 +603,7 @@ impl<E: IntoElement + 'static> TransitionExt for E {}
 
 /// How far a chevron turns as what it opens opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Turn {
+pub enum Turn {
     /// Lucide's chevron-right, a quarter turn down (`rotate-90`).
     Quarter,
     /// Lucide's chevron-down, a half turn up (`rotate-180`).
@@ -610,7 +621,7 @@ impl Turn {
     /// The part of a turn made, open: less than 0 the other way round, to point down from the left.
     fn open(self) -> f32 {
         match self {
-            Self::Quarter if i18n::reads_right_to_left() => -0.25,
+            Self::Quarter if reading::from_right() => -0.25,
             Self::Quarter => 0.25,
             Self::Half => 0.5,
         }
@@ -624,7 +635,7 @@ fn turned_by(turned: f32) -> Transformation {
 
 /// As [`chevron`], lit as the text is while `group`, the line it is on, is hovered: it takes the line's color in
 /// gasho-web (`currentColor`).
-pub(super) fn chevron_lit(
+pub fn chevron_lit(
     id: impl Into<ElementId>,
     turn: Turn,
     open: bool,
@@ -642,7 +653,7 @@ pub(super) fn chevron_lit(
 
 /// A chevron that turns as `open` changes (`transition-transform`), over `tween`: [`Tween::TRANSITION`], or
 /// `Tween::TRANSITION.lasting(200)` for `duration-200`.
-pub(super) fn chevron(
+pub fn chevron(
     id: impl Into<ElementId>,
     turn: Turn,
     open: bool,
@@ -666,7 +677,7 @@ pub(super) fn chevron(
 /// Lucide's `from` while not `active` and `to` while it is, `size` across, each turning into the other (gasho-web's
 /// `MorphingIcon`, `components/ui/morphing-icon.tsx`): egpui's, over [`Tween::MORPHING_ICON`]'s 300ms. Where the OS asks
 /// for less motion, they swap at once.
-pub(super) fn morphing_icon(
+pub fn morphing_icon(
     id: impl Into<ElementId>,
     [from, to]: [&'static str; 2],
     active: bool,
@@ -686,8 +697,7 @@ pub(super) fn morphing_icon(
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
-    use gasho_gpui::motion::ease;
+    use gasho_gpui_primitives::motion::ease;
     use gpui::{point, size};
 
     use super::*;
@@ -746,7 +756,7 @@ mod tests {
             ("chevron-right", "chevron-down")
         );
         // Pointing left at first, it goes the other way round to point down.
-        use_language_on_this_thread(&ARABIC);
+        reading::read_from_right(true);
         assert_eq!((Turn::Quarter.open(), Turn::Half.open()), (-0.25, 0.5));
     }
 

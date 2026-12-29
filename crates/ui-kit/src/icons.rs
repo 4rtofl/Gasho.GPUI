@@ -16,14 +16,15 @@
 
 use std::borrow::Cow;
 
-use gasho_gpui::i18n;
 use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
+
+use crate::reading;
 
 /// lucide-react's `<svg>`: lines 2 wide, round at their ends and joins.
 const OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#;
 
 /// The icons by name: the body of each, between [`OPEN`] and `</svg>`.
-pub(super) const ICONS: &[(&str, &str)] = &[
+pub const ICONS: &[(&str, &str)] = &[
     (
         "home",
         r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
@@ -901,7 +902,7 @@ impl AssetSource for Icons {
         }
         if path == ANTIGRAVITY_COLOR {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../../assets/marks/antigravity-color.svg"
+                "../../../assets/marks/antigravity-color.svg"
             ))));
         }
         let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {
@@ -935,7 +936,7 @@ impl AssetSource for Icons {
 
 /// Where [`Icons`] has the icon `name`, turned to the way the screens are read.
 pub fn path(name: &str) -> String {
-    if i18n::reads_right_to_left() && ALONG_THE_LINE.contains(&name) {
+    if reading::from_right() && ALONG_THE_LINE.contains(&name) {
         format!("icons/mirrored/{name}.svg")
     } else {
         format!("icons/{name}.svg")
@@ -953,8 +954,6 @@ pub fn icon(name: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
 
 #[cfg(test)]
 mod tests {
-    use gasho_gpui::i18n::{ARABIC, ENGLISH, use_language_on_this_thread};
-
     use super::*;
 
     /// Every Lucide icon gasho-web draws (its `lucide-react` imports in `apps/web/src`, at 42765dd, and the
@@ -1098,19 +1097,6 @@ mod tests {
     }
 
     #[test]
-    fn every_operation_has_its_icon_here() {
-        use gasho_gpui::dashboard::{OPERATION_ICONS, SCREEN_OPERATION_ICONS, SCREEN_OPERATIONS_ICON};
-        let missing: Vec<_> = OPERATION_ICONS
-            .iter()
-            .chain(SCREEN_OPERATION_ICONS)
-            .map(|(_, icon)| *icon)
-            .chain([SCREEN_OPERATIONS_ICON, "chevron-right", "chevron-down"])
-            .filter(|name| !ICONS.iter().any(|(n, _)| n == name))
-            .collect();
-        assert!(missing.is_empty(), "icons of operations missing here: {missing:?}");
-    }
-
-    #[test]
     fn each_icon_is_named_once() {
         for (i, (name, _)) in ICONS.iter().enumerate() {
             assert!(
@@ -1125,11 +1111,11 @@ mod tests {
     fn an_icon_that_points_along_the_line_is_the_other_way_round_where_the_line_is_read_from_the_right() {
         let drawn = |name: &str| Icons.load(&path(name)).unwrap().expect(name).into_owned();
         let from_left = |name: &str| {
-            use_language_on_this_thread(&ENGLISH);
+            reading::read_from_right(false);
             drawn(name)
         };
         let from_right = |name: &str| {
-            use_language_on_this_thread(&ARABIC);
+            reading::read_from_right(true);
             drawn(name)
         };
         for &name in ALONG_THE_LINE {
