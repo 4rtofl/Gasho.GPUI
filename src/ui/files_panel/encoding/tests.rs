@@ -640,3 +640,61 @@ fn a_working_server_that_takes_no_encoding_is_asked_for_none_and_offers_none() {
     assert!(!drawn(cx, "file-encoding-field"));
     assert!(drawn(cx, "edit-panel-file"));
 }
+
+// Condition 3 of 4rtofl/Gasho.GPUI#1106.
+#[test]
+fn an_answer_in_the_encoding_picked_before_is_let_go_also_once_the_file_was_closed() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    assert_eq!(next()["encoding"], "auto");
+    let euc_jp = (0..CHOICES.len()).position(|at| CHOICES[at] == "EUC-JP").unwrap();
+    root.update(cx, |root, cx| {
+        root.pick_file_encoding(euc_jp, cx);
+        root.close_panel(cx);
+        root.open_file("a.txt".into(), cx);
+    });
+    // It names no encoding, as it was told to be no text.
+    answer(&root, cx, json!({"binary": true}));
+    root.read_with(cx, |root, cx| {
+        let files = &root.dock.read(cx).files;
+        assert!(files.file.is_none() && files.loading, "it is still read");
+    });
+    assert_eq!(next()["encoding"], "EUC-JP");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
+}
+
+// The same: what an image of a reply asks for does not take the place of the encoding picked.
+#[test]
+fn a_file_read_in_an_encoding_picked_stays_in_it_as_an_image_of_a_reply_asks_for_it() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    pick(&root, cx, "EUC-JP");
+    assert_eq!(next()["encoding"], "EUC-JP");
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.txt".into(), "a.txt".into(), cx)
+    });
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
+    // Once: the next asked for is another.
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
+    assert_eq!(next()["path"], "b.txt");
+    answer(&root, cx, json!({"path": "b.txt", "text": "b", "encoding": "UTF-8"}));
+
+    // Asked for alone, it is asked for as before, and leaves the panel, open on it, as it is.
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
+    assert_eq!(next()["encoding"], "EUC-JP");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.txt".into(), "a.txt".into(), cx)
+    });
+    assert_eq!(next()["encoding"], "auto");
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+}

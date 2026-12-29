@@ -35,6 +35,8 @@ mod dialogs;
 mod dock_panel;
 mod effort_slider;
 mod enter;
+#[cfg(all(test, target_os = "linux"))]
+mod file_reads_tests;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod file_viewer;
 mod files_panel;
