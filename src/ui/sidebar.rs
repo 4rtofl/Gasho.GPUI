@@ -772,6 +772,31 @@ fn logo(collapsed: bool) -> impl IntoElement {
     }
 }
 
+/// The sidebar's header on macOS, `lights` higher: a row for the window's three buttons
+/// ([`super::traffic_lights`]), and the logo's row under it, as high as it is alone, or nothing where the settings take
+/// the sidebar. The window is dragged by both.
+fn header_under_lights(lights: f32, logo_row: Option<bool>) -> Div {
+    div()
+        .flex_1()
+        .h_full()
+        .mx(px(-HEADER_PADDING))
+        .flex()
+        .flex_col()
+        .child(super::traffic_lights::row("traffic-lights-row", lights))
+        .children(logo_row.map(|collapsed| {
+            window_controls::drags(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .px(px(HEADER_PADDING))
+                    .child(logo(collapsed)),
+                "sidebar-drag",
+            )
+        }))
+}
+
 /// What egpui's foot is high with nothing in it: its line, and its padding.
 const FOOT_ROOM: f32 = 17.;
 
@@ -893,6 +918,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     } else {
         Default::default()
     };
+    // On macOS, the row of the window's three buttons, over the logo.
+    let lights = super::traffic_lights::sidebar_row();
+    let over = lights.unwrap_or(0.);
     let sidebar = Sidebar::new("sidebar")
         .collapsed(state.collapsed)
         .mobile_open(state.drawer)
@@ -913,7 +941,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         .metrics(move |m| {
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
-            m.header_height = match f32::from(hidden.top) {
+            m.header_height = match f32::from(hidden.top) + over {
                 top if in_settings && top > 0. => top,
                 top => HEADER + top,
             };
@@ -980,6 +1008,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
             accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot)
         });
+    if let Some(lights) = lights {
+        return sidebar.header(move |collapsed| header_under_lights(lights, (!in_settings).then_some(collapsed)));
+    }
     match (in_settings, hidden.top > px(0.)) {
         (false, false) => sidebar.header(logo),
         (false, true) => sidebar.header(move |collapsed| div().w_full().pt(hidden.top).child(logo(collapsed))),
@@ -1012,7 +1043,9 @@ pub enum TopBar {
 /// window has the app's titlebar, the window's buttons are at its right, and it drags the window where nothing is
 /// pressed.
 pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let controls = window_controls::shown();
+    // On macOS the window's three buttons are at its left, and it drags the window as on Windows.
+    let lights = super::traffic_lights::over_window();
+    let controls = window_controls::places();
     let trigger =
             // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
             SidebarTrigger::new("sidebar-open")
@@ -1044,7 +1077,8 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .gap_2()
         .px_3()
         // The bar ends where the buttons begin.
-        .when(controls, |b| b.pr(px(window_controls::WIDTH + 12.)))
+        .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 12.)))
+        .when(lights, |b| b.pl(px(super::traffic_lights::ROOM)))
         .border_b_1()
         .border_color(SIDEBAR_BORDER())
         .when(controls, |b| {

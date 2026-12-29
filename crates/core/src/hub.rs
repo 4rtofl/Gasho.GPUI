@@ -11,6 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -407,7 +408,7 @@ async fn check_health_by(agent: &Agent, url: &str, lead: Lead) -> Result<(), Err
     if status != 200 {
         return Err(returned("/api/health", status));
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     let health: Health = serde_json::from_str(&body).map_err(|_| odd_answer("/api/health"))?;
     if !health.ok {
         return Err(other(i18n::text_with(
@@ -431,7 +432,10 @@ pub async fn shuts_out(agent: &Agent, url: &str) -> bool {
     let Ok(mut response) = agent.get(format!("{url}/api/health")).call().await else {
         return false;
     };
-    response.status() == 403 && read_body(&mut response).is_ok_and(|body| body.trim() == "forbidden")
+    response.status() == 403
+        && read_body(&mut response)
+            .await
+            .is_ok_and(|body| body.trim() == "forbidden")
 }
 
 async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Error> {
@@ -449,7 +453,7 @@ async fn well_known(agent: &Agent, url: &str, lead: Lead) -> Result<String, Erro
     if status != 200 {
         return Err(returned(WELL_KNOWN_PATH, status));
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     let known: WellKnown = serde_json::from_str(&body)
         .map_err(|_| other(i18n::text_with("app-hub-not-json", [("path", WELL_KNOWN_PATH.into())])))?;
     let no_url = || {
@@ -495,11 +499,11 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 201 {
-        return Err(refusal(&mut response));
+        return Err(refusal(&mut response).await);
     }
     let (device_id, token) =
         device_cookie(response.headers("set-cookie")).ok_or_else(|| other(i18n::text("app-hub-no-cookie")))?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     let paired: PairResponse = serde_json::from_str(&body).map_err(|_| odd_answer("/api/pair"))?;
     Ok(Device {
         device_id,
@@ -509,9 +513,10 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
 }
 
 /// Why gasho-hub did not register this device, as gasho-web's `errorText` tells it.
-fn refusal(response: &mut Response) -> Error {
+async fn refusal(response: &mut Response) -> Error {
     let status = response.status();
     let said = read_body(response)
+        .await
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
         .map_or_else(|| response.reason().to_owned(), |b| b.error);
@@ -551,9 +556,9 @@ pub async fn me(agent: &Agent, hub: &str, device: &Device) -> Result<Me, Error> 
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 200 {
-        return Err(status_error(&mut response));
+        return Err(status_error(&mut response).await);
     }
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     serde_json::from_str(&body).map_err(|_| odd_answer("/api/me"))
 }
 
@@ -567,7 +572,7 @@ pub async fn logout(agent: &Agent, hub: &str, device: &Device) -> Result<(), Err
         .await
         .map_err(|_| Error::Unreachable)?;
     if response.status() != 200 {
-        return Err(status_error(&mut response));
+        return Err(status_error(&mut response).await);
     }
     Ok(())
 }
@@ -580,8 +585,9 @@ pub async fn list_devices(agent: &Agent, server: &str, device: &Device) -> Resul
             .call()
             .await,
         200,
-    )?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    )
+    .await?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     serde_json::from_str(&body).map_err(|_| odd_answer("/api/devices"))
 }
 
@@ -594,8 +600,9 @@ pub async fn create_pairing_code(agent: &Agent, server: &str, device: &Device) -
             .send("{}")
             .await,
         201,
-    )?;
-    let body = read_body(&mut response).map_err(Error::Other)?;
+    )
+    .await?;
+    let body = read_body(&mut response).await.map_err(Error::Other)?;
     serde_json::from_str(&body).map_err(|_| odd_answer("/api/pairing-codes"))
 }
 
@@ -609,7 +616,8 @@ pub async fn rename_device(agent: &Agent, server: &str, device: &Device, id: &st
             .send(serde_json::json!({ "name": name }).to_string())
             .await,
         200,
-    )?;
+    )
+    .await?;
     Ok(())
 }
 
@@ -624,15 +632,16 @@ pub async fn revoke_device(agent: &Agent, server: &str, device: &Device, id: &st
             .send("{}")
             .await,
         200,
-    )?;
+    )
+    .await?;
     Ok(())
 }
 
-fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
+async fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
     let mut response = response.map_err(|_| Error::Unreachable)?;
     let status = response.status();
     if status != expected {
-        return Err(match status_error(&mut response) {
+        return Err(match status_error(&mut response).await {
             Error::Other(message) if status == 404 => Error::NotFound(message),
             error => error,
         });
@@ -702,7 +711,7 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    let stop = AtomicBool::new(false);
+    let stop = Arc::default();
     fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop).await
 }
 
@@ -768,7 +777,7 @@ pub async fn fetch_media_until(
     session_id: &str,
     path: &str,
     max_bytes: usize,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Media, Error> {
     let url = media_url(server, machine, session_id, path);
     fetch_picture(agent, url, device, max_bytes, stop).await
@@ -789,7 +798,7 @@ pub async fn fetch_plugin_asset(
         encode_uri_component(machine),
         encode_uri_component(plugin)
     );
-    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &AtomicBool::new(false)).await
+    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &Arc::default()).await
 }
 
 /// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`, and given up
@@ -799,7 +808,7 @@ async fn fetch_picture(
     url: String,
     device: &Device,
     max_bytes: usize,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<Media, Error> {
     let mut response = agent
         .get(url)
@@ -814,11 +823,11 @@ async fn fetch_picture(
     }
     if status != 200 {
         // gasho-hub says why in plain text.
-        let why = read_body(&mut response).unwrap_or_default();
+        let why = read_body(&mut response).await.unwrap_or_default();
         let why = why.trim();
         return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
     }
-    read_media(&mut response, max_bytes, stop)
+    read_media(&mut response, max_bytes, stop).await
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
@@ -848,7 +857,7 @@ pub async fn fetch_component(
         return Err(Error::Unauthorized);
     }
     if status != 200 {
-        let why = read_body(&mut response).unwrap_or_default();
+        let why = read_body(&mut response).await.unwrap_or_default();
         return Err(refused(
             "app-hub-component-refused",
             "app-hub-component-refused-why",
@@ -857,7 +866,8 @@ pub async fn fetch_component(
         ));
     }
     response
-        .read_to_limit(max_bytes)
+        .bytes_to_limit(max_bytes)
+        .await
         .map_err(|e| failed("app-hub-component-failed", e))
 }
 
@@ -877,7 +887,7 @@ pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
             [("status", i18n::plain(status))],
         )));
     }
-    read_media(&mut response, MAX_MEDIA_BYTES, &AtomicBool::new(false))
+    read_media(&mut response, MAX_MEDIA_BYTES, &Arc::default()).await
 }
 
 /// How long the body of `response` is, as its server says.
@@ -887,7 +897,7 @@ fn content_length(response: &Response) -> Option<u64> {
 
 /// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
 /// set.
-fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> Result<Media, Error> {
+async fn read_media(response: &mut Response, max_bytes: usize, stop: &Arc<AtomicBool>) -> Result<Media, Error> {
     let too_large = || {
         let limit = max_bytes / (1024 * 1024);
         other(i18n::text_with(
@@ -904,7 +914,8 @@ fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> R
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
     let bytes = response
-        .read_up_to(max_bytes as u64 + 1, stop)
+        .bytes_up_to(max_bytes as u64 + 1, stop)
+        .await
         .map_err(|e| failed("app-hub-file-cut", cut_off(e)))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
@@ -936,7 +947,7 @@ pub async fn download_media(
         return Err(Error::Unauthorized);
     }
     if status != 200 {
-        let why = read_body(&mut response).unwrap_or_default();
+        let why = read_body(&mut response).await.unwrap_or_default();
         let why = why.trim();
         return Err(refused(
             "app-hub-download-failed",
@@ -945,11 +956,16 @@ pub async fn download_media(
             why,
         ));
     }
-    write_whole(dest, |file| {
-        io::copy(&mut response.reader(), file)
-            .and_then(|n| file.flush().map(|()| n))
-            .map_err(|e| failed("app-hub-save-cut", cut_off(e)))
-    })
+    let dest = dest.to_owned();
+    response
+        .stream(move |body| {
+            write_whole(&dest, |file| {
+                io::copy(body, file)
+                    .and_then(|n| file.flush().map(|()| n))
+                    .map_err(|e| failed("app-hub-save-cut", cut_off(e)))
+            })
+        })
+        .await
 }
 
 /// Has `write` write the file `dest`, which it takes the place of once complete: it is staged into a sibling temporary
@@ -1016,12 +1032,13 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-fn status_error(response: &mut Response) -> Error {
+async fn status_error(response: &mut Response) -> Error {
     let status = response.status();
     if status == 401 {
         return Error::Unauthorized;
     }
     match read_body(response)
+        .await
         .ok()
         .and_then(|b| serde_json::from_str::<ErrorBody>(&b).ok())
     {
@@ -1036,9 +1053,10 @@ fn status_error(response: &mut Response) -> Error {
     }
 }
 
-fn read_body(response: &mut Response) -> Result<String, String> {
+async fn read_body(response: &mut Response) -> Result<String, String> {
     response
-        .read_to_string()
+        .text()
+        .await
         .map_err(|e| i18n::text_with("app-hub-answer-unread", [("error", e.into())]))
 }
 

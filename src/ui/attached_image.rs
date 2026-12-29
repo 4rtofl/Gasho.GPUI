@@ -382,6 +382,10 @@ pub(super) fn render(
                 .when(viewer.in_file && window_controls::shown(), |b| {
                     b.pr(px(window_controls::WIDTH + 8.))
                 })
+                // …and it begins past the three buttons of macOS.
+                .when(viewer.in_file && super::traffic_lights::over_window(), |b| {
+                    b.pl(px(super::traffic_lights::ROOM))
+                })
                 .py(px(6.))
                 .child(
                     div()
