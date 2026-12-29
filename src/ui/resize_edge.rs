@@ -16,7 +16,7 @@ use gpui::{
 
 use super::anim::{TransitionExt, mix_oklab};
 use super::theme::alpha;
-use super::{Root, focus_ring, sidebar, tooltip};
+use super::{Root, focus_ring, reading, sidebar, tooltip};
 
 /// How far ←/→ move a focused edge.
 const STEP: f32 = 8.;
@@ -112,7 +112,7 @@ impl EdgeFocus {
 
 /// The step ←/→ move an edge by: out of its pane, or into it.
 fn step(keystroke: &Keystroke, pane: Pane) -> Option<f32> {
-    let towards = match keystroke.key.as_str() {
+    let towards = match reading::along(&keystroke.key) {
         "left" => -1.,
         "right" => 1.,
         _ => return None,
@@ -313,5 +313,9 @@ pub(super) mod tests {
         assert_eq!(step(&key("left"), Pane::Panel), Some(8.));
         assert_eq!(step(&key("right"), Pane::Panel), Some(-8.));
         assert_eq!(step(&key("up"), Pane::Panel), None);
+        // The sidebar is on the right there, and the edge dragged is its left one (4rtofl/Gasho.Epic#1310).
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        assert_eq!(step(&key("left"), Pane::Sidebar), Some(8.));
+        assert_eq!(step(&key("right"), Pane::Panel), Some(8.));
     }
 }

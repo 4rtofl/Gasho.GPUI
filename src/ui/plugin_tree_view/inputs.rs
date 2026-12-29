@@ -16,6 +16,7 @@ use gpui::{
 
 use super::super::anim::{self, HoverColorsExt, Motion};
 use super::super::icons::icon;
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, pressable_itself};
 use super::super::theme::*;
@@ -430,7 +431,7 @@ impl Drawing {
                     let Some(at) = at.filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform) else {
                         return;
                     };
-                    let to = match event.keystroke.key.as_str() {
+                    let to = match reading::along(&event.keystroke.key) {
                         "right" => (at + 1) % ids.len(),
                         "left" => (at + ids.len() - 1) % ids.len(),
                         "home" => 0,

@@ -4787,6 +4787,42 @@ pub(in crate::ui) mod window {
         redraw(root, cx);
     }
 
+    #[test]
+    fn a_sheet_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (_, cx) = opened(&mut app, &hub, two_sheets);
+        let [row, a, b] = ["file-viewer-row 2", "file-viewer-column A", "file-viewer-column B"]
+            .map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(row < a && a < b, "{row:?} {a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_csv_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let (path, text) = fruit().into_iter().next().unwrap();
+        read_in_panel(&root, cx, path, &text);
+        let [name, count] = ["file-viewer-heading 品名", "file-viewer-heading 個数"]
+            .map(|heading| cx.debug_bounds(heading).unwrap().left());
+        assert!(name < count, "{name:?} {count:?}");
+    }
+
+    #[test]
+    fn a_sound_goes_from_left_to_right_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+        let [play, volume] = ["player-play", "player-volume"].map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(play < volume, "{play:?} {volume:?}");
+    }
+
     // Conditions 1 and 5 of #709. What is read of an xlsx and an xls is tried in `excel/tests.rs`.
     #[test]
     fn a_workbook_shows_its_first_sheet_and_the_one_whose_tab_is_pressed() {

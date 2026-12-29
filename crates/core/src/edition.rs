@@ -13,8 +13,12 @@ mod this {
     pub const NAME: &str = "Gasho";
     /// The windows' `app_id` on Linux (Wayland's, X11's `WM_CLASS`), and the name of the desktop entry and its icon.
     pub const APP_ID: &str = "gasho-gpui";
-    /// The bundle id on macOS, for the app bundle the release is to make (4rtofl/Gasho.Epic#1017).
+    /// The bundle id on macOS, for the app bundle the release is to make (4rtofl/Gasho.Epic#1017), and the id Windows
+    /// knows the app's notifications by (its AppUserModelID).
     pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui";
+    /// The id of the class Windows asks COM for as a notification is pressed in its notification center
+    /// ([`crate::notify`]).
+    pub const TOAST_ACTIVATOR: u128 = 0x939e9d7a_4ed2_4587_a0cd_b6ca23f1317a;
     /// The settings' file in `gasho` under the platform's folder of settings ([`crate::config::resolve_path`]).
     pub const CONFIG_FILE: &str = "gpui.json";
     /// The file of another app this one starts from, copied once, when it has none of its own: none.
@@ -33,7 +37,8 @@ mod this {
         "https://github.com/4rtofl/Gasho.GPUI/releases?q=tag%3Agpui-stable-v",
         env!("CARGO_PKG_VERSION_MAJOR")
     );
-    /// The picture for Linux: Noto Emoji's 🙏 cut to the hands, at 256 px (REUSE.toml says how).
+    /// The picture for Linux, and for Windows' notifications: Noto Emoji's 🙏 cut to the hands, at 256 px (REUSE.toml
+    /// says how).
     pub const LINUX_ICON: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
     /// The picture for the Dock: the same hands at about 80% of the side, in the margin Apple's icons keep.
     pub const MAC_ICON: &[u8] = include_bytes!("../../../assets/icon/icon-mac-256.png");
@@ -44,6 +49,7 @@ mod this {
     pub const NAME: &str = "Gasho Canary";
     pub const APP_ID: &str = "gasho-gpui-canary";
     pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui-canary";
+    pub const TOAST_ACTIVATOR: u128 = 0x9c3fc8ae_ebc6_4aca_b800_00956b71a743;
     pub const CONFIG_FILE: &str = "gpui-canary.json";
     /// Gasho's: someone who used Gasho goes on in Canary paired with the same gasho-hub, and with the same settings.
     pub const INHERITS: Option<&str> = Some("gpui.json");

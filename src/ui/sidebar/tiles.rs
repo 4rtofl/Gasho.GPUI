@@ -142,7 +142,7 @@ fn tiles(root: &Root, live: &Live, items: &items::Items) -> Vec<Tile> {
             pick: Pick::Open(item.open.clone()),
         })
         .collect();
-    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    #[cfg(all(test, target_os = "linux"))]
     tiles.extend(tests::ADDED.with(|added| added.borrow().clone()));
     if !items.hidden.is_empty() {
         tiles.push(Tile {
@@ -523,7 +523,7 @@ pub(in crate::ui) fn tab(root: &Root, back: bool, window: &mut Window, cx: &mut 
     true
 }
 
-#[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::RefCell;
     use std::time::Duration;

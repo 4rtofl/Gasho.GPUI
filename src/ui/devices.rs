@@ -975,7 +975,7 @@ pub(super) fn render_update(
                 .children(targets.iter().zip(&items).enumerate().map(|(i, (target, item))| {
                     let glyph = if target.machine.is_some() { "monitor" } else { "server" };
                     let versions = match &item.from {
-                        Some(from) => format!("{from} → {}", item.to),
+                        Some(from) => i18n::from_to(Some(from), &item.to),
                         None => item.to.clone(),
                     };
                     let versions = note(versions)

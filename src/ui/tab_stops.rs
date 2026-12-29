@@ -544,7 +544,6 @@ impl Root {
 
     /// The controls of the Chat page, while it is open.
     pub(super) fn chat_stops(&self) -> Option<&Stops> {
-        #[cfg(feature = "just-chat")]
         if let Screen::Connected(live) = &self.screen
             && live.route == Route::JustChat
         {

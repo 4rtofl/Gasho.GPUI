@@ -500,7 +500,6 @@ fn the_home_s_tiles_of_tokens_have_their_marks() {
 }
 
 // 11
-#[cfg(feature = "just-chat")]
 #[test]
 fn just_chat_s_working_server_has_its_mark() {
     let mut app = TestAppContext::single();

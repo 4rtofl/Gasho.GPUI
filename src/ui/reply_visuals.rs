@@ -31,6 +31,7 @@ use super::focus_ring::FocusRingExt;
 use super::fonts::{mono_text, sans};
 use super::icons::icon;
 use super::markdown_view::{Md, Reply, figure_table};
+use super::reading;
 use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
 
@@ -153,9 +154,13 @@ pub(super) fn figure(
                     .child(said(md, &path, Kind::Paragraph, format!("{key}-caption"), caption))
             }))
     });
+    // As the text of a reply, a figure with no words read from the right starts at the left on every screen. What Gasho
+    // says under it goes as the screens do.
+    let from_left = i18n::reads_right_to_left() && !reading::has_right_to_left(&visual.json);
     let body = match body::draw(key, spec, md, reply, &path) {
         // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
         Some(body) => {
+            let body = if from_left { body } else { reading::keys_along(body) };
             let id = SharedString::from(format!("{key}-figure"));
             let figure = reply.detail.figures.stop(id.clone(), md.cx);
             (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
@@ -172,6 +177,13 @@ pub(super) fn figure(
             .shadow(tile_shadow())
     } else {
         part
+    };
+    let as_its_words = |drawn: AnyElement| {
+        if from_left {
+            reading::left_to_right(drawn)
+        } else {
+            drawn
+        }
     };
     let open = reply.detail.toggled.contains(&table_key(key));
     let caption = div()
@@ -254,14 +266,15 @@ pub(super) fn figure(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(part)
+        .child(as_its_words(part.into_any_element()))
         .child(caption)
         .when(open, |figure| {
-            figure.child(
+            figure.child(as_its_words(
                 figure_table(&format!("{key}-shown"), &visual.table, md.picks, &path)
                     .debug_selector(|| "figure-shown-table".to_owned())
-                    .mt(px(8.)),
-            )
+                    .mt(px(8.))
+                    .into_any_element(),
+            ))
         })
         .into_any_element()
 }

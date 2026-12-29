@@ -6,9 +6,7 @@
 
 pub mod phrase;
 
-use crate::state::{
-    MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptBlock, TranscriptEntry, TranscriptRole,
-};
+use crate::state::{MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, TranscriptEntry};
 use crate::usage::parse_iso;
 use phrase::Phrase;
 
@@ -68,15 +66,7 @@ pub fn shown(
         let said = entries
             .iter()
             .rev()
-            .find(|e| {
-                e.role == TranscriptRole::User
-                    && !e.is_sidechain
-                    && !e.interrupted
-                    && e.compaction.is_none()
-                    && e.blocks
-                        .iter()
-                        .any(|b| !matches!(b, TranscriptBlock::ToolResult { .. }))
-            })
+            .find(|e| e.sent_by_person() && !e.interrupted && e.compaction.is_none())
             .and_then(|e| parse_iso(e.ts.as_deref()?));
         // Keep the hook's time when the transcript catches up with the same message.
         prompt
