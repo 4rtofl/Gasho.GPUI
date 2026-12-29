@@ -194,3 +194,18 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
         sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ws_hub;
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn ws_hub_hears_what_is_sent_after_more_than_five_silent_seconds() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let (mut socket, _) = tungstenite::connect(url.replacen("http", "ws", 1)).unwrap();
+        thread::sleep(Duration::from_millis(5500));
+        socket.send(r#"{"type":"session.input"}"#.into()).unwrap();
+        assert_eq!(next()["type"], "session.input");
+    }
+}
