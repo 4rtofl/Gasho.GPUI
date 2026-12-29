@@ -7,11 +7,12 @@
 
 use gasho_gpui::plugin::PluginAt;
 
+use super::super::super::anim::set_motion_reduced;
 use super::super::super::session_header::{GroupButton, HeaderButton};
-use super::super::super::tab_stops::session_tests::{press_and_let_go, tab_to};
+use super::super::super::tab_stops::session_tests::{press_and_let_go, settle, tab_to};
 use super::super::super::tooltip::said_over;
 use super::super::super::{Popover, SidePanel};
-use super::places::{bounds, click, header_buttons, kit, over, screen};
+use super::places::{bounds, click, has, header_buttons, kit, m1, over, screen, tells};
 use super::*;
 
 const GROUP: &str = "meta-group-github";
@@ -281,4 +282,38 @@ fn every_button_is_reached_in_a_window_narrower_than_them(app: &mut TestAppConte
     }
     click(&root, last, cx);
     assert_eq!(open(&root, cx).0, at_panel("many", "p19"));
+}
+
+/// 4rtofl/Gasho.GPUI#1070 (2, 6): in a narrow header the lists open where the instruction being read is said, at the top
+/// of the conversation: they are over it, and a press there is theirs.
+#[gpui::test]
+fn the_lists_of_the_header_are_over_the_instruction_being_read(app: &mut TestAppContext) {
+    let lines: Vec<String> = (0..200).map(|i| format!("{i} 行目")).collect();
+    let entries = json!([
+        {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
+        {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": lines.join("\n\n")}]}
+    ]);
+    let (root, cx) = session(app, true, entries, json!([]));
+    cx.update(|_, cx| set_motion_reduced(cx, true));
+    let repos = json!([{"path": "/repo/a", "branch": "main"}, {"path": "/repo/b", "branch": "main"}]);
+    tells(&root, m1(json!({"repos": repos})), cx);
+    has(&root, plugins(), cx);
+    cx.simulate_resize(size(px(800.), px(900.)));
+    root.update(cx, |root, _| root.detail_mut().unwrap().scroll_to_bottom());
+    settle(&root, cx);
+    let pill = bounds("sent-prompts-pill", cx).expect("it is said").center();
+
+    click(&root, "meta-repos", cx);
+    let list = bounds("repos-popover", cx).expect("the repositories");
+    assert!(list.contains(&pill), "{list:?} over {pill:?}");
+    cx.simulate_click(pill, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open(&root, cx).1, Some(Popover::Repos), "its heading does nothing");
+
+    click(&root, GROUP, cx);
+    let list = bounds(MENU, cx).expect("the panels");
+    assert!(list.contains(&pill), "{list:?} over {pill:?}");
+    cx.simulate_click(pill, Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open(&root, cx), (at_panel("git", "issues"), None));
 }
