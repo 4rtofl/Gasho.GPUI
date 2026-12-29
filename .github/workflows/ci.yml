@@ -237,11 +237,11 @@ jobs:
       - name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --workspace --locked -v
+        run: cargo test --workspace --locked --no-fail-fast -v
       - name: test (canary)
-        run: cargo test --workspace --locked --features canary
+        run: cargo test --workspace --locked --features canary --no-fail-fast
       - name: size
-        run: du -sm target target/debug/deps target/debug/build; df -m .
+        run: du -sm target; du -sm target/* target/debug/* | sort -n | tail -12; df -m .
       - name: room for the archive
         run: cargo clean --locked -p gasho-gpui
       - name: native
@@ -255,16 +255,21 @@ jobs:
           GASHO_NATIVE_FEATURES: canary
 
   other-opt:
-    name: windows-x64 opt ${{ matrix.opt }}
+    name: windows-x64 opt ${{ matrix.opt }} ${{ matrix.linker }}
     runs-on: windows-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
       CARGO_CI_DEPS_OPT_LEVEL: ${{ matrix.opt }}
     strategy:
       fail-fast: false
       matrix:
         opt: [1, 2]
+        linker: [rust-lld.exe]
+        # Whether the test that fails with the dependencies optimized fails with Visual Studio's linker too.
+        include:
+          - opt: 1
+            linker: link.exe
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -281,12 +286,12 @@ jobs:
         shell: bash
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --workspace --locked -v
+        run: cargo test --workspace --locked --no-fail-fast -v
       - name: test (canary)
-        run: cargo test --workspace --locked --features canary
+        run: cargo test --workspace --locked --features canary --no-fail-fast
       - name: size
         shell: bash
-        run: du -sm target target/debug/deps target/debug/build
+        run: du -sm target; du -sm target/* target/debug/* | sort -n | tail -12
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.

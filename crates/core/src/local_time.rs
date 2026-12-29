@@ -130,6 +130,14 @@ mod tests {
         // 2027-03-14 7:00 UTC.
         let change = 1_805_007_600;
         assert!(offset_in(None, change).is_some(), "the system's");
+        // 【一時的】4rtofl/Gasho.GPUI#1078: what the first calls give, with the dependencies optimized.
+        for index in 0..3 {
+            let mut probe = DYNAMIC_TIME_ZONE_INFORMATION::default();
+            // SAFETY: as below.
+            let code = unsafe { EnumDynamicTimeZoneInformation(index, &mut probe) };
+            let name = String::from_utf16_lossy(&probe.TimeZoneKeyName);
+            eprintln!("probe {index}: code {code}, name {:?}", name.trim_end_matches('\0'));
+        }
         // Windows reads a zone's rules by its name in the registry: one of those it lists.
         let new_york = (0..)
             .map_while(|index| {
