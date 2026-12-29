@@ -244,11 +244,11 @@ test("a file of translations the app does not build in fails", () => {
   only(project.problems({ locked: false }), "about.ftl", "crates/core/src/i18n.rs");
 });
 
-test("a text taken out of any one of the app's thirty languages fails, with the text and the language", () => {
+test("a text taken out of any one of the app's languages fails, with the text and the language", () => {
   const root = path.join(dir, "app");
   for (const folder of ["src", "locales"]) fs.cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
   const tags = fs.readdirSync(path.join(root, "locales"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  assert.equal(tags.length, 30);
+  assert.equal(tags.length, 32);
   const ids = fs.readFileSync(path.join(root, "locales/ja/common.ftl"), "utf8").match(/^[a-z][\w-]*(?= =)/gm)!;
   const lost = tags.map((tag, i) => {
     const file = path.join(root, `locales/${tag}/common.ftl`);

@@ -47,7 +47,7 @@ export const RELEASE_TARGETS: Record<string, string> = {
   "windows-x64": "x86_64-pc-windows-msvc",
 };
 /** What the program is built from. release.ts releases a change of these. */
-export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "crates", "plugins", "assets", "locales"];
+export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "crates", "assets", "locales"];
 /** What of SOURCES is the tests' alone: no program has it, and a change of it alone releases nothing. */
 export const TESTS = ["crates/core/tests", "crates/test-support"];
 

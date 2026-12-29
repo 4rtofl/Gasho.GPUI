@@ -1292,6 +1292,7 @@ http-stalled 490dd765 245f3a7f
 language 9682ba3b 89c50ee4
 language-description 23df5eea a1587a6f
 language-in-use 72a0772b 32b5d908
+language-name-ar 15ac71e1 2a873c9f
 language-name-bn de290bbd 05fff9f3
 language-name-cs d5bdfbaf 7b656c67
 language-name-da a4a6b5b7 acadb0de
@@ -1301,6 +1302,7 @@ language-name-en 57b8fc27 097c7011
 language-name-es 71320612 4a59d2d2
 language-name-fi be9e9d11 16963cb0
 language-name-fr 3239a5bf 6b6251a3
+language-name-he 6a6482b0 7a82b2cb
 language-name-hi eb8d936f 63c2dc51
 language-name-hu f1759c48 aece6c73
 language-name-id f7ee78c6 43e3ab35

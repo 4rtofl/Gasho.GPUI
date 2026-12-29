@@ -610,8 +610,7 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
         live.dialog.take_if(|dialog| detail_in(dialog).is_some());
-        #[cfg(feature = "just-chat")]
-        if live.has_chat() && plugin == gasho_gpui_just_chat::JustChat::ID {
+        if live.has_chat() && plugin == gasho_gpui::just_chat::JustChat::ID {
             self.open_chat(cx);
             return;
         }
@@ -1043,10 +1042,7 @@ pub(in crate::ui) fn settings_fields(live: &Live) -> impl Iterator<Item = &Entit
 /// The items of the sidebar the plugins' pages with a label make, as gasho-web's `useHubSidebarItems`: of every plugin
 /// enabled, whether its part runs or not, which the page then says. Not those of Just Chat while this app's own shows.
 pub(in crate::ui) fn sidebar_items(live: &Live) -> Vec<Item> {
-    #[cfg(feature = "just-chat")]
-    let own = (live.has_chat()).then_some(gasho_gpui_just_chat::JustChat::ID);
-    #[cfg(not(feature = "just-chat"))]
-    let own: Option<&str> = None;
+    let own = (live.has_chat()).then_some(gasho_gpui::just_chat::JustChat::ID);
     plugin_views::contributed(&live.machines.plugins, At::Page.place(), true)
         .into_iter()
         .filter(|item| own != Some(item.plugin.as_str()))

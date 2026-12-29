@@ -184,10 +184,10 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The characters of `text`, to be spaced apart: all of it as one in the scripts of India and Thailand, whose letters are
-/// drawn joined, or over one another.
+/// The characters of `text`, to be spaced apart: all of it as one in Hebrew, Arabic and the scripts of India and
+/// Thailand, whose letters are drawn from right to left, joined, or over one another.
 fn apart(text: &str) -> Vec<String> {
-    if text.contains(|c: char| matches!(c, '\u{900}'..='\u{e7f}')) {
+    if text.contains(|c: char| matches!(c, '\u{590}'..='\u{6ff}' | '\u{900}'..='\u{e7f}')) {
         vec![text.to_owned()]
     } else {
         text.chars().map(String::from).collect()
@@ -250,7 +250,11 @@ fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
         .tabular_nums()
         .child(tools_said(calls))
         .when(errors > 0, |b| {
-            b.child(div().text_color(rgb(RED)).child(format!(" · {}", errors_said(errors))))
+            b.child(
+                div()
+                    .text_color(rgb(RED))
+                    .child(i18n::in_a_row(["", &errors_said(errors)])),
+            )
         })
 }
 

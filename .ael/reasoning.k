@@ -80,13 +80,16 @@ ael.Decision("pure_logic_apart") {
     }
 }
 
-ael.Decision("just_chat_crate_apart") {
-    title = "Just Chat の型を別の crate に"
-    statement = "Just Chat のプラグインの名前・API の版・状態の判断は、アプリに依らない crate gasho-gpui-just-chat に置き、機能 just-chat で入れる。"
-    description = "4rtofl/Gasho.Epic#177（4rtofl/Gasho.GPUI PR #84）で決めた。"
-    rationale = "組み込みのプラグインを、機能を切ったとき（--no-default-features）にアプリから外せる。crate がアプリを名指しすると、その切り離しが崩れる。"
-    governs = [ref.component("just_chat")]
+ael.Decision("just_chat_in_core") {
+    title = "Just Chat の型を core に"
+    statement = "Just Chat のプラグインの名前・API の版・状態の判断は、画面に依らない crate gasho-gpui-core のモジュール just_chat に置き、いつもアプリに入れる。"
+    description = "4rtofl/Gasho.Epic#1865（2026-12-27）で決めた。別の crate gasho-gpui-just-chat（plugins/just-chat）に置いて機能 just-chat で入れる、4rtofl/Gasho.Epic#177（4rtofl/Gasho.GPUI PR #84）の決定 just_chat_crate_apart を取り下げたもの。"
+    rationale = "189 行の crate のために、機能を切ったときの #[cfg] が src/ と crates/ の62 か所に要った。この保守の負担が、機能を切ってアプリから外せる利点を上回る。"
+    governs = [ref.component("screen_state"), ref.component("ui")]
     motivated_by = [ref.requirement("work_with_sessions")]
+    rejected_alternatives = {
+        just_chat_crate_apart = "機能を切ったとき（--no-default-features）にアプリから外せるが、そのために画面のあちこちに #[cfg] の枝が要り、画面を変えるたびに両方の形を保つことになる。"
+    }
 }
 
 ael.Decision("core_without_gpui") {
@@ -103,16 +106,16 @@ ael.Decision("core_without_gpui") {
 ael.Decision("crate_names_by_package") {
     title = "crate の名前の回り道"
     statement = "package 名がディレクトリ名と違う crate には、package 名を packages に持つ外の子の component を置き、forbids は親を指す。"
-    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_just_chat（plugins/just-chat）・gasho_gpui_core（crates/core）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
+    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_core（crates/core）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
     rationale = "子の外の component への依存も、親の子孫への依存として arch/forbidden-dep で落ちる。forbids を親に向けたままにしておけば、AEL が直ったときに子を消すだけで済む。"
-    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("just_chat_crate")]
+    governs = [ref.component("library_crate"), ref.component("core_crate")]
     assumes = [ref.assumption("ael_reads_directory_names")]
 }
 
 ael.Assumption("ael_reads_directory_names") {
     title = "AEL がディレクトリ名を引く"
     statement = "AEL v0.3.0 は、Rust のワークスペースの crate の名前を Cargo.toml でなくディレクトリ名から引く。"
-    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・just_chat_crate を外す。"
+    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate を外す。"
     if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
 }
 

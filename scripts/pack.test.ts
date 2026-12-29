@@ -50,7 +50,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  for (const d of ["plugins", "crates", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
+  for (const d of ["crates", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
@@ -329,18 +329,13 @@ test("a Cargo.lock without one of the app's crates is refused, and says which", 
   }
 });
 
-for (const [name, file] of [
-  ["a built-in plugin", "plugins/just-chat/src/lib.rs"],
-  ["a crate of crates/", "crates/core/src/lib.rs"],
-]) {
-  test(`pack refuses a program built before ${name} changed`, () => {
-    const root = source();
-    const before = sourceHash(root);
-    fs.appendFileSync(path.join(root, file), "// changed\n");
-    assert.notEqual(sourceHash(root), before);
-    assert.throws(() => pack(root), /built from another source/);
-  });
-}
+test("pack refuses a program built before a crate of crates/ changed", () => {
+  const root = source();
+  const before = sourceHash(root);
+  fs.appendFileSync(path.join(root, "crates/core/src/lib.rs"), "// changed\n");
+  assert.notEqual(sourceHash(root), before);
+  assert.throws(() => pack(root), /built from another source/);
+});
 
 test("pack takes a program built before the tests alone changed", () => {
   const root = source();

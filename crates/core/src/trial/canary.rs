@@ -83,7 +83,7 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
-/// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
+/// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
 /// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
 pub static LANGUAGES: [&Language; OFFERED] = [
     &i18n::INDONESIAN,
@@ -109,6 +109,8 @@ pub static LANGUAGES: [&Language; OFFERED] = [
     &i18n::GREEK,
     &i18n::RUSSIAN,
     &i18n::UKRAINIAN,
+    &i18n::HEBREW,
+    &i18n::ARABIC,
     #[cfg(not(target_family = "wasm"))]
     &i18n::HINDI,
     #[cfg(not(target_family = "wasm"))]
@@ -126,9 +128,9 @@ pub static LANGUAGES: [&Language; OFFERED] = [
 pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
 
 const OFFERED: usize = if cfg!(target_family = "wasm") {
-    30 - NOT_ON_WEB.len()
+    32 - NOT_ON_WEB.len()
 } else {
-    30
+    32
 };
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped

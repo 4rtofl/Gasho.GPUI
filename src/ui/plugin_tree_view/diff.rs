@@ -12,6 +12,7 @@ use super::super::detail::chat_px;
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::{expand_tabs, sideways_only};
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::ScrollsAcross as _;
@@ -170,14 +171,7 @@ impl Drawing {
                         .handle(&scroll),
                 )
         });
-        div()
-            .min_w_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(boxes)
-            .into_any_element()
+        reading::left_to_right(div().min_w_0().w_full().flex().flex_col().gap(px(8.)).children(boxes))
     }
 }
 
