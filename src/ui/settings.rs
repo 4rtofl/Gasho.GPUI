@@ -22,7 +22,8 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name, result_lost,
+    MAX_HEADING_TITLE, MachineAgents as _, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading,
+    agent_name, result_lost,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
