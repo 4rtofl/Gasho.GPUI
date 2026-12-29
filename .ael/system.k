@@ -211,6 +211,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/graph_layout.rs")
         impl.glob("crates/core/src/just_chat.rs")
         impl.glob("crates/core/src/launch.rs")
+        impl.glob("crates/core/src/media_controller.rs")
         impl.glob("crates/core/src/model.rs")
         impl.glob("crates/core/src/outside.rs")
         impl.glob("crates/core/src/pending.rs")
