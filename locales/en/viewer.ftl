@@ -97,3 +97,17 @@ viewer-mermaid-broken = The Mermaid syntax is wrong. It’s shown as text.
 viewer-mermaid-broken-at = The Mermaid syntax is wrong on line { $line }. It’s shown as text.
 # In place of what is in the file.
 viewer-mermaid-too-large = This file is too large, so its contents aren’t shown. Mermaid diagrams can be up to 1 MB.
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = Can’t open this file, because it’s protected, such as with a password.
+viewer-excel-broken = Couldn’t open the file. It’s damaged, or isn’t an Excel file.
+viewer-excel-too-wide = Can’t show this file, because its cells cover too large a range. Press “Open in another app” to open it in Excel or a similar app.
+viewer-sheet-empty = This sheet has no cells to show.
+viewer-sheet-not-read = Couldn’t read this sheet. Press “Open in another app” to see it.
+viewer-sheet-timed-out = This sheet still wasn’t read after 30 seconds, so reading was stopped. Press “Open in another app” to see it.
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = { $count ->
+    [one] This table is large, so only the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown.
+}

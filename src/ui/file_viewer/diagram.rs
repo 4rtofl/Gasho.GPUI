@@ -152,12 +152,12 @@ pub(super) fn read_apart(
 ) -> Reading {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
-    let command = Format::by_id(mermaid::FORMAT).map(reader::command);
+    let command = Format::by_id(mermaid::FORMAT).map(|format| reader::command(format, 0));
     // A thread of its own waits for that one: all else done apart from the window shares few, on Linux no more than there
     // are processors.
     let executor = cx.background_executor().scheduler_executor();
     let read = executor.spawn_dedicated(move |_| async move {
-        let bytes = text.as_bytes().to_vec();
+        let bytes = Arc::new(text.as_bytes().to_vec());
         match command.map(|command| reader::read(command, bytes, reader::WITHIN, &stopped)) {
             Some(Ok(Contents::Mermaid(diagram))) => Ok(Drawing::new(diagram)),
             Some(Ok(Contents::OnlyText { why, .. })) => Err(why),

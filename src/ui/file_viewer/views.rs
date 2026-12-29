@@ -153,7 +153,7 @@ impl PanelView {
             self.read_diagram(path, text, place, cx);
         } else {
             self.reading = None;
-            self.read = match (format.read)(text.as_bytes().to_vec()) {
+            self.read = match (format.read)(text.as_bytes().to_vec(), 0) {
                 Contents::Json(document) => {
                     let tree = Tree::new(document);
                     let pane = match self.tree.take() {

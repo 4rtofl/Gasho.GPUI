@@ -36,7 +36,7 @@ fn answers_a_text_and_that_another_file_is_none() {
         (&b"PK\x03\x04\x00\x00"[..], r#""unknown""#),
         (&b""[..], r#"{"text":""}"#),
     ] {
-        let read = read(&["text", GIB], bytes);
+        let read = read(&["text", GIB, "0"], bytes);
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
@@ -61,7 +61,7 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
             r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
         ),
     ] {
-        let read = read(&[format, GIB], text.as_bytes());
+        let read = read(&[format, GIB, "0"], text.as_bytes());
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
@@ -69,7 +69,7 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
 
 /// What `text`, a Mermaid's, is read into: its text as it was, with the picture it says or with why there is none.
 fn mermaid(text: &str) -> serde_json::Value {
-    let read = read(&["mermaid", GIB], text.as_bytes());
+    let read = read(&["mermaid", GIB, "0"], text.as_bytes());
     assert!(read.status.success(), "{read:?}");
     let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
     let kept = answer["mermaid"]["text"]
@@ -219,7 +219,7 @@ fn answers_why_a_text_is_no_picture() {
         ("\u{feff}\n".as_bytes(), "{\"text\":\"\u{feff}\\n\"}"),
         (&b"\x82\xb1"[..], r#""unknown""#),
     ] {
-        let read = read(&["mermaid", GIB], bytes);
+        let read = read(&["mermaid", GIB, "0"], bytes);
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
 }
@@ -240,7 +240,7 @@ fn a_very_large_diagram_is_answered_in_time() {
         assert!(text.len() < 1024 * 1024, "a text of this size is read");
         let kind = text.lines().next().unwrap();
         let started = Instant::now();
-        let read = read(&["mermaid", GIB], text.as_bytes());
+        let read = read(&["mermaid", GIB, "0"], text.as_bytes());
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "{kind}: {:?}",
@@ -261,16 +261,46 @@ fn a_very_large_diagram_is_answered_in_time() {
 }
 
 #[test]
+fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
+    for book in [
+        &include_bytes!("fixtures/excel/book.xlsx")[..],
+        include_bytes!("fixtures/excel/book.xls"),
+    ] {
+        for (sheet, text) in [("0", "¥1,234,567"), ("1", "2 つめのシート")] {
+            let read = read(&["excel", GIB, sheet], book);
+            assert!(read.status.success(), "{read:?}");
+            let answer = String::from_utf8(read.stdout).unwrap();
+            assert!(answer.starts_with(r#"{"sheet":{"names":["売上","内訳""#), "{answer}");
+            assert!(answer.contains(text), "{answer}");
+        }
+    }
+    let read = read(&["excel", GIB, "0"], include_bytes!("fixtures/excel/locked.xlsx"));
+    assert!(read.status.success(), "{read:?}");
+    assert!(
+        String::from_utf8(read.stdout)
+            .unwrap()
+            .starts_with(r#"{"refused":{"id":""#)
+    );
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
-    let read = read(&["text", "4194304"], &text);
+    let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
 }
 
 #[test]
 fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
-    for args in [&["nothing", GIB][..], &["text"], &["text", "much"], &[]] {
+    for args in [
+        &["nothing", GIB, "0"][..],
+        &["text"],
+        &["text", GIB],
+        &["text", "much", "0"],
+        &["text", GIB, "first"],
+        &[],
+    ] {
         let read = read(args, b"a");
         assert_eq!(read.status.code(), Some(1), "{args:?}");
         assert!(read.stdout.is_empty(), "{args:?}");

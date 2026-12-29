@@ -16,13 +16,17 @@
 mod diagram;
 mod diagram_fence;
 mod diagram_pane;
+mod excel;
 mod formats;
+mod grid;
 mod json;
 mod json_pane;
 mod local;
 mod memory;
 mod mermaid;
 mod reader;
+mod sheets;
+mod table;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -49,7 +53,9 @@ use self::diagram::Drawing;
 use self::diagram_fence::Fences;
 use self::diagram_pane::DiagramPane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
+use self::grid::TablePane;
 use self::json_pane::Place;
+use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown, scroll_by};
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
@@ -74,6 +80,10 @@ const MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// The ids of what is said of a larger one, and of one no format reads.
 const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
+/// The id of the table shown among the stops of the Viewer.
+const TABLE: &str = "table";
+/// The text of the cell picked in it.
+const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -186,6 +196,7 @@ enum Stage {
     OnlyText(SharedString, Box<TextPane>),
     /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
     Drawn(View, Option<Box<TextPane>>),
+    Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -344,9 +355,13 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     view?.field()
 }
 
-/// What is picked of the text of the file open in the Viewer.
+/// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    if let Stage::Sheets(pane) = &viewer.stage {
+        // An empty cell leaves what was copied before.
+        return Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty());
+    }
     let pane = viewer.stage.text(viewer.source(&root.files))?;
     pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap)
 }
@@ -508,7 +523,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -516,20 +531,25 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
+                    let bytes = Arc::new(bytes);
                     // A Mermaid's text is there to be shown whatever comes of drawing it.
-                    let text = (format.id == mermaid::FORMAT).then(|| bytes.clone());
-                    reader::read(command, bytes, reader::WITHIN, &stopped).or_else(|failure| {
-                        match text.map(formats::text) {
-                            Some(Contents::Text(text)) => Ok(Contents::OnlyText {
-                                text,
-                                why: diagram::not_drawn(&failure),
-                            }),
-                            _ => Err(failure.said().into_owned()),
-                        }
-                    })
+                    let is_mermaid = format.id == mermaid::FORMAT;
+                    reader::read(command, bytes.clone(), reader::WITHIN, &stopped)
+                        .or_else(|failure| {
+                            let text = is_mermaid.then(|| formats::text(bytes.to_vec()));
+                            match text {
+                                Some(Contents::Text(text)) => Ok(Contents::OnlyText {
+                                    text,
+                                    why: diagram::not_drawn(&failure),
+                                }),
+                                _ => Err(failure.said().into_owned()),
+                            }
+                        })
+                        .map(|contents| (contents, bytes))
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
@@ -570,33 +590,45 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let stops = self.detail_ref().map(|detail| detail.viewer_stops.clone());
         let (Some(viewer), Some(stops)) = (self.file_viewer_of(stop), stops) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => {
+            Ok((Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::OnlyText { text, why }) => {
+            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok((Contents::OnlyText { text, why }, _)) => {
                 Stage::OnlyText(why.said().into(), Box::new(TextPane::new(&text, cx)))
             }
-            Ok(Contents::Json(document)) => {
+            Ok((Contents::Json(document), _)) => {
                 let text = document.text();
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
                 let place = Place { stops, within: None };
                 Stage::Drawn(View::json(document, place, cx), text)
             }
-            Ok(Contents::Mermaid(diagram)) => {
+            Ok((Contents::Mermaid(diagram), _)) => {
                 let text = Box::new(TextPane::new(&diagram.text, cx));
                 let name = SharedString::from(viewer.name.clone());
                 Stage::Drawn(Self::viewed_diagram(Drawing::new(diagram), name, stops, cx), Some(text))
             }
-            Ok(Contents::Refused(why)) => Stage::Said(why.said().into()),
-            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(i18n::text("viewer-not-text").into()),
-            Ok(Contents::Unknown) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok((Contents::Sheet { names, table }, bytes)) => {
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+            }
+            Ok((Contents::Refused(why), _)) => Stage::Said(why.said().into()),
+            Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => {
+                Stage::Said(i18n::text("viewer-not-text").into())
+            }
+            Ok((Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -627,6 +659,18 @@ impl Root {
             cx.notify();
         }
         taken
+    }
+
+    fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sheets(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// The table shown, whatever file it is of.
+    fn viewed_table(&mut self) -> Option<&mut TablePane> {
+        self.viewed_sheets()?.table_mut()
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -1016,6 +1060,7 @@ fn render_stage(
             .child(text);
     }
     let said = match &viewer.stage {
+        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         _ => i18n::text("viewer-loading").into(),
     };
@@ -1047,7 +1092,7 @@ fn render_info(
     let (text, drawn) = match &viewer.stage {
         Stage::Text(_) | Stage::OnlyText(..) => (true, is_markdown(&viewer.name)),
         Stage::Drawn(_, text) => (text.is_some(), true),
-        Stage::Reading | Stage::Said(_) => (false, false),
+        Stage::Reading | Stage::Sheets(_) | Stage::Said(_) => (false, false),
     };
     let facts = viewer.path.is_some().then(|| {
         let facts = viewer.facts();

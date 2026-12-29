@@ -43,15 +43,18 @@ pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
 /// 4rtofl/Gasho.Epic#1275 and 4rtofl/Gasho.Epic#1278).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it, or scroll what it is drawn as:
+/// The keys that scroll the text of the file open in the Viewer, and pick all of it, scroll what it is drawn as, or go
+/// from cell to cell of its table:
 /// whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx) || root.viewed_view_key(keystroke, window, cx)
+    root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_view_key(keystroke, window, cx)
+        || root.viewed_table_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.

@@ -34,7 +34,7 @@ pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
     None
 }
 
-pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &Window, _: &mut Context<Root>) -> bool {
+pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
 
