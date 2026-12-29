@@ -219,7 +219,7 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
     pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
