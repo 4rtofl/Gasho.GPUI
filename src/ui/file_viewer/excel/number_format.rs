@@ -1078,6 +1078,30 @@ mod tests {
         }
     }
 
+    /// Every day from 1900 to 2103, counted one by one: Excel has a 29 February in 1900, 2100 has none.
+    #[test]
+    fn every_day_is_the_date_excel_counts_it_as() {
+        let format = NumberFormat::new("yyyy-mm-dd ddd");
+        let mut day = 0;
+        for year in 1900..2104 {
+            let february = if year % 4 == 0 && year != 2100 { 29 } else { 28 };
+            for (month, days) in (1..).zip([31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]) {
+                for date in 1..=days {
+                    day += 1;
+                    let iso = format!("{year}-{month:02}-{date:02}");
+                    let weekday = &WEEKDAYS[(day as usize + 6) % 7][..3];
+                    assert_eq!(format.show(f64::from(day), false), format!("{iso} {weekday}"));
+                    if day != 60 {
+                        assert_eq!(serial(&iso, false), Some(f64::from(day)), "{iso}");
+                    }
+                }
+            }
+        }
+        assert_eq!(day, 74_510);
+        // A date its month has not is counted on from the month's first.
+        assert_eq!(serial("2026-02-31", false), serial("2026-03-03", false));
+    }
+
     #[test]
     fn a_number_is_shown_as_its_format_writes_it() {
         // Half of a unit goes up, also where the number is a little less than it as the machine keeps it.

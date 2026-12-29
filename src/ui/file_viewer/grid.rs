@@ -1324,6 +1324,14 @@ mod tests {
         assert_eq!(rows(&cx), [2, 1]);
     }
 
+    #[test]
+    fn every_line_break_of_the_cell_picked_is_shown_as_one() {
+        assert_eq!(shown_text("a\r\nb\rc\n\r\nd\te\r\r\nf"), "a\nb\nc\n\nd e\n\nf");
+        let long = "あ".repeat(MAX_PICKED);
+        assert_eq!(shown_text(&long), long);
+        assert_eq!(shown_text(&format!("{long}\r")), format!("{long}…"));
+    }
+
     // All of a file may be on one line. Finding each name from the start of the line would take minutes.
     #[test]
     fn a_heading_of_very_many_columns_is_laid_out_at_once() {
