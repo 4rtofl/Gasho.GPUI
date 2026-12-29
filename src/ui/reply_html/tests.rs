@@ -257,8 +257,8 @@ fn a_page_begins_in_the_app_s_own_theme() {
 // 16: the way to the rest of the page casts no deeper shadow on Light's pale page than what else is laid over a page.
 #[test]
 fn the_way_to_the_rest_casts_a_fainter_shadow_in_light() {
-    let mut app = TestAppContext::single();
-    let mut cast = |theme: BuiltinTheme| {
+    let app = TestAppContext::single();
+    let cast = |theme: BuiltinTheme| {
         app.update(|cx| theme::draw_with(&theme.values(), cx));
         // The ring is drawn after the shadow, or before it: the shadow alone is blurred.
         let blurred = card::pill_shadow().into_iter().find(|layer| layer.blur_radius > px(0.));
