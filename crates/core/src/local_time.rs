@@ -138,7 +138,8 @@ mod tests {
                 (unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } == 0).then_some(zone)
             })
             .find(|zone| {
-                String::from_utf16_lossy(&zone.TimeZoneKeyName).trim_end_matches('\0') == "Eastern Standard Time"
+                // The name ends at its first NUL: what Windows leaves after it in the array is not always zeros.
+                String::from_utf16_lossy(&zone.TimeZoneKeyName).split('\0').next() == Some("Eastern Standard Time")
             })
             .expect("New York's zone");
         assert_eq!(offset_in(Some(&new_york), change - 1), Some(-5 * 3600));
