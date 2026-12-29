@@ -29,7 +29,15 @@ impl Transform {
 
     /// Return a rotation in degrees about `(cx, cy)`.
     pub fn rotate_about(degrees: f64, cx: f64, cy: f64) -> Transform {
-        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (sin, cos) = match degrees.rem_euclid(360.0) {
+            // As they are: those of the radians are a little off, and a reader
+            // of a PDF fits a text to the pixels where it is not turned at all.
+            0.0 => (0.0, 1.0),
+            90.0 => (1.0, 0.0),
+            180.0 => (0.0, -1.0),
+            270.0 => (-1.0, 0.0),
+            _ => degrees.to_radians().sin_cos(),
+        };
         Transform {
             a: cos,
             b: sin,

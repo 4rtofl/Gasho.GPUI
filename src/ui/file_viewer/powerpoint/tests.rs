@@ -81,6 +81,16 @@ fn on_its_stack<T: Send>(made: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+/// The slide of a pptx with `its` on it, and no more of what a slide has.
+fn slide_of(its: &str) -> HashMap<String, Arc<Vec<u8>>> {
+    HashMap::from([("/ppt/slides/slide1.xml".to_owned(), part_of(its))])
+}
+
+/// A part of a pptx with `its` in it.
+fn part_of(its: &str) -> Arc<Vec<u8>> {
+    Arc::new(format!(r#"<p:sld xmlns:p="p" xmlns:a="{A}">{its}</p:sld>"#).into_bytes())
+}
+
 /// The PDF of the pptx `bytes` on such a machine.
 fn pdf_on_machine(fonts: &[Vec<u8>], bytes: Vec<u8>) -> Vec<u8> {
     on_its_stack(|| on_machine(fonts, |machine| pdf_in(bytes, || machine))).unwrap()
@@ -763,13 +773,14 @@ fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
             r#"<a:r><a:rPr sz="10000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r>"#
         )
     };
-    let drawn = |font: Vec<u8>, runs: &[String]| {
+    let made = |font: Vec<u8>, runs: &[String]| {
         let deck = deck_after(|package| {
             let text = r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#;
             put(package, "/ppt/slides/slide2.xml", text, &runs.concat());
         });
-        pixels(pdf_on_machine(&[font], deck), 1)
+        pdf_on_machine(&[font], deck)
     };
+    let drawn = |font: Vec<u8>, runs: &[String]| pixels(made(font, runs), 1);
     let latin = "Liberation Sans";
     // With other looks for its characters than the app's font has.
     let looks = [('中', 'あ'), ('们', 'い')].map(|(its, looks)| (u32::from(its), looks));
@@ -783,7 +794,14 @@ fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
     let looks = [('⋅', 'あ'), ('ℝ', 'い')].map(|(its, looks)| (u32::from(its), looks));
     let symbols = || office::with_characters("Segoe UI Symbol", false, looks);
     let apart = [run("Calibri", "A"), run("Segoe UI Symbol", "⋅ℝ"), run("Calibri", "B")];
-    assert!(drawn(symbols(), &[run("Calibri", "A⋅ℝB")]) == drawn(symbols(), &apart));
+    let pdfs = [made(symbols(), &[run("Calibri", "A⋅ℝB")]), made(symbols(), &apart)];
+    let fonts = pdfs.each_ref().map(|its| fonts_of(its));
+    let [is, its] = pdfs.map(|its| pixels(its, 1));
+    // Where they are not the same: across, down, and what each has there.
+    let others = (0..is.len()).filter(|at| is[*at] != its[*at]);
+    let others: Vec<_> = others.map(|at| (at % 960, at / 960, is[at], its[at])).collect();
+    let ends = [others.first(), others.last()];
+    assert!(others.is_empty(), "{} pixels, {ends:?}, {fonts:?}", others.len());
 
     // The one that the theme has for Japanese, before that of the app.
     let theme = "ＭＳ Ｐゴシック";
@@ -1409,8 +1427,7 @@ fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in()
         .unwrap();
     let korean = [office::renamed(&korean, "Malgun Gothic", false)];
     let has_korean = |language: &str, text: &str| {
-        let slide = format!("<a:r><a:rPr{language}/><a:t>{text}</a:t></a:r>");
-        let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.into_bytes()))]);
+        let parts = slide_of(&format!("<a:r><a:rPr{language}/><a:t>{text}</a:t></a:r>"));
         on_machine(&korean, |machine| {
             fonts(&parts, &Pictures::default(), &machine)
                 .iter()
@@ -1447,7 +1464,7 @@ fn the_font_of_a_script_is_that_of_the_body_of_the_slides_and_not_of_the_notes()
     let theme = |title: &str, body: &str| {
         let fonts =
             [title, body].map(|font| format!(r#"<a:ea typeface=""/><a:font script="Jpan" typeface="{font}"/>"#));
-        Arc::new(fonts.concat().into_bytes())
+        part_of(&fonts.concat())
     };
     let parts = HashMap::from([
         (
@@ -4815,8 +4832,7 @@ fn a_font_goes_by_each_of_the_names_that_a_deck_has_for_it() {
         (17, "Light"),
     ];
     let light = [office::with_names(&font, &names)];
-    let slide = r#"<a:latin typeface="Test Light"/><a:latin typeface="Test Thin"/>"#;
-    let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.as_bytes().to_vec()))]);
+    let parts = slide_of(r#"<a:latin typeface="Test Light"/><a:latin typeface="Test Thin"/>"#);
     let fonts = on_machine(&light, |machine| fonts(&parts, &Pictures::default(), &machine));
     for name in ["Test Light", "Test Thin"] {
         assert!(fonts.iter().any(|(its, _)| its == name), "{name}");
