@@ -34,6 +34,37 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --workspace --locked --features canary/);
 });
 
+// 4rtofl/Gasho.GPUI#1077: side by side, a pull request waits for the longer of the two, not for their sum.
+test("Each app's tests are in a job of their own, with a cache of its own", () => {
+  const linux = job("linux");
+  assert.match(linux, /\n {8}command: \[clippy, test-gasho, test-canary\]\n/);
+  assert.match(linux, /\n {10}- command: test-gasho\n {12}run: cargo test --workspace --locked\n/);
+  assert.match(linux, /\n {10}- command: test-canary\n {12}run: cargo test --workspace --locked --features canary\n/);
+  assert.match(linux, /\n {10}key: \$\{\{ matrix\.command \}\}-ubuntu-22\.04\n/);
+  const windows = job("other");
+  assert.match(windows, /\n {4}name: windows-x64 \(\$\{\{ matrix\.app \}\}\)\n/);
+  assert.match(windows, /\n {8}app: \[gasho, canary\]\n/);
+  assert.match(windows, /\n {10}- app: gasho\n {12}clippy: cargo clippy --workspace --all-targets --locked -- -D warnings\n {12}test: cargo test --workspace --locked\n/);
+  assert.match(
+    windows,
+    /\n {10}- app: canary\n {12}clippy: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings\n {12}test: cargo test --workspace --locked --features canary\n/,
+  );
+  assert.match(windows, /\n {10}key: \$\{\{ matrix\.app \}\}\n/);
+  // Each command of the matrix is run, and no other clippy or test beside it.
+  for (const run of ["clippy", "test"]) assert.ok(windows.includes(`\n      - name: ${run}\n        run: \${{ matrix.${run} }}\n`), run);
+  assert.equal(windows.match(/cargo (?:clippy|test)/g)?.length, 4);
+});
+
+test("Linux's archive, which the job launch starts, is built after Gasho Canary's tests alone", () => {
+  const steps = job("linux").split(/\n(?= {6}- )/);
+  for (const run of ["cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts", "name: launch-linux-x64"]) {
+    const step = steps.find((s) => s.includes(run)) ?? "";
+    assert.match(step, /^ {6}- if: matrix\.command == 'test-canary'\n/, run);
+  }
+  // Both apps' tests run the app parts.
+  assert.match(steps.find((s) => s.includes("node scripts/wasm-probe.ts")) ?? "", /^ {6}- if: matrix\.command != 'clippy'\n/);
+});
+
 test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
   const linux = job("linux");
   const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
@@ -43,8 +74,8 @@ test("Linux's test lets go of the tests' programs before it builds the archive, 
 });
 
 // 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
-const WINDOWS_CAP = 4;
-const LINUX_CAP = 8;
+const WINDOWS_CAP = 8;
+const LINUX_CAP = 12;
 
 /** The job's own `concurrency`, its lines without their indent: an alias (`*name`) is its anchor's (`&name`). */
 function concurrency(name: string): string {
@@ -57,21 +88,21 @@ function concurrency(name: string): string {
 }
 
 /** The group the job is in, in the run `run_number` of CI: what GitHub makes of the expressions in its name. */
-function group(name: string, run_number: number, command?: string): string {
+function group(name: string, run_number: number, matrix: { command?: string; app?: string }): string {
   const text = /^group: (?:>-\n((?: {2}.*\n)+)|(.+)\n)/m.exec(concurrency(name));
   assert.ok(text, `${name}'s concurrency has a group`);
   const template = (text[1] ?? text[2]).trim().replace(/\s*\n\s*/g, " ");
   const endsWith = (s: unknown, end: string) => String(s).toLowerCase().endsWith(end.toLowerCase());
   // `||`, `&&` and the quoted strings mean the same in JavaScript.
   return template.replace(/\$\{\{(.+?)\}\}/g, (_, expression) =>
-    String(new Function("github", "matrix", "endsWith", `return (${expression});`)({ run_number: String(run_number) }, { command }, endsWith)));
+    String(new Function("github", "matrix", "endsWith", `return (${expression});`)({ run_number: String(run_number) }, matrix, endsWith)));
 }
 
 const RUNS = Array.from({ length: 200 }, (_, i) => 1800 + i);
 
 /** Every group the job can be in, each of which one job at a time runs in. */
-function groups(name: string, command?: string): Set<string> {
-  const each = RUNS.map((run) => group(name, run, command));
+function groups(name: string, matrix: { command?: string; app?: string }): Set<string> {
+  const each = RUNS.map((run) => group(name, run, matrix));
   const all = new Set(each);
   for (const g of all) {
     assert.ok(each.filter((other) => other === g).length <= 0.3 * RUNS.length, `${g} is given no more than 3 of 10 runs`);
@@ -79,24 +110,30 @@ function groups(name: string, command?: string): Set<string> {
   return all;
 }
 
-test("At most 4 of Windows's jobs run at once, and the others wait for them", () => {
-  assert.equal(groups("other").size, WINDOWS_CAP);
+const LINUX = ["clippy", "test-gasho", "test-canary"].map((command) => ({ command }));
+const WINDOWS = ["gasho", "canary"].map((app) => ({ app }));
+const distinct = (all: Set<string>[]) => new Set(all.flatMap((g) => [...g])).size;
+
+test("At most 4 of each of Windows's checks run at once, and the others wait for them", () => {
+  const all = WINDOWS.map((matrix) => groups("other", matrix));
+  for (const g of all) assert.equal(g.size, WINDOWS_CAP / WINDOWS.length);
+  assert.equal(distinct(all), WINDOWS_CAP);
   // The default, `single`, would cancel the job already waiting; `max` is not allowed with a cancel-in-progress.
   assert.match(concurrency("other"), /^queue: max$/m);
   assert.doesNotMatch(concurrency("other"), /cancel-in-progress/);
 });
 
-test("At most 8 of Linux's clippy and test jobs run at once, and the others wait for them", () => {
-  const [clippy, tests] = [groups("linux", "clippy"), groups("linux", "test")];
-  assert.equal(clippy.size, tests.size);
-  assert.ok(new Set([...clippy, ...tests]).size <= LINUX_CAP);
+test("At most 4 of each of Linux's checks run at once, and the others wait for them", () => {
+  const all = LINUX.map((matrix) => groups("linux", matrix));
+  for (const g of all) assert.equal(g.size, LINUX_CAP / LINUX.length);
+  assert.equal(distinct(all), LINUX_CAP);
   assert.match(concurrency("linux"), /^queue: max$/m);
   assert.doesNotMatch(concurrency("linux"), /cancel-in-progress/);
 });
 
 test("No heavy job waits for one of another kind, those of its own run included", () => {
-  const all = [groups("linux", "clippy"), groups("linux", "test"), groups("other")];
-  assert.equal(new Set(all.flatMap((g) => [...g])).size, all.reduce((sum, g) => sum + g.size, 0));
+  const all = [...LINUX.map((matrix) => groups("linux", matrix)), ...WINDOWS.map((matrix) => groups("other", matrix))];
+  assert.equal(distinct(all), all.reduce((sum, g) => sum + g.size, 0));
 });
 
 test("A newer push to a pull request still cancels its older run, and main's runs are all kept", () => {
@@ -119,7 +156,7 @@ test("The checks the ruleset requires keep their names, and only the heavy jobs 
 });
 
 test("macOS's and Windows's jobs check both apps too", () => {
-  assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
+  assert.match(job("other"), /\n    name: windows-x64 \(\$\{\{ matrix\.app \}\}\)\n    runs-on: windows-latest\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
     for (const run of [
       "cargo clippy --workspace --all-targets --locked -- -D warnings",
