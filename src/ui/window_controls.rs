@@ -1323,8 +1323,32 @@ mod window_tests {
     fn on_windows_a_screen_of_its_own_is_dragged_by_what_is_empty_and_by_nothing_pressed_or_typed_in() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, true, 3, 1100.);
-        // Low, for what each holds to be scrolled up to the window's top.
-        cx.simulate_resize(size(px(1100.), px(300.)));
+        // With something pressed on each.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({
+                    "id": "m1", "name": "box", "connected": true, "sessions": [],
+                    "canAutomations": true, "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}],
+                }))
+                .unwrap(),
+            ]
+            .into();
+            live.machines.received = true;
+            let run = super::super::automations::RunRow {
+                machine: "m1".into(),
+                run: serde_json::from_value(json!({
+                    "id": "p1", "automationId": "a1", "name": "ci-fix", "at": 0, "event": {"kind": "manual", "at": 0},
+                }))
+                .unwrap(),
+            };
+            root.automations
+                .update(cx, |automations, _| automations.page.runs = Some(vec![run]));
+        });
+        // Low, for all that each holds to be scrolled up to the window's top, however little it is.
+        cx.simulate_resize(size(px(1100.), px(120.)));
         let mut seen = 0;
         for (route, _) in screens() {
             go(&root, cx, route.clone());
@@ -1344,7 +1368,7 @@ mod window_tests {
                 }
                 pressed += told::swept(cx, left, px(1100.)).1;
                 cx.simulate_event(ScrollEvent {
-                    position: point(left + px(200.), px(200.)),
+                    position: point(left + px(200.), px(60.)),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
                     ..Default::default()
                 });

@@ -145,7 +145,9 @@ fn a_setting_of_a_plugin_is_typed_in_over_the_keyboard() {
     settle(&root, cx);
     to_end(&root, cx, &scroll);
     let field = root.read_with(cx, |root, cx| {
-        let last = root.additional_fields().find(|field| field.read(cx).text() == "値 29");
+        let last = root
+            .additional_fields(cx)
+            .find(|field| field.read(cx).text() == "値 29");
         last.cloned().expect("the last setting has its field")
     });
     assert_brought_over(&root, cx, &field, &scroll);

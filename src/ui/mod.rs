@@ -2774,7 +2774,7 @@ pub struct Root {
     pressed_notification: Option<String>,
     settings: settings::Settings,
     accounts: accounts::Accounts,
-    automations: automations::Automations,
+    automations: Entity<automations::AutomationsView>,
     reactions: reactions::Reactions,
     chat_text_size: u16,
     notify: config::Notify,
@@ -2923,6 +2923,10 @@ impl Root {
             let root = cx.weak_entity();
             cx.new(|cx| devices::DevicesView::new(root, cx))
         };
+        let automations = {
+            let root = cx.weak_entity();
+            cx.new(|cx| automations::AutomationsView::new(root, cx))
+        };
         let device_name = devices.read(cx).name.clone();
         cx.subscribe_in(&device_name, window, |this, _, event, window, cx| {
             this.device_name_event(event, window, cx)
@@ -3046,7 +3050,7 @@ impl Root {
             pressed_notification: None,
             settings,
             accounts: accounts::Accounts::default(),
-            automations: automations::Automations::new(cx),
+            automations,
             reactions,
             chat_text_size,
             notify,
@@ -3284,7 +3288,8 @@ impl Root {
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
         self.accounts.connection_lost();
-        self.automations.connection_lost();
+        self.automations
+            .update(cx, |automations, _| automations.page.connection_lost());
         self.reactions_connection_lost();
         self.sidebar.placing.clear();
         self.run(cx, logout, move |this, result, cx| match result {
@@ -3562,7 +3567,8 @@ impl Root {
                 self.plugins.connection_lost();
                 self.settings.connection_lost();
                 self.accounts.connection_lost();
-                self.automations.connection_lost();
+                self.automations
+                    .update(cx, |automations, _| automations.page.connection_lost());
                 self.reactions_connection_lost();
                 self.chat_disconnected(cx);
             }
@@ -3671,7 +3677,9 @@ impl Root {
                 }) = &message
                 {
                     self.accounts.result(&live.machines.list, machine, request_id, result);
-                    self.automations.result(machine, request_id, result);
+                    self.automations.update(cx, |automations, _| {
+                        automations.page.result(machine, request_id, result);
+                    });
                     live.remember_starting(machine, result, cx.background_executor().now());
                 }
                 for machine in live.machines.take_stale() {
@@ -4000,7 +4008,7 @@ impl Root {
         if let Some(stop) = self.files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
-        let page = self.chat_stops().unwrap_or(&self.automations.stops);
+        let page = self.chat_stops().unwrap_or(&self.automations.read(cx).page.stops);
         if let Some(stop) = page.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
@@ -6097,7 +6105,7 @@ impl Render for Root {
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
             && !self.code_focused(window, cx)
             && !self
-                .additional_fields()
+                .additional_fields(cx)
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
             && !self.panel_image_focused(window)
             && !self.new_file_button_focused(window)
@@ -6290,11 +6298,9 @@ impl Render for Root {
             }
             // The list of the Reactions and a conversation, in place of the 「自動処理」 screen (4rtofl/Gasho.Epic#823).
             (Route::Automations, _, _) if reactions::shown(live) => {
-                reactions::render(self, live, f32::from(room.width), main_width, cx)
+                reactions::render(self, live, f32::from(room.width), cx)
             }
-            (Route::Automations, _, _) => {
-                automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
-            }
+            (Route::Automations, _, _) => self.parts.screen(),
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
@@ -7164,7 +7170,8 @@ impl Root {
             self.set_value(SETTINGS_QUERY, "", cx);
         }
         if entering_automations {
-            self.automations.enter(reactions_shown, cx);
+            self.automations
+                .update(cx, |automations, cx| automations.page.enter(reactions_shown, cx));
             self.sync_automation_runs(cx);
         }
         // The Reactions' screen opens the conversation it shows, which went as the route changed.
@@ -7564,7 +7571,7 @@ impl Root {
             .any(|button| button.is_focused(window))
     }
 
-    fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+    fn additional_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
         let settings_over = trial::settings_modal_open(self);
         // An image or a file open on the screen lies under them.
         let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
@@ -7598,7 +7605,7 @@ impl Root {
             )
             .chain(
                 (unobscured && self.automations_open())
-                    .then(|| self.automations.inputs())
+                    .then(|| self.automations.read(cx).page.inputs())
                     .into_iter()
                     .flatten(),
             )
@@ -7657,7 +7664,7 @@ impl Root {
             .visible_fields(cx)
             .iter()
             .map(|&i| &self.inputs[i])
-            .chain(self.additional_fields())
+            .chain(self.additional_fields(cx))
             .find(|field| field.read(cx).focus_handle(cx).is_focused(window))
             .or_else(|| self.dialog_focus.focused_repo_field(window, cx))
             .map(|field| field.read(cx).is_composing());
@@ -10500,7 +10507,10 @@ mod tests {
             pressed_notification: None,
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),
-            automations: automations::Automations::new(cx),
+            automations: {
+                let root = cx.weak_entity();
+                cx.new(|cx| automations::AutomationsView::new(root, cx))
+            },
             reactions: reactions::Reactions::default(),
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),

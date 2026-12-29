@@ -1334,7 +1334,7 @@ impl Root {
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window))
             || self
-                .additional_fields()
+                .additional_fields(cx)
                 .any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
         {
             return false;

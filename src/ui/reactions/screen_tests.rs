@@ -61,7 +61,7 @@ fn set_up(live: &mut Live, can: bool) {
 
 /// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
 /// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
-pub(super) fn window(
+pub(in crate::ui) fn window(
     app: &mut TestAppContext,
     width: f32,
     can: bool,
@@ -1219,7 +1219,9 @@ fn in_gasho_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_canno
     assert!(at(cx, "automation-card-m1-a1").is_some());
     assert!(at(cx, "automation-card-m1-a2").is_some(), "the draft's");
     let errors = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
-        root.read_with(cx, |root, _| root.automations.error("m1", id).map(str::to_owned))
+        root.read_with(cx, |root, cx| {
+            root.automations.read(cx).page.error("m1", id).map(str::to_owned)
+        })
     };
     let draft = at(cx, "automation-switch-m1-a2").expect("the draft's switch");
     cx.simulate_click(draft.center(), Modifiers::none());
