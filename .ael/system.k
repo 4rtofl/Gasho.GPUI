@@ -204,6 +204,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/cloneable.rs")
         impl.glob("crates/core/src/dashboard.rs")
         impl.glob("crates/core/src/devices_cards.rs")
+        impl.glob("crates/core/src/file_editor.rs")
         impl.glob("crates/core/src/file_router.rs")
         impl.glob("crates/core/src/github_refs.rs")
         impl.glob("crates/core/src/graph_layout.rs")

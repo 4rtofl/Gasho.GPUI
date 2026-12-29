@@ -31,6 +31,7 @@ pub mod devices_cards;
 pub mod digits;
 pub mod edition;
 pub mod emoji;
+pub mod file_editor;
 pub mod file_router;
 pub mod file_text;
 pub mod folders;
