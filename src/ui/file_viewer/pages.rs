@@ -36,7 +36,7 @@ const _: () = assert!(MAX_SIDE as u64 * MAX_SIDE as u64 * 4 <= MAX_ANSWER);
 const UNWANTED_FOR: Duration = Duration::from_secs(1);
 
 /// The stack of the thread that draws, which nested contents fill: as large on every OS.
-const STACK: usize = 16 * 1024 * 1024;
+pub(super) const STACK: usize = 16 * 1024 * 1024;
 
 /// How wide and high a page is, in points (1/72 inch).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

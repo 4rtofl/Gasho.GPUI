@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage, RgbaImage};
 use oxml_layout::font::WHOLE;
 
-use super::super::pages::Part;
+use super::super::pages::{Part, STACK};
 use super::super::pdf;
 use super::*;
 
@@ -71,9 +71,19 @@ fn on_machine<T>(fonts: &[Vec<u8>], made: impl FnOnce(office::Fonts) -> T) -> T 
     made
 }
 
+/// What `made` gives with the stack that the process that reads a file has: rpptx, as the tests are built, takes more than
+/// the thread of a test has.
+fn on_its_stack<T: Send>(made: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK);
+        let made = thread.spawn_scoped(scope, made).unwrap().join();
+        made.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 /// The PDF of the pptx `bytes` on such a machine.
 fn pdf_on_machine(fonts: &[Vec<u8>], bytes: Vec<u8>) -> Vec<u8> {
-    on_machine(fonts, |machine| pdf_in(bytes, || machine)).unwrap()
+    on_its_stack(|| on_machine(fonts, |machine| pdf_in(bytes, || machine))).unwrap()
 }
 
 /// The names of the fonts in `pdf`, each with its weight at its end where that is not the font's own.
@@ -240,8 +250,7 @@ fn a_pptx_with_comments_is_opened() {
             }
         }
     });
-    let pdf = on_machine(&[], |machine| pdf_in(deck, || machine));
-    assert!(pdf.is_ok_and(|pdf| pdf.starts_with(b"%PDF")));
+    assert!(pdf_on_machine(&[], deck).starts_with(b"%PDF"));
 }
 
 /// What is in the middle of the picture on the first slide with `file` in its place: blue, green and red.
@@ -1461,18 +1470,15 @@ fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
     spoiled[outlines..outlines + 4].copy_from_slice(b"glyx");
     let deck = || Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
     // 「」 is what the theme of this file asks for its Japanese.
-    assert!(
+    assert!(on_its_stack(|| {
         deck()
             .to_pdf_deterministic_with_fonts(&[("", spoiled.as_slice())])
             .is_err()
-    );
+    }));
     let own = office::own_font(LAST_RESORT).map(|font| (LAST_RESORT.to_owned(), font));
     let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
-    assert!(
-        drawn(deck(), &Pictures::default(), &Texts::default(), &fonts)
-            .unwrap()
-            .starts_with(b"%PDF")
-    );
+    let pdf = on_its_stack(|| drawn(deck(), &Pictures::default(), &Texts::default(), &fonts).unwrap());
+    assert!(pdf.starts_with(b"%PDF"));
 }
 
 /// `font` with an axis for its weight, on which what is drawn in it is at `its`, from `least` to `most`.
@@ -1507,9 +1513,13 @@ fn text_that_is_not_bold_is_drawn_in_the_regular_of_a_font_of_many_weights() {
     let [font, _] = office::own_font(LAST_RESORT);
     let names = |weights: [u32; 3]| -> BTreeSet<String> {
         let font = of_weights(&font, weights);
-        let deck = Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
+        let deck = include_bytes!("../../../../tests/fixtures/slides/deck.pptx");
         // 「」 is what the theme of this file asks for its Japanese.
-        fonts_of(&deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap())
+        let pdf = on_its_stack(|| {
+            let deck = Presentation::from_bytes(deck).unwrap();
+            deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap()
+        });
+        fonts_of(&pdf)
     };
     let (own, regular) = ("ArialUnicodeMS", "ArialUnicodeMS-wght400");
     let thin = names([100, 100, 900]);
@@ -2749,7 +2759,7 @@ fn a_picture_laid_side_by_side_that_is_miles_wide_is_drawn() {
         put(package, slide, "<p:cSld>", &behind);
         Pictures::taken_from(package);
     });
-    assert!(Presentation::from_bytes(&deck).is_ok());
+    assert!(on_its_stack(|| Presentation::from_bytes(&deck).is_ok()));
 }
 
 #[test]
