@@ -461,5 +461,7 @@ fn the_tags_typed_are_split_and_each_kept_once() {
         split_tags(" 高速、 調査,高速 ，、\u{3000}計画"),
         ["高速", "調査", "計画"]
     );
+    // The Arabic comma, which the field is filled in with where that is the language.
+    assert_eq!(split_tags("بحث، مراجعة ،"), ["بحث", "مراجعة"]);
     assert!(split_tags(" 、").is_empty());
 }

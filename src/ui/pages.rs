@@ -257,10 +257,10 @@ fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> 
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
-    let place = format!("{} · {}", entry.machine_name, entry.path);
+    let place = i18n::in_a_row([&entry.machine_name, &entry.path]);
     match &entry.name {
         None => place,
-        Some(_) => format!("{} · {place}", entry.origin()),
+        Some(_) => i18n::in_a_row([entry.origin().as_str(), &entry.machine_name, &entry.path]),
     }
 }
 

@@ -456,7 +456,7 @@ fn session_row(
     let name = display_name(session);
     let description = listed.description.clone();
     let tip = look.collapsed.then(|| match &description {
-        Some(description) => format!("{name} · {description}"),
+        Some(description) => i18n::in_a_row([&name, description]),
         None => name.clone(),
     });
     let background = if machine.connected { session.background.len() } else { 0 };

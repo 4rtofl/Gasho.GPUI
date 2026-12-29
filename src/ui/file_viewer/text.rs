@@ -23,7 +23,7 @@ use super::super::pick_text::Pick;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::theme::MONO;
 use super::super::touch::ScrollsDown as _;
-use super::super::{Detail, Root};
+use super::super::{Detail, Root, reading};
 
 /// How far an arrow scrolls the text, a list or the pages, and how much of what is seen of it Page Down does, as Chromium.
 pub(super) const ARROW: f32 = 40.;
@@ -176,7 +176,7 @@ impl TextPane {
                 .into_any_element()
         } else {
             self.markdown_picks.clear();
-            self.lines(files.wrap, true, cx)
+            reading::left_to_right(self.lines(files.wrap, true, cx))
         };
         div()
             .id("file-viewer-text")

@@ -235,7 +235,7 @@ pub(super) fn render(
                         .font_family(MONO)
                         .tw_text_xs()
                         .tooltip(tooltip::text(d.cwd.clone()))
-                        .child(mono_text(format!("{} · {}", d.machine_name, d.cwd))),
+                        .child(mono_text(i18n::in_a_row([&d.machine_name, &d.cwd]))),
                 ),
         )
         .child(

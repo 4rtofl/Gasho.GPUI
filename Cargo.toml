@@ -198,23 +198,24 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
 # gpui 0.3.0 on crates.io does not forward touchscreen input on Wayland or Windows, hit-tests Windows custom titlebar
 # controls using the last mouse position (4rtofl/Gasho.Epic#1934, 4rtofl/Gasho.Epic#1985), does not emit
-# TouchPhase::Started/Ended for Wayland finger scroll (4rtofl/Gasho.Epic#1988), and lets the candidates of a Windows IME
-# cover the line being typed (4rtofl/Gasho.Epic#1992): this pins 4rtofl/gpui's v0.3.0-touch-ime (Wayland
+# TouchPhase::Started/Ended for Wayland finger scroll (4rtofl/Gasho.Epic#1988), lets the candidates of a Windows IME
+# cover the line being typed (4rtofl/Gasho.Epic#1992), and does not lay windows out from right to left
+# (4rtofl/Gasho.Epic#1310): this pins 4rtofl/gpui's v0.3.0-rtl, whose FORK.md lists what it changes (Wayland
 # zed-industries/gpui#446 + AxisStop touch phases, Windows WM_NCHITTEST zed-industries/gpui#814, Windows WM_POINTER*
-# touch support zed-industries/gpui#1227, and the caret's rectangle for the IME, zed-industries/gpui#165). To be taken
+# touch support zed-industries/gpui#1227, the caret's rectangle for the IME, zed-industries/gpui#165, and right-to-left windows). To be taken
 # out once crates.io has a gpui release with these fixes. Separate tables so scripts/web.ts can still append
 # `[patch.crates-io]` once.
 [patch.crates-io.gpui]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [patch.crates-io.gpui_platform]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [patch.crates-io.gpui_platform_web]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"
