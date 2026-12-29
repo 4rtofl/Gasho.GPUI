@@ -477,9 +477,12 @@ pub struct SlashView {
 /// What the screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
-    /// The top of the conversation's column is the window's top right, where the window's buttons are
-    /// ([`super::window_controls`]): the window is wide, and no panel is beside the conversation.
+    /// The row of the tabs is at the window's top right, where the window's buttons are ([`super::window_controls`]): the
+    /// window is wide.
     pub controls_room: bool,
+    /// The panel beside the conversation, or over it, where it is under the row of the tabs, which then goes on over it:
+    /// where the window has its buttons at its top right. Elsewhere [`super::Root`] lays it out beside all of this.
+    pub under_tabs: Option<AnyElement>,
     /// The window is narrower than a computer's screen: the top bar has the session's name, its state and the
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
@@ -576,18 +579,15 @@ pub fn render(
     live: &Live,
     detail: &Detail,
     inputs: &[Entity<TextInput>],
-    view: View<'_>,
+    mut view: View<'_>,
     transcript: AnyElement,
     footer_room: footer::Room,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let open = live.open_session();
-    div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .flex_col()
+    let panel = view.under_tabs.take();
+    let column = || div().flex_1().min_w_0().h_full().flex().flex_col();
+    let tabs = column()
         .when_some(view.outside_banner.clone(), |b, banner| {
             b.child(session_tabs::render_outside_banner(banner, view.controls_room, cx))
         })
@@ -601,8 +601,9 @@ pub fn render(
             view.controls_room,
             view.narrow,
             cx,
-        ))
-        .when(view.header_open, |b| {
+        ));
+    let under = |b: Div| {
+        b.when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, &view, cx))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
@@ -622,6 +623,19 @@ pub fn render(
             };
             b.child(footer::render(live, machine, session, &footer, cx))
         })
+    };
+    match panel {
+        None => under(tabs),
+        Some(panel) => tabs.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(under(column()))
+                .child(panel),
+        ),
+    }
 }
 
 /// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them.

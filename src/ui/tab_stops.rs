@@ -604,14 +604,20 @@ impl Root {
     }
 
     /// Moves the focus into an image or a file as it opens over the window ([`Self::focus_into_viewer`]), and back to what
-    /// had it as it closes, as gasho-web's dialog does.
+    /// had it as it closes, as gasho-web's dialog does; as one opened from another file comes or closes, to a control
+    /// there.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        // What is over the Viewer keeps the keys until it closes.
+        let covered = self.palette.is_some() || self.modal_open() || trial::plugin_dialog_open(self);
         let Some(detail) = self.detail_mut() else {
             return;
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
+                if !covered && let Some(control) = trial::file_viewer_focus(detail) {
+                    window.focus(&detail.viewer_stops.get(control, cx), cx);
+                }
                 return;
             }
             detail.viewer_opener = Some(focused);

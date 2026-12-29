@@ -132,12 +132,14 @@ test("the same series with no change in the sources releases nothing", async () 
 
 for (const [name, file] of [
   ["build.rs", "build.rs"],
+  ["a crate of crates/", "crates/core/src/lib.rs"],
   ["how the app is signed", "scripts/sign.ts"],
   ["the entitlements the app is signed with", "scripts/gasho-gpui.entitlements"],
   ["how the app is put together", "scripts/app.ts"],
 ]) {
   test(`a change of ${name} alone (${file}) releases z + 1`, async () => {
     const { root, git } = repo(["gpui-v1.8.0"]);
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), "changed\n");
     git("add", file);
     git("commit", "-q", "-m", `change ${file}`);
