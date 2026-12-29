@@ -62,8 +62,11 @@ pub(super) fn page() -> Allow {
     })
 }
 
+/// Whether the app runs in a page.
+pub(super) const ON_WEB: bool = cfg!(target_family = "wasm");
+
 /// Whether the app runs on a phone's platform, in a page or on Android, whose one window alone says whether it is used.
-pub(super) const ONE_WINDOW: bool = cfg!(any(target_family = "wasm", target_os = "android"));
+pub(super) const ONE_WINDOW: bool = ON_WEB || cfg!(target_os = "android");
 
 /// Whether the app is in front, where it shows no notification. With [`ONE_WINDOW`] that is whether its window is used
 /// (`Root::window_active`): gpui_platform_web 0.3.0 has its window as the active one until it is closed, also while the
