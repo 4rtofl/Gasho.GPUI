@@ -484,7 +484,7 @@ impl Root {
 
     /// Whether a file is being edited and not saved (gasho-web's `hasUnsavedFiles`).
     pub(super) fn unsaved_files(&self, cx: &App) -> bool {
-        self.dock.read(cx).files.drafts.unsaved()
+        self.dock.read(cx).files.drafts.unsaved(cx)
     }
 
     /// Asks, while a file is being edited and not saved, whether to leave it, as gasho-web's `beforeunload` has

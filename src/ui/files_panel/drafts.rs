@@ -86,9 +86,15 @@ impl Drafts {
         })
     }
 
-    /// Whether a file is being edited and not saved.
-    pub(super) fn unsaved(&self) -> bool {
+    /// Whether a file is being edited and not saved, also by what the controller is yet to be told.
+    pub(super) fn unsaved(&self, cx: &App) -> bool {
         self.controller.leaving() == Leaving::Ask
+            // Else the text it has of each is the file's own.
+            || self.editors.iter().any(|(key, editor)| {
+                let input = editor.input.read(cx);
+                editor.told != input.version()
+                    && (self.controller.draft(key)).is_some_and(|draft| draft.text() != input.text())
+            })
     }
 
     /// Tells the controller what was typed since it was last told. The fields tell of it once what changed them is done

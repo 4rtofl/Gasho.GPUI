@@ -391,18 +391,36 @@ fn a_connection_lost_while_a_file_is_saved_says_so_and_its_late_answer_is_not_ta
     assert_eq!(editing(&root, cx, NOTES), Some(lost));
 }
 
+// A 401 to the connection opened again comes as the same event as a 4401.
 #[test]
-fn a_file_being_saved_as_the_registration_ends_stays_with_why() {
+fn a_file_being_saved_as_the_registration_ends_is_saved_again_once_registered_with_its_server() {
     let mut app = TestAppContext::single();
     let (root, cx, next) = notes(&mut app, "after");
     save(&root, cx);
     sent(&next);
+    let device = root.read_with(cx, |root, _| root.connection.connected_for_test().clone());
     root.update(cx, |root, cx| root.ws_event(ws::Event::Unauthorized, cx));
     let lost = Editing {
         error: Some(result_lost().into()),
         ..typed("after")
     };
+    assert_eq!(editing(&root, cx, NOTES).as_ref(), Some(&lost));
+
+    let (url, next) = ws_hub(&["file.get", "file.write"]);
+    root.update(cx, |root, cx| {
+        root.register_for_test(device, cx);
+        connect_for_test(root, &url, cx);
+        root.restoring = false;
+    });
+    lists(&root, cx, true, json!([session("s1", &[])]));
+    root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+    opens(&root, cx, &next, NOTES, json!({}));
     assert_eq!(editing(&root, cx, NOTES), Some(lost));
+    click(cx, "save-panel-file");
+    let (request, text, base) = sent(&next);
+    assert_eq!((&*text, base.as_deref()), ("after", Some("h1")));
+    answers(&root, cx, &request, written("h2"));
+    assert_eq!(editing(&root, cx, NOTES), Some(saved("after")));
 }
 
 // The file changed since it was opened.
@@ -563,6 +581,19 @@ fn a_file_left_while_it_is_saved_ends_once_it_is_unless_more_was_typed() {
             assert_eq!(shown.text, "before", "the file open is another");
         });
     }
+}
+
+// As in [`the_last_letter_typed_is_saved`]: else it is lost without a question.
+#[test]
+fn the_last_letter_typed_is_asked_about() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _next) = notes(&mut app, "before");
+    let field = editor(&root, cx);
+    root.update(cx, |root, cx| {
+        assert!(!root.unsaved_files(cx));
+        field.update(cx, |field, cx| field.set_text("before!", cx));
+        assert!(root.unsaved_files(cx));
+    });
 }
 
 #[test]
