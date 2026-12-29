@@ -47,6 +47,12 @@ fn laid(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
+fn press(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = laid(cx, selector).center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+}
+
 /// 4rtofl/Gasho.GPUI#1070 (1).
 #[test]
 fn the_header_is_one_row_of_where_the_session_is_its_state_its_use_and_the_buttons() {
@@ -98,17 +104,14 @@ fn several_repositories_are_picked_from_where_the_repository_s_name_is() {
         assert!(cx.debug_bounds("meta-repo").is_none());
         assert!(laid(cx, "meta-repos").right() <= laid(cx, "meta-branches").left());
         for open in [true, false] {
-            cx.simulate_click(laid(cx, "meta-repos").center(), Default::default());
-            cx.run_until_parked();
+            press(cx, "meta-repos");
             assert_eq!(cx.debug_bounds("repos-popover").is_some(), open, "{width}");
             // Longer than the press that closed it is minded for.
             std::thread::sleep(std::time::Duration::from_millis(310));
         }
     }
-    cx.simulate_click(laid(cx, "meta-repos").center(), Default::default());
-    cx.run_until_parked();
-    cx.simulate_click(laid(cx, "repo-pick-0").center(), Default::default());
-    cx.run_until_parked();
+    press(cx, "meta-repos");
+    press(cx, "repo-pick-0");
     assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/o/a"));
     assert!(cx.debug_bounds("repos-popover").is_none());
 }

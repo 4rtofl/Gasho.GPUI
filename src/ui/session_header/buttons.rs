@@ -141,7 +141,7 @@ pub(in crate::ui) fn buttons(
         }),
     };
     // gasho-daemon 0.11 reads and writes the files of the session's folder.
-    let files = daemon_at_least(machine.daemon_version.as_deref(), 0, 11).then(|| HeaderButton::Files {
+    let files = daemon_at_least(machine.daemon_version.as_deref(), 0, 11).then_some(HeaderButton::Files {
         lit: matches!(open, SidePanel::Folder { .. } | SidePanel::File { .. }),
     });
     let test = terminal::added(TERMINAL_TEST, plugins).then_some(HeaderButton::TerminalTest);
