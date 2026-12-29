@@ -6,6 +6,17 @@
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1). On a computer it reads its own releases as well, to update itself
 //! (`self_update`).
 
+// A build without --workspace (the release's) takes gasho-gpui-core's features from the root's alone (Cargo.toml): one not
+// passed on would make a Gasho Canary with Gasho's core, which no check with --workspace sees.
+const _: () = assert!(
+    gasho_gpui_core::CANARY == cfg!(feature = "canary"),
+    "gasho-gpui and gasho-gpui-core differ in the feature canary: pass it on in Cargo.toml"
+);
+const _: () = assert!(
+    gasho_gpui_core::JUST_CHAT == cfg!(feature = "just-chat"),
+    "gasho-gpui and gasho-gpui-core differ in the feature just-chat: pass it on in Cargo.toml"
+);
+
 pub mod api_account;
 pub mod app_badge;
 #[cfg(not(target_family = "wasm"))]

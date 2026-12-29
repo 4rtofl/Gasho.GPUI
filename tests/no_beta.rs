@@ -25,6 +25,34 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The sources of the app under `root`, each file that says a word of Beta features, with the word.
+fn saying_beta(root: &Path) -> Vec<(PathBuf, &'static str)> {
+    let words = [
+        "beta_enabled",
+        "beta_features",
+        "\"beta.set\"",
+        "\"server.channel.set\"",
+        "BetaInfo",
+        "StableConfirm",
+        "release_channel",
+        "Beta 機能",
+    ];
+    let mut found = Vec::new();
+    for path in ["src", "plugins", "crates"]
+        .iter()
+        .flat_map(|dir| sources(&root.join(dir)))
+    {
+        let text = fs::read_to_string(&path).unwrap();
+        found.extend(
+            words
+                .iter()
+                .filter(|word| text.contains(**word))
+                .map(|word| (path.clone(), *word)),
+        );
+    }
+    found
+}
+
 // 「Stable と Canary のどちらにも、`beta_enabled` の分岐と『Beta 機能』の画面、Beta・Stable の切り替えが無い」
 #[test]
 fn no_source_turns_on_beta_features_nor_switches_the_channel() {
@@ -36,25 +64,25 @@ fn no_source_turns_on_beta_features_nor_switches_the_channel() {
     ] {
         assert!(!root.join(gone).exists(), "{gone} is gone");
     }
-    let words = [
-        "beta_enabled",
-        "beta_features",
-        "\"beta.set\"",
-        "\"server.channel.set\"",
-        "BetaInfo",
-        "StableConfirm",
-        "release_channel",
-        "Beta 機能",
-    ];
-    for path in sources(&root.join("src"))
-        .into_iter()
-        .chain(sources(&root.join("plugins")))
-    {
-        let text = fs::read_to_string(&path).unwrap();
-        for word in words {
-            assert!(!text.contains(word), "{} says {word}", path.display());
-        }
+    assert_eq!(saying_beta(root), []);
+}
+
+// 4rtofl/Gasho.GPUI#877, 7.
+#[test]
+fn a_word_of_beta_features_is_found_in_every_folder_of_the_apps_sources() {
+    let root = std::env::temp_dir().join(format!("gasho-gpui-no-beta-{}", std::process::id()));
+    for dir in ["src", "plugins/a/src", "crates/a/src"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("lib.rs"), "// Nothing.\n").unwrap();
     }
+    assert_eq!(saying_beta(&root), []);
+    for dir in ["src", "plugins/a/src", "crates/a/src"] {
+        let file = root.join(dir).join("lib.rs");
+        fs::write(&file, "fn beta_enabled() {}\n").unwrap();
+        assert_eq!(saying_beta(&root), [(file.clone(), "beta_enabled")]);
+        fs::write(&file, "// Nothing.\n").unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
 }
 
 // The app says what it takes, and nothing of Beta features.
