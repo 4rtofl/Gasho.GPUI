@@ -7,14 +7,12 @@
 
 use std::time::Duration;
 
+use gasho_gpui::connection_controller::RETRY_EVERY;
 use gasho_gpui::hub::Error;
 use gasho_gpui::session;
 use gpui::{App, Context, Task};
 
 use super::{Root, Screen, URL};
-
-/// How long the Gasho server is left alone between two tries (gasho-web's `retryLater(start, 5000)`).
-pub(super) const RETRY_EVERY: Duration = Duration::from_secs(5);
 
 /// The server tried again by itself while [`Screen::Retry`] shows. Dropped, it no longer is.
 pub(super) struct Retrying {

@@ -179,6 +179,7 @@ use gasho_gpui::app_badge::AppBadge;
 use gasho_gpui::attachment::{self, AttachmentQueue, IncomingFile};
 use gasho_gpui::cloneable::Cloneable;
 use gasho_gpui::config;
+use gasho_gpui::connection_controller::RETRY_EVERY;
 use gasho_gpui::emoji;
 use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices};
@@ -2884,7 +2885,7 @@ impl Root {
                 // The screen's heading says that nothing answers.
                 self.message = (e != Error::Unreachable).then(|| e.to_string().into());
                 self.screen = Screen::Retry;
-                self.retry_later(self.value(URL, cx), reconnect::RETRY_EVERY, cx);
+                self.retry_later(self.value(URL, cx), RETRY_EVERY, cx);
             }
         }
     }
