@@ -1150,7 +1150,6 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
         Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
-        #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
         #[cfg(feature = "canary")]
         Route::Plugin(place) => super::plugin_view::pages::sidebar_page(place),

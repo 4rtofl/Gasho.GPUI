@@ -11,10 +11,6 @@ const _: () = assert!(
     gasho_gpui_core::CANARY == cfg!(feature = "canary"),
     "gasho-gpui and gasho-gpui-core differ in the feature canary: pass it on in Cargo.toml"
 );
-const _: () = assert!(
-    gasho_gpui_core::JUST_CHAT == cfg!(feature = "just-chat"),
-    "gasho-gpui and gasho-gpui-core differ in the feature just-chat: pass it on in Cargo.toml"
-);
 
 pub use gasho_gpui_core::*;
 

@@ -4,9 +4,8 @@
 
 use std::borrow::Cow;
 
-use gasho_gpui_just_chat::JustChat;
-
 use crate::i18n;
+use crate::just_chat::JustChat;
 use crate::plugin::{PluginDaemonState, PluginInfo, installed_builtin};
 use crate::state::{MachineInfo, SessionProfile};
 

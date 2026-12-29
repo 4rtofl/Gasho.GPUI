@@ -113,13 +113,7 @@ libc = "0.2"
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gasho-gpui-test-support = { path = "../test-support" }
 
-[dependencies.gasho-gpui-just-chat]
-path = "../../plugins/just-chat"
-optional = true
-
-# The root's of the same names, which turn these on (../../Cargo.toml). The root does not build with others.
+# The root's of the same name, which turns this on (../../Cargo.toml). The root does not build with others.
 [features]
-default = ["just-chat"]
-just-chat = ["dep:gasho-gpui-just-chat"]
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
 canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
