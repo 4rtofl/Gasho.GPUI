@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Value, json};
 
 use super::{Dropped, FieldKind, NodeId, Part, Press, Tree};
+use crate::i18n;
 use crate::plugin_drafts::left_of;
 
 /// The most values of a node kept as told.
@@ -123,9 +124,12 @@ pub fn range_problem(kind: FieldKind, min: Option<f64>, max: Option<f64>, text: 
         return None;
     }
     Some(match (min, max) {
-        (Some(min), Some(max)) => format!("{min} から {max} までの数にしてください。"),
-        (Some(min), None) => format!("{min} 以上の数にしてください。"),
-        (None, Some(max)) => format!("{max} 以下の数にしてください。"),
+        (Some(min), Some(max)) => i18n::text_with(
+            "plugins-number-between",
+            [("min", min.to_string().into()), ("max", max.to_string().into())],
+        ),
+        (Some(min), None) => i18n::text_with("plugins-number-at-least", [("min", min.to_string().into())]),
+        (None, Some(max)) => i18n::text_with("plugins-number-at-most", [("max", max.to_string().into())]),
         (None, None) => return None,
     })
 }

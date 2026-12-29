@@ -5,6 +5,7 @@
 //! wasm-plugins in Gasho Canary: the views of plugins of plugin API 2 (`ui/plugin_view.rs`), and, on a computer, the app
 //! parts that draw them.
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
@@ -416,15 +417,14 @@ pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live) -> Option<Shar
     let Mode::Gasho { failed, .. } = root.session_list_mode(live) else {
         return None;
     };
-    let notice =
-        |name: String| format!("{name} の一覧を出せないので、worktree を並べています（理由はプラグインの画面に）。");
+    let notice = |name: String| i18n::text_with("sidebar-list-not-shown", [("plugin", name.into())]);
     failed.map(|name| notice(name).into())
 }
 
 /// Why the sidebar does not show the list of the sessions of `plugin`, for its detail.
 pub(in crate::ui) fn plugin_list_trouble(live: &Live, plugin: &str) -> Option<String> {
     let why = live.plugin_views.list.trouble(&live.machines.plugins, plugin)?;
-    Some(format!("サイドバーのセッションの一覧：{why}"))
+    Some(i18n::text_with("sidebar-list-trouble", [("why", why.into())]))
 }
 
 /// Whether the tabs over a session leave out the sessions, which the sidebar lists.
@@ -441,14 +441,13 @@ pub(in crate::ui) fn no_session(
     cx: &Context<Root>,
 ) -> Vec<AnyElement> {
     if !hides_session_tabs(live) {
-        return vec![super::NO_SESSION.into_any_element()];
+        return vec![i18n::text(super::NO_SESSION).into_any_element()];
     }
     let usable = !live.tab_launching() && machine.is_some_and(|m| m.connected && m.can_launch);
-    let button = dialogs::primary("worktree-launch", "この worktree で新しいセッションを起動", usable);
+    let button = dialogs::primary("worktree-launch", i18n::text("tabs-launch"), usable);
     let launch = usable.then(|| act(cx, |this: &mut Root, _, cx| this.launch_in_worktree(cx)));
     vec![
-        "この worktree にセッションはありません。新しいセッションを起動するか、上の行の左の履歴から過去の会話を開き直せます。"
-            .into_any_element(),
+        i18n::text("app-worktree-empty-without-tabs").into_any_element(),
         div()
             .flex()
             .child(tabs.stops.stop("worktree-launch", cx).button(button, launch))

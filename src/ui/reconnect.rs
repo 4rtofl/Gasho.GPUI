@@ -103,7 +103,7 @@ mod tests {
     use std::sync::mpsc::{self, Receiver};
     use std::thread;
 
-    use gasho_gpui::state::{HubToClient, NOT_CONNECTED, RESULT_LOST};
+    use gasho_gpui::state::{HubToClient, not_connected, result_lost};
     use gasho_gpui::ws;
     use gpui::{Entity, SharedString, TestAppContext, VisualTestContext, prelude::*};
     use serde_json::json;
@@ -399,7 +399,7 @@ mod tests {
             }),
         ];
         for (name, press) in presses {
-            assert_eq!(said_offline(app, *press).as_deref(), Some(NOT_CONNECTED), "{name}");
+            assert_eq!(said_offline(app, *press).as_deref(), Some(&*not_connected()), "{name}");
         }
     }
 
@@ -429,13 +429,13 @@ mod tests {
                 ("resume", &live.worktree_history.error),
                 ("folder", &live.launcher.as_ref().expect("it stays open").error),
             ] {
-                assert_eq!(error.as_deref(), Some(RESULT_LOST), "{name}");
+                assert_eq!(error.as_deref(), Some(&*result_lost()), "{name}");
             }
 
             detail.transcript.start = 50;
             detail.loading = Some(Loading::Older);
             detail.connection_lost();
-            assert_eq!(detail.older_error.as_deref(), Some(RESULT_LOST));
+            assert_eq!(detail.older_error.as_deref(), Some(&*result_lost()));
         });
     }
 }

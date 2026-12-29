@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use gasho_gpui::i18n;
 use gasho_gpui::palette::fold;
 use gasho_gpui::plugin::{Contribution, PartKind, PluginAt, When};
 use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, slot, sources};
@@ -37,8 +38,6 @@ use super::{Views, added, plugin};
 
 /// The padding of a view in its place (gasho-web's `p-4`).
 const PADDING: f32 = 16.;
-const NO_PANEL: &str = "このパネルはありません。";
-const NO_VIEW: &str = "この画面はありません。";
 
 /// The two places, each showing a view at most.
 #[derive(Clone, Copy, Debug)]
@@ -498,7 +497,7 @@ impl Root {
         let plugin = from.plugin.clone();
         let at = PluginAt { plugin, id, params };
         if !self.has_place(Kind::Panel, &at) {
-            self.plugin_toast(NO_PANEL.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-panel").into(), cx);
             return;
         }
         let left = self.place();
@@ -539,7 +538,7 @@ impl Root {
             self.go(tab, cx);
             self.leave_plugin_detail(cx);
         } else {
-            self.plugin_toast(NO_VIEW.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-view").into(), cx);
         }
     }
 
