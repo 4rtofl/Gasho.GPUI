@@ -852,7 +852,7 @@ impl Root {
     }
 
     /// The screen shown, of those that are views of their own.
-    fn screen_view(&self) -> Option<AnyView> {
+    pub(super) fn screen_view(&self) -> Option<AnyView> {
         match &self.screen {
             Screen::Connected(live) if live.route == Route::Devices => Some(self.devices.clone().into()),
             _ => None,
