@@ -4715,15 +4715,15 @@ mod screen_tests {
         let key = ("just-chat".to_owned(), "workingServer".to_owned());
         click(cx, "just-chat-working-server-field");
         click(cx, "just-chat-working-server-option-1");
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert!(
-                root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty(),
+                root.plugins_page(cx).pending.is_empty() && root.plugins_page(cx).setting_errors.is_empty(),
                 "offline"
             );
         });
         click(cx, "just-chat-working-server-option-2");
-        root.read_with(cx, |root, _| {
-            assert!(root.plugins.setting_errors[&key].starts_with("変えられませんでした。"));
+        root.read_with(cx, |root, cx| {
+            assert!(root.plugins_page(cx).setting_errors[&key].starts_with("変えられませんでした。"));
         });
     }
 }

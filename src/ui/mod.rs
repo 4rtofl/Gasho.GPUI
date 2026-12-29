@@ -2762,7 +2762,7 @@ pub struct Root {
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
     devices: Entity<devices::DevicesView>,
-    plugins: plugins::Plugins,
+    plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
@@ -2927,6 +2927,10 @@ impl Root {
             let root = cx.weak_entity();
             cx.new(|cx| automations::AutomationsView::new(root, cx))
         };
+        let plugins = {
+            let root = cx.weak_entity();
+            cx.new(|cx| plugins::PluginsView::new(root, cx))
+        };
         let device_name = devices.read(cx).name.clone();
         cx.subscribe_in(&device_name, window, |this, _, event, window, cx| {
             this.device_name_event(event, window, cx)
@@ -3041,7 +3045,7 @@ impl Root {
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
             files: files_panel::Files::new(&panel_flags),
             devices,
-            plugins: plugins::Plugins::new(cx),
+            plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
@@ -3564,7 +3568,7 @@ impl Root {
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
-                self.plugins.connection_lost();
+                self.change_plugins(cx, plugins::Plugins::connection_lost);
                 self.settings.connection_lost();
                 self.accounts.connection_lost();
                 self.automations
@@ -6176,7 +6180,7 @@ impl Render for Root {
         }
         // The sidebar's list, beside the page or in the drawer once it is open: held while the pointer is over it, and
         // the row dragged under the pointer.
-        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live)))
+        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_page(live, cx)))
             && (!self.sidebar.narrow || self.sidebar.drawer);
         if list {
             self.sorting_frame(window, cx);
@@ -6293,9 +6297,7 @@ impl Render for Root {
             }
             (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
             (Route::Devices, _, _) => self.parts.screen(),
-            (Route::Plugins, _, _) => {
-                plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
-            }
+            (Route::Plugins, _, _) => self.parts.screen(),
             // The list of the Reactions and a conversation, in place of the 「自動処理」 screen (4rtofl/Gasho.Epic#823).
             (Route::Automations, _, _) if reactions::shown(live) => {
                 reactions::render(self, live, f32::from(room.width), cx)
@@ -6304,7 +6306,7 @@ impl Render for Root {
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
-            (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
+            (Route::Settings, _, _) => settings::render(&self.settings_page(live, cx), cx),
             (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
@@ -6377,7 +6379,6 @@ impl Render for Root {
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
-        let desktop = room.width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
@@ -6387,9 +6388,8 @@ impl Render for Root {
                 &self.parts.modal_motion,
                 cx,
             )),
-            (Some(dialogs::Dialog::PluginDetail(id)), _) => {
-                Some(plugins_grid::detail(live, &self.plugins, id, desktop, cx))
-            }
+            // [`Shell`] draws it over the screen ([`parts::Parts::plugin_detail`]).
+            (Some(dialogs::Dialog::PluginDetail(_)), _) => None,
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -6409,8 +6409,6 @@ impl Render for Root {
             )),
             (None, None) => None,
         };
-        let under_modal = (live.dialog.as_ref().and_then(dialogs::Dialog::over_detail))
-            .map(|id| plugins_grid::detail(live, &self.plugins, id, desktop, cx));
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6444,7 +6442,6 @@ impl Render for Root {
             )
             .child(main);
         page.children(turn_sheet)
-            .children(under_modal)
             .children(modal)
             .children(menu)
             .children(palette)
@@ -7069,7 +7066,7 @@ impl Root {
     }
 
     /// What the settings screen is drawn from.
-    fn settings_page<'a>(&'a self, live: &'a Live) -> settings::Page<'a> {
+    fn settings_page<'a>(&'a self, live: &'a Live, cx: &'a App) -> settings::Page<'a> {
         settings::Page {
             live,
             size: self.chat_text_size,
@@ -7085,7 +7082,7 @@ impl Root {
             inputs: &self.inputs,
             narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
-            plugins: &self.plugins,
+            plugins: self.plugins_page(cx),
             sidebar: &self.sidebar,
         }
     }
@@ -7586,13 +7583,13 @@ impl Root {
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
                 (unobscured && self.plugins_open())
-                    .then(|| self.plugins.inputs())
+                    .then(|| self.plugins_page(cx).inputs())
                     .into_iter()
                     .flatten(),
             )
             .chain(
                 (under_none && trial::settings_shown(self))
-                    .then(|| self.plugins.setting_inputs(&self.settings))
+                    .then(|| self.plugins_page(cx).setting_inputs(&self.settings))
                     .into_iter()
                     .flatten(),
             )
@@ -10498,7 +10495,10 @@ mod tests {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
-            plugins: plugins::Plugins::new(cx),
+            plugins: {
+                let root = cx.weak_entity();
+                cx.new(|cx| plugins::PluginsView::new(root, cx))
+            },
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]

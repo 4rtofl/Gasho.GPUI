@@ -884,17 +884,17 @@ fn accounts_button(
 pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Root>) -> Sidebar {
     let state = &root.sidebar;
     let entity = cx.entity();
-    let page = root.settings_page(live);
+    let page = root.settings_page(live, cx);
     let in_settings = settings::replaces_list(&page);
     let lists = root.lists(live);
     let collapsed = state.collapsed && !state.narrow;
     let mut sections = Vec::new();
     let active = if in_settings {
         sections.push(section(&entity, true, |root, live, look, cx| {
-            settings::sidebar_top(&root.settings_page(live), look, cx)
+            settings::sidebar_top(&root.settings_page(live, cx), look, cx)
         }));
         sections.push(section(&entity, false, |root, live, look, cx| {
-            settings::sidebar_list(&root.settings_page(live), look, cx)
+            settings::sidebar_list(&root.settings_page(live, cx), look, cx)
         }));
         settings::open_row(&page).unwrap_or_default()
     } else {

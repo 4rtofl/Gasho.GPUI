@@ -307,7 +307,7 @@ impl Root {
         let presses = matches!(key, "Enter" | " ");
         let around = window.focused(cx).is_none_or(|focused| {
             focused == self.focus
-                || self.plugins.grid.detail_focus.as_ref() == Some(&focused)
+                || self.plugins_page(cx).grid.detail_focus.as_ref() == Some(&focused)
                 || views.bubble.around() == Some(&focused)
                 || (views.all().map(|view| view.read(cx))).any(|view| view.is_around(&focused, window))
         });

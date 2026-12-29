@@ -424,7 +424,7 @@ impl Root {
             return false;
         };
         let detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)))
-            .then(|| self.plugins.grid.detail_focus.as_ref())
+            .then(|| self.plugins_page(cx).grid.detail_focus.clone())
             .flatten();
         let accounts = self.accounts.open && !self.modal_open();
         let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open());
@@ -441,7 +441,7 @@ impl Root {
             return true;
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
-        let held = round_until(back, window, cx, |window, cx| match (viewed, detail, history) {
+        let held = round_until(back, window, cx, |window, cx| match (viewed, &detail, history) {
             (Some(viewed), ..) => viewed.viewer_stops.focused(window),
             (None, Some(detail), _) => detail.contains_focused(window, cx),
             (None, None, Some(history)) => history.control_focused(window, cx),
@@ -467,7 +467,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
         };
-        let grid = &self.plugins.grid;
+        let grid = &self.plugins_page(cx).grid;
         let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
         // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
         let conversation = || {
@@ -675,7 +675,7 @@ impl Root {
             ("accounts", &self.accounts.stops),
             ("devices", &self.devices.read(cx).page.stops),
             ("automations", &self.automations.read(cx).page.stops),
-            ("plugins", &self.plugins.grid.stops),
+            ("plugins", &self.plugins_page(cx).grid.stops),
             ("settings", &self.settings.stops),
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
@@ -687,7 +687,10 @@ impl Root {
             }
         }
         // egpui's buttons, which keep their focus to themselves.
-        for (name, stops) in [("plugins", &self.plugins.grid.stops), ("sidebar", &self.sidebar.stops)] {
+        for (name, stops) in [
+            ("plugins", &self.plugins_page(cx).grid.stops),
+            ("sidebar", &self.sidebar.stops),
+        ] {
             let held = (stops.0.borrow().iter())
                 .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
                 .map(|(id, _)| id.clone());
@@ -774,7 +777,7 @@ impl Root {
             return format!("input {i}");
         }
         if (self.automations.read(cx).page.inputs())
-            .chain(self.plugins.inputs())
+            .chain(self.plugins_page(cx).inputs())
             .any(|field| field.read(cx).focus_handle(cx) == focused)
         {
             return "a screen's search".into();
@@ -992,8 +995,13 @@ mod tests {
         gone.iter().flatten().any(|at| at == id)
     }
 
-    fn focus(root: &Entity<Root>, cx: &mut VisualTestContext, stops: impl Fn(&Root) -> &Stops, id: &'static str) {
-        let handle: FocusHandle = cx.update(|_, cx| stops(root.read(cx)).get(id, cx));
+    fn focus(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        stops: impl for<'a> Fn(&'a Root, &'a App) -> &'a Stops,
+        id: &'static str,
+    ) {
+        let handle: FocusHandle = cx.update(|_, cx| stops(root.read(cx), cx).get(id, cx));
         cx.update(|window, cx| window.focus(&handle, cx));
         redraw(root, cx);
     }
@@ -1031,7 +1039,7 @@ mod tests {
             assert!(has(&gone, control), "{control} in {gone:?}");
         }
         // Back from the first, round to the last.
-        focus(&root, cx, |root| &root.accounts.stops, "m1/codex/home/logout");
+        focus(&root, cx, |root, _| &root.accounts.stops, "m1/codex/home/logout");
         let first = gone
             .iter()
             .position(|at| at.as_deref() == Some("m1/codex/home/logout"))
@@ -1130,16 +1138,16 @@ mod tests {
     #[gpui::test]
     fn tab_goes_through_the_plugins_and_round_the_detail_alone(app: &mut TestAppContext) {
         let (root, cx) = window(app, Some(Route::Plugins));
-        let gone = round(&root, cx, |root, _| &root.plugins.grid.stops);
+        let gone = round(&root, cx, |root, cx| &root.plugins_page(cx).grid.stops);
         for control in ["update-all", "reload", "card-a", "card-button-a"] {
             assert!(has(&gone, control), "{control} in {gone:?}");
         }
-        focus(&root, cx, |root| &root.plugins.grid.stops, "card-a");
+        focus(&root, cx, |root, cx| &root.plugins_page(cx).grid.stops, "card-a");
         enter(&root, cx);
         assert!(root.read_with(cx, |root, _| {
             matches!(&root.screen, Screen::Connected(live) if matches!(&live.dialog, Some(Dialog::PluginDetail(id)) if id == "a"))
         }));
-        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        let detail = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
         for keys in ["tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab", "shift-tab"] {
             cx.simulate_keystrokes(keys);
             redraw(&root, cx);

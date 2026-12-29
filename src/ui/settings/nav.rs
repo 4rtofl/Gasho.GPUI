@@ -1020,7 +1020,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let page = root.settings_page(live);
+                    let page = root.settings_page(live, cx);
                     render_page(&page, cx);
                     replaces_list(&page)
                 };
