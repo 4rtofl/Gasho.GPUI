@@ -192,6 +192,32 @@ fn answers_a_text_and_that_another_file_is_none() {
     }
 }
 
+// Conditions 1 and 5 of 4rtofl/Gasho.GPUI#729; what is read is tried in `src/ui/file_viewer/audio/tests.rs`.
+#[test]
+fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
+    for tone in [
+        &include_bytes!("fixtures/audio/tone.mp3")[..],
+        include_bytes!("fixtures/audio/tone.wav"),
+        include_bytes!("fixtures/audio/tone.m4a"),
+        include_bytes!("fixtures/audio/tone.flac"),
+    ] {
+        for (part, bytes, answer) in [
+            ("0", tone, r#"{"sound":{"rate":"#),
+            ("1", tone, r#"{"samples":["#),
+            ("0", &tone[..40], r#"{"refused":"viewer-sound-broken"}"#),
+        ] {
+            let read = read(&["audio", GIB, part], bytes);
+            assert!(read.status.success(), "{read:?}");
+            let said = String::from_utf8(read.stdout).unwrap();
+            assert!(
+                said.starts_with(answer),
+                "{}",
+                said.chars().take(80).collect::<String>()
+            );
+        }
+    }
+}
+
 #[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [

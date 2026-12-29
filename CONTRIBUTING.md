@@ -20,6 +20,8 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。どちらも `--workspace` を付け、ワークスペースのすべての crate を確かめます。
 
+画面に依らない試験は、`crates/core/tests/suite/` に足し、`mod` の行を `main.rs` に書きます（書き忘れると、その試験は走りません。CI の `scripts` が落ちて知らせます）。1 つのバイナリにまとまり、gpui はリンクしません。環境変数を書き換える試験だけは、`crates/core/tests/app_part.rs` のように、別のバイナリにします。根の `tests/` に置くのは、gpui の要るモジュールの試験（`text_edit.rs`）、できたアプリを動かす試験（`self_update.rs`・`file_viewer.rs`）、リポジトリのすべてのソースを読む試験（`no_beta.rs`）だけです。偽の gasho-hub は `crates/test-support`（crate `gasho-gpui-test-support`）にあり、画面の試験からも使います。`dev-dependencies` だけに書き、アプリには入れません。
+
 画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。feature（`canary`・`just-chat`）は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。

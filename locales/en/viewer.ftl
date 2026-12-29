@@ -44,6 +44,22 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A sound
+
+viewer-play = Play
+viewer-pause = Pause
+# { $why }: one of the texts below.
+viewer-sound-not-played = Can’t play the sound. { $why }
+viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
+viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.
+viewer-sound-reader-stopped = The process that reads the sound stopped partway.
+viewer-sound-no-device = No audio output device was found.
+viewer-sound-device-busy = Another app is using the audio output device.
+# { $error }: as the OS says it.
+viewer-sound-device-failed = Couldn’t use the audio output device ({ $error }).
+# On Linux.
+viewer-sound-no-library = This device doesn’t have the library for playing sound (libasound.so.2).
+
 ## Of an archive
 
 # Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.

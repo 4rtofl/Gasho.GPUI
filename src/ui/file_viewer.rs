@@ -14,6 +14,7 @@
 
 mod archive;
 mod archive_pane;
+mod audio;
 mod doc;
 mod excel;
 mod formats;
@@ -24,12 +25,16 @@ mod mail;
 mod mail_pane;
 mod memory;
 mod office;
+mod output;
 mod page_layout;
 mod page_pane;
 mod pages;
 mod pdf;
+mod playback;
+mod player_controls;
 mod reader;
 mod sheets;
+mod sound;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -62,6 +67,7 @@ use self::mail_pane::MailPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
+use self::sound::SoundPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -190,6 +196,7 @@ enum Stage {
     Text(Box<TextPane>),
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
+    Sound(Box<SoundPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
@@ -518,6 +525,9 @@ impl Root {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
             Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Sound { rate, frames, peaks }, bytes)) => {
+                Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks)))
+            }
             Ok(ReadFile::Whole(Contents::Archive(listing), _)) if listing.rows.is_empty() => {
                 Stage::Said(i18n::text("viewer-archive-empty").into())
             }
@@ -533,7 +543,9 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
-            Ok(ReadFile::Whole(Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok(ReadFile::Whole(Contents::Samples(_) | Contents::Unknown, _)) => {
+                Stage::Said(i18n::text(NOT_SHOWN).into())
+            }
             Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
             Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
             Err(why) => Stage::Said(why.into()),
@@ -546,6 +558,13 @@ impl Root {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
             Stage::Mail(pane) => pane.text_mut(),
+            _ => None,
+        }
+    }
+
+    fn viewed_sound(&mut self) -> Option<&mut SoundPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sound(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -981,6 +1000,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
         Stage::Archive(pane) => {
             // The app keeps its window at least 720px wide, but not every window manager does.
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
