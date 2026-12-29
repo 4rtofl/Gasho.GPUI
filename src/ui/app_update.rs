@@ -20,6 +20,7 @@ use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
 use super::dialogs::{Dialog, primary, secondary};
 use super::tab_stops::{KeyedExt, act};
+use super::trial;
 use super::{INPUT, Root, Screen};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
@@ -310,7 +311,8 @@ impl Root {
                 };
                 match done {
                     Err(why) => this.updates.state = State::Failed(offer, why.to_string()),
-                    Ok(ready) if this.something_written(cx) => {
+                    // Before the rest are updated too (Gasho Canary's update-together), it waits for them.
+                    Ok(ready) if trial::update_together_holds_app(this) || this.something_written(cx) => {
                         this.updates.state = State::Waiting(offer, Box::new(ready));
                     }
                     Ok(ready) => this.hand_over(offer, ready, cx),
@@ -453,6 +455,10 @@ fn by_hand_text(version: Version, why: ByHand) -> String {
         ),
     }
 }
+
+/// What Gasho Canary's update-together asks of this app's update.
+#[cfg(feature = "canary")]
+mod together;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

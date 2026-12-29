@@ -593,6 +593,15 @@ pub enum ClientToHub {
         device: String,
         policy: SenjuPolicy,
     },
+    /// Updates a Senju's gasho-senju to `version` ([`LatestVersions::senju`]), when its [`SenjuInfo::update`] says it
+    /// can be: answered with `server.result` once gasho-senju began, and how it goes on is told in `senju`
+    /// (4rtofl/Gasho.Epic#1979). `device` is [`SenjuInfo::id`].
+    #[serde(rename = "senju.update", rename_all = "camelCase")]
+    SenjuUpdate {
+        request_id: String,
+        device: String,
+        version: String,
+    },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
         request_id: String,
@@ -2236,6 +2245,10 @@ pub struct LatestVersions {
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
+    /// The latest gasho-senju (https://gasho.4rtofl.org/senju/latest.json), for updating the Senjus from Gasho
+    /// (`senju.update`, 4rtofl/Gasho.Epic#1979). Absent from an older gasho-hub, which does not look it up.
+    #[serde(default)]
+    pub senju: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
     #[serde(default)]
@@ -2587,6 +2600,31 @@ pub struct SenjuInfo {
     /// The session that may operate it now (only one at a time).
     #[serde(default, deserialize_with = "readable_option")]
     pub operator: Option<ScreenSession>,
+    /// Updating it from Gasho (`senju.update`, 4rtofl/Gasho.Epic#1979), as it last told: absent from a gasho-senju that
+    /// cannot be told to update, and from an older gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub update: Option<SenjuUpdateInfo>,
+}
+
+/// Updating a gasho-senju from Gasho ([`SenjuInfo::update`]), as [`UpdateInfo`] tells of gasho-daemon. Its steps are
+/// "install" (downloading the version and checking that it is what was published) and "restart".
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SenjuUpdateInfo {
+    /// Whether `senju.update` can be sent.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_update: bool,
+    /// Why it cannot (the way it was installed cannot be updated from Gasho), for people.
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub progress: Option<UpdateProgress>,
+    /// The last update, when it failed before the switch: nothing was changed.
+    #[serde(default)]
+    pub failed: Option<UpdateFailure>,
+    /// The last update that went back by itself.
+    #[serde(default)]
+    pub rolled_back: Option<UpdateRollback>,
 }
 
 /// A level of a Senju's screens a session may use ([`SessionInfo::screen_grants`]).

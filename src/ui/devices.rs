@@ -20,6 +20,7 @@ use super::accounts::unified::Triggers;
 use super::anim::{HoverColorsExt, Hovered};
 use super::tab_stops::Stops;
 use super::theme::TwText;
+use super::trial;
 use super::{
     DEVICE_NAME, Link, Live, Root, Route, Screen,
     clock::Clock,
@@ -43,6 +44,9 @@ pub enum UpdateAsk {
     /// This app, to the version.
     #[cfg_attr(target_family = "wasm", expect(dead_code))]
     App(String),
+    /// Several at once, or a Senju alone, in Gasho Canary (update-together).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Together(trial::TogetherAsk),
 }
 
 /// Updating one, or all with 「すべて更新」, asked in a dialog over the screen first.
@@ -168,6 +172,8 @@ pub(super) struct Devices {
     pub(super) stops: Stops,
     /// Where the cards' 「…」s were laid out, by card: their menus open under them.
     triggers: Triggers,
+    /// Updating all at once, in Gasho Canary (update-together).
+    pub(super) together: trial::Together,
 }
 
 impl Devices {
@@ -186,6 +192,7 @@ impl Devices {
             to_updates: Cell::new(false),
             stops: Stops::default(),
             triggers: Triggers::default(),
+            together: trial::Together::default(),
         }
     }
 
@@ -201,6 +208,7 @@ impl Devices {
         if let Some(all) = &mut self.all {
             all.connection_lost();
         }
+        self.together.connection_lost();
     }
 
     /// Leaving the screen: the one being updated goes on, the rest are not started, and the failures are forgotten.
@@ -505,6 +513,9 @@ impl Root {
 
     /// 「すべて更新」: asked first, with what it updates in its order.
     fn ask_update_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if trial::ask_update_together(self, window, cx) {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -527,6 +538,9 @@ impl Root {
     /// 「更新する」 of the dialog: one update starts and the dialog waits for its answer; 「すべて更新」 closes it and
     /// its run starts, and so does this app's download, which its card tells of.
     pub(super) fn run_device_update(&mut self, cx: &mut Context<Self>) {
+        if trial::run_update_together(self, cx) {
+            return;
+        }
         let Some(d) = self.update_dialog().filter(|d| !d.busy()) else {
             return;
         };
@@ -544,6 +558,7 @@ impl Root {
                 }
                 self.start_update(cx);
             }
+            UpdateAsk::Together(_) => {}
             UpdateAsk::One(target) => {
                 let target = target.clone();
                 if self.devices.update_pending(target.machine.as_deref()) || self.devices.updating_all() {
@@ -615,6 +630,7 @@ impl Root {
 
     /// Goes on with 「すべて更新」: looks at the update being waited for, and starts the next once it is done.
     pub(super) fn update_all_step(&mut self, cx: &mut Context<Self>) {
+        trial::update_together_step(self, cx);
         if !self.devices.updating_all() {
             return;
         }
@@ -658,6 +674,9 @@ impl Root {
     }
 
     pub(super) fn devices_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        if trial::update_together_result(self, request_id, result, cx) {
+            return;
+        }
         let Some((target, _)) = self.devices.pending.remove(request_id) else {
             return;
         };
@@ -935,8 +954,10 @@ pub(super) fn render_update(
             .children(changes.map(|(from, url)| changes_link("update-changes", &from, url, cx)))
     };
     let (title, body, confirm): (String, Div, SharedString) = match &d.ask {
+        UpdateAsk::Together(ask) => trial::together_ask(live, ask, cx),
         UpdateAsk::One(target) => {
-            let (title, lines, from) = one_update_text(live, target);
+            let (title, mut lines, from) = one_update_text(live, target);
+            lines.extend(trial::update_lock_line(target.back));
             let changes = from.map(|from| {
                 let url = bulk_update::changes_url(target.machine.is_none(), &from, &target.version);
                 (from, url)
@@ -951,7 +972,8 @@ pub(super) fn render_update(
             (title, one(lines, changes), label.into())
         }
         UpdateAsk::App(version) => {
-            let (title, lines) = app_update_text(version);
+            let (title, mut lines) = app_update_text(version);
+            lines.extend(trial::update_lock_line(false));
             let this = env!("CARGO_PKG_VERSION");
             let changes = (this.to_owned(), bulk_update::app_changes_url(this, version));
             (title, one(lines, Some(changes)), "更新する".into())
@@ -1922,7 +1944,9 @@ mod dialog_tests {
     }
 
     // gasho-web's `ConfirmAll`: each on a line, its icon, its name, and its versions, which open its changes on GitHub;
-    // what waits on a working server is this app's own.
+    // what waits on a working server is this app's own. Gasho Canary lists all it updates at once, the Gasho server
+    // first (`src/ui/trial/update_together/tests.rs`).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn the_dialog_of_update_all_has_each_on_a_line_with_its_changes_and_says_what_waits(
         app: &mut gpui::TestAppContext,

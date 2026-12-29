@@ -416,11 +416,17 @@ pub(super) fn senju_card(
             "monitor-smartphone",
             s.name.clone(),
             status.into_any_element(),
-            None,
+            super::trial::senju_update_mark(live, s),
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
+        .children(cards::notes(
+            &format!("senju-{}", s.id),
+            (senju::notes(s).into_iter())
+                .chain(super::trial::senju_update_notes(live, devices, s))
+                .collect(),
+            wide,
+        ))
         .when_some(s.operator.as_ref(), |b, operator| {
             b.child(
                 div()

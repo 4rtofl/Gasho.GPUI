@@ -6003,6 +6003,7 @@ impl Render for Root {
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
+            && !trial::update_lock_focused(self, window)
             && !self.edge_focus.has(window)
             && !on_tile
             && !reply_visuals::table_searched(window)
@@ -6050,6 +6051,7 @@ impl Render for Root {
                 _ => {}
             }
         }
+        trial::sync_update_lock(self, window, cx);
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         self.sync_launch_placeholders(cx);
@@ -6327,6 +6329,7 @@ impl Render for Root {
             .children(modal)
             .children(menu)
             .children(palette)
+            .children(trial::update_lock_panel(self, cx))
     }
 }
 

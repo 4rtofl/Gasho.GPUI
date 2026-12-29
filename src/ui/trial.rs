@@ -25,6 +25,14 @@ mod plugin_views;
 
 pub(super) use plugin_views::*;
 
+#[cfg(feature = "canary")]
+mod update_together;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_update_together.rs"]
+mod update_together;
+
+pub(super) use update_together::*;
+
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 mod file_viewer;
 #[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
