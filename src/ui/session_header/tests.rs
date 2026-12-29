@@ -16,7 +16,7 @@ use super::super::{Root, Screen};
 /// A window on s1 of m1, at work in /home/a/repo, `session` and `machine` besides.
 fn window(app: &mut TestAppContext, session: Value, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let mut s1 = json!({"sessionId": "s1", "cwd": "/home/a/repo", "managed": true, "status": "busy",
-        "lastActivityAt": 1, "costUsd": 1.84});
+        "lastActivityAt": 1, "costUSD": 1.84});
     s1.as_object_mut().unwrap().extend(session.as_object().unwrap().clone());
     let mut m1 = json!({"id": "m1", "name": "box", "connected": true, "daemonVersion": "1.0.0", "sessions": [s1]});
     m1.as_object_mut().unwrap().extend(machine.as_object().unwrap().clone());
