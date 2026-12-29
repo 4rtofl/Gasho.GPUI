@@ -11,6 +11,7 @@
 //! here. Those let go are given back, for the caller to free where they were drawn.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::reply_image::ReplyImage;
 
@@ -24,6 +25,7 @@ pub struct Conversation {
 /// One read of an image, which its answer is brought back with: one of the same image after it is another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
+    /// No two of a run of the app are the same, whichever controller they are of.
     id: u64,
     conversation: Conversation,
     image: ReplyImage,
@@ -78,20 +80,16 @@ struct Open<P> {
     media: BTreeMap<String, Media<P>>,
 }
 
-/// The images of the open conversation. There is to be one of it for as long as the app runs, closed at a logout: a
-/// new one would number its reads as the one before did, and take their answers.
+/// The images of the open conversation. A screen of several conversations may keep one for each, and make a new one for
+/// the next: none takes the answer to a read of another.
 #[derive(Debug)]
 pub struct MediaController<P> {
     open: Option<Open<P>>,
-    last_read: u64,
 }
 
 impl<P> Default for MediaController<P> {
     fn default() -> Self {
-        Self {
-            open: None,
-            last_read: 0,
-        }
+        Self { open: None }
     }
 }
 
@@ -142,10 +140,10 @@ impl<P> MediaController<P> {
     }
 
     fn read(&mut self, image: ReplyImage) -> Option<Read> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let open = self.open.as_mut()?;
-        self.last_read += 1;
         let read = Read {
-            id: self.last_read,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             conversation: open.conversation.clone(),
             image,
         };
