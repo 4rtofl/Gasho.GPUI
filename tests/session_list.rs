@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The sidebar's sessions in the categories of a plugin (src/session_list.rs): 4rtofl/Gasho.GPUI#845. gasho-web's
+// The sidebar's sessions in the categories of a plugin (crates/core/src/session_list.rs): 4rtofl/Gasho.GPUI#845. gasho-web's
 // `test/session-list.test.ts` and `test/hub-lists.test.ts` for what they have in common.
 
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
