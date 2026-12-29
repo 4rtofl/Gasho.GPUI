@@ -27,6 +27,7 @@ use gpui::{App, Bounds, FocusHandle, Pixels, RenderImage, ScrollHandle, SharedSt
 use super::super::browser_panel::NO_ANSWER;
 use super::super::browser_panel::hands::Hands;
 use super::super::browser_panel::select::Menu;
+use super::super::theme::is_light;
 
 /// How high a card's page is until its height is known.
 const UNMEASURED: f32 = 200.;
@@ -130,6 +131,7 @@ pub(in crate::ui) struct Card {
     pub(super) view: View,
     /// What was last told of the pages, kept while there is no view.
     state: Option<State>,
+    /// Of its pages: the app's as the card came, until it is turned.
     pub(super) theme: Theme,
     /// All of the page is shown, however tall it is.
     pub(super) open: bool,
@@ -410,7 +412,7 @@ impl Card {
             html,
             view: View::Waiting,
             state: None,
-            theme: Theme::default(),
+            theme: if is_light() { Theme::Light } else { Theme::Dark },
             open: false,
             last: None,
             blocked: HashMap::new(),
