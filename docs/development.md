@@ -30,10 +30,10 @@ Rust は `rust-toolchain.toml` の版を使います。
 cargo run                                              # Gasho を開く
 cargo run --features canary                            # Gasho Canary を開く
 cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --all-targets --locked --features canary -- -D warnings
-cargo test --locked
-cargo test --locked --features canary
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
+cargo test --workspace --locked
+cargo test --workspace --locked --features canary
 ```
 
 Linux では GPUI の build に次のライブラリーが要ります（Debian・Ubuntu の名前）。
@@ -49,6 +49,22 @@ macOS では Xcode（Metal のシェーダーを build する）、Windows で�
 UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせたフォント。SIL OFL 1.1）で出します。[配布元](https://github.com/yamatoiizuka/gen-interface-jp)の v0.8.0（Web 版が使う npm の `gen-interface-jp` と同じ版）の `GenInterfaceJP-Regular.ttf`・`-Medium.ttf`・`-SemiBold.ttf` を `assets/fonts/` に置き、プログラムに埋めています（`src/ui/fonts.rs`）。使用許諾の文面は `assets/licenses/gen-interface-jp-OFL.txt` にあり、リリースのアーカイブにも入ります。
 
 等幅の欄（`MONO`）の中のかな・漢字・全角の文字も、Gen Interface JP で出します。GPUI の代わりのフォント（fallbacks）では、アプリに足したフォントを指せないためです。
+
+Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日本語も、どの OS でも Gen Interface JP で描きます（`src/ui/file_viewer/pdf.rs`）。Gen Interface JP に無い字（ハングルなど）は □ になります。日本語・中国語・韓国語のほかの文字は、PDF を描くライブラリの hayro が持つ Foxit の書体で描きます。hayro が持つ Foxit の書体と Adobe の CMap（どちらも BSD-3-Clause）の使用許諾の文面は、`assets/licenses/foxit-fonts-BSD.txt` と `assets/licenses/adobe-cmaps-BSD.txt` にあり、リリースのアーカイブにも入ります。
+
+フォントを埋め込んでいない PDF のうち、次のものは、hayro の作りのために正しく出ません。
+
+- 縦書き：「ー」やかっこが、横書きの形のまま出ます
+- 名前に Arial・Helvetica・Times・Courier を含むフォントの日本語：欧文の書体で描くので、別の字になるか、出ません。文字の種類が `Identity` のフォントは、名前に Sans・Serif・Mono を含むものも同じです
+- 文字の種類が `Identity` で、どの文字かが PDF に書かれていない（`ToUnicode` が無い）もの：別の字になります。合字のように、1 つが 2 文字以上だと書かれている字も同じです
+- 名前に Courier も Mono も無い等幅の欧文フォント（Consolas など）：等幅でない書体で描きます
+
+フォントのほかでは、次のものが、hayro の作りのために出ません。
+
+- 見た目（`AP`）が PDF に書かれていない、フォームの記入と注釈：何も出ません。未記入に見えます
+- 縦か横が 65,536 画素以上の画像：JPEG なら画像だけが抜けます。ほかの形式なら、等倍以上に拡大すると、ページごと「表示できません」になります
+- 切り抜きの枠（`CropBox`）の面積が 0 か、用紙（`MediaBox`）の外にあるページ：A4 の白紙になります
+- 半透明の切り抜き（ソフトマスク）が 1 ページに 100 個を超える図：切り抜きごとに、描く大きさと同じだけのメモリーを使うので、上限の 1 GiB を超えると、ページごと「表示できません」になります。縮小すると出ることがあります
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 

@@ -18,7 +18,9 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 - `windows-x64`
 - `epic-approved`（承認の要る Epic の sub PR を、その Epic の PR の承認まで main に入れない。下）
 
-`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
+`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。どちらも `--workspace` を付け、ワークスペースのすべての crate を確かめます。
+
+画面に依らない crate `gasho-gpui-core`（`crates/core`）は、gpui を使いません（使うと `ael` が落ちます）。feature（`canary`・`just-chat`）は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/lib.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
@@ -95,7 +97,7 @@ node scripts/web.ts
 
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
-- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui` と `gasho-gpui-core` の両方を見ます。時計は `web_time` のものを使います
 - `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すことと、ブラウザーの言語と選んだ言語で画面が出ること（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
