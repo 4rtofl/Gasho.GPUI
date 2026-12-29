@@ -2529,6 +2529,7 @@ dependencies = [
  "icu_segmenter",
  "image",
  "js-sys",
+ "libc",
  "mail-parser",
  "markdown",
  "objc",
