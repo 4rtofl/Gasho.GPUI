@@ -10,6 +10,7 @@
 //! the place has no heading (the screen of a worktree, the plugin's settings, the view of each working server), it is
 //! over the view, which draws it.
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::Target;
 use gpui::{AnyElement, App, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -80,7 +81,7 @@ impl Head {
             .justify_center()
             .rounded(px(RADIUS_MD))
             .cursor_pointer()
-            .tooltip(tooltip::text("戻る"))
+            .tooltip(tooltip::text(i18n::text("common-back")))
             .hover_now(|b| b.bg(SURFACE_RAISED()))
             .child(icon("arrow-left", 16., MUTED_FG()));
         let from = self.view.downgrade();

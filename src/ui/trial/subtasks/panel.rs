@@ -157,7 +157,7 @@ fn conversation(
                 machine,
                 session,
                 detail,
-                "",
+                None,
                 tall,
                 screen_cards(live),
                 cx,

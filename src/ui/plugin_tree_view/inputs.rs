@@ -7,6 +7,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
 use gpui::{
     Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window, div,
@@ -342,7 +343,12 @@ impl Drawing {
                 let copied = self.kept.copied.borrow().as_deref() == Some(press_key(self.tree.state_key(id)).as_str());
                 hugged(link)
                     .when(copied, |b| {
-                        b.child(div().tw_text_xs().text_color(MUTED_FG()).child("コピーしました"))
+                        b.child(
+                            div()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(i18n::text("conversation-copied")),
+                        )
                     })
                     .into_any_element()
             }
@@ -361,7 +367,7 @@ impl Drawing {
                     icon: icon.as_deref(),
                     style: *style,
                     tooltip: tooltip.as_deref(),
-                    fallback: "メニュー",
+                    fallback: "plugins-view-menu",
                     usable,
                     slow: self.slow.contains(key),
                     open: false,
@@ -632,10 +638,13 @@ impl Drawing {
                 let shown = options.iter().find(|option| option.value == value);
                 let says = match shown {
                     Some(option) => match option.hint.as_ref().filter(|_| newer) {
-                        Some(hint) => format!("{}（{hint}）", option.label),
+                        Some(hint) => i18n::text_with(
+                            "plugins-view-option",
+                            [("option", option.label.as_str().into()), ("hint", hint.as_str().into())],
+                        ),
                         None => option.label.clone(),
                     },
-                    None if newer => "選んでください".to_owned(),
+                    None if newer => i18n::text("plugins-view-choose").into(),
                     None => String::new(),
                 };
                 let in_row = (self.tree.holding(id).next())

@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gasho_gpui::i18n::{ENGLISH, JAPANESE, Language, plain, resolve};
+use gasho_gpui::i18n::{
+    ENGLISH, JAPANESE, Language, around, dates, dotted, listed, plain, resolve, use_language_on_this_thread,
+};
 
 /// A language with only one text of its own.
 static ONE_TEXT: Language = Language::new("tlh", "tlhIngan Hol", &["settings-display = HaSta\n"]);
@@ -119,4 +121,84 @@ fn the_display_settings_say_in_japanese_what_they_said() {
     ] {
         assert_eq!(JAPANESE.text_with(id, [args]), said, "{id}");
     }
+}
+
+/// The files of a language, put together.
+fn files(tag: &str) -> String {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("locales")
+        .join(tag);
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.retain(|file| file.extension().is_some_and(|extension| extension == "ftl"));
+    files.sort();
+    files
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap())
+        .collect()
+}
+
+/// Kana, kanji, and the marks and wide letters written with them.
+fn is_japanese(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff01}'..='\u{ff9f}')
+}
+
+// The source holds no Japanese a screen shows either: scripts/check-translations.ts.
+#[test]
+fn no_english_text_has_japanese_in_it() {
+    let texts = files("en");
+    let japanese: Vec<&str> = texts
+        .lines()
+        .filter(|line| !line.starts_with('#') && line.contains(is_japanese))
+        .collect();
+    assert!(japanese.is_empty(), "{japanese:#?}");
+    assert!(files("ja").contains(is_japanese));
+}
+
+#[test]
+fn dates_are_written_as_the_language_writes_them() {
+    assert_eq!(dates::month_day(12, 6), "12月6日");
+    assert_eq!(dates::year_month(2026, 1), "2026年1月");
+    assert_eq!(dates::year_month_day(2026, 12, 16), "2026年12月16日");
+    assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "2026年12月16日(水)");
+    use_language_on_this_thread(&ENGLISH);
+    assert_eq!(dates::month_day(12, 6), "Dec 6");
+    assert_eq!(dates::year_month(2026, 1), "Jan 2026");
+    assert_eq!(dates::year_month_day(2026, 12, 16), "Dec 16, 2026");
+    assert_eq!(dates::year_month_day_weekday(2026, 12, 16, 3), "Wed, Dec 16, 2026");
+}
+
+#[test]
+fn a_list_is_put_together_as_the_language_does() {
+    assert_eq!(listed(["a", "b"]), "a、b");
+    assert_eq!(dotted(["a", "b", "c"]), "a・b・c");
+    use_language_on_this_thread(&ENGLISH);
+    assert_eq!(listed(["a", "b"]), "a, b");
+    assert_eq!(dotted(["a", "b", "c"]), "a · b · c");
+}
+
+#[test]
+fn a_text_is_told_around_what_is_drawn_in_it() {
+    static OWN: Language = Language::new("tlh", "tlhIngan Hol", &["run = On { $where }, run { $command }.\n"]);
+    use_language_on_this_thread(&OWN);
+    assert_eq!(
+        around("run", "command", [("where", "it".into())]),
+        ("On it, run ".to_owned(), ".".to_owned())
+    );
+    assert_eq!(around("run", "where", [("command", "x".into())]).0, "On ");
+}
+
+#[test]
+fn a_number_is_written_without_its_digits_grouped_where_it_is_told_so() {
+    static OWN: Language = Language::new(
+        "tlh",
+        "tlhIngan Hol",
+        &["items = { $count ->\n    [one] { $count } item\n   *[other] { $count } items\n}\n"],
+    );
+    let items = |count| OWN.text_with("items", [("count", count)]);
+    assert_eq!(items(1234.into()), "1,234 items");
+    assert_eq!(items(plain(1234)), "1234 items");
+    assert_eq!(items(plain(1)), "1 item");
 }

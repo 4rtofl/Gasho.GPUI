@@ -14,7 +14,7 @@ use std::mem;
 use std::time::Duration;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, HubToClient, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
 use gasho_gpui::trial::orchestration::subtasks::Stops;
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, ScrollHandle, Task, Window};
@@ -146,7 +146,7 @@ pub(in crate::ui) fn subtask_talk(subtasks: &Subtasks) -> Option<(String, String
 
 /// The connection was lost: the answers waited for do not come.
 pub(in crate::ui) fn subtasks_lost(subtasks: &mut Subtasks) {
-    subtasks.stops.lost(RESULT_LOST);
+    subtasks.stops.lost(&result_lost());
     // The images are read again as it is back.
     subtasks.media = MediaState::default();
     if let Some(detail) = &mut subtasks.beside {

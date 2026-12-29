@@ -41,9 +41,10 @@ use gasho_wasm_host::wasmtime::{self, Store};
 use gasho_wasm_host::watch::{HANDLE_LIMIT, RENDER_LIMIT, Watch};
 use serde_json::{Map, Value};
 
-pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers};
+pub use imports::{AppHub, CALL_WAIT, Servers, no_answer, not_sent};
 use imports::{PartCtx, PartState, Waiting};
 
+use crate::i18n;
 use crate::plugin::{PartKind, PluginInfo};
 use crate::plugin_host::Now;
 use crate::plugin_views::{ViewFor, ViewOpen, app_settings};
@@ -60,12 +61,10 @@ const STOP: Duration = Duration::from_secs(5);
 pub const RENDER_WAIT: Duration = Duration::from_secs(10);
 pub const EVENT_WAIT: Duration = Duration::from_secs(70);
 
-pub const NO_COMPONENT: &str = "このプラグインには、アプリで動く component（app）がありません。";
-pub const STOPPED: &str = "プラグインが止まりました。";
-pub const NO_VIEW: &str = "この view はありません。開き直してください。";
-/// Why a part ended whose host panicked on its thread.
-const PANICKED: &str = "プラグインを動かす所で問題が起きたので止めました。";
-const FAILED: &str = "処理に失敗しました。詳しくは、Gasho のログを見てください。";
+/// Why nothing more comes of a part.
+pub fn stopped() -> String {
+    i18n::text("plugins-part-stopped").into()
+}
 
 /// Gets a component from gasho-hub, blocking: (plugin, sha256) -> its bytes, or why not.
 pub type Fetch = Arc<dyn Fn(&str, &str) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -91,20 +90,22 @@ pub fn app_component(info: &PluginInfo) -> Option<(&str, u64)> {
 /// part "app"), for a plugin API 2 this app serves, and the plugin is enabled.
 pub fn why_not_run(info: &PluginInfo) -> Option<String> {
     let Some(wasm) = &info.manifest.wasm else {
-        return Some(NO_COMPONENT.into());
+        return Some(i18n::text("plugins-part-none").into());
     };
     if wasm.app.is_none() || app_component(info).is_none() {
-        return Some(NO_COMPONENT.into());
+        return Some(i18n::text("plugins-part-none").into());
     }
     if !gasho_wasm_host::serves(&wasm.api) {
-        return Some(format!(
-            "この Gasho はプラグインの API {} までの app の部分を動かせます（このプラグインは {}）。",
-            gasho_wasm_host::API,
-            wasm.api
+        return Some(i18n::text_with(
+            "plugins-part-newer-api",
+            [
+                ("api", gasho_wasm_host::API.into()),
+                ("wanted", wasm.api.as_str().into()),
+            ],
         ));
     }
     if !info.enabled {
-        return Some(format!("{} は無効になっています。", info.name()));
+        return Some(i18n::text_with("plugins-part-disabled", [("name", info.name().into())]));
     }
     None
 }
@@ -401,9 +402,10 @@ impl AppParts {
     fn engine(&self) -> Built {
         self.engine
             .get_or_init(|| {
-                let engine = HostEngine::new().map_err(|e| format!("wasmtime を用意できませんでした：{e:#}"))?;
-                let linker =
-                    imports::linker(engine.engine()).map_err(|e| format!("wasmtime を用意できませんでした：{e:#}"))?;
+                let engine = HostEngine::new()
+                    .map_err(|e| i18n::text_with("plugins-part-no-wasmtime", [("error", format!("{e:#}").into())]))?;
+                let linker = imports::linker(engine.engine())
+                    .map_err(|e| i18n::text_with("plugins-part-no-wasmtime", [("error", format!("{e:#}").into())]))?;
                 Ok((Arc::new(engine), Arc::new(linker)))
             })
             .clone()
@@ -513,7 +515,7 @@ impl AppParts {
         std::thread::Builder::new()
             .name(format!("gasho-app-part-{}", info.id))
             .spawn(move || job.run(rx))
-            .map_err(|e| format!("プラグインのスレッドを作れません：{e}"))?;
+            .map_err(|e| i18n::text_with("plugins-part-no-thread", [("error", e.to_string().into())]))?;
         Ok(Part {
             sha256: sha.to_owned(),
             tx,
@@ -524,7 +526,7 @@ impl AppParts {
 
     fn sender(&self, plugin: &str) -> Result<mpsc::UnboundedSender<Req>, String> {
         let parts = self.parts.lock().unwrap();
-        let p = parts.get(plugin).ok_or(STOPPED)?;
+        let p = parts.get(plugin).ok_or_else(stopped)?;
         if let PartStatus::Failed(why) = &*p.status.lock().unwrap() {
             return Err(why.clone());
         }
@@ -540,7 +542,7 @@ impl AppParts {
         match self.sender(plugin) {
             Ok(tx) => {
                 if let Err(e) = tx.unbounded_send(make(reply)) {
-                    e.into_inner().fail(STOPPED);
+                    e.into_inner().fail(&stopped());
                 }
             }
             Err(why) => make(reply).fail(&why),
@@ -615,7 +617,7 @@ impl AppParts {
             let (done, _) = oneshot::channel();
             let _ = p.tx.unbounded_send(Req::Stop { done });
         }
-        self.waiting.fail_all(STOPPED);
+        self.waiting.fail_all(&stopped());
     }
 
     /// Takes the answer `message` is to a call of an app part (`plugin.response`, `plugin.result` of a shared value):
@@ -647,7 +649,7 @@ impl AppParts {
 
     /// The connection to gasho-hub ended: the calls waiting have no answer to come.
     pub fn connection_lost(&self) {
-        self.waiting.fail_all(NO_ANSWER);
+        self.waiting.fail_all(&no_answer());
     }
 }
 
@@ -675,7 +677,7 @@ impl Job {
         let pending = Pending::default();
         // A panic of the host on its thread ends the part, not the app.
         let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(&mut rx, &pending)))
-            .unwrap_or_else(|_| PANICKED.into());
+            .unwrap_or_else(|_| i18n::text("plugins-part-panicked").as_ref().into());
         log_line(&self.ctx, "warn", &format!("its app part stopped: {}", why.logged));
         let why = ended(&self.status, why.said);
         // What it was doing, what was asked meanwhile, and what is asked after, gets why.
@@ -690,7 +692,7 @@ impl Job {
         // Its timers, and its WASI's files and sockets (refused, but asked through tokio's IO), as gasho-daemon's.
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(rt) => rt,
-            Err(e) => return format!("プラグインを動かす仕組みを作れません：{e}").into(),
+            Err(e) => return i18n::text_with("plugins-part-no-runtime", [("error", e.to_string().into())]).into(),
         };
         let component = match self.component() {
             Ok(c) => c,
@@ -736,7 +738,10 @@ impl Job {
                 });
             let (lifecycle, ui) = match guests {
                 Ok(g) => g,
-                Err(e) => return format!("component の形が違います：{e:#}").into(),
+                Err(e) => {
+                    return i18n::text_with("plugins-component-wrong-shape", [("error", format!("{e:#}").into())])
+                        .into();
+                }
             };
             let serve = Serve {
                 lifecycle,
@@ -764,7 +769,10 @@ impl Job {
             b
         } else {
             if self.size > MAX_COMPONENT {
-                return Err(format!("component が大きすぎます（{} バイト）。", self.size));
+                return Err(i18n::text_with(
+                    "plugins-component-too-large",
+                    [("size", i18n::plain(self.size))],
+                ));
             }
             let bytes = (self.fetch)(&self.ctx.id, &self.sha)?;
             cache::verify(&bytes, &self.sha).map_err(|e| e.to_string())?;
@@ -775,7 +783,7 @@ impl Job {
         };
         let loaded = cache.load(engine, &self.sha, &bytes).map_err(|e| match e.to_string() {
             s if s == cache::SHA256_MISMATCH => s,
-            _ => format!("component を読めませんでした：{e:#}"),
+            _ => i18n::text_with("plugins-component-unread", [("error", format!("{e:#}").into())]),
         })?;
         if loaded.compiled {
             log_line(&self.ctx, "info", "compiled its app part");
@@ -816,7 +824,7 @@ fn visible(ctx: &PartCtx, e: PluginError) -> String {
         PluginError::User(m) => m,
         PluginError::Internal(m) => {
             log_line(ctx, "error", &m);
-            FAILED.into()
+            i18n::text("plugins-part-failed").into()
         }
     }
 }
@@ -864,12 +872,12 @@ impl Serve<'_> {
                         futures::select_biased! {
                             r = tasks.select_next_some() => r?,
                             req = rx.next() => match req {
-                                None => return Ok(STOPPED.into()),
+                                None => return Ok(stopped()),
                                 Some(Req::Stop { done }) => {
                                     let _g = me.watch.begin(STOP);
                                     let _ = tokio::time::timeout(STOP, me.lifecycle.call_stop(a)).await;
                                     let _ = done.send(());
-                                    return Ok(STOPPED.into());
+                                    return Ok(stopped());
                                 }
                                 // What changed reaches the part before what is asked after it.
                                 Some(Req::Changed { what, key }) => {
@@ -924,7 +932,7 @@ impl Serve<'_> {
                 // Its import list has no `github`: it writes to none.
                 match self.ui.handle(a, &instance, event, screen, None).await {
                     Ok(Some(r)) => pending.event(id, r.map(|()| asked.taken()).map_err(|e| visible(ctx, e))),
-                    Ok(None) => pending.event(id, Err(NO_VIEW.into())),
+                    Ok(None) => pending.event(id, Err(i18n::text("plugins-view-missing").into())),
                     Err(e) => {
                         pending.event(id, Err(ended(&self.status, self.why(&e).said)));
                         return Err(e);
@@ -1038,14 +1046,14 @@ pub fn check_main(file: &str) -> Result<Value, String> {
             ..Default::default()
         };
         let wait = |r: oneshot::Receiver<Result<Drawn, String>>| {
-            futures::executor::block_on(r).unwrap_or_else(|_| Err(STOPPED.into()))
+            futures::executor::block_on(r).unwrap_or_else(|_| Err(stopped()))
         };
         let tree = wait(parts.render("wasm-check", "check", view))?.tree;
         crate::plugin_tree::Tree::from_json(&tree)?;
         // An event its handler answers without asking the working servers, which wasm-check has none of.
         let event = crate::plugin_tree::event("press", Some("check"), serde_json::json!({"tag": "none"}));
         let screen = futures::executor::block_on(parts.event("wasm-check", "check", event))
-            .unwrap_or_else(|_| Err(STOPPED.into()))?;
+            .unwrap_or_else(|_| Err(stopped()))?;
         let screen = Value::Array(screen);
         Ok(serde_json::json!({"tree": tree, "screen": screen}))
     })();
