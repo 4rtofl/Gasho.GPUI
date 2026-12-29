@@ -254,6 +254,21 @@ fn a_page_begins_in_the_app_s_own_theme() {
     }
 }
 
+// 16: the way to the rest of the page casts no deeper shadow on Light's pale page than what else is laid over a page.
+#[test]
+fn the_way_to_the_rest_casts_a_fainter_shadow_in_light() {
+    let mut app = TestAppContext::single();
+    let mut cast = |theme: BuiltinTheme| {
+        app.update(|cx| theme::draw_with(&theme.values(), cx));
+        // The ring is drawn after the shadow, or before it: the shadow alone is blurred.
+        let blurred = card::pill_shadow().into_iter().find(|layer| layer.blur_radius > px(0.));
+        blurred.expect("it casts a shadow").color
+    };
+    let deep = gpui::hsla(0., 0., 0., 0.4);
+    assert_eq!(cast(BuiltinTheme::Gasho), deep);
+    assert_eq!(cast(BuiltinTheme::Light), deep.opacity(0.4));
+}
+
 // 2: the page goes on as it was: neither the view nor the page is opened again.
 #[test]
 fn the_pages_are_tabs_and_the_one_picked_shows() {
