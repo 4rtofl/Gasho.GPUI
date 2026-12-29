@@ -9,6 +9,7 @@
 //! it as through the filter's menu.
 
 use egpui::SidebarLook;
+use gasho_gpui::i18n;
 use gpui::{Anchor, AnyElement, Context, MouseButton, SharedString, anchored, deferred, div, point, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -16,8 +17,8 @@ use super::super::enter;
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText,
-    alpha, border, rgb,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_ON_GRAY, SURFACE,
+    TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::{Command, Root, Route, Screen, touch};
 use super::items::{Item, Items};
@@ -74,7 +75,7 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
     let badge = Some(items.hidden_badge()).filter(|n| *n > 0);
     // Open, it has the ground of a row whose menu is open; the page of a hidden item open, the ground of the open row
     // ([`super::active_id`]).
-    let row = item_row(look, "nav-more", collapsed.then(|| "その他のツール".into()))
+    let row = item_row(look, "nav-more", collapsed.then(|| i18n::text("sidebar-more").into()))
         .selector("sidebar-more")
         .held(open)
         .content(lit_icon("ellipsis"))
@@ -85,7 +86,7 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
                     .min_w_0()
                     .truncate()
                     .opacity(labels)
-                    .child("その他のツール"),
+                    .child(i18n::text("sidebar-more")),
             )
         })
         .when(!collapsed, |b| {
@@ -145,7 +146,7 @@ pub(super) fn menu(
         let note = item
             .plugin
             .as_ref()
-            .map(|name| format!("{name} プラグイン"))
+            .map(|name| i18n::text_with("sidebar-more-plugin", [("name", name.as_str().into())]))
             .unwrap_or_default();
         let page = item.page;
         div()
@@ -160,8 +161,8 @@ pub(super) fn menu(
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(highlight == Some(at), |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             .on_mouse_move(hovered(at))
             .on_click(cx.listener(move |this, _, window, cx| this.run_more_item(what.clone(), window, cx)))
             .child(
@@ -189,10 +190,10 @@ pub(super) fn menu(
                             .text_size(px(13.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(FOREGROUND())
-                            .child(item.label),
+                            .child(item.label.clone()),
                     )
                     .when(!note.is_empty(), |b| {
-                        b.child(div().truncate().tw_text_xs().text_color(SUBTLE_FG()).child(note))
+                        b.child(div().truncate().tw_text_xs().text_color(SUBTLE_ON_GRAY()).child(note))
                     }),
             )
             .children(item.badge.clone().map(count))
@@ -233,7 +234,7 @@ pub(super) fn menu(
                         .tw_text_xs()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(MUTED_FG())
-                        .child("その他のツール"),
+                        .child(i18n::text("sidebar-more")),
                 )
                 .child(
                     div()
@@ -245,7 +246,7 @@ pub(super) fn menu(
                         .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .tabular_nums()
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(hidden.len().to_string()),
                 ),
         )
@@ -263,13 +264,15 @@ pub(super) fn menu(
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
                     .text_size(px(12.5))
-                    .when(highlight == Some(settings_at), |b| b.bg(SURFACE_RAISED()))
-                    .hover_colors(super::super::anim::HoverColors::default().text(rgb(MUTED_FG()), rgb(FOREGROUND())))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .when(highlight == Some(settings_at), |b| b.bg(HIGHLIGHT()))
+                    .hover_colors(
+                        super::super::anim::HoverColors::default().text(rgb(MUTED_ON_GRAY()), rgb(FOREGROUND())),
+                    )
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(hovered(settings_at))
                     .on_click(cx.listener(|this, _, window, cx| this.run_more_item(MoreItem::Settings, window, cx)))
                     .child(icon("settings", 14., MUTED_FG()))
-                    .child("サイドバーの項目を設定する"),
+                    .child(i18n::text("sidebar-more-settings")),
             ),
         );
     let (corner, offset) = if below {
@@ -363,7 +366,7 @@ mod tests {
     use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
     use serde_json::{Value, json};
 
-    use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
+    use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test, trial};
     use super::super::items;
 
     const CHAT: &str = "plugin:just-chat:chat";
@@ -535,7 +538,7 @@ mod tests {
             root.update_in(cx, |root, window, cx| assert!(root.more_key(key, window, cx)));
         }
         assert!(!open(cx));
-        assert_eq!(root.read_with(cx, |root, _| route(root)), Route::Settings);
+        assert!(root.read_with(cx, |root, _| trial::settings_shown(root)));
 
         // Folded to icons, it is still there; none hidden, it is gone.
         root.update(cx, |root, cx| {

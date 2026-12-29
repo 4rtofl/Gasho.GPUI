@@ -7,10 +7,11 @@
 //! with `gasho-daemon automation`), a switch to pause or resume each, and what they started or let pass, in a table as
 //! gasho-web's `DataTable` draws it. gasho-daemon keeps them and runs them; this screen only shows them and pauses them.
 
-use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_100, NEUTRAL_200};
+use crate::ui::theme::{Shade, overlay, rgb, shadow};
 use crate::ui::theme::{Tint, alpha};
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -21,20 +22,21 @@ use gasho_gpui::automation::{
     Automation, AutomationFolder, AutomationRun, condition_texts, event_text, folder_text, result_text, skip_text,
     trigger_text,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::motion::DurationSpring;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
-    hsla, point, prelude::*, px, rgba,
+    hsla, point, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt};
 use super::badge::{Tone, badge};
 use super::clock::Clock;
 use super::icons::icon;
-use super::input::TextInput;
+use super::input::{Placeholder, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, SelectOption, select};
 use super::tab_stops::{Stops, focusable};
@@ -43,7 +45,7 @@ use super::theme::{
     SUBTLE_FG, TwText, border, switch,
 };
 use super::tooltip;
-use super::{Link, Live, Root, Route, Screen};
+use super::{Link, Live, Root, Route, Screen, window_controls};
 
 /// The runs read from each working server.
 const RUNS: u32 = 100;
@@ -51,7 +53,6 @@ const RUNS: u32 = 100;
 const PAGE: usize = 20;
 /// How long an answer is waited for (gasho-web's `sendCommand`).
 const WAIT: Duration = Duration::from_secs(60);
-const NO_REPLY: &str = "応答がありませんでした。";
 /// Below this width the table becomes cards (`cardBreakpoint`).
 const CARDS_BELOW: f32 = 640.;
 /// How high the table scrolls before its header stays (`maxHeight`).
@@ -61,12 +62,12 @@ const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
 
 /// `DataTable`'s `hairline` and `ring` in the dark: white at 7%.
 fn hairline() -> gpui::Rgba {
-    rgba(0xffffff12)
+    overlay(0x12)
 }
 
 /// `text-neutral-100`, `-200`.
-/// `bg-surface/40`.
-const SURFACE_40: u32 = 0x12121266;
+/// `--surface`, at 40% as a ground (`bg-surface/40`).
+const SURFACE_40: Shade = Shade::new(0x121212, 0xfafafa);
 
 /// The column the runs are sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,11 +78,11 @@ pub(super) enum Column {
 
 impl Column {
     /// What its heading says: the automations are called Reactions while the trial feature `reactions` shows them so.
-    fn header(self, reactions: bool) -> &'static str {
+    fn header(self, reactions: bool) -> Cow<'static, str> {
         match (self, reactions) {
-            (Self::At, _) => "時刻",
-            (Self::Name, false) => "自動処理",
-            (Self::Name, true) => "Reaction",
+            (Self::At, _) => i18n::text("reactions-column-time"),
+            (Self::Name, false) => i18n::text("reactions-column-automation"),
+            (Self::Name, true) => "Reaction".into(),
         }
     }
 }
@@ -122,8 +123,9 @@ pub(super) struct Automations {
 impl Automations {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx)
+            TextInput::new(false, "", Placeholder::Text("reactions-filter-automations"), cx)
                 .search()
+                .on_gray()
                 .pass_tab()
         });
         cx.observe(&search, |this, _, cx| {
@@ -152,11 +154,11 @@ impl Automations {
     /// Opened from another screen: read again from the start, as gasho-web's view mounts anew. The search names what
     /// the screen calls the automations (`reactions`: Reactions).
     pub(super) fn enter(&mut self, reactions: bool, cx: &mut Context<Root>) {
-        let placeholder = if reactions {
-            "Reaction の名前や出来事で絞る"
+        let placeholder = Placeholder::Text(if reactions {
+            "reactions-filter"
         } else {
-            "自動処理の名前や出来事で絞る"
-        };
+            "reactions-filter-automations"
+        });
         self.search.update(cx, |search, cx| {
             search.set_text("", cx);
             search.set_placeholder(placeholder, cx);
@@ -205,7 +207,7 @@ impl Automations {
             if result.ok {
                 self.errors.remove(&(machine, id));
             } else {
-                let error = result.error.clone().unwrap_or_else(|| "変えられませんでした。".into());
+                let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-changed").into());
                 self.errors.insert((machine, id), error);
             }
             return true;
@@ -356,7 +358,7 @@ impl Root {
             cx.background_executor().timer(WAIT).await;
             this.update(cx, |this, cx| {
                 let no_reply = CommandResult {
-                    error: Some(NO_REPLY.into()),
+                    error: Some(i18n::text("common-no-reply").into()),
                     ..Default::default()
                 };
                 if this.automations.result(&machine, &request_id, &no_reply) {
@@ -411,7 +413,7 @@ pub(super) fn render(
     let many = machines.len() > 1;
     let clock = &Clock::new(now_ms());
     let padding = super::pages::padding(narrow);
-    let content = div()
+    let content = window_controls::page()
         .debug_selector(|| "automations-content".into())
         .w_full()
         .max_w(px(768.))
@@ -420,21 +422,22 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap_6()
-        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("自動処理"));
+        .child(
+            window_controls::words()
+                .tw_text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(i18n::text("reactions-automations")),
+        );
     let content = if !live.machines.received {
-        content.child(note_box("読み込み中…"))
+        content.child(note_box(i18n::text("common-loading")))
     } else {
         let none = machines.iter().all(|(_, a)| a.is_empty());
         let list = div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(heading("一覧"))
-            .when(none, |b| {
-                b.child(note_box(
-                    "自動処理はありません。セッションで「PR にレビューが付いたら /auto-review-triage を流して」のように頼むと作られます。",
-                ))
-            })
+            .child(heading(i18n::text("reactions-automations-list")))
+            .when(none, |b| b.child(note_box(i18n::text("reactions-automations-none"))))
             .when(!none, |b| {
                 b.children(machines.iter().flat_map(|(m, automations)| {
                     automations
@@ -456,17 +459,17 @@ pub(super) fn render(
         .scrollbars()
 }
 
-fn heading(text: &'static str) -> Div {
+fn heading(text: Cow<'static, str>) -> Div {
     div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(text)
 }
 
 /// gasho-web's `NOTE`: `rounded-2xl border border-border bg-surface/40 p-4 text-sm text-muted-foreground`.
-fn note_box(text: &'static str) -> Div {
+fn note_box(text: Cow<'static, str>) -> Div {
     div()
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(SURFACE_40))
+        .bg(alpha(SURFACE_40, 0x66))
         .p_4()
         .tw_text_sm()
         .text_color(MUTED_FG())
@@ -474,7 +477,7 @@ fn note_box(text: &'static str) -> Div {
 }
 
 /// gasho-web's `Badge` in its outline look, `neutral`: a border of neutral-800, its words neutral-300.
-fn outline_badge(mark: &'static str, words: &'static str) -> Div {
+fn outline_badge(mark: &'static str, words: Cow<'static, str>) -> Div {
     div()
         .flex_none()
         .h(px(24.))
@@ -518,33 +521,43 @@ fn automation_card(
             let selector = format!("automation-switch-{}-{}", m.id, a.id);
             move || selector
         })
-        .tooltip(tooltip::text(if a.enabled { "有効" } else { "停止中" }))
+        .tooltip(tooltip::text(i18n::text(if a.enabled {
+            "reactions-enabled"
+        } else {
+            "reactions-paused"
+        })))
         .when(can, |b| {
             b.on_click(cx.listener(move |this, _, _, cx| this.set_automation(&machine, &id, !on, cx)))
         }),
         &page.stops.get(format!("switch-{}-{}", m.id, a.id), cx),
     );
-    let term = |text: &'static str| div().text_color(MUTED_FG()).child(text);
+    let term = |text: Cow<'static, str>| div().text_color(MUTED_FG()).child(text);
     let mut terms: Vec<(Div, Div)> = vec![(
-        term("フォルダー"),
+        term(i18n::text("common-folder")),
         div()
             .min_w_0()
             .when(matches!(a.folder, Some(AutomationFolder::Path { .. })), |b| {
                 b.font_family(MONO)
             })
-            .child(folder_text(a).to_owned()),
+            .child(folder_text(a).into_owned()),
     )];
     if let Some(prompt) = &a.prompt {
-        terms.push((term("送る文"), div().min_w_0().font_family(MONO).child(prompt.clone())));
+        terms.push((
+            term(i18n::text("reactions-prompt")),
+            div().min_w_0().font_family(MONO).child(prompt.clone()),
+        ));
     }
     if show_server {
-        terms.push((term("working server"), div().min_w_0().child(m.name.clone())));
+        terms.push((
+            term(i18n::text("reactions-working-server")),
+            div().min_w_0().child(m.name.clone()),
+        ));
     }
     terms.push((
-        term("最後に動いた"),
+        term(i18n::text("reactions-last-run")),
         div().min_w_0().child(match a.last_run_at {
             Some(at) if at > 0. => clock.relative(at),
-            _ => "まだありません".into(),
+            _ => i18n::text("reactions-never-ran").into(),
         }),
     ));
     let term_width = if show_server { TERM_WIDE } else { TERM_WIDTH };
@@ -557,7 +570,7 @@ fn automation_card(
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(SURFACE_40))
+        .bg(alpha(SURFACE_40, 0x66))
         .p_4()
         .child(
             div()
@@ -585,7 +598,7 @@ fn automation_card(
                                         SharedString::from(format!("automation-on-{}-{}", m.id, a.id)),
                                         Tone::Success,
                                         Some(Ping::Still),
-                                        "有効".into(),
+                                        i18n::text("reactions-enabled").into(),
                                         None,
                                     )
                                 } else {
@@ -593,37 +606,33 @@ fn automation_card(
                                         SharedString::from(format!("automation-on-{}-{}", m.id, a.id)),
                                         Tone::Neutral,
                                         Some(Ping::Still),
-                                        "停止中".into(),
+                                        i18n::text("reactions-paused").into(),
                                         None,
                                     )
                                 })
                                 .when(a.chrome, |b| {
                                     let id = format!("automation-chrome-{}-{}", m.id, a.id);
                                     b.child(
-                                        outline_badge("globe", "Chrome つき")
+                                        outline_badge("globe", i18n::text("reactions-with-chrome"))
                                             .id(SharedString::from(id.clone()))
                                             .debug_selector(move || id)
-                                            .tooltip(tooltip::text("起動するセッションに Claude in Chrome が付きます")),
+                                            .tooltip(tooltip::text(i18n::text("reactions-with-chrome-tip"))),
                                     )
                                 }),
                         )
                         .child(
-                            div()
-                                .mt_1()
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(a.trigger.as_ref().map_or_else(
-                                    || "作りかけ（いつ何をするかは、まだ決まっていません）".to_owned(),
-                                    trigger_text,
-                                )),
+                            div().mt_1().tw_text_xs().text_color(MUTED_FG()).child(
+                                a.trigger
+                                    .as_ref()
+                                    .map_or_else(|| i18n::text("reactions-draft").into_owned(), trigger_text),
+                            ),
                         )
                         .when(!conditions.is_empty(), |b| {
-                            b.child(
-                                div()
-                                    .tw_text_xs()
-                                    .text_color(MUTED_FG())
-                                    .child(format!("条件：{}", conditions.join("、"))),
-                            )
+                            let conditions = i18n::listed(&conditions);
+                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text_with(
+                                "reactions-conditions",
+                                [("conditions", conditions.into())],
+                            )))
                         }),
                 )
                 .child(toggle),
@@ -684,7 +693,11 @@ fn sort_icon(state: Option<bool>, color: impl Tint) -> Div {
 
 /// The record: what the automations started or let pass, the latest first (gasho-web's `Runs`).
 fn runs_section(live: &Live, page: &Automations, cards: bool, clock: &Clock, cx: &Context<Root>) -> Div {
-    let section = div().flex().flex_col().gap_3().child(heading("記録"));
+    let section = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(heading(i18n::text("reactions-history")));
     let runs = page.runs.as_ref().map(|runs| runs.iter().collect());
     section.child(records(
         live,
@@ -735,7 +748,7 @@ pub(super) fn records(
                 .debug_selector(|| "records-reading".into())
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("読み込み中…"),
+                .child(i18n::text("common-loading")),
         ),
         Some(runs) => section.child(table(live, page, runs, cards, clock, open_post, cx)),
     }
@@ -791,9 +804,9 @@ fn table(
                 .pl_3()
                 .pr_3()
                 .rounded(px(RADIUS_XL))
-                .bg(rgba(0xffffff0d))
+                .bg(overlay(0x0d))
                 .text_size(px(13.5))
-                .child(icon("search", 16., rgb(0xa3a3a3)))
+                .child(icon("search", 16., rgb(Shade::new(0xa3a3a3, 0x737373))))
                 .child(div().flex_1().min_w_0().child(page.search.clone())),
         )
         .child(
@@ -803,7 +816,7 @@ fn table(
                 .text_size(px(12.5))
                 .tabular_nums()
                 .text_color(SUBTLE_FG())
-                .child(format!("{count} 件")),
+                .child(i18n::text_with("reactions-runs", [("count", i18n::plain(count))])),
         );
     let body: Vec<AnyElement> = shown
         .iter()
@@ -839,7 +852,7 @@ fn table(
             .py(px(56.))
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("まだ記録はありません。")
+            .child(i18n::text("reactions-no-runs"))
     });
     let more = (count > page.limit).then(|| {
         let next = PAGE.min(count - page.limit);
@@ -853,12 +866,10 @@ fn table(
             .text_size(px(12.5))
             .when(!cards, |b| b.border_t_1().border_color(hairline()))
             .when(cards, |b| b.pt_4())
-            .child(
-                div()
-                    .tabular_nums()
-                    .text_color(SUBTLE_FG())
-                    .child(format!("{count} 件中 {} 件を表示", shown.len())),
-            )
+            .child(div().tabular_nums().text_color(SUBTLE_FG()).child(i18n::text_with(
+                "reactions-runs-shown",
+                [("total", i18n::plain(count)), ("shown", i18n::plain(shown.len()))],
+            )))
             .child(focusable(
                 div()
                     .id("automation-runs-more")
@@ -867,12 +878,12 @@ fn table(
                     .flex()
                     .items_center()
                     .rounded(px(RADIUS_XL))
-                    .bg(rgba(0xffffff12))
-                    .hover_now(|s| s.bg(rgba(0xffffff1c)))
+                    .bg(overlay(0x12))
+                    .hover_now(|s| s.bg(overlay(0x1c)))
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(NEUTRAL_200())
-                    .child(format!("さらに {next} 件を表示"))
+                    .child(i18n::text_with("reactions-runs-more", [("count", i18n::plain(next))]))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.automations.limit += PAGE;
                         cx.notify();
@@ -930,7 +941,7 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
     let sortable = |column: Column| {
         let state = page.sort.filter(|(c, _)| *c == column).map(|(_, d)| d);
         let header = div()
-            .id(SharedString::from(format!("automation-sort-{}", column.header(false))))
+            .id(SharedString::from(format!("automation-sort-{column:?}")))
             .h_8()
             .ml(px(-8.))
             .px_2()
@@ -956,9 +967,9 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
                 this.automations.change_sort(column);
                 cx.notify();
             }));
-        focusable(header, &page.stops.get(format!("sort-{}", column.header(false)), cx))
+        focusable(header, &page.stops.get(format!("sort-{column:?}"), cx))
     };
-    let plain = |text: &'static str| div().truncate().text_color(SUBTLE_FG()).child(text);
+    let plain = |id: &str| div().truncate().text_color(SUBTLE_FG()).child(i18n::text(id));
     div()
         .flex()
         .items_center()
@@ -970,7 +981,7 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
         .bg(alpha(BACKGROUND(), 0xe6))
         .when(scrolled, |b| {
             b.shadow(vec![BoxShadow {
-                color: hsla(0., 0., 0., 0.25),
+                color: shadow(hsla(0., 0., 0., 0.25)),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(16.),
                 spread_radius: px(-12.),
@@ -979,8 +990,8 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
         })
         .child(cell(None, sortable(Column::At)).h_full())
         .child(cell(Some(grows(reactions)[0]), sortable(Column::Name)).h_full())
-        .child(cell(Some(grows(reactions)[1]), plain("出来事")).h_full())
-        .child(cell(Some(grows(reactions)[2]), plain("結果")).h_full())
+        .child(cell(Some(grows(reactions)[1]), plain("reactions-column-event")).h_full())
+        .child(cell(Some(grows(reactions)[2]), plain("reactions-column-result")).h_full())
 }
 
 /// The frame of the table (`DataTable`'s, not as cards): its corners, its ground, its `shadow-[…]` and its `ring-1`, a
@@ -1020,13 +1031,13 @@ fn table_frame() -> Div {
 /// The cards' header: the column to sort by, and which way (`DataTable`'s `select` and its button).
 fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
     let options = vec![
-        SelectOption::new("並べ替え：既定の順"),
-        SelectOption::new("並べ替え：時刻"),
-        SelectOption::new(if reactions {
-            "並べ替え：Reaction"
+        SelectOption::new(i18n::text("reactions-sort-none")),
+        SelectOption::new(i18n::text("reactions-sort-time")),
+        SelectOption::new(i18n::text(if reactions {
+            "reactions-sort-reaction"
         } else {
-            "並べ替え：自動処理"
-        }),
+            "reactions-sort-automation"
+        })),
     ];
     let selected = match page.sort {
         None => 0,
@@ -1066,7 +1077,7 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS_XL))
-                .bg(rgba(0xffffff0d))
+                .bg(overlay(0x0d))
                 .when(!sorted, |b| b.opacity(0.4))
                 .when(sorted, |b| {
                     b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
@@ -1076,7 +1087,7 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                         cx.notify();
                     }))
                 })
-                .child(sort_icon(page.sort.map(|(_, d)| d), 0xd4d4d4)),
+                .child(sort_icon(page.sort.map(|(_, d)| d), Shade::new(0xd4d4d4, 0x404040))),
             &page.stops.get("sort-way", cx),
         ))
 }
@@ -1149,14 +1160,14 @@ fn result_cell(live: &Live, row: &RunRow, reactions: bool, stops: &Stops, cx: &C
                 .underline()
                 .cursor_pointer()
                 .hover_now(|s| s.text_color(FOREGROUND()))
-                .child("セッションを開く")
+                .child(i18n::text("reactions-open-session"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_session(&machine, &session, cx))),
             &stops.get(format!("open-{}-{}", row.machine, r.id), cx),
         )
     } else {
         div()
             .text_color(MUTED_FG())
-            .child("終了したセッション")
+            .child(i18n::text("reactions-session-ended"))
             .into_any_element()
     };
     div()
@@ -1201,7 +1212,10 @@ fn name_cell(live: &Live, row: &RunRow, open_post: Option<OpenPost>, stops: &Sto
             .truncate()
             .font_weight(FontWeight::NORMAL)
             .text_color(MUTED_FG())
-            .child(format!("{}（削除済み）", row.run.name))
+            .child(i18n::text_with(
+                "reactions-name-deleted",
+                [("name", row.run.name.as_str().into())],
+            ))
             .into_any_element();
     };
     let (text, emoji) = gasho_gpui::automation::glyph(a);
@@ -1252,7 +1266,7 @@ fn run_row(
         .items_center()
         .min_h(px(60.))
         .bg(BACKGROUND())
-        .hover_now(|s| s.bg(rgba(0xffffff06)))
+        .hover_now(|s| s.bg(overlay(0x06)))
         .when(!last, |b| b.border_b_1().border_color(hairline()))
         .text_size(px(13.5))
         .text_color(NEUTRAL_300())
@@ -1279,10 +1293,16 @@ fn run_card(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement {
-    let field = |label: &'static str, value: AnyElement| {
+    let field = |label: &str, value: AnyElement| {
         div()
             .min_w_0()
-            .child(div().mb_1().text_size(px(11.5)).text_color(SUBTLE_FG()).child(label))
+            .child(
+                div()
+                    .mb_1()
+                    .text_size(px(11.5))
+                    .text_color(SUBTLE_FG())
+                    .child(i18n::text(label)),
+            )
             .child(div().text_size(px(13.5)).text_color(NEUTRAL_200()).child(value))
     };
     div()
@@ -1301,10 +1321,10 @@ fn run_card(
         .child(
             div().mt(px(14.)).flex().flex_wrap().gap_y(px(14.)).children(
                 [
-                    field("時刻", time_cell(row, clock).into_any_element()),
-                    field("出来事", event_cell(row, offset, open_post, stops, cx)),
+                    field("reactions-column-time", time_cell(row, clock).into_any_element()),
+                    field("reactions-column-event", event_cell(row, offset, open_post, stops, cx)),
                     field(
-                        "結果",
+                        "reactions-column-result",
                         result_cell(live, row, open_post.is_some(), stops, cx).into_any_element(),
                     ),
                 ]

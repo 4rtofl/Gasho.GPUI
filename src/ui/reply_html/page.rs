@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use gasho_gpui::browser::{Input, Rect};
 use gasho_gpui::html::Place;
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, AnyView, App, Bounds, ContentMask, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler,
     Entity, FocusHandle, HitboxBehavior, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -157,7 +158,7 @@ fn rest(root: &Root, key: &Key, cx: &Context<Root>) -> AnyElement {
             linear_color_stop(alpha(ground, 0xcc), 1.),
         ))
         .child(card::at_foot(
-            pill("続きを見る", "chevron-down")
+            pill(i18n::text("html-show-rest"), "chevron-down")
                 .id(key.id("rest-over"))
                 .shadow(card::pill_shadow())
                 .hover_now(|b| b.bg(SURFACE_HOVER()))

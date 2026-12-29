@@ -32,15 +32,16 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    WeakEntity, Window, canvas, fill, point, px, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 
-use super::Root;
 use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
 use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
+use super::theme::overlay;
+use super::{Detail, Root, trial};
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -685,6 +686,17 @@ impl TextPicks {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
     }
 
+    /// Picks the whole of the text drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn all(&self) {
+        let mut state = self.state.borrow_mut();
+        let ends = (state.drawn.first().zip(state.drawn.last()))
+            .map(|(first, last)| (Spot::new(&first.key, 0), Spot::new(&last.key, last.text.len())));
+        state.ends = ends;
+        state.unit = Unit::Character;
+        state.base = None;
+    }
+
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
         let mut state = self.state.borrow_mut();
@@ -776,6 +788,20 @@ impl TextPicks {
         .absolute()
     }
 
+    /// As [`Self::over`], in a conversation, whose box [`Self::autoscroll_frames`] scrolls already.
+    #[cfg(feature = "canary")]
+    pub(super) fn over_conversation(&self) -> impl IntoElement + use<> {
+        let picks = self.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                picks.paint(window);
+                picks.listen(window);
+            },
+        )
+        .absolute()
+    }
+
     /// The text picked, as Chromium copies it.
     pub(super) fn text(&self) -> Option<String> {
         let state = self.state.borrow();
@@ -819,7 +845,7 @@ impl TextPicks {
             let grounds = piece.grounds(from, to, on);
             window.with_content_mask(Some(ContentMask { bounds: piece.clip }), |window| {
                 for ground in &grounds {
-                    window.paint_quad(fill(*ground, rgba(PICKED)));
+                    window.paint_quad(fill(*ground, overlay(PICKED)));
                 }
             });
             #[cfg(all(test, target_os = "linux"))]
@@ -1083,7 +1109,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.keys_go_out(window) {
+        if self.keys_go_out(window) || super::trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -1104,10 +1130,11 @@ impl Root {
 
     /// What is picked of the conversation, of the cards over the message box, or of the file shown as Markdown: of one
     /// of them, as a press in one lets go of what was picked of the others.
-    pub(super) fn picked_text(&self) -> Option<String> {
-        let detail = self.detail_ref();
-        (detail.and_then(|detail| detail.text_picks.text()))
-            .or_else(|| detail?.card_picks.text())
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
+        let picked = |detail: &Detail| detail.text_picks.text().or_else(|| detail.card_picks.text());
+        // A plugin's view is over them, and keeps what was picked of the conversation as it is pressed.
+        (trial::plugin_picked_text(self, cx))
+            .or_else(|| self.details().find_map(picked))
             .or_else(|| self.files.picked_text())
     }
 }

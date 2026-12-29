@@ -41,6 +41,7 @@ use gasho_gpui::browser::{
     self, Frame, Frames, History, Mark, MarkPlace, PageSize, PageWidth, Port, Request, State, Status, Tab, address,
 };
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task,
@@ -49,7 +50,7 @@ use gpui::{
 use web_time::Instant;
 
 use super::dialogs::{BrowserData, Dialog};
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::{Link, Root, Screen, SidePanel};
 use comments::Comments;
 use console::Console;
@@ -81,8 +82,10 @@ pub(super) const ANSWERED: Duration = Duration::from_secs(5);
 const KEPT: Duration = Duration::from_secs(1);
 /// How long the data is waited to be cleared.
 const CLEARED: Duration = Duration::from_secs(30);
-pub(super) const NO_ANSWER: &str = "応答がありませんでした。";
-pub(super) const COPIED_IN_PART: &str = "選んだ文字が長いため、はじめの 100,000 文字だけをコピーしました。";
+/// The text of what was asked and not answered.
+pub(super) const NO_ANSWER: &str = "common-no-reply";
+/// The text of a copy that is not of all that was selected.
+pub(super) const COPIED_IN_PART: &str = "browser-copied-in-part";
 
 /// A session: its working server and its id.
 type Of = (String, String);
@@ -109,6 +112,7 @@ pub(super) struct Browser {
     address: Entity<TextInput>,
     /// The address is being written.
     editing: bool,
+    /// The id of the text that says what is wrong with it.
     address_error: Option<&'static str>,
     menu: Option<BarMenu>,
     /// When a press out of the menu closed it: on its button, the press does not open it again.
@@ -249,7 +253,7 @@ impl Open {
 
 impl Browser {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
-        let address = cx.new(|cx| TextInput::new(false, "", "URL か、ポートの番号", cx).address());
+        let address = cx.new(|cx| TextInput::new(false, "", Placeholder::Text("browser-address-hint"), cx).address());
         cx.subscribe(&address, |root, _, event, cx| root.browser_address_event(event, cx))
             .detach();
         let root = cx.weak_entity();
@@ -472,28 +476,28 @@ impl Root {
 
     /// Why the working server cannot open a browser now.
     fn browser_unavailable(&self) -> Option<String> {
-        const RECONNECTING: &str = "Gasho サーバーにつなぎ直しています…";
+        let reconnecting = || Some(i18n::text("browser-reconnecting").into());
         let Screen::Connected(live) = &self.screen else {
-            return Some(RECONNECTING.into());
+            return reconnecting();
         };
         let (machine, session) = self.panel_session()?;
         if !matches!(live.link, Link::Online) {
-            return Some(RECONNECTING.into());
+            return reconnecting();
         }
         let Some(machine) = live.machines.list.iter().find(|m| m.id == machine) else {
-            return Some("この working server のことが分かりません。".into());
+            return Some(i18n::text("browser-server-unknown").into());
         };
         if !machine.connected {
-            return Some(format!("{} はオフラインです。", machine.name));
+            return Some(i18n::text_with(
+                "common-is-offline",
+                [("name", machine.name.as_str().into())],
+            ));
         }
         if !machine.can_browser {
-            return Some(
-                "この working server の gasho-daemon は古いため、ブラウザーを開けません。gasho-daemon を更新してください。"
-                    .into(),
-            );
+            return Some(i18n::text("browser-old-daemon").into());
         }
         if !machine.sessions.iter().any(|s| s.session_id == session) {
-            return Some("このセッションは working server にありません。".into());
+            return Some(i18n::text("browser-session-gone").into());
         }
         None
     }
@@ -709,7 +713,7 @@ impl Root {
         };
         self.browser.view = match opened.view {
             Some(view) => View::Open(Box::new(Open::new(view, size))),
-            None => View::Failed(opened.error.unwrap_or_else(|| NO_ANSWER.into())),
+            None => View::Failed(opened.error.unwrap_or_else(|| i18n::text(NO_ANSWER).into())),
         };
         // The panel's size, or whether it is seen, may have changed as it was opened.
         self.resize_browser();
@@ -957,7 +961,8 @@ impl Root {
                     .and_then(|open| open.copying.take_if(|copying| copying.request == request))
                     .is_some();
                 if late {
-                    this.notice = Some(format!("コピーできませんでした。{NO_ANSWER}").into());
+                    this.notice =
+                        Some(i18n::text_with("browser-not-copied", [("error", i18n::text(NO_ANSWER).into())]).into());
                     cx.notify();
                 }
             })
@@ -983,7 +988,7 @@ impl Root {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
         if selection.truncated {
-            self.notice = Some(COPIED_IN_PART.into());
+            self.notice = Some(i18n::text(COPIED_IN_PART).into());
             cx.notify();
         } else if copying.cut {
             self.delete_page_selection(cx);
@@ -1189,7 +1194,7 @@ impl Root {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(CLEARED).await;
                 this.update(cx, |this, cx| {
-                    this.browser_data_answered(&request, Some(NO_ANSWER.into()), cx);
+                    this.browser_data_answered(&request, Some(i18n::text(NO_ANSWER).into()), cx);
                 })
                 .ok();
             })

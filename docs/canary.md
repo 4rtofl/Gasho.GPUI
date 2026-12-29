@@ -28,7 +28,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
-値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
+値は `crates/core/src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
 
 ### Gasho Canary を初めて開いたとき
 
@@ -48,7 +48,7 @@ Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きま
 trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Canary だけが持ちます。分け方は 2 つあります。
 
 1. **Canary だけのモジュール**：機能が丸ごと 1 つのモジュールにまとまるものは、そのモジュールを `#[cfg(feature = "canary")]` で Gasho Canary だけに組みます。Stable の画面のファイルは、`src/ui/trial.rs` の関数（`src/ui/trial/stable.rs` と `src/ui/trial/canary.rs`）を呼ぶだけで、どちらのアプリかを見ません
-2. **ビルドで決まる定数**：画面のあちこちに枝が散っている機能は、`src/trial.rs` の定数（`src/trial/stable.rs` では `false`、`src/trial/canary.rs` では `true`）で分けます。ソースは共通のファイルに残します。各機能の判定（正規版にする・廃止する）の PR で、Canary だけのファイルへ移すか、消します
+2. **ビルドで決まる定数**：画面のあちこちに枝が散っている機能は、`crates/core/src/trial.rs` の定数（`crates/core/src/trial/stable.rs` では `false`、`crates/core/src/trial/canary.rs` では `true`）で分けます。ソースは共通のファイルに残します。各機能の判定（正規版にする・廃止する）の PR で、Canary だけのファイルへ移すか、消します
 
 | 機能 | 分け方 | Gasho Canary にあるもの |
 | --- | --- | --- |
@@ -58,10 +58,16 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
-| theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
+| text-encoding | Canary だけのモジュール（`ui/files_panel/encoding.rs`） | ファイルのパネルで、Shift_JIS・EUC-JP・UTF-16 のテキストを出し、文字コードの名前を押すと選び直せる（`file.get` の `encoding`。`canReadFileEncodings` を言う gasho-daemon にだけ送る）。UTF-8 でないファイルは見るだけ |
+| code-highlight | Canary だけのモジュール（`ui/highlight.rs`） | ファイルのパネルと会話のコードの、言語ごとの色分け |
+| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。圧縮ファイル（zip・tar.gz・7z）は、中のファイルの一覧を見せ、押したファイルを `--take-file` で起動した別のプロセスで取り出して、同じ Viewer で開くか保存する。PDF（`hayro`。Gasho Canary のビルドにだけ入る）は、そのプロセスを開いている間動かし続け、見えているページの近くだけを、表示の倍率で描かせる。Excel のファイル（xlsx・xls）は、シートごとに表で見せる。CSV と TSV は、1 行めを見出しにした表で見せ、見出しを押すと並べ替わる。ファイルのパネルでも同じ表を見せ、gasho-daemon が送った文字（1MB まで）をアプリの中で読む。Word のファイルも、そのプロセスで PDF に変えて同じように見せる。docx（`docxide-pdf`）は Word に近い見た目で出し、doc（`docboss-doc`）は文字と表だけを出して、元の見た目と違うことを枠の下に書く。メール（eml・msg）は、件名・差出人・宛先・日時・本文と添付の一覧を見せ、添付は圧縮ファイルの中のファイルと同じように開くか保存する。HTML のメールは文字だけにし、外の画像は読みに行かない。音声のファイル（mp3・wav・m4a・flac）は、波形を出して再生する。m4a のうち、HE-AAC と 3 チャンネル以上の AAC は再生できない。Linux では、再生するときに `libasound.so.2` を読み込む（無くても、アプリは起動する）。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
+| theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ライト・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
+| display-language | Canary だけのモジュール（`ui/settings/language.rs`）・選べる言語の並び `LANGUAGES` | 設定の「表示」の「言語」（日本語・英語・OS の設定に合わせる）。画面の文は `locales/<言語>/` の訳のファイルから引き、Gasho はいつも日本語 |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | integrated-browser | Canary だけのモジュール（`browser`・`ui/browser_panel.rs`・`ui/dialogs/browser_data.rs`）、`asks_for_browser`・定数 `INTEGRATED_BROWSER` | セッションのヘッダーの地球のボタンと、会話の横のパネルに出る、working server で動くブラウザー。ページの要素に付けるコメントと、会話に添付するページの画像と Console、エージェントが操作しているあいだのカーソルと、操作を代わる・返すボタンもここにある。指で使う端末（iPhone）には、サイトを開く許可のカードのほかは出さない。セッションの起動でブラウザーの道具を頼むのは `asks_for_browser`（`session.launch` の `browser`。`canLaunchBrowser` を言う gasho-daemon にだけ送る）、サイトを開く許可のカードは定数 `INTEGRATED_BROWSER` |
 | html-in-reply | Canary だけのモジュール（`html`・`ui/reply_html.rs`）、`asks_for_html` | 返答の中の HTML（`[html:札]` の行）のカードと、それを開く会話の横のパネル。Gasho では、札の行のまま出す。指で使う端末（iPhone・Android）と、`canHtml` を言わない gasho-daemon でも、札の行のまま。セッションの起動で HTML の道具を頼むのは `asks_for_html`（`session.launch` の `html`。`canLaunchHtml` を言う gasho-daemon にだけ送る） |
+| orchestration | Canary だけのモジュール（`trial/orchestration.rs`・`trial/orchestration/settings.rs`・`trial/orchestration/handoff.rs`・`trial/orchestration/subtasks.rs`・`ui/launcher/orchestration.rs`・`ui/settings/orchestration.rs`・`ui/settings/orchestration/limits.rs`・`ui/composer/handoff.rs`・`ui/rerouted.rs`・`ui/trial/subtasks.rs`・`ui/trial/subtasks/`） | 新しいセッションの開始画面の「オーケストレーション」の切り替えと、司令塔のモデルの選択（`session.launch` の `orchestration` と `model`）。切り替えは `canLaunchOrchestration` を言う gasho-daemon でだけ、Qwen Code のほかのエージェントに出す（gasho-daemon は Qwen Code を司令塔にしない）。Claude Code のほかのモデルは `canLaunchAgentModel` を言う gasho-daemon でだけ出す。サイドバーとタブの「＋」のメニューの「オーケストレーションで起動…」は、そのフォルダーで、切り替えをオンにした開始画面を開く。設定の「オーケストレーション」で、既定の司令塔・役割を受け持つモデルと Effort・モデルの特徴を変える（`orchestration.set`）。`ServerInfo.orchestration` を言う gasho-hub と `orchestrationDefaults` を言う gasho-daemon がつながっているときだけ変えられ、無ければ更新が要ることを出す。`orchestrationDefaults` に `limits` があるときは、設定に「利用枠が少ないとき」の割合を出し、利用枠が少なくなった司令塔の会話（`SessionInfo.handoff`）の入力欄の枠の上に、引き継ぐモデルを選ぶカードを出す（`session.handoff`）。返事を待つあいだに別の会話へ移っていたときは、失敗の理由と `warning` を、セッションの名前を添えて画面の上に出す。別のモデルに替わった Worker の会話（`SessionInfo.rerouted`）では、見出しの下に、替えたモデルと理由を出す。`orchestration_delegate` で任された子（`SessionInfo.subtask`）は、司令塔と同じ worktree のタブの列に出さず（固定した子と、司令塔の無い子は出す）、司令塔の会話の「任せた作業」の欄に出す。欄の「開く」で、子の会話を右のパネルに開き、そこで質問や許可に答え、「止める」（`session.interrupt`）と「全画面で開く」ができる。終わった子は、任せた所の行（「3 件を任せた」）から開く |
+| settings-modal | Canary だけのモジュール（`ui/settings/modal.rs` と `ui/settings/modal/`）。各項目のカードの枠は、`ui/trial.rs` の定数 `SETTINGS_MODAL` で外す | 設定を、開く前の画面の上に Modal で開く（狭い窓と指で使う端末では画面いっぱい）。エージェントごとの分類は、「既定」の 1 つの画面にまとめ、モデルは API の価格の出る一覧から選ぶ |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
@@ -78,7 +84,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED`（`crates/core/src/markdown.rs`。計算だけのファイルは `trial` を読まない） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、API 2.2 のプラグインがセッションの上に足すものと、worktree ごとに並べるタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。設定の「会話の文字の大きさ」は、view の読む文字にも効く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 

@@ -6,6 +6,7 @@
 //! where the page came from, and the page, which scrolls there.
 
 use gasho_gpui::html::Place;
+use gasho_gpui::i18n;
 use gpui::{AnyElement, Bounds, Context, Div, Pixels, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::super::anim::{HoverColors, HoverColorsExt, Hovered};
@@ -16,7 +17,7 @@ use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, Stop, act};
 use super::super::theme::*;
 use super::super::touch::ScrollsAcross as _;
-use super::super::{Root, window_controls};
+use super::super::{Root, traffic_lights, window_controls};
 use super::card::{bordered, ground, offline_says, theme_button, trouble};
 use super::cards::{Card, Key, View};
 use super::page::{Shown, act_on, select_of, surface};
@@ -78,7 +79,9 @@ fn button(
 }
 
 fn tabs(root: &Root, key: &Key, card: &Card, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let controls = window_controls::shown();
+    // As the IntegratedBrowser's: only in the conversation's place is the panel under the window's buttons.
+    let controls = alone && window_controls::shown();
+    let lights = alone && traffic_lights::over_window();
     let pages = card.pages();
     let shown = card.page_id().unwrap_or_default();
     let single = pages.len() < 2;
@@ -138,11 +141,12 @@ fn tabs(root: &Root, key: &Key, card: &Card, alone: bool, cx: &Context<Root>) ->
         .items_center()
         .gap_1()
         .px(px(if alone { 8. } else { 16. }))
-        // At the window's top right, they end where the window's buttons begin.
+        // At the window's top, they end where the window's buttons begin, and begin past those of macOS.
         .when(controls, |b| b.pr(px(window_controls::WIDTH + 8.)))
+        .when(lights, |b| b.pl(px(traffic_lights::ROOM)))
         .border_b_1()
         .border_color(border())
-        .when(controls && alone, |b| {
+        .when(controls || lights, |b| {
             b.child(window_controls::drags(div().absolute().inset_0(), "html-drag"))
         })
         .when(alone, |b| {
@@ -150,7 +154,7 @@ fn tabs(root: &Root, key: &Key, card: &Card, alone: bool, cx: &Context<Root>) ->
                 "html-back-to-session",
                 "arrow-left",
                 (32., 16., RADIUS_LG),
-                "セッションに戻る",
+                i18n::text("files-back-to-session"),
                 false,
                 true,
             ));
@@ -171,16 +175,16 @@ fn tabs(root: &Root, key: &Key, card: &Card, alone: bool, cx: &Context<Root>) ->
         .child(div().flex_1())
         .when(!alone, |b| {
             let (id, name, title) = if root.html.full {
-                ("html-panel-beside", "minimize", "会話の横に戻す")
+                ("html-panel-beside", "minimize", i18n::text("browser-put-beside"))
             } else {
-                ("html-panel-full", "maximize", "会話の場所まで広げる")
+                ("html-panel-full", "maximize", i18n::text("browser-widen"))
             };
             let full = tool(id, name, (32., 16., RADIUS_LG), title, false, true);
             let close = tool(
                 "html-panel-close",
                 "x",
                 (32., 16., RADIUS_LG),
-                "閉じる（Esc）",
+                i18n::text("common-close-esc"),
                 false,
                 true,
             )
@@ -207,7 +211,14 @@ fn bar(root: &Root, key: &Key, card: &Card, alone: bool, cx: &Context<Root>) -> 
         .border_color(border())
         .child(button(
             root,
-            tool("html-reload", "refresh-cw", small, "再読み込み", false, true),
+            tool(
+                "html-reload",
+                "refresh-cw",
+                small,
+                i18n::text("common-reload"),
+                false,
+                true,
+            ),
             "html-reload",
             cx,
             move |root, _, cx| root.with_html(cx, |cards| cards.reload(&read)),
@@ -256,9 +267,9 @@ fn body(
         _ => card.page_error().map(|error| (error.to_owned(), true)),
     };
     let over = why.map(|(why, again)| {
-        let title = format!("HTML を開けませんでした（{}）", card.path());
+        let title = i18n::text_with("html-not-opened", [("path", card.path().into())]);
         let again = again.then(|| {
-            let button = bordered("html-panel-again".into(), "もう一度開く");
+            let button = bordered("html-panel-again".into(), i18n::text("html-open-again"));
             let does = act_on(key, cx, |root, key, _, cx| {
                 root.with_html(cx, |cards| cards.reload(key))
             });

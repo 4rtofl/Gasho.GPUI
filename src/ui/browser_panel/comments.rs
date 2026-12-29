@@ -18,10 +18,11 @@ use gasho_gpui::browser::{Element, MAX_MARKS, Mark, Rect, Request, same_page, sh
 use gpui::{Context, Entity, Focusable, ScrollHandle, Window, prelude::*};
 use web_time::Instant;
 
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::{MAX_INPUT, NotSent, Root, Screen, failed, over_limit};
 use super::{Of, stack};
 use gasho_gpui::attachment::AttachmentQueue;
+use gasho_gpui::i18n;
 use gasho_gpui::state::CommandResult;
 
 /// The most a comment has, in UTF-16 units.
@@ -64,7 +65,7 @@ pub(super) struct Bubble {
 impl Comments {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let field = cx.new(|cx| {
-            TextInput::new(true, "", "コメントを書く", cx)
+            TextInput::new(true, "", Placeholder::Text("browser-comment-hint"), cx)
                 .comment()
                 .max_len(MAX_COMMENT)
         });
@@ -125,6 +126,23 @@ impl Root {
     /// How many of them are not sent.
     pub(super) fn comments_kept(&self) -> usize {
         self.stack().map_or(0, |stack| stack.kept().count())
+    }
+
+    /// A comment of the session `of` is on its way in `request`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn comment_sent_for_test(&mut self, of: &Of, request: &str) {
+        let element = serde_json::from_value(serde_json::json!({"label": "button", "selector": ["#a"],
+            "url": "http://localhost:3000/", "rect": {"x": 0, "y": 0, "width": 8, "height": 8}}));
+        let stack = self.browser.comments.stacks.entry(of.clone()).or_default();
+        stack.put(Comment::new("c".into(), element.unwrap(), "直して".into()));
+        stack.send(&["c".into()], request, false);
+    }
+
+    /// How many comments the stack of the session `of` has, and how many of them are to be sent.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn comments_left_for_test(&self, of: &Of) -> (usize, usize) {
+        let stack = self.browser.comments.stacks.get(of);
+        stack.map_or((0, 0), |stack| (stack.shown().count(), stack.kept().count()))
     }
 
     /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
@@ -415,9 +433,10 @@ impl Root {
                 let why = match why {
                     NotSent::Said(why) => why,
                     NotSent::Files(why) => why.into(),
-                    NotSent::Nothing => "このセッションには、いまは送れません。".into(),
+                    NotSent::Nothing => i18n::text("browser-session-takes-none").into(),
                 };
-                self.notice = Some(format!("コメントを送れませんでした。{why}").into());
+                self.notice =
+                    Some(i18n::text_with("browser-comments-not-sent-why", [("why", why.as_str().into())]).into());
             }
         }
         cx.notify();
@@ -425,14 +444,14 @@ impl Root {
 
     /// What keeps `text`, of comments, from being sent, that the message box is not there to say.
     pub(super) fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
-        // The card of what Claude asks is in the place of the message box: nothing can be sent there either.
+        // What Claude asks, over the message box, is to be answered first: the comments stay in the stack until then.
         if let Screen::Connected(live) = &self.screen
             && live.keyed_card().is_some()
         {
-            return Err(NotSent::Said("質問か許可の確認に答えてから、投稿してください。".into()));
+            return Err(NotSent::Said(i18n::text("browser-comments-answer-first").into()));
         }
         if over_limit(text) {
-            let why = format!("一度に送れるのは {MAX_INPUT} 文字までです。コメントを減らすか、短くしてください。");
+            let why = i18n::text_with("browser-comments-too-long", [("max", i18n::plain(MAX_INPUT))]);
             return Err(NotSent::Said(why.into()));
         }
         Ok(())
@@ -446,7 +465,7 @@ impl Root {
 
     /// The message `request` of comments was refused, as `result` says.
     pub(in crate::ui) fn comments_refused(&mut self, result: &CommandResult, cx: &mut Context<Self>) {
-        self.notice = Some(failed("コメントを送れませんでした", result));
+        self.notice = Some(failed(&i18n::text("browser-comments-not-sent"), result));
         self.comments_changed(cx);
         cx.notify();
     }
@@ -494,7 +513,7 @@ impl Root {
         let on = !self.browser.comments.post_now;
         self.browser.comments.post_now = on;
         if let Err(e) = self.save_config(|saved| saved.panel_flags.browser_post_now = on) {
-            self.notice = Some(format!("即時投稿の設定を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("browser-comment-post-now-not-kept", [("error", e.into())]).into());
             cx.notify();
         }
         self.write_on(cx);

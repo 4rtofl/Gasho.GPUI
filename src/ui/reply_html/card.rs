@@ -5,10 +5,12 @@
 //! A card in the conversation: its bar, the place of its page, and what is under it. What is pressed is all here, for the
 //! keys to go through it in the conversation's order; the page itself is drawn over its place ([`super::page`]).
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gasho_gpui::html::source;
+use gasho_gpui::i18n;
 use gasho_gpui::state::ReplyHtml;
 use gpui::{
     AnyElement, BoxShadow, Context, Div, FontWeight, SharedString, Stateful, Window, canvas, div, hsla, prelude::*, px,
@@ -22,7 +24,7 @@ use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
-use super::super::markdown_view::Md;
+use super::super::markdown_view::{Md, Reply};
 use super::super::reply_visuals::{action, came_from, tile_ring, tile_shadow};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop};
@@ -42,16 +44,16 @@ const SOURCE_ROW: f32 = 20.;
 
 /// What is said of a page with no working server to have it from.
 pub(super) fn offline_says(name: &str) -> String {
-    format!("{name} はオフラインです。つながると、ここに出ます。")
+    i18n::text_with("html-offline", [("server", name.into())])
 }
 
 /// What the theme's button does, and its mark: of the theme it turns to.
-pub(super) fn theme_button(card: &Card) -> Option<(&'static str, &'static str)> {
+pub(super) fn theme_button(card: &Card) -> Option<(&'static str, Cow<'static, str>)> {
     let mark = match card.theme {
         gasho_gpui::html::Theme::Dark => "sun",
         gasho_gpui::html::Theme::Light => "moon",
     };
-    (card.page().is_some_and(|page| page.themed)).then_some((mark, "ページの明暗を変える"))
+    (card.page().is_some_and(|page| page.themed)).then(|| (mark, i18n::text("html-turn-theme")))
 }
 
 /// The ground of the page until its frame is there: its own, as far as it is known.
@@ -78,7 +80,7 @@ pub(super) fn pill_shadow() -> Vec<BoxShadow> {
     )
 }
 
-pub(super) fn pill(label: &'static str, mark: &'static str) -> Div {
+pub(super) fn pill(label: impl IntoElement, mark: &'static str) -> Div {
     div()
         .flex_none()
         .h(px(34.))
@@ -88,7 +90,7 @@ pub(super) fn pill(label: &'static str, mark: &'static str) -> Div {
         .items_center()
         .gap(px(6.))
         .rounded_full()
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .text_size(px(12.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(FOREGROUND())
@@ -111,7 +113,7 @@ pub(super) fn at_foot(pill: impl IntoElement) -> Div {
 }
 
 /// A button with a border, as 「もう一度開く」 and 「ここに戻す」 are.
-pub(super) fn bordered(id: SharedString, label: &'static str) -> Hovered<Stateful<Div>> {
+pub(super) fn bordered(id: SharedString, label: impl IntoElement) -> Hovered<Stateful<Div>> {
     div()
         .id(id)
         .flex_none()
@@ -123,7 +125,7 @@ pub(super) fn bordered(id: SharedString, label: &'static str) -> Hovered<Statefu
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(FOREGROUND())
@@ -190,20 +192,26 @@ impl At<'_> {
 }
 
 /// The card of `html`, of the entry `entry`, in the reply; none, where it is drawn already.
-pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, path: &Path) -> Option<AnyElement> {
+pub(in crate::ui) fn in_reply(
+    key: &str,
+    entry: u64,
+    html: &ReplyHtml,
+    (md, reply): (&Md, &Reply),
+    path: &Path,
+) -> Option<AnyElement> {
     let id = Key {
         entry,
         ticket: html.ticket.clone(),
     };
-    let mut cards = md.detail.html.borrow_mut();
+    let mut cards = reply.detail.html.borrow_mut();
     let beside = cards.side() == Some(&id);
     let offline = cards.offline().map(offline_says);
-    let card = cards.draw(&id, html, md.cx)?;
+    let card = cards.draw(&id, html, reply.cx)?;
     let at = At {
         key: &id,
-        detail: md.detail,
+        detail: reply.detail,
         layer: md.layer,
-        cx: md.cx,
+        cx: reply.cx,
     };
     let whole = div().debug_selector(|| "html-card".into()).min_w_0().flex().flex_col();
     let not_open = match &card.view {
@@ -214,7 +222,7 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
     };
     let is_open = not_open.is_none();
     if let Some((why, again)) = not_open.filter(|_| !beside) {
-        let title = format!("HTML を開けませんでした（{}）", card.path());
+        let title = i18n::text_with("html-not-opened", [("path", card.path().into())]);
         let said = trouble(title, &why, again.then(|| again_button(&at)));
         // It is measured all the same: what is seen of it is what opens it again.
         let laid = said.relative().child(measured(&at, card));
@@ -243,7 +251,7 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
     if !is_open {
         return Some(whole.child(tile).into_any_element());
     }
-    let copied = md.detail.copied.as_deref() == Some(id.id("copy").as_ref());
+    let copied = md.copied == Some(id.id("copy").as_ref());
     let under = div()
         .debug_selector(|| "html-under".into())
         .mt(px(6.))
@@ -264,12 +272,13 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
                 .child(action(
                     (id.id("source").to_string(), "html-show-source"),
                     ("code", None),
-                    if card.source_open {
-                        "ソースを閉じる"
+                    i18n::text(if card.source_open {
+                        "html-hide-source"
                     } else {
-                        "ソースを見る"
-                    },
-                    md,
+                        "html-show-source"
+                    })
+                    .into(),
+                    reply,
                     {
                         let id = id.clone();
                         move |root, _, cx| root.with_html(cx, |cards| cards.toggle_source(&id))
@@ -282,12 +291,8 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
                     } else {
                         ("copy", None)
                     },
-                    if copied {
-                        "コピーしました"
-                    } else {
-                        "HTML をコピー"
-                    },
-                    md,
+                    i18n::text(if copied { "conversation-copied" } else { "html-copy" }).into(),
+                    reply,
                     {
                         let id = id.clone();
                         move |root, _, cx| root.copy_html(&id, cx)
@@ -304,7 +309,7 @@ pub(in crate::ui) fn in_reply(key: &str, entry: u64, html: &ReplyHtml, md: &Md, 
 /// 「もう一度開く」.
 fn again_button(at: &At) -> AnyElement {
     let (button, stop) = at.does(
-        bordered(at.key.id("again"), "もう一度開く").debug_selector(|| "html-again".into()),
+        bordered(at.key.id("again"), i18n::text("html-open-again")).debug_selector(|| "html-again".into()),
         "again",
         |root, key, window, cx| {
             root.with_html(cx, |cards| cards.reload(key));
@@ -320,7 +325,7 @@ fn again_button(at: &At) -> AnyElement {
 /// The card while its page is in the panel beside the conversation.
 fn gone(at: &At) -> impl IntoElement + use<> {
     let (back, stop) = at.does(
-        bordered(at.key.id("back"), "ここに戻す").debug_selector(|| "html-back".into()),
+        bordered(at.key.id("back"), i18n::text("html-put-back")).debug_selector(|| "html-back".into()),
         "back",
         |root, key, window, cx| {
             root.close_panel(cx);
@@ -337,7 +342,7 @@ fn gone(at: &At) -> impl IntoElement + use<> {
         .pl(px(18.))
         .text_size(px(13.))
         .text_color(MUTED_FG())
-        .child(div().flex_1().min_w_0().child("横のパネルで開いています"))
+        .child(div().flex_1().min_w_0().child(i18n::text("html-beside")))
         .child(back.focus_ring(Some(&stop.focus)).ring_color(RING()))
 }
 
@@ -408,7 +413,7 @@ fn bar(at: &At, card: &Card) -> impl IntoElement + use<> {
             .child(div().min_w_0().truncate().child(title))
             .into_any_element()
     };
-    let button = |part: &'static str, mark: &'static str, title: &'static str, seen: &'static str| {
+    let button = |part: &'static str, mark: &'static str, title: Cow<'static, str>, seen: &'static str| {
         div()
             .id(at.key.id(part))
             .debug_selector(move || seen.into())
@@ -435,7 +440,7 @@ fn bar(at: &At, card: &Card) -> impl IntoElement + use<> {
         button.focus_ring(Some(&stop.focus)).ring_color(RING())
     });
     let (side, stop) = at.does(
-        button("side", "panel-right", "横のパネルで開く", "html-side"),
+        button("side", "panel-right", i18n::text("html-open-beside"), "html-side"),
         "side",
         |root, key, _, cx| root.open_html_beside(key, cx),
     );
@@ -492,7 +497,7 @@ fn measured(at: &At, card: &Card) -> impl IntoElement + use<> {
 /// The place of the page, as high as the card shows it: a box that pulses until its first frame is there.
 fn page(at: &At, card: &Card) -> AnyElement {
     if let Some(why) = card.page_error() {
-        let title = format!("ページを開けませんでした（{}）", card.path());
+        let title = i18n::text_with("html-page-not-opened", [("path", card.path().into())]);
         return div()
             .relative()
             .p(px(14.))
@@ -528,7 +533,7 @@ fn page(at: &At, card: &Card) -> AnyElement {
     );
     let rest = (card.is_tall() && !card.open).then(|| {
         let (rest, _) = at.does(
-            pill("続きを見る", "chevron-down")
+            pill(i18n::text("html-show-rest"), "chevron-down")
                 .id(at.key.id("rest"))
                 .debug_selector(|| "html-rest".into()),
             "rest",
@@ -556,7 +561,7 @@ fn page(at: &At, card: &Card) -> AnyElement {
 /// one is pressed.
 fn fold(at: &At) -> impl IntoElement + use<> {
     let (fold, stop) = at.does(
-        pill("たたむ", "chevron-up")
+        pill(i18n::text("html-fold"), "chevron-up")
             .id(at.key.id("fold"))
             .debug_selector(|| "html-fold".into())
             .shadow(with_ring(Vec::new(), 1., border()))
@@ -608,7 +613,7 @@ fn kept_from(at: &At, card: &Card) -> Option<impl IntoElement + use<>> {
             .pr(px(16.))
             .pb(px(14.))
             .text_color(MUTED_FG())
-            .child("返答の中のページは、外と通信できません。")
+            .child(i18n::text("html-blocked-note"))
             .children(blocked.targets.iter().map(|target| {
                 div()
                     .debug_selector(|| "html-blocked-target".into())
@@ -620,7 +625,7 @@ fn kept_from(at: &At, card: &Card) -> Option<impl IntoElement + use<>> {
                     .child(mono_text(source::shown(&target.url)))
             }))
             .when(more > 0 && !blocked.targets.is_empty(), |b| {
-                b.child(format!("ほかに {more} 件"))
+                b.child(i18n::text_with("html-blocked-more", [("count", more.into())]))
             })
     });
     Some(
@@ -687,7 +692,7 @@ fn source_shown(at: &At, card: &Card) -> impl IntoElement + use<> {
                 .into_any_element()
         }
         (None, Some(error)) => said(error.clone()),
-        (None, None) => said("読み込んでいます…".into()),
+        (None, None) => said(i18n::text("html-source-loading").into()),
     };
     div()
         .debug_selector(|| "html-source".into())
@@ -696,7 +701,7 @@ fn source_shown(at: &At, card: &Card) -> impl IntoElement + use<> {
         .flex()
         .flex_col()
         .rounded(px(RADIUS_XL))
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .shadow(with_ring(Vec::new(), 1., border()))
         .child(
             div()
@@ -716,8 +721,8 @@ fn source_shown(at: &At, card: &Card) -> impl IntoElement + use<> {
 /// HTML being made, `named` as the agent's call names it: a box pulsing as the card will be.
 pub(in crate::ui) fn making(key: &str, named: Option<&str>, layer: Option<&Slots>) -> AnyElement {
     let label = match named {
-        Some(name) => format!("HTML を用意しています…（{name}）"),
-        None => "HTML を用意しています…".to_owned(),
+        Some(name) => i18n::text_with("html-being-made-named", [("name", name.into())]),
+        None => i18n::text("html-being-made").into(),
     };
     let turning = anim::spinner(
         SharedString::from(format!("{key}-html-turning")),

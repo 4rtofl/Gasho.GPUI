@@ -11,6 +11,7 @@
 
 use egpui::PromptToolButton;
 use gasho_gpui::attachment;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{
@@ -33,7 +34,7 @@ thread_local! {
 }
 
 /// Why no file is attached to a shell command.
-pub(super) const NO_FILES_IN_SHELL: &str = "シェルのコマンドには添付できません";
+pub(super) const NO_FILES_IN_SHELL: &str = "composer-attach-not-to-shell";
 
 /// What choosing an item does.
 pub(super) type Run = fn(&mut Root, &mut Window, &mut Context<Root>);
@@ -56,12 +57,12 @@ pub(super) struct PlusItem {
 pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, added: &[PlusItem]) -> Vec<PlusItem> {
     let attach = allow_attachments.then(|| PlusItem {
         id: "attach",
-        label: "ファイルを添付".into(),
+        label: i18n::text("composer-attach").into(),
         icon: "paperclip",
         disabled: if shell {
-            Some(NO_FILES_IN_SHELL.into())
+            Some(i18n::text(NO_FILES_IN_SHELL).into())
         } else if attachments >= attachment::MAX_FILES {
-            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
+            Some(attachment::too_many_files().into())
         } else {
             None
         },
@@ -85,7 +86,7 @@ pub(super) fn render(
             div()
                 .id("plus-menu-tip")
                 .flex_none()
-                .tooltip(super::tooltip::text("ファイルを添付など"))
+                .tooltip(super::tooltip::text(i18n::text("composer-plus-tip")))
                 .child(
                     PromptToolButton::new("plus-menu-button")
                         .disabled(!enabled)
@@ -527,6 +528,28 @@ mod window_tests {
         click(schedule, cx);
         assert_eq!(chosen(), before);
         assert!(bounds(&root, "plus-menu", cx).is_some());
+    }
+
+    // As it was before 4rtofl/Gasho.Epic#1847, which leaves this menu alone.
+    #[test]
+    fn an_item_chosen_with_the_pointer_leaves_no_ring_on_plus_with_or_without_typing() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        for typed in [false, true] {
+            if typed {
+                cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+                cx.run_until_parked();
+                cx.simulate_keystrokes("x");
+            }
+            let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+            click(plus, cx);
+            let schedule = bounds(&root, "plus-schedule", cx).expect("the item is in the menu");
+            click(schedule, cx);
+            assert!(button_focused(&root, cx));
+            let ringed =
+                cx.update(|window, cx| egpui::focus::is_focus_visible(&root.read(cx).toolbar_focus.attach, window, cx));
+            assert!(!ringed, "typed: {typed}");
+        }
     }
 
     // Tab from the box comes to ＋; Enter opens the menu on its first item, ↓ goes to the next (round to the first

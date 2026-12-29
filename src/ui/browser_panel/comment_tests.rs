@@ -396,6 +396,33 @@ fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_writ
     assert_eq!(cx.debug_bounds("comment-sent-0"), None);
 }
 
+// 12: with the screens in English too, what is sent is read back as the elements' names and what was written: the agent
+// is told of them in the same words.
+#[test]
+fn comments_sent_are_read_back_in_the_conversation_with_the_screens_in_english() {
+    i18n::use_language_on_this_thread(&i18n::ENGLISH);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "Fix this");
+    post_all(&root, cx);
+    let sent = hub();
+    let shown = |cx: &mut VisualTestContext| {
+        bounds(cx, "comment-sent-0");
+        bounds(cx, "comment-sent-name-0");
+        assert_eq!(cx.debug_bounds("user-said"), None, "not the message as it is sent");
+    };
+    shown(cx);
+    answer(&root, cx, &sent, true);
+    for language in [&i18n::ENGLISH, &i18n::JAPANESE] {
+        i18n::use_language_on_this_thread(language);
+        recorded(&root, cx, sent["text"].as_str().unwrap(), Value::Null);
+        shown(cx);
+    }
+}
+
 // The stacks are in memory alone: the app is not updated, which opens it anew, before the person is asked.
 #[test]
 fn a_comment_not_sent_is_seen_before_the_app_is_opened_anew() {
@@ -612,9 +639,9 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
     assert_eq!(left(&root, cx), (0, 0));
 }
 
-// 5: while the card of what Claude asks is in the place of the message box, no comment is sent either.
+// 5: while what Claude asks is over the message box, no comment is sent: it is to be answered first.
 #[test]
-fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() {
+fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box() {
     let mut app = TestAppContext::single();
     let waiting = json!({"sessions": [
         {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "waiting", "startedAt": 1,
@@ -649,8 +676,13 @@ fn comments_wait_in_the_stack_while_a_card_takes_the_place_of_the_message_box() 
     pick(&root, cx, &hub, "b", (100., 170.));
     write(&root, cx, "二つ目");
     not_sent(&root, cx, 2);
-    // 指示を書く: the message box is back, and sends.
-    root.update(cx, |root, _| root.detail_mut().unwrap().paging.put_card_aside("p1"));
+    // Once it is answered, they go.
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list[0].sessions[0].permission_requests.clear();
+    });
     post_all(&root, cx);
     assert!(hub()["text"].as_str().unwrap().contains("> 二つ目"));
 }

@@ -21,6 +21,7 @@ mod tests;
 use std::time::Duration;
 
 use gasho_gpui::html::{Frame, Request, Selection};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{ClipboardItem, Context, FocusHandle, ScrollHandle, Window, prelude::*};
 
@@ -334,7 +335,7 @@ impl Root {
         match copied {
             Copied::Text(text) => self.copy_code(&key.id("copy"), &text, JSON_COPIED_FOR, cx),
             Copied::Failed(error) => {
-                self.notice = Some(format!("コピーできませんでした。{error}").into());
+                self.notice = Some(i18n::text_with("browser-not-copied", [("error", error.into())]).into());
                 cx.notify();
             }
         }
@@ -419,7 +420,8 @@ impl Root {
             cx.background_executor().timer(ANSWERED).await;
             this.update(cx, |this, cx| {
                 if this.with_html(cx, |cards| cards.copied_selection(&request)).is_some() {
-                    this.notice = Some(format!("コピーできませんでした。{NO_ANSWER}").into());
+                    this.notice =
+                        Some(i18n::text_with("browser-not-copied", [("error", i18n::text(NO_ANSWER).into())]).into());
                     cx.notify();
                 }
             })
@@ -442,7 +444,7 @@ impl Root {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
         if selection.truncated {
-            self.notice = Some(COPIED_IN_PART.into());
+            self.notice = Some(i18n::text(COPIED_IN_PART).into());
             cx.notify();
         } else if copying.cut && self.html_takes_text() {
             for input in hands::deletes() {

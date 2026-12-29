@@ -20,6 +20,7 @@ use gasho_gpui::html::{
     self, Blocked, CAP, Closed, Focus, Frame, Kept, Layout, Opened, Page, Place, Reason, Request, Reveal, Select,
     State, Theme, is_enough, shown_height, to_close,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::state::ReplyHtml;
 use gpui::{App, Bounds, FocusHandle, Pixels, RenderImage, ScrollHandle, SharedString, Task, Window};
 
@@ -812,7 +813,7 @@ impl Cards {
         card.view = match opened.view {
             Some(view) => View::Open(Box::new(Open::new(view, layout))),
             None => View::Failed {
-                error: opened.error.unwrap_or_else(|| NO_ANSWER.into()),
+                error: opened.error.unwrap_or_else(|| i18n::text(NO_ANSWER).into()),
                 offline: opened.reason == Some(Reason::Offline),
             },
         };
@@ -1293,7 +1294,10 @@ impl Cards {
         if card.reading.as_ref()?.request != request {
             return None;
         }
-        let failed = card.source_failed(format!("ソースを読めませんでした。{NO_ANSWER}"));
+        let failed = card.source_failed(i18n::text_with(
+            "html-source-not-read",
+            [("error", i18n::text(NO_ANSWER).into())],
+        ));
         self.looks += 1;
         failed
     }

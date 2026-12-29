@@ -78,11 +78,11 @@ fn composed(text: &str, selected: Range<usize>) -> Input {
     }
 }
 
-/// The text pasted from the clipboard, as it goes to a page; why it does not.
+/// The text pasted from the clipboard, as it goes to a page; the text of why it does not.
 pub(in crate::ui) fn pasted(text: &str) -> Result<String, &'static str> {
     let text = text.replace("\r\n", "\n");
     if text.len() > MAX_TEXT {
-        Err("貼り付ける文字が長すぎます（64 KB まで）。")
+        Err("browser-paste-too-long")
     } else {
         Ok(text)
     }

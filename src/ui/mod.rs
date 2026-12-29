@@ -35,6 +35,8 @@ mod dialogs;
 mod dock_panel;
 mod effort_slider;
 mod enter;
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub mod file_viewer;
 mod files_panel;
 mod focus_ring;
 pub mod fonts;
@@ -42,8 +44,11 @@ mod footer;
 mod gauge;
 mod graph_panel;
 mod heatmap;
+#[cfg(feature = "canary")]
+mod highlight;
 mod home;
 pub mod icons;
+mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
@@ -81,6 +86,8 @@ mod reply_card;
 #[cfg(feature = "canary")]
 mod reply_html;
 mod reply_visuals;
+#[cfg(feature = "canary")]
+mod rerouted;
 mod resize_edge;
 mod rich_text;
 #[cfg(feature = "canary")]
@@ -109,13 +116,11 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../tests/common/mod.rs"]
-mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
+pub mod traffic_lights;
 mod trail;
 mod trial;
 mod unanswered;
@@ -129,6 +134,7 @@ pub mod window_controls;
 pub use app_update::Back;
 pub use parts::Shell;
 
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -147,14 +153,15 @@ use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::github_refs::Reading;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
-use gasho_gpui::model::{self, OwnSwitch};
+use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
-use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
@@ -164,10 +171,10 @@ use gasho_gpui::session::{self, Connected};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
-    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
-    agent_of, agent_speaker, display_name,
+    HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
+    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
+    result_lost,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -176,6 +183,8 @@ use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui_test_support as test_hub;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px,
@@ -183,7 +192,7 @@ use gpui::{
 use web_time::Instant;
 
 use composer::{PermissionCard, permission_card};
-use input::{HistoryNav, InputEvent, Nav, TextInput};
+use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use parts::Versioned;
 use theme::StatusDot;
 
@@ -272,6 +281,12 @@ pub enum Route {
         machine: String,
         path: String,
     },
+    /// A plugin's view of a worktree, under the worktree's tabs (the trial feature wasm-plugins).
+    PluginTab {
+        machine: String,
+        path: String,
+        view: PluginAt,
+    },
     Devices,
     Plugins,
     /// The automations of the working servers, shown in the sidebar.
@@ -281,6 +296,9 @@ pub enum Route {
     Settings,
     /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
     Accounts,
+    /// A page of a plugin of plugin API 2 (wasm-plugins), with the panel beside it.
+    #[cfg(feature = "canary")]
+    Plugin(gasho_gpui::plugin_views::PagePlace),
 }
 
 impl Route {
@@ -343,6 +361,9 @@ pub struct SidebarState {
     order: Vec<String>,
     grouping: Grouping,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// What this device keeps of the plugins' lists of the sessions ([`config::Sidebar::plugin_lists`]), which Gasho Canary
+    /// shows.
+    plugin_lists: config::PluginLists,
     /// The categories' order dragged into, by grouping ([`config::Sidebar::group_order`]).
     group_order: BTreeMap<Grouping, Vec<String>>,
     /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
@@ -450,6 +471,7 @@ impl SidebarState {
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
+            plugin_lists: kept.plugin_lists.clone(),
             group_order: kept.group_order.clone(),
             row_order: {
                 let mut rows = kept.row_order.clone();
@@ -626,6 +648,9 @@ struct Live {
     home_kept: Option<Launcher>,
     /// The launch forms left while they waited for an answer, which is told all the same ([`unanswered`]).
     launch_left: Vec<Launcher>,
+    /// So are the cards of who goes on for an orchestrator, of the sessions left while they waited.
+    #[cfg(feature = "canary")]
+    handoffs_left: Vec<composer::handoff::Left>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -665,6 +690,8 @@ struct Live {
     question_bubbles: QuestionBubbles,
     /// The plugins' views (plugin API 2) and the app parts that draw them (the trial feature wasm-plugins).
     plugin_views: trial::PluginViews,
+    /// The sessions the open one handed work to (the trial feature orchestration).
+    subtasks: trial::Subtasks,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -690,6 +717,10 @@ struct Launcher {
     agent: Option<&'static str>,
     /// The account picked for the agent; its default until one is.
     account: Option<String>,
+    /// Whether it starts as an orchestrator, and the model picked for it (the trial feature orchestration, Gasho
+    /// Canary's).
+    #[cfg(feature = "canary")]
+    orchestration: gasho_gpui::trial::orchestration::Picks,
     /// The folder picked from the list on the working server it was picked on; `None` for one typed in (gasho-web's
     /// `picked`).
     folder: (String, Option<String>),
@@ -717,6 +748,8 @@ impl Launcher {
             machine: machine.into(),
             agent: None,
             account: None,
+            #[cfg(feature = "canary")]
+            orchestration: Default::default(),
             folder: (machine.into(), None),
             flow: LaunchFlow::Idle,
             started: None,
@@ -767,7 +800,7 @@ impl Launcher {
         let waited = self.flow.connection_lost() | self.working.take().is_some();
         if waited {
             self.notice = None;
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -786,7 +819,12 @@ impl Launcher {
                 None => return Some((machine, session_id)),
             },
             LaunchOutcome::Started { session_id: None, .. } => {
-                self.notice = Some(with_warning("起動しました", &result.warning))
+                self.notice = Some(match &result.warning {
+                    Some(warning) => {
+                        i18n::text_with("app-launched-warning", [("warning", warning.as_str().into())]).into()
+                    }
+                    None => i18n::text("app-launched").into(),
+                })
             }
             LaunchOutcome::NeedsTrust => {}
             LaunchOutcome::Failed(error) => self.error = Some(error.into()),
@@ -891,20 +929,18 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
         .map(|file| file.path)
 }
 
-fn with_warning(done: &str, warning: &Option<String>) -> SharedString {
-    match warning {
-        Some(warning) => format!("{done}（{warning}）").into(),
-        None => done.to_owned().into(),
-    }
-}
-
 /// gasho-hub's headings of the worktrees grouped by hand; `None` from an older one, which keeps none.
 fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
     live.machines.server.as_ref()?.headings.as_deref()
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
-    format!("{what}: {}", result.error.as_deref().unwrap_or("理由は不明です")).into()
+    format!("{what}: {}", why_failed(result)).into()
+}
+
+/// Why what `result` answers failed, as gasho-hub said it.
+fn why_failed(result: &CommandResult) -> Cow<'_, str> {
+    (result.error.as_deref()).map_or_else(|| i18n::text("app-unknown-reason"), Cow::Borrowed)
 }
 
 /// What is open over the session screen, one at a time.
@@ -1090,7 +1126,7 @@ impl History {
     fn connection_lost(&mut self) {
         let reading = self.reading.take().is_some();
         if self.resuming.take().is_some() || reading {
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -1102,7 +1138,7 @@ impl History {
             if result.ok {
                 self.list = Some(result.history.clone().unwrap_or_default());
             } else {
-                self.error = Some(said("過去の会話を読み込めませんでした。"));
+                self.error = Some(said(&i18n::text("app-history-not-loaded")));
             }
         } else if self.resuming.take_if(|(r, _)| r == id).is_some() {
             match (result.ok, &result.session_id) {
@@ -1111,7 +1147,7 @@ impl History {
                     Some(warning) => self.notice = Some((session_id.clone(), warning.clone().into())),
                     None => return Some(session_id.clone()),
                 },
-                _ => self.error = Some(said("会話を開き直せませんでした。")),
+                _ => self.error = Some(said(&i18n::text("app-history-not-reopened"))),
             }
         }
         None
@@ -1165,7 +1201,8 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) -> V
 }
 
 /// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
-fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
+/// Tells their requests.
+fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) -> Vec<String> {
     let names: Vec<Vec<String>> = unsent.iter().map(|u| u.attachments.names()).collect();
     let sent: Vec<pending::SentAs<'_>> = unsent
         .iter()
@@ -1178,13 +1215,18 @@ fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
         })
         .collect();
     let mut left = pending::not_recorded_yet(&sent, &transcript.entries, transcript.start).into_iter();
+    let mut recorded = Vec::new();
     unsent.retain_mut(|u| match left.next().flatten() {
         Some(after) => {
             u.after = after;
             true
         }
-        None => false,
+        None => {
+            recorded.push(std::mem::take(&mut u.request_id));
+            false
+        }
     });
+    recorded
 }
 
 /// An input currently waiting for its `command.result` from gasho-hub. The box was emptied as it was sent (gasho-web's
@@ -1229,7 +1271,7 @@ enum NotSent {
     /// There is nothing to send, or no session that takes it: nothing is said.
     Nothing,
     /// Of its files: said for a while, as of files not attached.
-    Files(&'static str),
+    Files(SharedString),
     Said(SharedString),
 }
 
@@ -1331,10 +1373,13 @@ struct Detail {
     stops: tab_stops::Stops,
     /// Those around the conversation: over the message box, its pages' and the cards of what is asked.
     over: tab_stops::Stops,
-    /// Those of the image open over the whole window.
+    /// Those of the image or the file open over the whole window.
     viewer_stops: tab_stops::Stops,
-    /// What had the focus as that image opened, to give it back to as it closes.
+    /// What had the focus as that opened, to give it back to as it closes.
     viewer_opener: Option<FocusHandle>,
+    /// Tells the image or the file open over the whole window from one opened since: another once it closes.
+    #[cfg(feature = "canary")]
+    viewing_now: Rc<()>,
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
@@ -1363,6 +1408,8 @@ struct Detail {
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
+    /// Whether the working server was connected as `working_rows` was last told.
+    working_online: bool,
     sent_prompts_scroll: ScrollHandle,
     /// The item of the open list of the messages sent that the keys or the pointer highlight, from its top.
     sent_highlight: Option<usize>,
@@ -1370,8 +1417,14 @@ struct Detail {
     sent_center: Rc<Cell<bool>>,
     /// The transcript glides to a message picked from the list of those sent.
     jumping: bool,
-    /// How tall the message box over the end of the conversation is: the conversation makes room for it under its end.
+    /// How tall the message box over the end of the conversation is, without what says that the working server is offline
+    /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
+    /// Whether the working server was connected as `composer_height` was last told.
+    composer_online: bool,
+    /// How much room what says that the working server is offline takes over the message box, as it was last laid out: 0
+    /// while it is connected ([`detail::offline_over_box`]).
+    offline_room: Rc<Cell<Pixels>>,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
@@ -1456,9 +1509,15 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    file_viewing: file_viewer::FileViewing,
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
     send_tick: Option<Task<()>>,
+    /// What is picked and sent of who goes on for an orchestrator near its usage limit.
+    #[cfg(feature = "canary")]
+    handoff: composer::handoff::Card,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1528,6 +1587,8 @@ impl Detail {
             over: tab_stops::Stops::default(),
             viewer_stops: tab_stops::Stops::default(),
             viewer_opener: None,
+            #[cfg(feature = "canary")]
+            viewing_now: Rc::default(),
             marks: tab_stops::Stops::default(),
             figures: tab_stops::Stops::default(),
             interrupting: None,
@@ -1538,11 +1599,14 @@ impl Detail {
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
+            working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
             jumping: false,
             composer_height: px(0.),
+            composer_online: true,
+            offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: Versioned::default(),
             asked_files: HashMap::new(),
@@ -1589,8 +1653,12 @@ impl Detail {
             html: reply_html::Shared::default(),
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
+            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            file_viewing: file_viewer::FileViewing::default(),
             #[cfg(feature = "canary")]
             send_tick: None,
+            #[cfg(feature = "canary")]
+            handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -1603,9 +1671,20 @@ impl Detail {
         (self.over).stop_in(format!("revise-{permission_id}"), &self.permission_scroll, cx)
     }
 
-    /// Whether an image is open over the whole window.
+    /// Whether an image or a file is open over the whole window.
     fn viewing(&self) -> bool {
-        self.viewer.is_some() || self.attached.is_some()
+        self.viewer.is_some() || self.attached.is_some() || trial::viewing_file(self)
+    }
+
+    /// Closes the image or the file open over the whole window.
+    fn stop_viewing(&mut self) {
+        self.viewer = None;
+        self.attached = None;
+        trial::close_file(self);
+        #[cfg(feature = "canary")]
+        {
+            self.viewing_now = Rc::default();
+        }
     }
 
     /// Scrolls the transcript to its end, as it is laid out next.
@@ -1673,7 +1752,7 @@ impl Detail {
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
         if self.loading == Some(Loading::Older) {
-            self.older_error = Some(RESULT_LOST.into());
+            self.older_error = Some(result_lost().into());
         }
         let waited = self.loading == Some(Loading::Last)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
@@ -1684,6 +1763,9 @@ impl Detail {
             || self.history.resuming.is_some();
         #[cfg(feature = "canary")]
         let waited = !std::mem::take(&mut self.scheduling).is_empty() || waited;
+        // Its card says it itself.
+        #[cfg(feature = "canary")]
+        self.handoff.connection_lost();
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
@@ -1694,7 +1776,7 @@ impl Detail {
         self.history.connection_lost();
         if waited {
             self.notice = None;
-            self.error = Some(RESULT_LOST.into());
+            self.error = Some(result_lost().into());
         }
     }
 
@@ -1719,11 +1801,11 @@ impl Detail {
 
     /// What gasho-web says of a command's result under the box: the error as the working server gave it, else `failed`,
     /// or the warning.
-    fn said(&mut self, result: &CommandResult, failed: &'static str) {
+    fn said(&mut self, result: &CommandResult, failed: impl Into<SharedString>) {
         self.notice = None;
         self.error = None;
         if !result.ok {
-            self.error = Some(result.error.clone().map_or(failed.into(), Into::into));
+            self.error = Some(result.error.clone().map_or_else(|| failed.into(), Into::into));
         } else if let Some(warning) = &result.warning {
             self.notice = Some(warning.clone().into());
         }
@@ -1808,7 +1890,7 @@ impl Live {
     fn remove_unavailable(&self) -> Option<String> {
         match self.removable_session_machine() {
             Some(machine) => dialogs::session_actions_unavailable(machine),
-            None => Some("セッションを開いているときに使えます。".into()),
+            None => Some(i18n::text("app-palette-no-session").into()),
         }
     }
 
@@ -1850,7 +1932,7 @@ impl Live {
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
             (Some(detail), Some((_, session))) if detail.waking.is_some() => {
-                Some(composer::WakeError::new(RESULT_LOST.into(), session))
+                Some(composer::WakeError::new(result_lost().into(), session))
             }
             _ => None,
         };
@@ -1869,6 +1951,7 @@ impl Live {
             dialog.connection_lost();
         }
         self.cloneable.connection_lost(Instant::now());
+        trial::subtasks_lost(&mut self.subtasks);
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -1896,18 +1979,26 @@ impl Live {
     }
 
     /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
-    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
-    /// is to be read of those sessions.
+    /// sessions the posts at work are in ([`Self::posts_at_work`]), those the plugins' views show, and the subtask's in
+    /// the panel; it sends the appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
         let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        let shown: Vec<(&str, &str)> = (open.into_iter())
+        let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
                     .iter()
                     .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
             )
             .collect();
+        let mut talks = trial::plugin_talks(&self.plugin_views);
+        talks.extend(trial::subtask_talk(&self.subtasks));
+        for (machine, session_id) in &talks {
+            let talk = (machine.as_str(), session_id.as_str());
+            if !shown.contains(&talk) {
+                shown.push(talk);
+            }
+        }
         if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
@@ -1940,6 +2031,8 @@ impl Live {
     fn hide_detail(&mut self) -> bool {
         match self.detail.take() {
             Some(detail) => {
+                #[cfg(feature = "canary")]
+                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
                 self.hidden.hide(detail.transcript, Instant::now());
                 true
             }
@@ -1950,7 +2043,7 @@ impl Live {
     fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send(message),
-            None => Err(Error::Other(NOT_CONNECTED.into())),
+            None => Err(Error::Other(not_connected().into())),
         }
     }
 
@@ -1958,7 +2051,7 @@ impl Live {
     fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
         match &self.ws {
             Some((client, _)) => client.send_with(build),
-            None => Err(Error::Other(NOT_CONNECTED.into())),
+            None => Err(Error::Other(not_connected().into())),
         }
     }
 
@@ -2192,6 +2285,7 @@ impl Live {
 
     /// A new connection: the open transcript may have grown meanwhile, and gasho-hub appends only once asked.
     fn snapshot_for_detail(&mut self) {
+        trial::reload_subtask(self);
         let Some(detail) = &mut self.detail else {
             return;
         };
@@ -2290,14 +2384,18 @@ impl Live {
                         detail.skills = Some(result.skills.clone().unwrap_or_default());
                     }
                     detail.skills_at = result.ok.then(Instant::now);
-                    detail.skills_error =
-                        (!result.ok).then(|| result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()));
+                    detail.skills_error = (!result.ok).then(|| {
+                        result
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
+                    });
                 } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.stop_said = if result.ok {
                         result.warning.clone().map(|warning| (warning.into(), false))
                     } else {
-                        let error = result.error.as_deref().unwrap_or("止められませんでした。");
-                        Some((error.to_owned().into(), true))
+                        let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
+                        Some((error.into(), true))
                     };
                 } else if detail.waking.take_if(|r| *r == request_id).is_some() {
                     // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
@@ -2308,7 +2406,7 @@ impl Live {
                         detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.said(&result, "取り消せませんでした。");
+                    detail.said(&result, i18n::text("app-cancel-failed"));
                 } else if detail.history.reading.as_deref() == Some(&request_id)
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
@@ -2324,16 +2422,13 @@ impl Live {
                         Answer::Sent { request_id }
                     } else {
                         Answer::Failed(
-                            result
-                                .error
-                                .as_deref()
-                                .unwrap_or("答えられませんでした。")
-                                .to_owned()
+                            (result.error.clone())
+                                .unwrap_or_else(|| i18n::text("app-not-answered").into())
                                 .into(),
                         )
                     };
                 } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    detail.said(&result, "止められませんでした。");
+                    detail.said(&result, i18n::text("app-task-not-stopped"));
                 }
             }
             _ => {}
@@ -2391,13 +2486,21 @@ enum Picture {
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
-            Ok(image) => MediaEntry::Loaded(image),
-            Err(e) => {
-                eprintln!("画像をデコードできませんでした（{key}）: {e}");
-                MediaEntry::Failed
+        Some(format) => {
+            let image = image_size::to_decode(format, bytes)
+                .ok_or_else(|| gasho_gpui::not_shown!("大きすぎるか、大きさを読めません").to_owned())
+                .and_then(|bytes| {
+                    let image = gpui::Image::from_bytes(format, bytes);
+                    image.to_image_data(svg_renderer).map_err(|e| e.to_string())
+                });
+            match image {
+                Ok(image) => MediaEntry::Loaded(image),
+                Err(e) => {
+                    eprintln!("画像をデコードできませんでした（{key}）: {e}");
+                    MediaEntry::Failed
+                }
             }
-        },
+        }
     };
     (key.to_owned(), entry)
 }
@@ -2475,6 +2578,14 @@ enum SidePanel {
     /// The HTML of a card of a reply ([`reply_html`]).
     #[cfg(feature = "canary")]
     Html,
+    /// A plugin's (the trial feature wasm-plugins).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Plugin(PluginAt),
+    /// The conversation of a session the open one handed work to (the trial feature orchestration).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Subtask {
+        session_id: String,
+    },
 }
 
 pub struct Root {
@@ -2526,6 +2637,8 @@ pub struct Root {
     last_opened: HashMap<String, String>,
     /// The key of the worktree whose page or session was open last: opened again when the app starts.
     selected: Option<String>,
+    /// The plugin's tab open in it.
+    selected_tab: Option<PluginAt>,
     /// The sidebar as `gpui.json` holds it, last read or written: [`Self::keep_sidebar`] leaves the file alone while
     /// it stays so.
     kept_sidebar: Option<config::Sidebar>,
@@ -2595,7 +2708,7 @@ pub struct Root {
     /// A menu has taken the keys ([`Root::sync_menu_focus`]).
     menu_keys: bool,
     panel: SidePanel,
-    terminal: Option<terminal::Panel>,
+    terminal: Option<Entity<terminal::Panel>>,
     terminal_focus: FocusHandle,
     #[cfg(feature = "canary")]
     browser: browser_panel::Browser,
@@ -2647,10 +2760,20 @@ pub struct Root {
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
+    /// 「言語」 in 「表示」: the language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    language: settings::language::Picker,
     window_active: bool,
     /// The app's own updates.
     updates: app_update::Updates,
     parts: parts::Parts,
+}
+
+/// The language the screens open in, on an OS set to `os`: the one picked, as the settings kept it, or else the OS's, among
+/// those this app offers (Gasho Japanese alone: display-language).
+fn language_at_start(saved: Option<&config::Config>, os: Option<&str>) -> &'static i18n::Language {
+    let picked = saved.and_then(|c| c.language.as_deref());
+    i18n::resolve(&gasho_gpui::trial::LANGUAGES, picked, os)
 }
 
 impl Root {
@@ -2676,6 +2799,13 @@ impl Root {
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let ctrl_enter_send = saved.as_ref().is_some_and(|c| c.ctrl_enter_send);
+        // Before anything of the screens is made: a field keeps the placeholder it is made with.
+        let os_language = i18n::os_language();
+        i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        // Why there is no path is said on the screens: in their language.
+        let path = path.or_else(|_| config::path().map_err(|e| e.to_string()));
+        #[cfg(feature = "canary")]
+        let language = settings::language::Picker::new(saved.as_ref(), os_language, cx);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2699,31 +2829,35 @@ impl Root {
             cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
             cx.new(|cx| {
-                TextInput::new(true, "", composer::PROMPT_PLACEHOLDER, cx)
+                TextInput::new(true, "", Placeholder::Text(composer::PROMPT_PLACEHOLDER), cx)
                     .prompt()
                     .tab_stop()
             }),
             cx.new(|cx| launch_field(FOLDER, cx)),
             cx.new(|cx| launch_field(LAUNCH_NAME, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).chat_name().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "worktree・セッション・操作を検索", cx).bare()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-palette-search"), cx).bare()),
             cx.new(|cx| launch_field(FOLDER_NAME, cx)),
             cx.new(|cx| launch_field(CLONE_REPO, cx)),
             cx.new(|cx| launch_field(CLONE_AS, cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| settings::heading_field("新しい見出しの名前", cx)),
-            cx.new(|cx| settings::heading_field("見出しの名前", cx)),
+            cx.new(|cx| settings::heading_field(Placeholder::Text("app-new-heading-name"), cx)),
+            cx.new(|cx| settings::heading_field(Placeholder::Text("app-heading-name"), cx)),
             cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "指示と 1 行目から絞り込む", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "設定を探す", cx).search().tab_stop()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
+            cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("app-search-settings"), cx)
+                    .search()
+                    .tab_stop()
+            }),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
+            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-login-code"), cx).small_code()),
             cx.new(|cx| {
-                TextInput::new(false, "", "例：社内の推論サーバー", cx)
+                TextInput::new(false, "", Placeholder::Text("app-api-name"), cx)
                     .form()
                     .max_len(gasho_gpui::api_account::MAX_NAME)
             }),
@@ -2737,7 +2871,7 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
             cx.new(|cx| {
-                TextInput::new(false, "", "例：epic-review", cx)
+                TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
                     .form()
                     .max_chars(reactions::MAX_NAME)
             }),
@@ -2813,6 +2947,7 @@ impl Root {
             show_server: auth::asks_server(server.as_deref()),
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,
@@ -2885,6 +3020,8 @@ impl Root {
             ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme,
+            #[cfg(feature = "canary")]
+            language,
             window_active: window.is_window_active(),
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
@@ -2909,6 +3046,7 @@ impl Root {
         self.sidebar = SidebarState::restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
+        self.selected_tab = kept.selected_tab.filter(|_| trial::PLUGIN_TABS);
     }
 
     fn value(&self, index: usize, cx: &App) -> String {
@@ -3058,7 +3196,7 @@ impl Root {
             move |agent, path| async move {
                 let paired = session::pair(&agent, &path, &url, &name, &code).await;
                 if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
-                    return Err(Error::Other(auth::SHUT_OUT.into()));
+                    return Err(Error::Other(i18n::text(auth::SHUT_OUT).into()));
                 }
                 paired
             },
@@ -3138,7 +3276,10 @@ impl Root {
                         dialog.busy = false;
                         dialog.error = Some(e.to_string().into());
                     }
-                    None => this.notice = Some(format!("ログアウトできませんでした: {e}").into()),
+                    None => {
+                        let error = ("error", e.to_string().into());
+                        this.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
+                    }
                 }
                 this.open_ws(cx);
             }
@@ -3169,6 +3310,8 @@ impl Root {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3187,6 +3330,7 @@ impl Root {
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: trial::PluginViews::default(),
+            subtasks: trial::Subtasks::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -3338,6 +3482,11 @@ impl Root {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
         }
+        if let ws::Event::Message(message) = &event
+            && (trial::plugin_talk_message(self, message, cx) || trial::subtask_message(self, message, cx))
+        {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3399,6 +3548,7 @@ impl Root {
                     HubToClient::PluginViewTree { .. }
                         | HubToClient::PluginViewResult { .. }
                         | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewScreen { .. }
                         | HubToClient::PluginViewRefresh { .. }
                 ) {
                     trial::plugin_view_message(self, &message, cx);
@@ -3455,6 +3605,7 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_were_taken = check_panel_connection && trial::file_encodings_taken(live);
                 let device_count = live.machines.list.len();
                 // A notification gasho-hub sends again is not news.
                 if let HubToClient::Notification { notification } = &message
@@ -3515,6 +3666,7 @@ impl Root {
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_told = panel_connected && !encodings_were_taken && trial::file_encodings_taken(live);
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
                 }
@@ -3651,11 +3803,15 @@ impl Root {
                         }
                         (_, true) => {}
                         (_, false) => {
-                            let why = result.error.as_deref().unwrap_or("起動できませんでした。");
+                            let why = (result.error.clone()).unwrap_or_else(|| i18n::text("app-not-launched").into());
                             if tab.handed {
-                                self.notice = Some(format!("「{}」の新しいセッション：{why}", tab.title).into());
+                                let said = i18n::text_with(
+                                    "app-not-launched-in",
+                                    [("worktree", tab.title.as_str().into()), ("why", why.into())],
+                                );
+                                self.notice = Some(said.into());
                             } else if let Screen::Connected(live) = &mut self.screen {
-                                live.tab_launch_error = Some(why.to_owned().into());
+                                live.tab_launch_error = Some(why.into());
                             }
                         }
                     }
@@ -3675,6 +3831,7 @@ impl Root {
                     #[cfg(feature = "canary")]
                     {
                         self.scheduled_result(&request_id, &result, cx);
+                        self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);
@@ -3703,13 +3860,16 @@ impl Root {
                 }
                 self.update_all_step(cx);
                 if snapshot {
-                    self.terminal_snapshot();
+                    self.terminal_snapshot(cx);
                 }
                 if reload_devices {
                     self.devices_reload(cx);
                 }
-                if panel_connected && (snapshot || !panel_was_connected) {
+                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self) {
+                    trial::panel_file_read_again(self);
                     self.reload_panel(cx);
+                } else if encodings_told {
+                    trial::file_encodings_told(self, cx);
                 }
             }
             ws::Event::Unauthorized => {
@@ -3750,11 +3910,19 @@ impl Root {
                 if let Some(dialog) = &live.dialog {
                     return dialog.visible_fields();
                 }
+                // The home's form may be written in the screen behind them.
+                if trial::settings_modal_open(self) && !self.dialog_open() {
+                    return self.settings_fields(live);
+                }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
                 #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
+                    // The name being changed too, unlike under an image, gives the keys to the Viewer.
+                    if live.detail.as_ref().is_some_and(trial::viewing_file) {
+                        return &[];
+                    }
                     let input =
                         live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
                     return match (live.chat.editing, input) {
@@ -3773,13 +3941,10 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        // On the pages, the card of what Claude asks takes the place of the message box.
-                        let carded = live.keyed_card().is_some();
-                        match (listing, carded) {
-                            (true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
-                            (true, true) => &[PAGE_QUERY],
-                            (false, true) => &[],
+                        if listing {
+                            &[PAGE_QUERY, INPUT]
+                        } else {
+                            &[INPUT]
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -3790,16 +3955,12 @@ impl Root {
         }
     }
 
-    /// The text fields of the open session's permission forms, including plan feedback.
+    /// The text fields of the permission forms of the conversations on the screen, including plan feedback.
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let detail = match &self.screen {
-            Screen::Connected(live) if self.palette.is_none() && !self.modal_open() => {
-                live.detail.as_ref().filter(|d| !d.viewing())
-            }
-            _ => None,
-        };
-        detail
-            .into_iter()
+        let under_none =
+            self.palette.is_none() && !self.modal_open() && !self.detail_ref().is_some_and(Detail::viewing);
+        self.details()
+            .filter(move |_| under_none)
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
@@ -3824,7 +3985,7 @@ impl Root {
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
-                .as_ref()
+                .first()
                 .filter(|_| matches!(live.route, Route::Session { .. }))
         {
             tab_stops::reveal_across(stop.bounds(), tabs);
@@ -3836,16 +3997,24 @@ impl Root {
         if let Some(stop) = page.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
-        let Some(detail) = &live.detail else {
-            return;
-        };
-        let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
-        if let Some(stop) = stop {
+        if let Some(detail) = &live.detail {
             let scroll = if live.shown_turns().is_some() {
                 &detail.paging.scroll
             } else {
                 &detail.scroll
             };
+            self.reveal_in_conversation(detail, scroll, window, cx);
+        }
+        if let Some(detail) = trial::beside(&live.subtasks) {
+            self.reveal_in_conversation(detail, &detail.scroll, window, cx);
+        }
+    }
+
+    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls, or of what is asked
+    /// in it.
+    fn reveal_in_conversation(&self, detail: &Detail, scroll: &ScrollHandle, window: &Window, cx: &App) {
+        let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
+        if let Some(stop) = stop {
             tab_stops::reveal(stop.bounds(), [scroll]);
         } else if let Some(stop) = detail.over.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
@@ -3860,9 +4029,11 @@ impl Root {
     /// What the field of a card typed in on a device used by touch scrolls in, the innermost first: a question's is in
     /// the list of the questions, in that of the cards.
     fn card_typed_in(&self, window: &Window, cx: &App) -> Option<Vec<&ScrollHandle>> {
-        let detail = self.detail_ref()?;
-        let mut forms = detail.forms.iter();
-        let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+        let (detail, form) = self.details().find_map(|detail| {
+            let mut forms = detail.forms.iter();
+            let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+            Some((detail, form))
+        })?;
         let questions = form.question.as_ref().map(|controls| &controls.scroll);
         Some(questions.into_iter().chain([&detail.permission_scroll]).collect())
     }
@@ -3913,6 +4084,7 @@ impl Root {
                 if self.tab_dialog(*back, window, cx)
                     || self.tab_held(*back, window, cx)
                     || trial::tab_plugin_views(self, *back, window, cx)
+                    || trial::tab_settings_modal(self, *back, window, cx)
                     || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
                 {
                     return;
@@ -4042,16 +4214,13 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let route = Route::Session {
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+        };
+        trial::go_over(self, &route, cx);
         let from = self.place();
-        self.show_session(
-            machine,
-            session_id,
-            Route::Session {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-            },
-            cx,
-        );
+        self.show_session(machine, session_id, route, cx);
         self.passed(from);
     }
 
@@ -4063,12 +4232,14 @@ impl Root {
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+        let mut carried = None;
         if !same {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
             #[cfg(feature = "canary")]
             self.browser_goes_with_session();
+            carried = trial::panel_carried_to(self, machine, session_id).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
             self.header.small = false;
@@ -4098,6 +4269,7 @@ impl Root {
         live.route = route;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
+        trial::share_code_colors(&self.files.colors, &mut opened);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         opened.reading = (live.machines.session(machine, session_id))
@@ -4106,6 +4278,8 @@ impl Root {
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
+        #[cfg(feature = "canary")]
+        live.take_back_handoff(&mut opened);
         live.detail = Some(opened);
         live.sync_watch();
         if hid {
@@ -4129,6 +4303,9 @@ impl Root {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
             detail.picks = picks;
+        }
+        if let Some(panel) = carried {
+            self.panel = panel;
         }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
@@ -4160,8 +4337,7 @@ impl Root {
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
         // On the settings, the folds are the sample conversation's.
-        let sample = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
-        if let Some(detail) = if sample {
+        if let Some(detail) = if trial::settings_shown(self) {
             self.settings.sample_mut()
         } else {
             self.detail_mut()
@@ -4256,6 +4432,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
+            encoding: trial::reply_file_encoding(live),
         };
         let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {
@@ -4308,6 +4485,7 @@ impl Root {
             return;
         };
         let svg_renderer = cx.svg_renderer();
+        let at = trial::Conversation::now();
         let work = cx.background_executor().spawn(async move {
             let bytes = match picture {
                 Picture::Base64(data) => decode_base64(&data),
@@ -4320,8 +4498,10 @@ impl Root {
         });
         cx.spawn(async move |this, cx| {
             let (path, entry) = work.await;
-            this.update(cx, |this, cx| this.media_done(&path, generation, entry, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                at.on(this, |this| this.media_done(&path, generation, entry, cx));
+            })
+            .ok();
         })
         .detach();
     }
@@ -4365,6 +4545,7 @@ impl Root {
             .make_mut()
             .insert(key.clone(), MediaEntry::Loading(generation));
         let svg_renderer = cx.svg_renderer();
+        let at = trial::Conversation::now();
         let work = cx.background_executor().spawn(async move {
             match read.await {
                 Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
@@ -4376,8 +4557,10 @@ impl Root {
         });
         cx.spawn(async move |this, cx| {
             let (key, entry) = work.await;
-            this.update(cx, |this, cx| this.media_done(&key, generation, entry, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                at.on(this, |this| this.media_done(&key, generation, entry, cx));
+            })
+            .ok();
         })
         .detach();
     }
@@ -4411,28 +4594,23 @@ impl Root {
         cx.notify();
     }
 
-    /// Frees, in every window, the images no longer held by the open session (closed, switched, logged out of, read
-    /// again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
+    /// Frees, in every window, the images no longer held by the conversations on the screen (closed, switched, logged
+    /// out of, read again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
     fn release_images(&mut self, cx: &mut Context<Self>) {
         if self.images.is_empty() {
             return;
         }
-        let mut held: HashSet<*const gpui::RenderImage> = match &self.screen {
-            Screen::Connected(live) => live
-                .detail
-                .iter()
-                .flat_map(|d| {
-                    d.media
-                        .values()
-                        .filter_map(|e| match e {
-                            MediaEntry::Loaded(image) => Some(Arc::as_ptr(image)),
-                            _ => None,
-                        })
-                        .chain(d.attachment_thumbs.values().map(Arc::as_ptr))
-                })
-                .collect(),
-            _ => HashSet::new(),
-        };
+        let mut held: HashSet<*const gpui::RenderImage> = (self.details())
+            .flat_map(|d| {
+                d.media
+                    .values()
+                    .filter_map(|e| match e {
+                        MediaEntry::Loaded(image) => Some(Arc::as_ptr(image)),
+                        _ => None,
+                    })
+                    .chain(d.attachment_thumbs.values().map(Arc::as_ptr))
+            })
+            .collect();
         held.extend(self.drafts.values().flat_map(|d| d.thumbs.values().map(Arc::as_ptr)));
         self.images.retain(|image| {
             let kept = held.contains(&Arc::as_ptr(image));
@@ -4480,7 +4658,7 @@ impl Root {
             Ok(()) => {}
             Err(NotSent::Nothing) => return,
             Err(NotSent::Files(why)) => {
-                self.say_attach_error(why.into(), cx);
+                self.say_attach_error(why, cx);
                 return;
             }
             Err(NotSent::Said(why)) => {
@@ -4541,14 +4719,16 @@ impl Root {
             return Err(NotSent::Nothing);
         }
         if !attachments.is_empty() && !attachment::allows_attachments(machine, session) {
-            return Err(NotSent::Said(
-                "このセッションではファイルを添付できません。添付を外してください。".into(),
-            ));
+            return Err(NotSent::Said(i18n::text("app-attach-remove").into()));
         }
-        attachment::validate_send(raw_text, attachments, over_limit(raw_text)).map_err(|why| match why {
-            "" => NotSent::Nothing,
-            attachment::SHELL_TAKES_NO_FILES => NotSent::Files(why),
-            why => NotSent::Said(why.into()),
+        attachment::validate_send(raw_text, attachments, over_limit(raw_text)).map_err(|why| {
+            if why.is_empty() {
+                NotSent::Nothing
+            } else if why == attachment::shell_takes_no_files() {
+                NotSent::Files(why.into())
+            } else {
+                NotSent::Said(why.into())
+            }
         })
     }
 
@@ -4570,24 +4750,11 @@ impl Root {
             return Err(NotSent::Nothing);
         };
         let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
+        // Only what differs from what the session uses now is switched.
         let picks = &detail.picks;
+        let pickers::Switches { model, effort, own } = pickers::switches(machine, session, picks);
         let catalog = pickers::catalog_of(machine, session);
-        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
-        let model = picks.model.clone().filter(|id| {
-            pickers::api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
-        });
-        // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
         let next = pickers::next_claude_model(machine, session, picks, catalog);
-        let takes = |e: &String| {
-            catalog
-                .and_then(|c| model::catalog_efforts(c, &next))
-                .is_none_or(|levels| levels.contains(e))
-        };
-        let effort = picks
-            .effort
-            .clone()
-            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref() && takes(e));
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
@@ -4597,21 +4764,6 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
-        // An agent that lists its own models switches among them instead.
-        let own = machine
-            .agents
-            .get(session.agent())
-            .map(|agent| &agent.models)
-            .filter(|models| !models.is_empty())
-            .map_or_else(OwnSwitch::default, |models| {
-                let next = model::next_model(
-                    models,
-                    session,
-                    picks.agent_model.as_deref(),
-                    picks.agent_effort.as_deref(),
-                );
-                OwnSwitch::of(&next, session)
-            });
         let file_names = attachments.names();
         let attachments = (!attachments.is_empty()).then_some(attachments);
         let sent_picks = detail.picks.clone();
@@ -4687,7 +4839,7 @@ impl Root {
             if let Some(detail) = self.detail_mut()
                 && detail.transcript.is_for(&sending.key.0, &sending.key.1)
             {
-                detail.error.take_if(|error| error.as_str() == RESULT_LOST);
+                detail.error.take_if(|error| error.as_str() == result_lost());
             }
             if let Screen::Connected(live) = &mut self.screen
                 && let Some((_, session)) = live.machines.session(&sending.key.0, &sending.key.1)
@@ -4753,12 +4905,12 @@ impl Root {
             }
             if !first.attachments.is_empty() {
                 over = Some(if detail.attachments.len() < attachment::MAX_FILES {
-                    format!(
-                        "添付できるのは、合わせて {} MB までです",
-                        attachment::MAX_TOTAL_BYTES / (1024 * 1024)
+                    i18n::text_with(
+                        "composer-attach-too-large-together",
+                        [("size", i18n::plain(attachment::MAX_TOTAL_BYTES / (1024 * 1024)))],
                     )
                 } else {
-                    format!("添付できるファイルは {} 個までです", attachment::MAX_FILES)
+                    i18n::text_with("composer-attach-too-many", [("count", attachment::MAX_FILES.into())])
                 });
             }
         }
@@ -4910,10 +5062,8 @@ impl Root {
         // Those told of no more, and whether they are known to have been sent.
         let mut settled: Vec<(String, bool)> = Vec::new();
         if let Some(list) = self.unsent.get_mut(&key) {
-            let before: Vec<String> = list.iter().map(|u| u.request_id.clone()).collect();
-            settle_unsent_list(list, transcript);
-            let recorded = |request: &String| !list.iter().any(|u| u.request_id == *request);
-            settled.extend(before.into_iter().filter(recorded).map(|request| (request, true)));
+            let recorded = settle_unsent_list(list, transcript);
+            settled.extend(recorded.into_iter().map(|request| (request, true)));
             // The bubble goes as an instruction sent after them is delivered.
             list.retain(|u| {
                 let kept = delivered.iter().all(|id| u.waited.contains(id));
@@ -5034,7 +5184,7 @@ impl Root {
                 }
                 // A command put back opens no "/" list, which would be over what the bubble says of it.
                 detail.slash_closed = Some(sending.typed);
-                detail.said(result, "送れませんでした。");
+                detail.said(result, i18n::text("app-not-sent"));
                 detail.attach_error = None;
             }
             cx.notify();
@@ -5051,23 +5201,26 @@ impl Root {
                 draft.attachments = sending.attachments;
                 draft.thumbs = sending.thumbs;
             }
-            self.notice = Some(failed("送信できませんでした", result));
+            self.notice = Some(failed(&i18n::text("app-send-failed"), result));
         }
     }
 
     /// Lets the card whose answer went as the request `request_id` send again once [`ANSWERED_FOR`] has passed.
     fn forget_answered(request_id: String, cx: &mut Context<Self>) {
+        let at = trial::Conversation::now();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED_FOR).await;
             this.update(cx, |this, cx| {
-                let Some(detail) = this.detail_mut() else {
-                    return;
-                };
-                let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
-                if detail.answers.values().any(sent) {
-                    detail.answers.retain(|_, a| !sent(a));
-                    cx.notify();
-                }
+                at.on(this, |this| {
+                    let Some(detail) = this.detail_mut() else {
+                        return;
+                    };
+                    let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
+                    if detail.answers.values().any(sent) {
+                        detail.answers.retain(|_, a| !sent(a));
+                        cx.notify();
+                    }
+                });
             })
             .ok();
         })
@@ -5107,13 +5260,17 @@ impl Root {
         let working = self.shown_working();
         if let Screen::Connected(live) = &mut self.screen
             && matches!(live.route, Route::Session { .. })
-            && let Some(detail) = &mut live.detail
         {
-            let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
-            if rows != detail.working_rows && detail.near_end() {
-                detail.scroll_to_bottom();
+            let online = detail::offline(live).is_none();
+            if let Some(detail) = &mut live.detail {
+                let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
+                // As the working server goes or comes back, the conversation stays where it is read.
+                let turned = std::mem::replace(&mut detail.working_online, online) != online;
+                if rows != detail.working_rows && !turned && detail.near_end() {
+                    detail.scroll_to_bottom();
+                }
+                detail.working_rows = rows;
             }
-            detail.working_rows = rows;
         }
         self.tick_each_second(timed(working.as_ref()), cx);
         working
@@ -5295,17 +5452,14 @@ impl Root {
         };
         let shell = self.shell_input_open(cx);
         if shell {
-            self.say_attach_error("シェルのコマンドには、ファイルを添付できません。".into(), cx);
+            self.say_attach_error(i18n::text("composer-attach-shell").into(), cx);
             return;
         }
         if self
             .detail_ref()
             .is_some_and(|d| d.attachments.len() >= attachment::MAX_FILES)
         {
-            self.say_attach_error(
-                format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into(),
-                cx,
-            );
+            self.say_attach_error(attachment::too_many_files().into(), cx);
             return;
         }
         self.pick_files(machine, session_id, cx);
@@ -5318,7 +5472,7 @@ impl Root {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("添付するファイルを選択".into()),
+            prompt: Some(i18n::text("app-attach-pick").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else {
@@ -5336,7 +5490,8 @@ impl Root {
                     Ok(_) => {}
                     Err(e) => {
                         if let Some(detail) = this.detail_mut() {
-                            detail.error = Some(format!("ファイル選択を開けませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-attach-pick-failed", [error]).into());
                             cx.notify();
                         }
                     }
@@ -5412,8 +5567,6 @@ impl Root {
         };
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
-            let max_mb = attachment::MAX_FILE_BYTES / (1024 * 1024);
-            let total_mb = attachment::MAX_TOTAL_BYTES / (1024 * 1024);
             let mut count = existing_count;
             let mut total_bytes = existing_bytes;
             let mut accepted = Vec::new();
@@ -5422,15 +5575,15 @@ impl Root {
                 let ext = image_extension(image.format);
                 let size = image.bytes.len();
                 if size > attachment::MAX_FILE_BYTES {
-                    pre_errors.push(format!("image.{ext} は {max_mb} MB を超えています"));
+                    pre_errors.push(attachment::too_large(&format!("image.{ext}")));
                     continue;
                 }
                 if count >= attachment::MAX_FILES {
-                    pre_errors.push(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES));
+                    pre_errors.push(attachment::too_many_files());
                     continue;
                 }
                 if total_bytes.saturating_add(size) > attachment::MAX_TOTAL_BYTES {
-                    pre_errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+                    pre_errors.push(attachment::too_large_together());
                     continue;
                 }
                 let mime = image.format.mime_type().to_owned();
@@ -5500,7 +5653,7 @@ impl Root {
             return;
         }
         if !can_attach {
-            self.say_attach_error("このセッションではファイルを添付できません。".into(), cx);
+            self.say_attach_error(i18n::text("app-attach-unavailable").into(), cx);
             return;
         }
         let Some(detail) = self.detail_mut() else {
@@ -5560,8 +5713,8 @@ impl Root {
 
     /// A press in the conversation starts picking its text there (a word with two clicks, a paragraph with three), or
     /// with Shift, moves the pick's end there. The terminal gives up the focus to the window, as to a page's text
-    /// pressed, for Ctrl+C to copy what is picked and not to interrupt; what else has it keeps it, as what is pressed
-    /// may have just taken it (a field, a link).
+    /// pressed, for Ctrl+C to copy what is picked and not to interrupt, and a table in the file panel, for it not to
+    /// copy its cell; what else has it keeps it, as what is pressed may have just taken it (a field, a link).
     fn press_text(&mut self, event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if trial::press_beside_plugin_views(self, event.click_count, cx) {
             return;
@@ -5575,7 +5728,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.keys_go_out(window) {
+        if self.keys_go_out(window) || trial::file_text_focused(self, window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5600,8 +5753,8 @@ impl Root {
     }
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
-    /// interrupt.
+    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
+    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5614,7 +5767,15 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text() else {
+        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
+            trial::picked_of_viewed_file(self, cx)
+        } else if trial::file_text_focused(self, window) {
+            // The table in the file panel copies the cell picked in it.
+            None
+        } else {
+            self.picked_text(cx)
+        };
+        let Some(text) = picked else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5640,6 +5801,12 @@ impl Root {
 
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
     fn save_sent_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let name = attachment::remote_file_name(&path).to_owned();
+        self.save_file_as(path, name, cx);
+    }
+
+    /// As [`Self::save_sent_file`], of any file `/media/` reads, its destination first called `suggested`.
+    fn save_file_as(&mut self, path: String, suggested: String, cx: &mut Context<Self>) {
         let op_id = self.next_op_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5671,6 +5838,7 @@ impl Root {
             machine,
             session_id,
             path,
+            suggested,
         };
         self.keep_sent_file(file, cx);
     }
@@ -5685,10 +5853,71 @@ impl Root {
             machine,
             session_id,
             path,
+            suggested,
         } = file;
         let agent = self.download_agent.clone();
+        let (from_machine, from_session) = (machine.clone(), session_id.clone());
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move {
+                hub::download_media(&agent, &server, &device, &from_machine, &from_session, &path, &dest).await
+            },
+            cx,
+        );
+    }
+
+    /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
+    /// file is known by while it is saved.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    fn save_as(
+        &mut self,
+        path: String,
+        suggested: String,
+        save: impl FnOnce(&std::path::Path) -> Result<u64, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let op_id = self.next_op_id();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if detail.saving_file.is_some() {
+            return;
+        }
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        detail.saving_file = Some((op_id, path));
+        detail.error = None;
+        detail.notice = None;
+        cx.notify();
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move { save(&dest) },
+            cx,
+        );
+    }
+
+    /// Asks where to keep a file in the OS's dialog, first called `suggested`, and has `work` write it there, as the
+    /// save `op_id` of the session `session_id` on `machine`.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_as<F>(
+        &mut self,
+        op_id: u64,
+        machine: String,
+        session_id: String,
+        suggested: String,
+        work: impl FnOnce(PathBuf) -> F + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: std::future::Future<Output = Result<u64, hub::Error>> + Send + 'static,
+    {
         let dir = default_download_dir();
-        let rx = cx.prompt_for_new_path(&dir, Some(attachment::remote_file_name(&path)));
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
             let picked = match rx.await {
                 Ok(Ok(Some(dest))) => dest,
@@ -5709,10 +5938,11 @@ impl Root {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
                             && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                            && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
-                            detail.saving_file = None;
-                            detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-save-where-failed", [error]).into());
+                            trial::told_of_file(detail, &path);
                             cx.notify();
                         }
                     })
@@ -5720,39 +5950,25 @@ impl Root {
                     return;
                 }
             };
-            let dest_for_work = picked.clone();
-            let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
-            let download = cx.background_executor().spawn(async move {
-                hub::download_media(
-                    &agent,
-                    &server,
-                    &device,
-                    &machine_for_work,
-                    &session_for_work,
-                    &path_for_work,
-                    &dest_for_work,
-                )
-                .await
-            });
-            let result = download.await;
+            let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&machine, &session_id)
-                    && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                    && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
-                    detail.saving_file = None;
                     match result {
                         Ok(_) => {
                             detail.error = None;
-                            detail.notice = Some(format!("保存しました: {}", picked.display()).into());
+                            let path = ("path", picked.display().to_string().into());
+                            detail.notice = Some(i18n::text_with("app-file-saved", [path]).into());
                         }
                         Err(e) => {
                             detail.notice = None;
-                            detail.error = Some(format!("保存できませんでした: {e}").into());
+                            let error = ("error", e.to_string().into());
+                            detail.error = Some(i18n::text_with("app-file-not-saved", [error]).into());
                         }
                     }
+                    trial::told_of_file(detail, &path);
                     cx.notify();
                 }
             })
@@ -5835,6 +6051,8 @@ struct SentFile {
     machine: String,
     session_id: String,
     path: String,
+    /// What it is first called where it is kept.
+    suggested: String,
 }
 
 /// The phone's name, as the page tells it.
@@ -5901,6 +6119,9 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
+        // After what gives the focus back as it closes, which the settings were opened from.
+        trial::sync_settings_modal(self, window, cx);
+        trial::focus_plugin_panel(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
@@ -5936,9 +6157,13 @@ impl Render for Root {
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
-        self.focus_keyed_card(window, cx);
+        // Asked behind the settings, it takes the keys once they close.
+        if !trial::settings_modal_open(self) {
+            self.focus_keyed_card(window, cx);
+        }
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
+        let card_takes_keys = self.card_takes_keys(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5953,7 +6178,9 @@ impl Render for Root {
             && !trial::panel_keeps_focus(self, window, cx)
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
-            && !self.home_tiles.focused(window)
+            // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
+            && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
+                && self.home_tiles.focused(window))
             && !self.notifications.focused(window, cx)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
@@ -5962,6 +6189,8 @@ impl Render for Root {
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
+            && !trial::file_encoding_focused(self, window, cx)
+            && !trial::file_text_focused(self, window)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(matches!(
@@ -5977,11 +6206,13 @@ impl Render for Root {
             ) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
+            // The window has them for the card of what is asked.
+            && !(card_takes_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings = matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings));
+            let settings = trial::settings_shown(self);
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -5994,7 +6225,9 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
-                Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
+                Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
+                    window.focus(&self.focus(first, cx), cx)
+                }
                 // No field: the window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
@@ -6025,6 +6258,24 @@ impl Render for Root {
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
+        trial::candidates_sorting_frame(self, window, cx);
+        // Before the places the window is dragged by: on macOS they are the app's too.
+        traffic_lights::lay(self, window);
+        if let Screen::Connected(live) = &self.screen {
+            // The row of the tabs begins these pages, at the window's top: the lists of the others' are beside it.
+            let tabs_first = matches!(
+                live.route,
+                Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
+            );
+            #[cfg(feature = "just-chat")]
+            let chat_stopped = just_chat::stopped(live).is_some();
+            #[cfg(not(feature = "just-chat"))]
+            let chat_stopped = false;
+            // What is told over the page is at the window's top in its place.
+            let told_over = live.protocol.is_some() || live.list_unread || self.notice.is_some() || chat_stopped;
+            traffic_lights::new_page(tabs_first, told_over);
+        }
+        window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6048,6 +6299,9 @@ impl Render for Root {
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
+        let mut dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = match (&live.route, &live.detail, alone) {
             // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
@@ -6066,9 +6320,8 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown()
-                        && !self.sidebar.narrow
-                        && self.dock_layout(main_width).is_none(),
+                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    under_tabs: dock.take_if(|_| window_controls::shown()),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -6111,6 +6364,7 @@ impl Render for Root {
                 pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
                     .into_any_element()
             }
+            (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
             (Route::Devices, _, _) => {
                 let viewport = f32::from(room.width);
                 devices::render(
@@ -6136,6 +6390,8 @@ impl Render for Root {
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
+            #[cfg(feature = "canary")]
+            (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
@@ -6147,9 +6403,13 @@ impl Render for Root {
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
         #[cfg(not(feature = "just-chat"))]
         let chat_stopped = None::<gpui::Empty>;
-        let dock = self
-            .dock_layout(main_width)
-            .map(|layout| self.parts.docked(layout, main_width));
+        // The page of a session not shown has no row of tabs to have it under.
+        let dock = match (dock, self.dock_layout(main_width)) {
+            (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
+            (dock, _) => dock,
+        };
+        // One over the page keeps the mouse for itself.
+        let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()
             .flex_1()
             .min_w_0()
@@ -6170,6 +6430,8 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .children(chat_stopped)
+            // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
+            .children(traffic_lights::band())
             .when(self.sidebar.narrow && !trial::panel_has_bar(self), |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -6186,6 +6448,7 @@ impl Render for Root {
                     .min_w_0()
                     .flex()
                     .child(main)
+                    .children(window_controls::top("page-drag", beside.map_or(0., |dock| dock.width)))
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
@@ -6205,6 +6468,7 @@ impl Render for Root {
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
+        let desktop = room.width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
@@ -6214,13 +6478,9 @@ impl Render for Root {
                 &self.parts.modal_motion,
                 cx,
             )),
-            (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
-                live,
-                &self.plugins,
-                id,
-                room.width >= px(plugins_grid::DESKTOP),
-                cx,
-            )),
+            (Some(dialogs::Dialog::PluginDetail(id)), _) => {
+                Some(plugins_grid::detail(live, &self.plugins, id, desktop, cx))
+            }
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -6240,6 +6500,8 @@ impl Render for Root {
             )),
             (None, None) => None,
         };
+        let under_modal = (live.dialog.as_ref().and_then(dialogs::Dialog::over_detail))
+            .map(|id| plugins_grid::detail(live, &self.plugins, id, desktop, cx));
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6255,13 +6517,25 @@ impl Render for Root {
                     .h_full()
                     .flex_none()
                     .flex()
-                    .child(sidebar::render(self, live, self.accounts.shown(), cx))
+                    .map(|b| match traffic_lights::corner() {
+                        // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
+                        Some(corner) => b.flex_col().child(corner).child(
+                            div()
+                                .debug_selector(|| "sidebar-beside".into())
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                        ),
+                        None => b.child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                    })
                     .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
                         b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
                     }),
             )
             .child(main);
         page.children(turn_sheet)
+            .children(under_modal)
             .children(modal)
             .children(menu)
             .children(palette)
@@ -6284,7 +6558,9 @@ fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
 /// for a session not known yet.
 fn route_worktree_key(live: &Live) -> Option<Option<String>> {
     match &live.route {
-        Route::Worktree { machine, path } => Some(Some(worktree::key(machine, path))),
+        Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
+            Some(Some(worktree::key(machine, path)))
+        }
         Route::Session { machine, session_id } => {
             let (_, session) = live.machines.session(machine, session_id)?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
@@ -6295,6 +6571,8 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
         }
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
+        #[cfg(feature = "canary")]
+        Route::Plugin(_) => Some(None),
     }
 }
 
@@ -6306,11 +6584,14 @@ impl Root {
             anim::read_reduced_motion(cx);
             self.reconnect_now(cx);
         } else {
+            focus_ring::keys_gone(cx);
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
             self.release_tab(cx);
             self.release_home_tile(cx);
             self.release_sidebar_item(cx);
+            trial::plugin_keys_let_go(self, cx);
+            trial::release_candidate(self, cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -6342,9 +6623,10 @@ impl Root {
         }
     }
 
-    /// Opens the session a notification is of, which is then read.
+    /// Opens the session a notification is of, which is then read: from under an image or a file open over it too.
     fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
         self.mark_read(vec![id.to_owned()], cx);
+        self.close_viewer(cx);
         self.open_session(machine, session_id, cx);
     }
 
@@ -6404,6 +6686,10 @@ struct ListInputs {
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
     reactions: bool,
+    /// The one the headings and the palette's commands are in.
+    language: &'static i18n::Language,
+    /// [`trial::plugin_list_made`]: the palette goes through the rows of the sidebar's list.
+    plugin_list: Option<u64>,
 }
 
 impl ListInputs {
@@ -6437,6 +6723,8 @@ impl ListInputs {
             failures: live.machines.failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
+            language: i18n::in_use(),
+            plugin_list: trial::plugin_list_made(root, live),
         }
     }
 
@@ -6465,10 +6753,14 @@ impl ListInputs {
             failures,
             sidebar_items,
             reactions,
+            language,
+            plugin_list,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *reactions == reactions::shown(live)
+            && *language == i18n::in_use()
+            && *plugin_list == trial::plugin_list_made(root, live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -6722,7 +7014,7 @@ impl Root {
             self.unplace_held(&placing);
             self.sidebar.refused.push(Refused {
                 key: placing.key,
-                reason: result.error.clone().unwrap_or_else(|| "理由は不明です".into()),
+                reason: why_failed(result).into_owned(),
                 drop: placing.drop,
             });
         }
@@ -6744,12 +7036,29 @@ impl Root {
                 .iter()
                 .find(|e| e.key == r.key)
                 .map_or(r.key.as_str(), WorktreeEntry::title);
-            names.push_str(&format!("「{title}」"));
+            names = if names.is_empty() {
+                i18n::text_with("app-worktree-not-moved-first", [("worktree", title.into())])
+            } else {
+                i18n::text_with(
+                    "app-worktree-not-moved-next",
+                    [("worktrees", names.into()), ("worktree", title.into())],
+                )
+            };
             if !reasons.contains(&r.reason.as_str()) {
                 reasons.push(&r.reason);
             }
         }
-        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
+        self.tell_move_error(
+            i18n::text_with(
+                "app-worktree-not-moved",
+                [("worktrees", names.into()), ("reason", i18n::listed(reasons).into())],
+            ),
+            cx,
+        );
+    }
+
+    /// Tells `text` under the list's heading, for [`MOVE_ERROR`].
+    fn tell_move_error(&mut self, text: String, cx: &mut Context<Self>) {
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6799,7 +7108,7 @@ impl Root {
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
     fn keep_sidebar(&mut self) {
         if let Err(e) = self.write_sidebar() {
-            self.notice = Some(format!("サイドバーの状態を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("app-sidebar-not-kept", [("error", e.into())]).into());
         }
     }
 
@@ -6820,12 +7129,14 @@ impl Root {
             item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
+            plugin_lists: self.sidebar.plugin_lists.clone(),
             group_order: self.sidebar.group_order.clone(),
             row_order: self.sidebar.row_order.clone(),
             heading_order: BTreeMap::new(),
             kept: self.sidebar.kept.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
+            selected_tab: self.selected_tab.clone(),
         };
         if self.kept_sidebar.as_ref() == Some(&sidebar) {
             return Ok(());
@@ -6834,7 +7145,7 @@ impl Root {
             let path = self.path.as_ref().map_err(Clone::clone)?;
             let mut saved = config::load(path)
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+                .ok_or_else(|| i18n::text("settings-file-missing").into_owned())?;
             if saved.sidebar == *sidebar {
                 return Ok(());
             }
@@ -6855,9 +7166,11 @@ impl Root {
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
+            #[cfg(feature = "canary")]
+            language: &self.language,
             settings: &self.settings,
             inputs: &self.inputs,
-            narrow: self.sidebar.narrow,
+            narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
             plugins: &self.plugins,
             sidebar: &self.sidebar,
@@ -6865,6 +7178,9 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if trial::go_over(self, &route, cx) {
+            return;
+        }
         let from = self.place();
         self.show_route(route, cx);
         self.passed(from);
@@ -6962,6 +7278,10 @@ impl Root {
     /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
     /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
     fn top_of_page(&mut self, cx: &mut Context<Self>) {
+        // A page that came to be behind the settings is, once they close.
+        if trial::settings_modal_open(self) {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -6997,8 +7317,13 @@ impl Root {
         let Some(key) = route_worktree_key(live) else {
             return false;
         };
-        let changed = self.selected != key;
+        let tab = match &live.route {
+            Route::PluginTab { view, .. } => Some(view.clone()),
+            _ => None,
+        };
+        let changed = self.selected != key || self.selected_tab != tab;
         self.selected = key;
+        self.selected_tab = tab;
         changed
     }
 
@@ -7012,11 +7337,20 @@ impl Root {
             return;
         }
         let entries = live.machines.list.worktrees();
-        let Some(key) = worktree::to_restore(entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+        let Some(entry) = worktree::to_restore(entries, self.selected.as_deref()) else {
             return;
         };
+        let key = entry.key.clone();
+        let tab = self.selected_tab.clone().map(|view| Route::PluginTab {
+            machine: entry.machine_id.clone(),
+            path: entry.path.clone(),
+            view,
+        });
         // The place the app starts at, as gasho-web's page loaded: none before it.
-        self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+        self.replacing(cx, |this, cx| match tab {
+            Some(tab) => this.go(tab, cx),
+            None => this.open_worktree(&key, cx),
+        });
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -7061,6 +7395,12 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if let Some(next) = trial::session_from(self, live, step) {
+            if let Some((machine, session_id)) = next {
+                self.open_session(&machine, &session_id, cx);
+            }
+            return;
+        }
         let next = self.lists(live).worktree_from(step).map(str::to_owned);
         if let Some(key) = next {
             self.open_worktree(&key, cx);
@@ -7114,6 +7454,10 @@ impl Root {
     fn open_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.narrow && !self.sidebar.drawer {
             self.sidebar.drawer = true;
+            // The command palette opens it from over a file too, which would go on with the keys under it.
+            if let Some(detail) = self.detail_mut().filter(|detail| trial::viewing_file(detail)) {
+                detail.stop_viewing();
+            }
             cx.notify();
         }
     }
@@ -7181,6 +7525,9 @@ impl Root {
     }
 
     fn toggle_fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if trial::fold_plugin_category(self, id, cx) {
+            return;
+        }
         let grouping = self.sidebar.grouping;
         let folded = self.sidebar.folded_groups.entry(grouping).or_default();
         if let Some(i) = folded.iter().position(|key| key == id) {
@@ -7244,8 +7591,11 @@ impl Root {
     /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
     /// the session on the page, if Gasho started it; or the logo.
     fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
-        if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return bar;
+        }
+        if let Some(bar) = trial::plugin_panel_bar(self, cx) {
+            return bar;
         }
         match live.open_session() {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
@@ -7311,19 +7661,22 @@ impl Root {
 
     /// Whether a plan's 直してほしいところを伝える has the focus, given back from the field it opened.
     fn revise_focused(&self, window: &Window) -> bool {
-        self.detail_ref().is_some_and(|d| {
-            (d.forms.iter())
-                .filter_map(|f| f.revise.as_ref())
-                .any(|button| button.is_focused(window))
-        })
+        self.details()
+            .flat_map(|d| &d.forms)
+            .filter_map(|f| f.revise.as_ref())
+            .any(|button| button.is_focused(window))
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+        let settings_over = trial::settings_modal_open(self);
+        // An image or a file open on the screen lies under them.
+        let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
+        let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
+        let unobscured = under_none && !settings_over;
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
+            .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(unobscured.then(|| trial::panel_field(self)).flatten())
@@ -7334,8 +7687,15 @@ impl Root {
                     .flatten(),
             )
             .chain(
-                (unobscured && settings)
+                (under_none && trial::settings_shown(self))
                     .then(|| self.plugins.setting_inputs(&self.settings))
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(trial::language_field(self).filter(move |_| under_none))
+            .chain(
+                (under_none && trial::settings_shown(self))
+                    .then(|| trial::orchestration_fields(&self.settings))
                     .into_iter()
                     .flatten(),
             )
@@ -7365,10 +7725,23 @@ impl Root {
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
     fn keys_owned(&self) -> bool {
+        self.own_keys() || trial::plugin_dialog_open(self)
+    }
+
+    /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
+    fn own_keys(&self) -> bool {
+        self.modal_open() || self.keys_over_dialogs()
+    }
+
+    /// [`Self::own_keys`], by what is open over a dialog too.
+    fn keys_over_dialogs(&self) -> bool {
+        self.popover.is_some() || self.keys_beside_popover()
+    }
+
+    /// As [`Self::keys_over_dialogs`], by any of them but a popover.
+    fn keys_beside_popover(&self) -> bool {
         self.palette.is_some()
-            || self.modal_open()
             || self.menu.is_some()
-            || self.popover.is_some()
             || self.sidebar.menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
@@ -7424,7 +7797,11 @@ impl Root {
         let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
+        let over_file = self.detail_ref().is_some_and(trial::viewing_file);
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
+        if trial::plugin_dialog_key(self, event, window, cx) {
+            return;
+        }
         if let Some(way) = trail::Way::of_key(keystroke) {
             self.travel_shortcut(way, cx);
             return;
@@ -7435,7 +7812,8 @@ impl Root {
                 if self.cancel_sorted(cx)
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
-                    || self.cancel_sidebar_item_drag(cx) => {}
+                    || self.cancel_sidebar_item_drag(cx)
+                    || trial::cancel_candidate_drag(self, cx) => {}
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
@@ -7453,6 +7831,12 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_settings_modal(self, m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             // The bubble of a 「i」, over a dialog too, closes before the dialog.
@@ -7465,8 +7849,17 @@ impl Root {
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
-            "escape" if self.modal_open() => self.close_modal(cx),
-            "escape" if viewing => self.close_viewer(cx),
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
+            // What is open in the settings of a plugin's detail closes before that.
+            "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
+            "escape" if self.dialog_open() => self.close_modal(cx),
+            "escape" if trial::escape_settings_modal(self, window, cx) => {}
+            "escape" if viewing => self.close_viewed(cx),
+            // Before the images: a table takes ← and → too.
+            _ if viewing
+                && self.field_in_focus(window, cx).is_none()
+                && trial::viewed_file_key(self, keystroke, window, cx) => {}
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
@@ -7498,18 +7891,7 @@ impl Root {
                     && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
-            "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.revert_heading_title(cx)
-            }
-            // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
-                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
-                    window.focus(&self.focus, cx);
-                } else {
-                    self.set_value(SETTINGS_QUERY, "", cx);
-                    cx.notify();
-                }
-            }
+            "escape" if self.escape_settings_field(window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
                 self.write_heading_tabbed(window, cx)
             }
@@ -7520,7 +7902,7 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
-            "b" if only_secondary => self.toggle_sidebar(cx),
+            "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
@@ -7530,13 +7912,14 @@ impl Root {
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() && !self.keys_owned() => {
+            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned() => {
                 self.move_worktree(worktree.unwrap_or_default(), cx)
             }
             // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
             // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
             "up" | "down"
                 if sorting.is_some()
+                    && !over_file
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.menu.is_none()
@@ -7560,7 +7943,7 @@ impl Root {
                     self.close_panel(cx);
                 }
             }
-            // The card that takes the place of the pages' message box answers with keys.
+            // The card over the pages' message box answers with keys, while no field has them.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
                     && self.palette.is_none()
@@ -7677,6 +8060,13 @@ impl Root {
         if let Some(opener) = self.palette_opener.take() {
             self.focus_back(&opener, window, cx);
         }
+        // What is gone to may be the screen under the image or the file open already, which would stay over it.
+        if matches!(
+            command,
+            Command::Reactions | Command::Worktree(_) | Command::Session(..)
+        ) {
+            self.close_viewer(cx);
+        }
         match command {
             Command::Sidebar => self.run_sidebar_command(cx),
             Command::Next => self.move_worktree(1, cx),
@@ -7712,18 +8102,31 @@ impl Root {
                 keys: Vec::new(),
                 unavailable: None,
             };
-        let operation =
-            |label: &str, icon: &'static str, command: Command| entry("操作", label, String::new(), icon, command);
-        let page = |label: &str, icon: &'static str, route: Route| {
-            entry("ページ", label, String::new(), icon, Command::Go(route))
+        let [actions, pages, in_worktrees, in_sessions] = [
+            "app-palette-actions",
+            "app-palette-pages",
+            "app-palette-worktrees",
+            "app-palette-sessions",
+        ]
+        .map(i18n::text);
+        // Those whose name is the text `id`.
+        let operation = |id: &str, icon: &'static str, command: Command| {
+            entry(&actions, &i18n::text(id), String::new(), icon, command)
+        };
+        let page = |id: &str, icon: &'static str, route: Route| {
+            entry(&pages, &i18n::text(id), String::new(), icon, Command::Go(route))
         };
         let sidebar = if self.sidebar.narrow || self.sidebar.collapsed {
-            "サイドバーを開く"
+            "app-palette-open-sidebar"
         } else {
-            "サイドバーを畳む"
+            "app-palette-fold-sidebar"
         };
         let several = live.machines.list.len() > 1;
         let unread = session_tabs::Unread::of(&live.machines);
+        // The rows of the sidebar's list: the worktrees, or the sessions of a plugin's categories.
+        let from = |step| trial::session_from(self, live, step);
+        let of_sessions = from(1).is_some();
+        let goes = |step| from(step).map_or_else(|| lists.worktree_from(step).is_some(), |next| next.is_some());
         let mut items = vec![
             PaletteEntry {
                 keys: palette::shortcut_keys(false, "B"),
@@ -7731,42 +8134,66 @@ impl Root {
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↓"),
-                unavailable: lists
-                    .worktree_from(1)
-                    .is_none()
-                    .then(|| "サイドバーの一番下の worktree です。".into()),
-                ..operation("1 つ下の worktree へ移る", "arrow-down", Command::Next)
+                unavailable: (!goes(1)).then(|| {
+                    i18n::text(if of_sessions {
+                        "app-palette-no-next-session"
+                    } else {
+                        "app-palette-no-next"
+                    })
+                    .into()
+                }),
+                ..operation(
+                    if of_sessions {
+                        "app-palette-next-session"
+                    } else {
+                        "app-palette-next"
+                    },
+                    "arrow-down",
+                    Command::Next,
+                )
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↑"),
-                unavailable: lists
-                    .worktree_from(-1)
-                    .is_none()
-                    .then(|| "サイドバーの一番上の worktree です。".into()),
-                ..operation("1 つ上の worktree へ移る", "arrow-up", Command::Previous)
+                unavailable: (!goes(-1)).then(|| {
+                    i18n::text(if of_sessions {
+                        "app-palette-no-previous-session"
+                    } else {
+                        "app-palette-no-previous"
+                    })
+                    .into()
+                }),
+                ..operation(
+                    if of_sessions {
+                        "app-palette-previous-session"
+                    } else {
+                        "app-palette-previous"
+                    },
+                    "arrow-up",
+                    Command::Previous,
+                )
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "W"),
                 unavailable: live.remove_unavailable(),
-                ..operation("開いているセッションを削除…", "trash-2", Command::RemoveSession)
+                ..operation("app-palette-delete-session", "trash-2", Command::RemoveSession)
             },
-            operation("新しいセッション…", "plus", Command::Launch),
-            operation("リポジトリを登録・解除…", "folder-git-2", Command::Repos),
-            operation("リポジトリを clone…", "book-open", Command::CloneRepo),
+            operation("app-palette-new-session", "plus", Command::Launch),
+            operation("app-palette-repos", "folder-git-2", Command::Repos),
+            operation("app-palette-clone", "book-open", Command::CloneRepo),
         ];
         // The sidebar's pages, in its order, those hidden in 「その他のツール」 too; its 「Reactions」 while they show; and
         // 「アカウント」, which a narrow window's sidebar has in place of the button at its foot.
         items.extend(
             sidebar::items::ordered(live)
                 .into_iter()
-                .map(|item| entry("ページ", item.label, String::new(), item.icon, item.open)),
+                .map(|item| entry(&pages, &item.label, String::new(), item.icon, item.open)),
         );
         if reactions::shown(live) {
-            items.push(entry("ページ", "Reactions", String::new(), "smile", Command::Reactions));
+            items.push(entry(&pages, "Reactions", String::new(), "smile", Command::Reactions));
         }
-        items.push(page("設定", "settings", Route::Settings));
+        items.push(page("app-palette-settings", "settings", Route::Settings));
         if self.sidebar.narrow {
-            items.push(page("アカウント", "circle-user-round", Route::Accounts));
+            items.push(page("app-palette-accounts", "circle-user-round", Route::Accounts));
         }
 
         let all = live.machines.list.shared_worktrees();
@@ -7793,8 +8220,8 @@ impl Root {
         for w in worktrees {
             // What the name given to it stands in for (gasho-web's `worktreeOrigin`).
             let origin = w.name.as_ref().map(|_| match &w.branch {
-                Some(branch) => format!("ブランチ {branch}"),
-                None => format!("フォルダー {}", w.label),
+                Some(branch) => i18n::text_with("app-palette-branch", [("branch", branch.as_str().into())]),
+                None => i18n::text_with("app-palette-folder", [("folder", w.label.as_str().into())]),
             });
             let description = [
                 w.repo.as_deref(),
@@ -7808,7 +8235,7 @@ impl Root {
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
-                    "worktree",
+                    &in_worktrees,
                     w.title(),
                     description,
                     "folder-git-2",
@@ -7840,7 +8267,7 @@ impl Root {
                         session_tabs::session_status_dot(machine, s, &unread),
                     )),
                     ..entry(
-                        "セッション",
+                        &in_sessions,
                         &display_name(s),
                         description.clone(),
                         "terminal",
@@ -7866,13 +8293,13 @@ fn launch_field(index: usize, cx: &mut Context<TextInput>) -> TextInput {
 
 /// What a field of [`LAUNCH_FIELDS`] says while empty, while no launch form is open (the clone dialog uses some of
 /// them).
-fn launch_placeholder(index: usize) -> &'static str {
+fn launch_placeholder(index: usize) -> Placeholder {
     match index {
-        FOLDER => "/home/me/project",
-        FOLDER_NAME => "例：my-workspace",
-        CLONE_REPO => "owner/name か GitHub の URL",
-        CLONE_AS => "空ならリポジトリの名前",
-        _ => "",
+        FOLDER => "/home/me/project".into(),
+        FOLDER_NAME => Placeholder::Text("app-folder-name"),
+        CLONE_REPO => Placeholder::Text("app-clone-repo"),
+        CLONE_AS => Placeholder::Text("app-clone-folder"),
+        _ => "".into(),
     }
 }
 
@@ -7892,14 +8319,14 @@ impl Root {
             ))
         });
         let repo = self.inputs[CLONE_REPO].read(cx).text().trim().to_owned();
-        let placeholders: [(usize, String); 4] = match shown {
+        let placeholders: [(usize, Placeholder); 4] = match shown {
             Some(name) => [
                 (LAUNCH_NAME, name.into()),
-                (FOLDER, launcher::FOLDER_PLACEHOLDER.into()),
-                (CLONE_REPO, launcher::REPO_PLACEHOLDER.into()),
-                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default()),
+                (FOLDER, Placeholder::Text(launcher::FOLDER_PLACEHOLDER)),
+                (CLONE_REPO, Placeholder::Text(launcher::REPO_PLACEHOLDER)),
+                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default().into()),
             ],
-            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i).to_owned())),
+            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i))),
         };
         for (i, placeholder) in placeholders {
             self.inputs[i].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -7949,8 +8376,7 @@ impl Root {
         live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         self.menu = None;
         self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
@@ -8094,7 +8520,7 @@ impl Root {
         let (machine, cwd) = self.launcher_cwd(cx)?;
         if cwd.is_empty() {
             let launcher = self.launcher_mut()?;
-            launcher.error = Some("フォルダーを入力してください".into());
+            launcher.error = Some(i18n::text("app-folder-missing").into());
             cx.notify();
             return None;
         }
@@ -8117,6 +8543,7 @@ impl Root {
         }
         let agent = launcher.effective_agent(machine, live);
         let account = form_account(machine, agent, launcher.account.as_deref());
+        let orchestration = trial::launch_orchestration(live, launcher, machine);
         let agent = Some(agent.to_owned());
         let Some((machine, cwd)) = self.launch_folder(cx) else {
             return;
@@ -8134,6 +8561,7 @@ impl Root {
                     name,
                     agent,
                     account,
+                    orchestration,
                 };
                 let message = made.message(request_id, false, machines);
                 launch = Some(made);
@@ -8305,6 +8733,7 @@ impl Root {
             None => vec![],
         };
         let speaker = agent_speaker(live.open_session().map_or(CLAUDE, |(_, session)| session.agent())).to_owned();
+        let at = trial::Conversation::now();
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -8320,18 +8749,20 @@ impl Root {
                     let fields: Vec<_> = (0..questions.len())
                         .map(|q| {
                             let field = cx.new(|cx| {
-                                TextInput::new(true, "", "その他（自分の言葉で答える）", cx)
+                                TextInput::new(true, "", Placeholder::Text("app-other-answer"), cx)
                                     .question()
                                     .tab_stop()
                             });
                             let permission = request.id.clone();
-                            cx.subscribe(&field, move |this, field, event, cx| match event {
-                                InputEvent::Submit => this.answer_questions(&permission, cx),
-                                InputEvent::Edited => {
-                                    let text = field.read(cx).text().to_owned();
-                                    this.write_answer(&permission, q, &text, cx);
-                                }
-                                _ => {}
+                            cx.subscribe(&field, move |this, field, event, cx| {
+                                at.on(this, |this| match event {
+                                    InputEvent::Submit => this.answer_questions(&permission, cx),
+                                    InputEvent::Edited => {
+                                        let text = field.read(cx).text().to_owned();
+                                        this.write_answer(&permission, q, &text, cx);
+                                    }
+                                    _ => {}
+                                });
                             })
                             .detach();
                             cx.observe(&field, |_, _, cx| cx.notify()).detach();
@@ -8363,19 +8794,14 @@ impl Root {
                 PermissionCard::Plan(_) => {
                     // Enter breaks the line, and Ctrl+Enter (⌘+Enter) sends it back (gasho-web's `sendOnModEnter`).
                     let field = cx.new(|cx| {
-                        TextInput::new(
-                            true,
-                            "",
-                            "直してほしいところを書いてください。Claude は計画を立て直します",
-                            cx,
-                        )
-                        .send_with_modifier()
-                        .pass_tab()
+                        TextInput::new(true, "", Placeholder::Text("app-plan-feedback"), cx)
+                            .send_with_modifier()
+                            .pass_tab()
                     });
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
-                            this.send_back_plan(&permission, cx);
+                            at.on(this, |this| this.send_back_plan(&permission, cx));
                         }
                     })
                     .detach();
@@ -8389,8 +8815,7 @@ impl Root {
                 }
                 PermissionCard::Screen(_) | PermissionCard::Browser(_) => {
                     // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
-                    let placeholder =
-                        format!("断る理由や、代わりにしてほしいことを {speaker} に伝えます（書かなくても断れます）");
+                    let placeholder = i18n::text_with("app-screen-feedback", [("agent", speaker.as_str().into())]);
                     let field = cx.new(|cx| {
                         TextInput::new(true, "", placeholder, cx)
                             .send_with_modifier()
@@ -8399,7 +8824,7 @@ impl Root {
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
-                            this.send_back_plan(&permission, cx);
+                            at.on(this, |this| this.send_back_plan(&permission, cx));
                         }
                     })
                     .detach();
@@ -8482,7 +8907,7 @@ impl Root {
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
         let selected = match event.keystroke.key.as_str() {
-            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
                 cx.stop_propagation();
@@ -8591,6 +9016,16 @@ impl Root {
         }
     }
 
+    /// The conversations on the screen: the open session's, then the one in the panel beside it.
+    fn details(&self) -> impl Iterator<Item = &Detail> {
+        let live = match &self.screen {
+            Screen::Connected(live) => Some(live),
+            _ => None,
+        };
+        live.into_iter()
+            .flat_map(|live| live.detail.iter().chain(trial::beside(&live.subtasks)))
+    }
+
     /// A window of a computer's width, high enough for the header and the conversation (gasho-web's `ROOMY`).
     fn roomy(&self) -> bool {
         !self.sidebar.narrow && self.sidebar.window_height >= ROOMY_HEIGHT
@@ -8671,7 +9106,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Route::Worktree { machine, path } = &live.route {
+        if let Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } = &live.route {
             return Some((machine.clone(), path.clone()));
         }
         let (machine, session) = live.open_session()?;
@@ -8813,7 +9248,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if let Route::Worktree { machine, .. } = &live.route
+        if let Route::Worktree { machine, .. } | Route::PluginTab { machine, .. } = &live.route
             && let Some(session) = live.worktree_history.result(id, result)
         {
             let machine = machine.clone();
@@ -8860,6 +9295,7 @@ impl Root {
             name: None,
             agent,
             account,
+            orchestration: None,
         };
         match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
@@ -8927,7 +9363,7 @@ impl Root {
             detail.background_open = open;
         }
         if let Err(e) = self.save_config(|saved| saved.background_hidden = !open) {
-            self.notice = Some(format!("バックグラウンドの一覧の開閉を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("app-background-not-kept", [("error", e.into())]).into());
         }
         cx.notify();
     }
@@ -9041,12 +9477,15 @@ impl Root {
     fn copy_code(&mut self, key: &str, code: &str, hold: Duration, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_owned()));
         let timer = cx.background_executor().timer(hold);
+        let at = trial::Conversation::now();
         let until = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                if let Some(detail) = this.detail_mut() {
-                    detail.copied = None;
-                }
+                at.on(this, |this| {
+                    if let Some(detail) = this.detail_mut() {
+                        detail.copied = None;
+                    }
+                });
                 cx.notify();
             })
             .ok();
@@ -9117,10 +9556,23 @@ impl Root {
         }
     }
 
+    /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
+    fn viewer_shown(&self) -> bool {
+        !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    }
+
+    /// Closes the image or the file seen over the window: one opened from another file there goes back to that file.
+    fn close_viewed(&mut self, cx: &mut Context<Self>) {
+        if self.detail_mut().is_some_and(trial::close_inner_file) {
+            cx.notify();
+        } else {
+            self.close_viewer(cx);
+        }
+    }
+
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         cx.notify();
     }
@@ -9133,13 +9585,15 @@ impl Root {
         cx.notify();
     }
 
-    /// The message box over the end of the conversation is now `height` tall: the conversation stays at its end if it
-    /// was there.
-    fn composer_resized(&mut self, height: Pixels, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.composer_height != height
-        {
-            if detail.near_end() {
+    /// The message box over the end of the conversation is now `height` tall, its working server `online` or not: the
+    /// conversation stays at its end if it was there, but where it is read as the working server goes or comes back.
+    fn composer_resized(&mut self, height: Pixels, online: bool, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        if detail.composer_height != height {
+            if !turned && detail.near_end() {
                 detail.scroll_to_bottom();
             }
             detail.composer_height = height;
@@ -9246,16 +9700,13 @@ impl Root {
             .collect();
         // gasho-web's `commandsNote`: said while no skill is listed at all.
         let note: Option<SharedString> = if !machine.can_list_skills {
-            Some(
-                "この working server の gasho-daemon は古いため、スキルの候補を出せません。gasho-daemon を更新してください。"
-                    .into(),
-            )
+            Some(i18n::text("app-skills-outdated").into())
         } else if skills.is_some_and(|s| !s.is_empty()) {
             None
         } else if let Some(error) = &detail.skills_error {
-            Some(format!("スキルを読み込めませんでした：{error}").into())
+            Some(i18n::text_with("app-skills-failed", [("error", error.as_str().into())]).into())
         } else if detail.skills_request.is_some() || skills.is_none() {
-            Some("スキルを読み込んでいます…".into())
+            Some(i18n::text("app-skills-loading").into())
         } else {
             None
         };
@@ -9803,6 +10254,10 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            language: None,
+                            plugin_kept: Default::default(),
+                            #[cfg(feature = "canary")]
+                            plugin_views: Default::default(),
                         },
                     )
                     .unwrap();
@@ -10046,6 +10501,8 @@ mod tests {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -10064,6 +10521,7 @@ mod tests {
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: trial::PluginViews::default(),
+            subtasks: trial::Subtasks::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {
@@ -10090,6 +10548,7 @@ mod tests {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,
@@ -10165,6 +10624,9 @@ mod tests {
             ctrl_enter_send: false,
             #[cfg(feature = "canary")]
             picked_theme: None,
+            // On an OS in Japanese.
+            #[cfg(feature = "canary")]
+            language: settings::language::Picker::new(None, Some("ja-JP".into()), cx),
             window_active: false,
             updates: app_update::Updates::default(),
             parts: parts::Parts::new(cx),
@@ -10659,12 +11121,12 @@ mod tests {
                     .unwrap(),
                 );
 
-                // The card takes the place of the message box.
+                // The card is over the message box, which stays to write in.
                 let pages = live.composer_pages().unwrap();
                 assert_eq!(pages.card.map(|r| r.id.as_str()), Some("p1"));
                 assert_eq!((pages.prefix, pages.next_number), (None, 3));
                 assert!(root.card_keyed("p1"));
-                assert_eq!(root.visible_fields(cx), &[] as &[usize]);
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                 // What waits on the working server can be taken back; one typed into the work going on cannot.
                 let Screen::Connected(live) = &root.screen else {
@@ -10775,10 +11237,7 @@ mod tests {
                     (&json!("p3"), &json!("deny"))
                 );
 
-                // 指示を書く: the message box comes back until another request asks.
-                root.detail_mut().unwrap().paging.put_card_aside("p3");
-                assert!(!root.card_keyed("p3"));
-                assert_eq!(root.visible_fields(cx), &[INPUT]);
+                // One that cannot be allowed from now on.
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
@@ -10787,6 +11246,7 @@ mod tests {
                 ]))]
                 .into();
                 assert!(root.card_keyed("p4"));
+                assert_eq!(root.visible_fields(cx), &[INPUT]);
                 assert!(!root.answer_card_key("2", cx));
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -11923,6 +12383,7 @@ mod tests {
                 name: None,
                 agent: None,
                 account: None,
+                orchestration: None,
             },
             warnings: vec![],
         };
@@ -12050,6 +12511,7 @@ mod tests {
                         name: None,
                         agent: None,
                         account: None,
+                        orchestration: None,
                     },
                     "launch".into(),
                     false,
@@ -12131,6 +12593,7 @@ mod tests {
                             name: None,
                             agent: None,
                             account: None,
+                            orchestration: None,
                         },
                         "launch".into(),
                         false,
@@ -12306,7 +12769,7 @@ mod tests {
                         .unwrap()
                         .error
                         .as_ref()
-                        .is_some_and(|e| e == NOT_CONNECTED)
+                        .is_some_and(|e| e == &*not_connected())
                 };
 
                 // Beside the conversation: Esc in its message box stops the work, and the panel stays.

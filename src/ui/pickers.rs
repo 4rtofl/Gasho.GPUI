@@ -11,22 +11,25 @@
 //! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, overlay, rgb};
 use egpui::PromptToolButton;
 use egpui::motion::animate_from;
+use gasho_gpui::i18n;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
 use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, ScrollHandle,
-    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative, rgba,
+    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative,
 };
+use std::borrow::Cow;
 
 use super::anchored_list::{AnchoredList, Look, Side};
 use super::anim::{Listeners, TransitionExt as _, motion_reduced};
 use super::composer::EFFORTS;
 use super::effort_slider::{self, Change, Level, Slider};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
@@ -136,7 +139,7 @@ impl Tool {
     }
 
     /// The color of its icon and its switch while it is on.
-    fn colors(self) -> (u32, u32) {
+    fn colors(self) -> (Shade, Shade) {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
@@ -173,12 +176,15 @@ impl Tools {
 
     /// The button's tooltip (gasho-web's `title`): 送るときに切り替えます while any is pending, else the tools offered
     /// ("Ultracode と Fast").
-    pub(super) fn title(self) -> String {
+    pub(super) fn title(self) -> Cow<'static, str> {
         if self.pending() {
-            return "送るときに切り替えます".into();
+            return i18n::text("composer-switches-on-send");
         }
-        let names: Vec<&str> = self.rows().map(|(tool, _)| tool.name()).collect();
-        names.join(" と ")
+        match (self.ultracode, self.fast) {
+            (Some(_), Some(_)) => i18n::text("composer-tools-both"),
+            (None, Some(_)) => Tool::Fast.name().into(),
+            _ => Tool::Ultracode.name().into(),
+        }
     }
 }
 
@@ -188,7 +194,8 @@ impl Pickers {
         if more && !self.more.is_empty() {
             let back = Choice {
                 id: BACK.into(),
-                name: "戻る".into(),
+                name: i18n::text("common-back").into(),
+                default_on: None,
                 note: None,
                 now: false,
                 default: false,
@@ -254,10 +261,10 @@ pub(super) fn catalog_of<'a>(machine: &'a MachineInfo, session: &SessionInfo) ->
 fn model_names<'a>(
     machine: &'a MachineInfo,
     catalog: Option<&[CatalogModel]>,
-) -> std::borrow::Cow<'a, [gasho_gpui::state::ModelOption]> {
+) -> Cow<'a, [gasho_gpui::state::ModelOption]> {
     match catalog {
-        Some(catalog) => std::borrow::Cow::Owned(model::catalog_options(catalog)),
-        None => std::borrow::Cow::Borrowed(&machine.models),
+        Some(catalog) => Cow::Owned(model::catalog_options(catalog)),
+        None => Cow::Borrowed(&machine.models),
     }
 }
 
@@ -277,7 +284,8 @@ fn with_more(listed: model::Listed) -> (Vec<Choice>, Vec<Choice>) {
     if !listed.more.is_empty() {
         top.push(Choice {
             id: MORE.into(),
-            name: "その他のモデル".into(),
+            name: i18n::text("composer-model-others").into(),
+            default_on: None,
             note: None,
             now: false,
             default: false,
@@ -558,6 +566,47 @@ pub(super) fn next_claude_model(
     }
 }
 
+/// What the next message switches its session to (`session.input`), of a model and an effort level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Switches {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    /// For a session of an agent that lists its own models.
+    pub(super) own: OwnSwitch,
+}
+
+/// What of `picks` the next message to `session` switches: only what differs from what it uses now. A session of an API
+/// connection keeps its model.
+pub(super) fn switches(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Switches {
+    let catalog = catalog_of(machine, session);
+    let names = model_names(machine, catalog);
+    let model = picks.model.clone().filter(|id| {
+        api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
+    });
+    // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+    let next = next_claude_model(machine, session, picks, catalog);
+    let takes = |level: &String| {
+        (catalog.and_then(|catalog| model::catalog_efforts(catalog, &next))).is_none_or(|levels| levels.contains(level))
+    };
+    let effort = (picks.effort.clone()).filter(|level| {
+        model::supports(&machine.features, "effort") && Some(level) != session.effort.as_ref() && takes(level)
+    });
+    // An agent that lists its own models switches among them instead.
+    let own = (machine.agents.get(session.agent()))
+        .map(|agent| &agent.models)
+        .filter(|models| !models.is_empty())
+        .map_or_else(OwnSwitch::default, |models| {
+            let next = model::next_model(
+                models,
+                session,
+                picks.agent_model.as_deref(),
+                picks.agent_effort.as_deref(),
+            );
+            OwnSwitch::of(&next, session)
+        });
+    Switches { model, effort, own }
+}
+
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
 /// none of Claude Code's is switched to.
 pub(super) fn api_connection<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a ApiConnection> {
@@ -643,12 +692,8 @@ fn own_pickers(
 }
 
 fn note(model: Option<String>, effort: Option<String>) -> String {
-    let names: Vec<String> = [model, effort]
-        .into_iter()
-        .flatten()
-        .filter(|n| !n.is_empty())
-        .collect();
-    format!("送るときに {} に切り替えます", names.join("・"))
+    let names = i18n::dotted([model, effort].into_iter().flatten().filter(|n| !n.is_empty()));
+    i18n::text_with("composer-switches-on-send-to", [("names", names.into())])
 }
 
 /// What the keys need of the buttons: the focus they take, and the row of their open list that is lit, and how far
@@ -717,8 +762,7 @@ pub(super) fn render(
     if !pickers.models.is_empty() {
         let open = popover == Some(Popover::Model);
         let shown = pickers.choice(&pickers.model).or(pickers.models.first());
-        let name = shown.map(|m| m.name.clone()).unwrap_or_default();
-        let (name, cvp) = cvp_name(&name, pickers.cvp.as_ref());
+        let (name, cvp) = shown.map(|m| cvp_name(m, pickers.cvp.as_ref())).unwrap_or_default();
         let tip = cvp.map(cvp_tip);
         let pending = pickers.model_pending;
         let model = names.model.clone();
@@ -782,9 +826,9 @@ pub(super) fn render(
                     tipped(
                         "pick-effort-tip",
                         if pending {
-                            "送るときに切り替えます"
+                            i18n::text("composer-switches-on-send")
                         } else {
-                            "Effort"
+                            "Effort".into()
                         },
                         button(
                             "pick-effort",
@@ -896,7 +940,7 @@ fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoEl
         .rows()
         .enumerate()
         .map(|(i, (tool, switch))| tool_row(tool, switch, i, keys.active == Some(i), on).into_any_element());
-    let rows = std::iter::once(menu_title("ツール").into_any_element())
+    let rows = std::iter::once(menu_title(i18n::text("composer-tools-heading")).into_any_element())
         .chain(rows)
         .collect();
     // `w-72` inside its ring, drawn outside it: the border here is inside.
@@ -905,7 +949,7 @@ fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoEl
 }
 
 /// The title of a menu of the toolbar (`text-[12px] text-neutral-500`).
-fn menu_title(title: &'static str) -> impl IntoElement {
+fn menu_title(title: Cow<'static, str>) -> impl IntoElement {
     div()
         .px(px(10.))
         .pt_1()
@@ -948,11 +992,11 @@ fn effort_menu_button(
     let ultra_on = pickers.ultracode.is_some_and(|u| u.value);
     let pending = slider.pending() || pickers.ultracode.is_some_and(Switch::pending);
     let title = if pending {
-        "送るときに切り替えます"
+        i18n::text("composer-switches-on-send")
     } else if pickers.ultracode.is_some() {
-        "Effort と Ultracode"
+        i18n::text("composer-effort-and-ultracode")
     } else {
-        "Effort"
+        "Effort".into()
     };
     let level = slider
         .selected()
@@ -1020,7 +1064,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
     let ultracode = pickers.ultracode.map(|u| {
         div()
             .w_full()
-            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
+            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(overlay(0x14)))
             // Stays open: the effort level can be picked after it.
             .child(tool_row(
                 Tool::Ultracode,
@@ -1031,7 +1075,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
             ))
             .into_any_element()
     });
-    let rows = std::iter::once(menu_title("Effort").into_any_element())
+    let rows = std::iter::once(menu_title("Effort".into()).into_any_element())
         .chain(levels)
         .chain(ultracode)
         .collect();
@@ -1041,16 +1085,13 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
 }
 
 /// The text of the menu's names (`text-neutral-100`).
-const MENU_FG: u32 = 0xf5f5f5;
+const MENU_FG: Shade = Shade::new(0xf5f5f5, 0x171717);
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
-    r: 1.,
-    g: 1.,
-    b: 1.,
-    a: 0.4,
-};
+pub(super) fn ring_white() -> gpui::Rgba {
+    overlay(0x66)
+}
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
@@ -1065,7 +1106,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .rounded(px(12.))
         .px(px(10.))
         .py_2()
-        .when(lit, |b| b.bg(rgba(0xffffff0f)))
+        .when(lit, |b| b.bg(overlay(0x0f)))
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
@@ -1083,7 +1124,7 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(text)
 }
 
@@ -1105,11 +1146,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
             Tween::TRANSITION,
             move |track, along| {
                 track
-                    .bg(super::anim::mix_oklab(
-                        rgba(0xffffff1f).into(),
-                        rgb(color).into(),
-                        along,
-                    ))
+                    .bg(super::anim::mix_oklab(overlay(0x1f).into(), rgb(color).into(), along))
                     .child(
                         div()
                             .absolute()
@@ -1147,10 +1184,10 @@ fn button(
         .lit(open)
         .focus_handle(focus)
         .colors(|c| {
-            c.ground = rgba(0xffffff12).into();
+            c.ground = overlay(0x12).into();
             c.ink = SUBTLE_FG().into();
             c.ink_active = NEUTRAL_100().into();
-            c.ring = RING_WHITE.into();
+            c.ring = ring_white().into();
             c.outline = None;
         })
         .metrics(move |m| {
@@ -1205,7 +1242,7 @@ fn model_rows(pickers: &Pickers) -> Vec<ModelRow> {
         .zip(row_names(pickers))
         .map(|(m, name)| {
             let (kind, note) = match m.id.as_str() {
-                MORE => (RowKind::More, behind.map(|b| cvp_name(&b.name, pickers.cvp.as_ref()).0)),
+                MORE => (RowKind::More, behind.map(|b| cvp_name(b, pickers.cvp.as_ref()).0)),
                 BACK => (RowKind::Back, None),
                 id => (
                     RowKind::Model {
@@ -1329,9 +1366,9 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             .size(px(16.))
             .child(icon(name, 16., ink))
     };
-    let gray: Hsla = NEUTRAL_500().into();
+    let gray: Hsla = SUBTLE_ON_GRAY().into();
     let ink: Hsla = NEUTRAL_100().into();
-    div()
+    watch_pointer(div())
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
@@ -1343,7 +1380,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .px_3()
         .py_2()
         .cursor_pointer()
-        .when(lit, |b| b.bg(rgba(0xffffff12)))
+        .when(lit, |b| b.bg(overlay(0x12)))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(at, *hovered, cx)))
         // The keys stay the window's.
@@ -1371,20 +1408,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .child(name),
                         )
                         .when(default, |b| {
-                            b.child(
-                                div()
-                                    .debug_selector(move || format!("model-default-{at}"))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .text_size(px(10.5))
-                                    .line_height(relative(1.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(gray)
-                                    .child("既定"),
-                            )
+                            b.child(default_badge().debug_selector(move || format!("model-default-{at}")))
                         }),
                 )
                 .when_some(note, |b, note| {
@@ -1406,23 +1430,38 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .when(kind == RowKind::More, |b| b.child(mark("more", "chevron-right", gray)))
 }
 
+/// The badge 「既定」 after the name of the model the default stands for.
+pub(super) fn default_badge() -> gpui::Div {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(overlay(0x14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(SUBTLE_ON_GRAY())
+        .child(i18n::text("common-default"))
+}
+
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
 /// and the program reaches the model ([`cvp_model_label`]), and the state that says why: the default's own row by the
 /// model it runs ("既定（Sonnet 5.5 CVP）"), none where that is not known ("既定").
-fn cvp_name<'a>(name: &str, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
-    match name.strip_prefix("既定（").and_then(|rest| rest.strip_suffix('）')) {
-        Some(model) => (
-            format!("既定（{}）", cvp_model_label(model, cvp)),
-            model_cvp(model, cvp),
+fn cvp_name<'a>(model: &Choice, cvp: Option<&'a SessionCvp>) -> (String, Option<&'a SessionCvp>) {
+    match &model.default_on {
+        Some(on) => (
+            model::default_name(Some(&cvp_model_label(on.as_str(), cvp))),
+            model_cvp(on, cvp),
         ),
-        None => (cvp_model_label(name, cvp), model_cvp(name, cvp)),
+        None => (cvp_model_label(model.name.as_str(), cvp), model_cvp(&model.name, cvp)),
     }
 }
 
 /// The names of the models in the list, as on the button ([`cvp_name`]).
 fn row_names(pickers: &Pickers) -> Vec<String> {
     (pickers.models.iter())
-        .map(|m| cvp_name(&m.name, pickers.cvp.as_ref()).0)
+        .map(|m| cvp_name(m, pickers.cvp.as_ref()).0)
         .collect()
 }
 
@@ -2821,6 +2860,87 @@ mod window_tests {
         assert!(focused(&root, Stop::Effort, cx));
     }
 
+    /// Whether the toolbar's button `which`, which has the focus back, is ringed.
+    fn ringed(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
+        assert!(focused(root, which, cx), "the focus is back on the button");
+        cx.update(|window, cx| {
+            let focus = &root.read(cx).toolbar_focus;
+            let button = match which {
+                Stop::Effort => &focus.effort,
+                _ => &focus.model,
+            };
+            egpui::focus::is_focus_visible(button, window, cx)
+        })
+    }
+
+    fn type_in_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the list occludes the window, whose own element hears nothing of what is pressed in it.
+    #[test]
+    fn a_model_picked_with_the_pointer_after_typing_leaves_no_ring_on_its_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        type_in_the_box(&root, cx);
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let sonnet = bounds(&root, "model-row-2", cx).expect("Sonnet is listed");
+        click(sonnet, cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        assert!(!ringed(&root, Stop::Model, cx), "picked with the pointer");
+
+        cx.simulate_keystrokes("down home enter");
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("default"));
+        assert!(ringed(&root, Stop::Model, cx), "picked with the keys");
+    }
+
+    // The effort menu, Radix's on gasho-web, is left as it was by 4rtofl/Gasho.Epic#1847.
+    #[test]
+    fn a_level_picked_with_the_pointer_leaves_its_button_ringed_after_typing_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let pick = |row: &'static str, cx: &mut VisualTestContext| {
+            let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+            click(effort, cx);
+            let level = bounds(&root, row, cx).expect("the levels are listed");
+            click(level, cx);
+        };
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "no key was pressed");
+
+        type_in_the_box(&root, cx);
+        pick("effort-row-1", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("medium"));
+        assert!(ringed(&root, Stop::Effort, cx), "after typing");
+
+        // An answer pressed in between is heard, as a browser hears it.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.sessions[0].permission_requests = serde_json::from_value(json!([
+                {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                    {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                ]}
+            ]))
+            .expect("a question");
+            live.machines.list = vec![machine].into();
+            root.sync_forms(cx);
+            cx.notify();
+        });
+        type_in_the_box(&root, cx);
+        let answer = bounds(&root, "option-0-1", cx).expect("the second answer");
+        click(answer, cx);
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "after typing and pressing an answer");
+    }
+
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and
     // keeps it open, and picks a level, closing it back to the button. Opened with the pointer, nothing is lit.
     // Ultracode in the effort menu: Gasho's, without the button of the tools (prompt-tools).
@@ -2906,16 +3026,34 @@ mod window_tests {
 
         // The default by the model it runs, and the button by the model shown.
         let sonnet = Some(&account);
+        let model = |name: &str| Choice {
+            name: name.into(),
+            ..Choice::default()
+        };
+        let default_on = |model: &str| Choice {
+            name: model::default_name(Some(model)),
+            default_on: Some(model.into()),
+            ..Choice::default()
+        };
         assert_eq!(
-            cvp_name("既定（Sonnet 5.5）", sonnet),
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
             ("既定（Sonnet 5.5 CVP）".to_owned(), sonnet)
         );
         assert_eq!(
-            cvp_name("既定（Fable 5.2）", sonnet),
+            cvp_name(&default_on("Fable 5.2"), sonnet),
             ("既定（Fable 5.2）".to_owned(), None)
         );
-        assert_eq!(cvp_name("Mythos 5.2", sonnet), ("Mythos 5.2 CVP".to_owned(), sonnet));
-        assert_eq!(cvp_name("Haiku 4.5", sonnet), ("Haiku 4.5".to_owned(), None));
+        assert_eq!(
+            cvp_name(&model("Mythos 5.2"), sonnet),
+            ("Mythos 5.2 CVP".to_owned(), sonnet)
+        );
+        assert_eq!(cvp_name(&model("Haiku 4.5"), sonnet), ("Haiku 4.5".to_owned(), None));
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        assert_eq!(
+            cvp_name(&default_on("Sonnet 5.5"), sonnet),
+            ("Default (Sonnet 5.5 CVP)".to_owned(), sonnet)
+        );
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
 
         let mut app = TestAppContext::single();
         let off = SessionCvp {

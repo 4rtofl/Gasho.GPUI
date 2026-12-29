@@ -7,6 +7,7 @@
 //! this device: gasho-hub is told nothing. Until one is picked, the theme plugin enabled on gasho-hub is followed.
 
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginEntry, PluginInfo, Tone};
 use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, relative};
 
@@ -23,8 +24,8 @@ mod tests;
 /// What names the card for the tests.
 const KEY: &str = "theme";
 
-/// What the card of a theme plugin says on the plugins screen.
-const PLUGIN_NOTE: &str = "テーマは設定の「表示」で選べます。";
+/// What the card of a theme plugin says on the plugins screen, by its id.
+const PLUGIN_NOTE: &str = "settings-theme-plugin-note";
 
 /// The theme picked on this device, as the settings kept it.
 pub(in crate::ui) fn picked(saved: Option<&Config>) -> Option<BuiltinTheme> {
@@ -34,6 +35,12 @@ pub(in crate::ui) fn picked(saved: Option<&Config>) -> Option<BuiltinTheme> {
 /// The theme drawn with: the one picked, or else the one whose plugin is enabled.
 pub(in crate::ui) fn in_use(picked: Option<BuiltinTheme>, plugins: &[PluginInfo]) -> BuiltinTheme {
     picked.unwrap_or_else(|| BuiltinTheme::of_plugins(plugins))
+}
+
+/// What 「設定を探す」 finds the card by, besides the words of 「表示」.
+pub(in crate::ui) fn words() -> String {
+    let names = BuiltinTheme::ALL.map(BuiltinTheme::name);
+    format!("{} {}", i18n::text("settings-theme-words"), names.join(" "))
 }
 
 /// The card, first in 「表示」.
@@ -47,14 +54,8 @@ pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
         .children(BuiltinTheme::ALL.map(|theme| choice(theme, theme == in_use, page, cx)));
     headed(
         KEY.to_owned(),
-        (Some("palette"), "テーマ"),
-        Some(
-            concat!(
-                "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。",
-                "この端末だけの設定です。"
-            )
-            .into(),
-        ),
+        (Some("palette"), i18n::text("settings-theme").into()),
+        Some(i18n::text("settings-theme-description").into()),
         None,
         notes(error(page.settings.theme_error.as_ref())),
         page.settings,
@@ -193,7 +194,7 @@ impl Root {
         self.settings.theme_error = self
             .save_config(|saved| saved.picked_theme = Some(theme.id().to_owned()))
             .err()
-            .map(|e| format!("テーマを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-theme-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 }
@@ -210,6 +211,6 @@ pub(in crate::ui) fn plugin_status(mut status: Vec<(String, Tone)>) -> Vec<(Stri
         .iter()
         .position(|(_, tone)| *tone == Tone::Muted)
         .unwrap_or(status.len());
-    status.insert(at, (PLUGIN_NOTE.to_owned(), Tone::Muted));
+    status.insert(at, (i18n::text(PLUGIN_NOTE).into(), Tone::Muted));
     status
 }

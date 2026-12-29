@@ -8,13 +8,11 @@
 //! While it works there, nothing the person does goes to that page: gasho-daemon would drop it, and what is held or
 //! composed there is let go of here. The rest stays the person's: the other tabs, the comments, the Console.
 
-use gasho_gpui::browser::cursor::{Cursor, Shown};
+use gasho_gpui::browser::cursor::{Cursor, Shown, Words};
 use gasho_gpui::browser::{Agent, AgentState, Control, Request, State};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{CLAUDE, agent_speaker};
-use gpui::{
-    AnyElement, Context, FontWeight, Hsla, SharedString, Transformation, Window, div, point, prelude::*, px, radians,
-    size,
-};
+use gpui::{AnyElement, Context, FontWeight, Hsla, Transformation, Window, div, point, prelude::*, px, radians, size};
 
 use super::super::anim::{Slots, motion_reduced};
 use super::super::dock_panel::panel_button;
@@ -250,19 +248,20 @@ pub(super) fn band(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Any
         .agent()
         .filter(|agent| open.tab().is_some_and(|tab| tab.id == agent.tab))?;
     let speaker = agent_speaker(root.browser_agent());
+    let of_agent = |id| i18n::text_with(id, [("agent", speaker.into())]);
     let (mark, says, id, label, to) = match agent.state {
         AgentState::Acting => (
             spinning("browser-agent-works", "loader-circle", 14., rgb(SKY_400), 1., layer),
-            format!("{speaker} が操作しています"),
+            of_agent("browser-agent-acting"),
             "browser-take",
-            "操作を代わる".to_owned(),
+            i18n::text("browser-agent-take").into(),
             Control::User,
         ),
         AgentState::Held => (
             icon("mouse-pointer-2", 14., rgb(AMBER_400)).into_any_element(),
-            format!("あなたが操作しています。{speaker} は待っています"),
+            of_agent("browser-agent-held"),
             "browser-give",
-            format!("{speaker} に返す"),
+            of_agent("browser-agent-give"),
             Control::Agent,
         ),
     };
@@ -367,17 +366,18 @@ pub(super) fn cursor(root: &Root, window: &Window, cx: &Context<Root>) -> Option
             .children(
                 (shown.words.as_ref())
                     .filter(|_| look.said > 0.)
-                    .map(|(name, rest)| words(name.as_deref(), rest, (x, y), page).bg(color).opacity(look.said)),
+                    .map(|said| words(said, (x, y), page).bg(color).opacity(look.said)),
             )
             .into_any_element(),
     )
 }
 
 /// What the cursor at `x`, `y` says: under it on its right, or on the other side where the page ends.
-fn words(name: Option<&str>, rest: &'static str, (x, y): (f32, f32), page: (f32, f32)) -> gpui::Div {
+fn words(said: &Words, (x, y): (f32, f32), page: (f32, f32)) -> gpui::Div {
     // About as wide as its text: a letter of a script written wide takes twice another's.
     let wide = |text: &str| text.chars().map(|c| if c.is_ascii() { 7. } else { 12. }).sum::<f32>();
-    let width = (name.map_or(0., |name| wide(name) + 24.) + wide(rest) + 16.).min(WORDS);
+    let width = [Some(&said.before), said.name.as_ref(), Some(&said.after)];
+    let width = (width.into_iter().flatten().map(|text| wide(text.as_str())).sum::<f32>() + 16.).min(WORDS);
     let (left, up) = (x + 20. + width > page.0 - MARGIN, y + 46. > page.1 - MARGIN);
     let (near, far) = (px(4.), px(10.));
     div()
@@ -408,10 +408,11 @@ fn words(name: Option<&str>, rest: &'static str, (x, y): (f32, f32), page: (f32,
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .when_some(name.map(|name| SharedString::from(name.to_owned())), |b, name| {
-            b.child(div().flex_none().child("「"))
-                .child(div().min_w_0().truncate().child(name))
-                .child(div().flex_none().child("」"))
+        .child(div().flex_none().child(said.before.clone()))
+        .when_some(said.name.clone(), |b, name| {
+            b.child(div().min_w_0().truncate().child(name))
         })
-        .child(div().flex_none().child(rest))
+        .when(!said.after.is_empty(), |b| {
+            b.child(div().flex_none().child(said.after.clone()))
+        })
 }

@@ -9,6 +9,7 @@
 //! or a switch going with the next message. Every other command is sent, and gasho-daemon refuses those it does not
 //! type.
 
+use gasho_gpui::i18n;
 use gasho_gpui::model::{self, KEEP};
 use gasho_gpui::state::{CLAUDE, SessionProfile};
 use gpui::{Context, Window};
@@ -47,13 +48,17 @@ impl<'a> Command<'a> {
         }
     }
 
-    /// The feature of the working server it needs, and what is said where the session does not have it.
-    fn needs(self) -> Option<(&'static str, &'static str)> {
+    /// The feature of the working server it needs, and the ids of what is said where the session does not have it, and
+    /// where its model has it not.
+    fn needs(self) -> Option<(&'static str, [&'static str; 2])> {
         match self {
-            Self::Model(_) => Some(("model", "モデルを切り替えられません。")),
-            Self::Effort(_) => Some(("effort", " Effort を切り替えられません。")),
-            Self::Tool(Tool::Ultracode, _) => Some(("ultracode", " Ultracode を使えません。")),
-            Self::Tool(Tool::Fast, _) => Some(("fast", " Fast を使えません。")),
+            Self::Model(_) => Some(("model", ["composer-session-no-model", "composer-model-no-model"])),
+            Self::Effort(_) => Some(("effort", ["composer-session-no-effort", "composer-model-no-effort"])),
+            Self::Tool(Tool::Ultracode, _) => Some((
+                "ultracode",
+                ["composer-session-no-ultracode", "composer-model-no-ultracode"],
+            )),
+            Self::Tool(Tool::Fast, _) => Some(("fast", ["composer-session-no-fast", "composer-model-no-fast"])),
             Self::Usage => None,
         }
     }
@@ -70,7 +75,7 @@ fn folded(text: &str) -> String {
 fn model_named<'a>(pickers: &'a Pickers, name: &str) -> Option<&'a str> {
     let wanted = match folded(name).as_str() {
         "" => return None,
-        "既定" => "default".to_owned(),
+        name if name == folded(&i18n::text("common-default")) => "default".to_owned(),
         name => name.to_owned(),
     };
     let models = move || pickers.models.iter().chain(&pickers.more).filter(|m| m.id != MORE);
@@ -119,14 +124,10 @@ pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
     // What was said over the box is of what was there before.
     root.box_rewritten(cx);
     let done = run(root, command, window, cx);
-    let refused = command.needs().filter(|_| !done).map(|(_, what)| {
-        let whose = if by_model {
-            "いまのモデルでは"
-        } else {
-            "このセッションでは"
-        };
-        format!("{whose}{what}")
-    });
+    let refused = command
+        .needs()
+        .filter(|_| !done)
+        .map(|(_, whose)| i18n::text(whose[usize::from(by_model)]));
     if let (Some(detail), Some(refused)) = (root.detail_mut(), refused) {
         detail.error = Some(refused.into());
     }

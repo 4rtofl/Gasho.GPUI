@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gasho_gpui::browser::{Request, Select, SelectList};
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, KeyDownEvent, Pixels, ScrollHandle, SharedString, div, point, prelude::*,
     px,
@@ -36,7 +37,7 @@ enum Row {
 }
 
 fn more(list: &SelectList) -> String {
-    format!("はじめの {} 件だけを出しています", list.options.len())
+    i18n::text_with("browser-options-cut", [("count", list.options.len().into())])
 }
 
 /// What is done in the list comes to.

@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 use gasho_gpui::browser::{History, Input, PageSpace, PageWidth, Rect, Request};
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, Entity,
     EntityInputHandler, HitboxBehavior, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -350,7 +351,7 @@ impl Root {
         match hands::pasted(&text) {
             Ok(text) => self.page_text(text, cx),
             Err(error) => {
-                self.notice = Some(error.into());
+                self.notice = Some(i18n::text(error).into());
                 cx.notify();
             }
         }

@@ -14,8 +14,10 @@ mod window_tests;
 
 pub(super) use data_table::searched as table_searched;
 
+use std::borrow::Cow;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::{LANG, Read, Visual};
 use gpui::{
     AnyElement, Bounds, BoxShadow, FontWeight, Hsla, PathBuilder, Pixels, SharedString, StyledText, Window, canvas,
@@ -28,7 +30,7 @@ use super::detail::place;
 use super::focus_ring::FocusRingExt;
 use super::fonts::{mono_text, sans};
 use super::icons::icon;
-use super::markdown_view::{Md, figure_table};
+use super::markdown_view::{Md, Reply, figure_table};
 use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
 
@@ -37,7 +39,7 @@ const ERRORS_SHOWN: usize = 3;
 
 /// A tile's ring (`TILE`'s `ring-1 ring-white/[0.07]`), where nothing else sets the tile's shadow.
 pub(super) fn tile_ring() -> Vec<BoxShadow> {
-    with_ring(Vec::new(), 1., alpha(0xffffff, 0x12))
+    with_ring(Vec::new(), 1., overlay(0x12))
 }
 
 /// A figure's tile: `TILE`'s ring over `TILE_SHADOW`, `0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)`,
@@ -49,7 +51,7 @@ pub(super) fn tile_shadow() -> Vec<BoxShadow> {
             css_shadow(0., 1., 2., 0., gpui::hsla(0., 0., 0., 0.04)),
         ],
         1.,
-        alpha(0xffffff, 0x12),
+        overlay(0x12),
     )
 }
 
@@ -83,17 +85,21 @@ pub(super) fn layout(component: &str) -> Layout {
 pub(super) const JSON_COPIED_FOR: Duration = Duration::from_millis(1600);
 
 /// What 「表で見る」 says: 「表を閉じる」 once the table is open.
-pub(super) fn table_label(open: bool) -> &'static str {
-    if open { "表を閉じる" } else { "表で見る" }
+pub(super) fn table_label(open: bool) -> Cow<'static, str> {
+    i18n::text(if open {
+        "visuals-hide-table"
+    } else {
+        "visuals-show-table"
+    })
 }
 
 /// What 「JSON をコピー」 says: 「コピーしました」 for a while once it copied.
-pub(super) fn copy_label(copied: bool) -> &'static str {
-    if copied {
-        "コピーしました"
+pub(super) fn copy_label(copied: bool) -> Cow<'static, str> {
+    i18n::text(if copied {
+        "visuals-json-copied"
     } else {
-        "JSON をコピー"
-    }
+        "visuals-copy-json"
+    })
 }
 
 /// The key under which the figure of `key` keeps its table open.
@@ -105,7 +111,14 @@ pub(super) fn table_key(key: &str) -> String {
 /// none where the part shows the title), the part on a tile (`p-4 sm:p-5`) where it has no surface of its own; under
 /// it (`mt-1.5 gap-x-3 gap-y-1 px-1 text-[11.5px]`), where its numbers come from, 「表で見る」 and 「JSON をコピー」; the
 /// table, once it is opened (`mt-2`).
-pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &Md, path: &Path) -> AnyElement {
+pub(super) fn figure(
+    key: &str,
+    visual: &Visual,
+    spec: &serde_json::Value,
+    md: &Md,
+    reply: &Reply,
+    path: &Path,
+) -> AnyElement {
     let layout = layout(&visual.component);
     let path = path.inside(key.to_owned(), Kind::Block);
     let header = (!layout.self_titled && (visual.title.is_some() || visual.caption.is_some())).then(|| {
@@ -140,11 +153,11 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     .child(said(md, &path, Kind::Paragraph, format!("{key}-caption"), caption))
             }))
     });
-    let body = match body::draw(key, spec, md, &path) {
+    let body = match body::draw(key, spec, md, reply, &path) {
         // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
         Some(body) => {
             let id = SharedString::from(format!("{key}-figure"));
-            let figure = md.detail.figures.stop(id.clone(), md.cx);
+            let figure = reply.detail.figures.stop(id.clone(), md.cx);
             (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
         }
         None => figure_table(&format!("{key}-part"), &visual.table, md.picks, &path).into_any_element(),
@@ -152,7 +165,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
         part.debug_selector(|| "figure-tile".to_owned())
-            .p(px(if md.wide { 20. } else { 16. }))
+            .p(px(if reply.wide { 20. } else { 16. }))
             .rounded(px(RADIUS_2XL))
             .bg(BACKGROUND())
             .text_color(NEUTRAL_300())
@@ -160,7 +173,7 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
     } else {
         part
     };
-    let open = md.detail.toggled.contains(&table_key(key));
+    let open = reply.detail.toggled.contains(&table_key(key));
     let caption = div()
         .debug_selector(|| "figure-under".to_owned())
         .mt(px(6.))
@@ -187,13 +200,13 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                     actions.child(action(
                         (format!("{key}-show-table"), "figure-show-table"),
                         ("table-2", None),
-                        table_label(open),
-                        md,
+                        table_label(open).into(),
+                        reply,
                         move |root, _, cx| root.toggle_fold(&toggle, cx),
                     ))
                 })
                 .child({
-                    let copied = md.detail.copied.as_deref() == Some(key);
+                    let copied = md.copied == Some(key);
                     let (copy_key, json) = (key.to_owned(), visual.json.clone());
                     action(
                         (format!("{key}-copy-json"), "figure-copy-json"),
@@ -202,8 +215,8 @@ pub(super) fn figure(key: &str, visual: &Visual, spec: &serde_json::Value, md: &
                         } else {
                             ("copy", None)
                         },
-                        copy_label(copied),
-                        md,
+                        copy_label(copied).into(),
+                        reply,
                         move |root, _, cx| root.copy_code(&copy_key, &json, JSON_COPIED_FOR, cx),
                     )
                 }),
@@ -231,7 +244,7 @@ pub(super) fn came_from(key: &str, source: &str, md: &Md, path: &Path) -> impl I
     let (text, code) = (px(11.5), px(SOURCE_SIZE));
     let shift = baseline(md, sans(), text, text * LEADING) - baseline(md, MONO, code, code * LEADING);
     let path = path.inside(format!("{key}-source"), Kind::Block);
-    let label = SharedString::from("出どころ：");
+    let label = SharedString::from(i18n::text("visuals-source"));
     let label = md.piece(
         StyledText::new(label.clone()),
         Mark::new(format!("{key}-source-label"), label, path.clone(), Copied::Drawn),
@@ -269,14 +282,14 @@ fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedStr
 pub(super) fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
-    label: &'static str,
-    md: &Md,
+    label: SharedString,
+    reply: &Reply,
     press: F,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&mut super::Root, &mut Window, &mut gpui::Context<super::Root>) + 'static,
 {
-    let stop = md.detail.stops.stop(id.clone(), md.cx);
+    let stop = reply.detail.stops.stop(id.clone(), reply.cx);
     stop.presses(
         div()
             .id(SharedString::from(id))
@@ -291,7 +304,7 @@ where
             .whitespace_nowrap()
             .cursor_pointer(),
         BUTTON_KEYS,
-        act(md.cx, press),
+        act(reply.cx, press),
     )
     .hover_along(move |button, along| {
         let text = mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along);
@@ -303,7 +316,7 @@ where
             ))
             .text_color(text)
             .child(icon(mark, 14., mark_color.unwrap_or(text)))
-            .child(label)
+            .child(label.clone())
     })
     .focus_ring(Some(&stop.focus))
     .ring_color(RING())
@@ -312,8 +325,8 @@ where
 /// What a block being made says, with the name of the part it is for, as far as it is written.
 pub(super) fn being_made_label(named: Option<&str>) -> String {
     match named {
-        Some(name) => format!("図を用意しています…（{name}）"),
-        None => "図を用意しています…".to_owned(),
+        Some(name) => i18n::text_with("visuals-being-made-named", [("name", name.into())]),
+        None => i18n::text("visuals-being-made").into(),
     }
 }
 
@@ -367,14 +380,15 @@ pub(super) fn being_made(key: &str, named: Option<&str>, layer: Option<&Slots>) 
 /// What the heading of a block that cannot be drawn says, with the part it names.
 pub(super) fn not_drawn_heading(component: Option<&str>) -> String {
     match component {
-        Some(component) => format!("図を描けませんでした（{component}）"),
-        None => "図を描けませんでした".to_owned(),
+        Some(component) => i18n::text_with("visuals-not-drawn-named", [("name", component.into())]),
+        None => i18n::text("visuals-not-drawn").into(),
     }
 }
 
 /// The line that counts the reasons not shown, when there are some.
 pub(super) fn more_reasons(errors: usize) -> Option<String> {
-    (errors > ERRORS_SHOWN).then(|| format!("ほかに {} 件", errors - ERRORS_SHOWN))
+    (errors > ERRORS_SHOWN)
+        .then(|| i18n::text_with("visuals-more-reasons", [("count", i18n::plain(errors - ERRORS_SHOWN))]))
 }
 
 /// The key under which the block of `key` that cannot be drawn shows its source, once opened.
@@ -385,7 +399,7 @@ pub(super) fn source_key(key: &str) -> String {
 /// A block that cannot be drawn (`VisualError`): on amber (`rounded-xl border-amber-500/30 bg-amber-500/[0.06] p-3.5`,
 /// 12.5px), 「図を描けませんでした（the part）」, its first reasons with where they are, a table of what of it can be
 /// read, and 「元のブロックを見る」, which opens the block as code.
-pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path) -> AnyElement {
+pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, reply: &Reply, path: &Path) -> AnyElement {
     let errors = &read.check.errors;
     let inside = path.inside(key.to_owned(), Kind::Block);
     let heading = div()
@@ -434,7 +448,7 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, path: &Path
         .children(
             (read.loose.as_ref()).map(|table| figure_table(key, table, md.picks, &inside).mt(px(10.)).bg(BACKGROUND())),
         )
-        .child(source(key, code, md, path))
+        .child(source(key, code, md, reply, path))
         .into_any_element()
 }
 
@@ -457,7 +471,7 @@ fn reason(key: &str, at: &str, message: &str, md: &Md, path: &Path) -> AnyElemen
             .px(px(4.))
             .py(px(CODE_Y))
             .rounded(px(4.))
-            .bg(SURFACE_RAISED())
+            .bg(HIGHLIGHT())
             .font_family(MONO)
             .text_size(size)
             .line_height(ascent + descent)
@@ -505,10 +519,10 @@ const SUMMARY_SIZE: f32 = 11.5;
 /// 「元のブロックを見る」 and, once it is opened, the block as code (`<details className="mt-2 text-muted-foreground">`):
 /// a `<summary>` of Chromium's, its triangle before it, lit under the pointer (`hover:text-foreground`), opened and
 /// closed with a click, Enter or Space.
-fn source(key: &str, code: &str, md: &Md, path: &Path) -> impl IntoElement + use<> {
+fn source(key: &str, code: &str, md: &Md, reply: &Reply, path: &Path) -> impl IntoElement + use<> {
     let open_key = source_key(key);
-    let open = md.detail.toggled.contains(&open_key);
-    let stop = md.detail.stops.stop(open_key.clone(), md.cx);
+    let open = reply.detail.toggled.contains(&open_key);
+    let stop = md.stops.stop(open_key.clone(), md.cx);
     let toggle = open_key.clone();
     let summary = stop
         .presses(
@@ -520,9 +534,9 @@ fn source(key: &str, code: &str, md: &Md, path: &Path) -> impl IntoElement + use
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .child(disclosure(open))
-                .child("元のブロックを見る"),
+                .child(i18n::text("visuals-show-block")),
             BUTTON_KEYS,
-            act(md.cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
+            act(reply.cx, move |this, _, cx| this.toggle_fold(&toggle, cx)),
         )
         .focus_ring(Some(&stop.focus))
         .button_outline();
@@ -635,10 +649,13 @@ mod tests {
 
     #[test]
     fn what_the_buttons_under_a_figure_say_is_gasho_web_s() {
-        assert_eq!((table_label(false), table_label(true)), ("表で見る", "表を閉じる"));
+        assert_eq!(
+            (table_label(false), table_label(true)),
+            ("表で見る".into(), "表を閉じる".into())
+        );
         assert_eq!(
             (copy_label(false), copy_label(true)),
-            ("JSON をコピー", "コピーしました")
+            ("JSON をコピー".into(), "コピーしました".into())
         );
         assert_eq!(JSON_COPIED_FOR, Duration::from_millis(1600));
     }
