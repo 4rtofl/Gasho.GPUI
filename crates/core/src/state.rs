@@ -6,6 +6,7 @@
 //! `HubToClient` and `ClientToHub` in gasho-web's `packages/protocol` (4rtofl/Gasho.GPUI#2), and the list and the
 //! transcript the screen shows from it.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,15 +19,20 @@ use web_time::Instant;
 
 use crate::automation::{Automation, AutomationRun};
 use crate::bulk_update::version_key;
+use crate::i18n;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
 
 /// What was asked for while the app was not connected, so that nothing was sent (gasho-web's `sendCommand`).
-pub const NOT_CONNECTED: &str = "Gasho サーバーにつながっていません。";
+pub fn not_connected() -> Cow<'static, str> {
+    i18n::text("common-not-connected")
+}
 
 /// What was sent on a connection lost before its answer came (gasho-web's `endWaits`). It may have been done all the
 /// same, so no one is told to send it again.
-pub const RESULT_LOST: &str = "Gasho サーバーとの接続が切れたので、結果が分かりません。";
+pub fn result_lost() -> Cow<'static, str> {
+    i18n::text("common-result-lost")
+}
 
 /// The messages this app sends to gasho-hub, besides the ping the connection sends itself.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,6 +96,10 @@ pub enum ClientToHub {
         machine: String,
         session_id: String,
         path: String,
+        /// The encoding to read a text in, by its name, or `auto` to have it told ([`FileContent::encoding`]). Only where
+        /// [`MachineInfo::can_read_file_encodings`]: gasho-hub refuses it for an older gasho-daemon.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        encoding: Option<String>,
     },
     #[serde(rename = "file.write", rename_all = "camelCase")]
     FileWrite {
@@ -1249,6 +1259,9 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `file.get`'s `encoding` (4rtofl/Gasho.Daemon#376). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_file_encodings: bool,
     /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_orchestration: bool,
@@ -1471,12 +1484,12 @@ pub fn agent_login_command(agent: &str) -> Option<&'static str> {
 }
 
 /// What the screen says of an agent's `AgentInfo::status`.
-pub fn agent_status_label(status: &str) -> &'static str {
-    match status {
-        "available" => "使えます",
-        "loginRequired" => "ログインしていません",
-        _ => "状態を確かめられませんでした",
-    }
+pub fn agent_status_label(status: &str) -> Cow<'static, str> {
+    i18n::text(match status {
+        "available" => "app-agent-available",
+        "loginRequired" => "app-agent-logged-out",
+        _ => "app-agent-unknown",
+    })
 }
 
 /// Why a working server whose gasho-daemon knows Antigravity has none.
@@ -1544,7 +1557,7 @@ impl MachineInfo {
                     .map_or_else(|| name.to_owned(), |v| format!("{name} {v}"));
                 Some(AgentStateLine {
                     agent: label,
-                    state: agent_status_label(&info.status).to_owned(),
+                    state: agent_status_label(&info.status).into(),
                     login: (info.status == "loginRequired")
                         .then(|| agent_login_command(agent))
                         .flatten(),
@@ -1553,9 +1566,9 @@ impl MachineInfo {
             .collect();
         if let Some(why) = self.antigravity_absence(hub_version) {
             let reason = match why {
-                AntigravityAbsence::Agy => "agy が見つかりません（PATH に置くか、GASHO_AGY_BIN で指します）".to_owned(),
+                AntigravityAbsence::Agy => i18n::text("app-agy-missing").into(),
                 AntigravityAbsence::Hub => {
-                    format!("Gasho サーバーを {ANTIGRAVITY_HUB_VERSION} 以降に更新すると使えます")
+                    i18n::text_with("app-agy-hub-outdated", [("version", ANTIGRAVITY_HUB_VERSION.into())])
                 }
             };
             lines.push(AgentStateLine {
@@ -1788,6 +1801,8 @@ pub struct FileContent {
     pub mtime: f64,
     pub hash: Option<String>,
     pub text: Option<String>,
+    /// The name of the encoding `text` was read in, when `file.get` asked for one.
+    pub encoding: Option<String>,
     pub image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
@@ -2397,6 +2412,10 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
+    /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub subtask: Option<crate::trial::orchestration::subtasks::Subtask>,
 }
 
 impl SessionInfo {

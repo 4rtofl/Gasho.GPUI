@@ -756,6 +756,7 @@ impl Root {
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
+        super::trial::follow_subtasks(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -894,6 +895,12 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 }
 
 impl Root {
+    /// Draws again what is open over the window, and nothing else of it.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn redraw_overlays(&self, cx: &mut Context<Self>) {
+        self.parts.overlays.update(cx, |_, cx| cx.notify());
+    }
+
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use super::feed::Archive;
 use super::{IDENTIFY, Identity, run};
+use crate::i18n;
 
 /// An archive as it was downloaded.
 pub struct Downloaded<'a> {
@@ -48,9 +49,13 @@ fn is_the_size(got: &Downloaded<'_>) -> Result<(), String> {
     if got.size == got.told.size {
         return Ok(());
     }
-    Err(format!(
-        "{} の大きさが {} バイトで、配布元の {} バイトと違います",
-        got.told.file, got.size, got.told.size
+    Err(i18n::text_with(
+        "app-update-wrong-size",
+        [
+            ("file", got.told.file.as_str().into()),
+            ("came", i18n::plain(got.size)),
+            ("told", i18n::plain(got.told.size)),
+        ],
     ))
 }
 
@@ -58,7 +63,10 @@ fn is_the_sha256(got: &Downloaded<'_>) -> Result<(), String> {
     if got.sha256.eq_ignore_ascii_case(&got.told.sha256) {
         return Ok(());
     }
-    Err(format!("{} の SHA-256 が配布元のものと違います", got.told.file))
+    Err(i18n::text_with(
+        "app-update-wrong-sha256",
+        [("file", got.told.file.as_str().into())],
+    ))
 }
 
 fn can_run(app: &Unpacked<'_>) -> Result<(), String> {
@@ -66,7 +74,7 @@ fn can_run(app: &Unpacked<'_>) -> Result<(), String> {
     #[cfg(unix)]
     let file = file.filter(|f| std::os::unix::fs::PermissionsExt::mode(&f.permissions()) & 0o100 != 0);
     file.map(drop)
-        .ok_or_else(|| "アーカイブに、動かせる実行ファイルがありません".to_owned())
+        .ok_or_else(|| i18n::text("app-update-no-program").into_owned())
 }
 
 /// The program says it is this app, Gasho or Gasho Canary, and of the version told: one of the other app, or one that
@@ -80,23 +88,28 @@ fn is_this_app(app: &Unpacked<'_>) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(Stdio::null());
-    let mut child = run::patiently(|| identify.spawn()).map_err(|e| format!("新しい版を動かせません: {e}"))?;
+    let mut child = run::patiently(|| identify.spawn())
+        .map_err(|e| i18n::text_with("app-update-not-run", [("error", e.to_string().into())]))?;
     let Some(status) = run::wait(&mut child, app.limit) else {
         run::end(&mut child);
-        return Err("新しい版が、どのアプリかを答えません".into());
+        return Err(i18n::text("app-update-says-nothing").into_owned());
     };
     if !status.success() {
-        return Err(format!("新しい版を動かせません（{status}）"));
+        return Err(i18n::text_with(
+            "app-update-run-failed",
+            [("status", status.to_string().into())],
+        ));
     }
     let said: Identity = fs::read(&said)
         .ok()
         .and_then(|said| serde_json::from_slice(&said).ok())
-        .ok_or("新しい版の答えが読めません")?;
+        .ok_or_else(|| i18n::text("app-update-says-unread"))?;
     if said == *app.told {
         return Ok(());
     }
-    Err(format!(
-        "中身が {} {} で、{} {} ではありません",
-        said.app, said.version, app.told.app, app.told.version
+    let named = |of: &Identity| format!("{} {}", of.app, of.version);
+    Err(i18n::text_with(
+        "app-update-other-app",
+        [("found", named(&said).into()), ("told", named(app.told).into())],
     ))
 }

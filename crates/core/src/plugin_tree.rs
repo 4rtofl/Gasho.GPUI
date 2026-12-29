@@ -15,7 +15,7 @@
 //! is kept by the node ([`Tree::state_key`]) across renders ([`ViewState`]), until the part gives another value
 //! ([`ViewState::follow`]); what the person does goes to the part as a `ui-event` (protocol's `PluginUiEvent`), built
 //! here ([`ViewState::button_event`], [`ViewState::form_event`], …). A part this app does not draw (a newer revision's)
-//! is [`Part::Unknown`], drawn as a frame that says so ([`UNKNOWN_PART`]).
+//! is [`Part::Unknown`], drawn as a frame that says so ([`unknown_part`]).
 
 mod icons;
 mod names;
@@ -24,6 +24,7 @@ mod read;
 mod shortcut;
 mod state;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -35,14 +36,20 @@ pub use read::{PARTS, PARTS_2};
 pub use shortcut::{key_name, same_key};
 pub use state::{Sent, ViewState, event, range_problem};
 
+use crate::i18n;
+
 /// The newest revision of the parts this app draws, which it tells the plugins.
 pub const REVISION: u32 = 2;
 
 /// What a part this app does not draw shows.
-pub const UNKNOWN_PART: &str = "この部品は、この版の Gasho では出せません";
+pub fn unknown_part() -> Cow<'static, str> {
+    i18n::text("plugins-view-unknown-part")
+}
 
 /// Why a tree cannot be drawn.
-pub const BAD_TREE: &str = "画面の木の形が正しくありません。";
+pub fn bad_tree() -> String {
+    i18n::text("plugins-view-bad-tree").into()
+}
 
 /// The index of a node in [`Tree::nodes`].
 pub type NodeId = usize;
@@ -797,7 +804,7 @@ impl Tree {
     /// The tree of `v`, whose parts are of `revision`: its nodes whose parts this app does not draw are
     /// [`Part::Unknown`]. An error when it is not a tree whose parts hold only nodes before them, each at most once.
     pub fn read(v: &Value, revision: u32) -> Result<Tree, String> {
-        let nodes = v.get("nodes").and_then(Value::as_array).ok_or(BAD_TREE)?;
+        let nodes = v.get("nodes").and_then(Value::as_array).ok_or_else(bad_tree)?;
         let nodes: Vec<Node> = nodes
             .iter()
             .map(|n| Node {
@@ -806,7 +813,7 @@ impl Tree {
             })
             .collect();
         let header = match v.get("header") {
-            Some(header @ Value::Object(_)) if revision >= 2 => Some(Header::read(header).ok_or(BAD_TREE)?),
+            Some(header @ Value::Object(_)) if revision >= 2 => Some(Header::read(header).ok_or_else(bad_tree)?),
             _ => None,
         };
         let fill = revision >= 2 && v.get("fill").and_then(Value::as_bool).unwrap_or_default();
@@ -817,7 +824,7 @@ impl Tree {
             let children = node.part.children();
             for &c in &children {
                 if c >= i || parents[c].is_some() {
-                    return Err(BAD_TREE.into());
+                    return Err(bad_tree());
                 }
                 parents[c] = Some(i);
             }
@@ -829,7 +836,7 @@ impl Tree {
         };
         let mut in_header = HashSet::new();
         if (actions.iter()).any(|&at| at >= nodes.len() || parents[at].is_some() || !in_header.insert(at)) {
-            return Err(BAD_TREE.into());
+            return Err(bad_tree());
         }
         let root = nodes.len().checked_sub(1).filter(|root| !in_header.contains(root));
         let mut depth = vec![1; nodes.len()];
@@ -844,7 +851,7 @@ impl Tree {
                 None => fill && root == Some(at),
             };
             if revision >= 2 && depth[at] > DEEPEST {
-                return Err(BAD_TREE.into());
+                return Err(bad_tree());
             }
             tall[at] = can && could[at];
         }
@@ -1297,7 +1304,7 @@ pub fn texts_of(part: &Part, time_text: &dyn Fn(u64, TimeFormat) -> String) -> V
         }
         Part::Table { columns, .. } => columns.iter().map(|c| c.label.clone()).collect(),
         Part::Board { columns, .. } => columns.iter().map(|c| c.title.clone()).collect(),
-        Part::Unknown(_) => vec![UNKNOWN_PART.to_owned()],
+        Part::Unknown(_) => vec![unknown_part().into()],
         Part::Stack { .. }
         | Part::Split { .. }
         | Part::Scroll { .. }
@@ -1417,12 +1424,12 @@ pub fn folded_start(text: &str, max: Option<u32>) -> Option<(&str, usize)> {
 pub fn number_text(typed: &str) -> String {
     let mut number = String::new();
     for c in typed.chars() {
-        let c = match c {
+        let c = crate::not_shown!(match c {
             '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
             '．' | '。' => '.',
             '－' | 'ー' | '−' => '-',
             c => c,
-        };
+        });
         let taken = match c {
             '0'..='9' => true,
             '-' => number.is_empty(),

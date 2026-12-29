@@ -5,7 +5,7 @@
 //! What a plugin does by a session since plugin API 2.2, `end-terminal` and `send-input`, the images its host gave a
 //! tree, and what fails once its view is closed (4rtofl/Gasho.GPUI#861, 1, 9 and 11), in a window.
 
-use gasho_gpui::state::RESULT_LOST;
+use gasho_gpui::state::result_lost;
 use gasho_gpui::ws;
 use gpui::{Image, ImageFormat};
 
@@ -112,7 +112,7 @@ fn a_message_of_a_plugin_s_with_no_answer_may_have_been_sent(app: &mut TestAppCo
         root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
     });
     redraw(&root, cx);
-    let told = [(RESULT_LOST.to_owned(), true)];
+    let told = [(result_lost().into_owned(), true)];
     assert_eq!(notices(&root, cx), told);
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     redraw(&root, cx);
