@@ -1474,6 +1474,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         let can_save = online && writable && dirty && !composing && !saving;
         return vec![
             panel_button("cancel-panel-edit", !saving)
+                .debug_selector(|| "cancel-panel-edit".into())
                 .text_color(FOREGROUND())
                 .child(i18n::text(if dirty { "files-stop-editing" } else { "common-close" }))
                 .when(!saving, |b| {
@@ -1826,6 +1827,10 @@ fn folder_row(
                 .when(dirty, |b| {
                     b.child(
                         message(i18n::text("files-unsaved"), AMBER_400)
+                            .debug_selector({
+                                let id = format!("file-unsaved/{next_path}");
+                                move || id
+                            })
                             .flex_none()
                             .whitespace_nowrap(),
                     )
@@ -1956,6 +1961,7 @@ fn render_file(
                 .when(dirty, |b| {
                     b.child(
                         div()
+                            .debug_selector(|| "file-unsaved".into())
                             .text_color(rgb(AMBER_400))
                             .child(i18n::text("files-unsaved-changes")),
                     )
@@ -2154,6 +2160,7 @@ fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Ro
                 .gap_2()
                 .child(
                     panel_button("overwrite-panel-file", overwrite)
+                        .debug_selector(|| "overwrite-panel-file".into())
                         .child(i18n::text("files-overwrite"))
                         .when(overwrite, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
@@ -2161,6 +2168,7 @@ fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Ro
                 )
                 .child(
                     panel_button("reload-conflicting-file", reload)
+                        .debug_selector(|| "reload-conflicting-file".into())
                         .child(i18n::text("files-discard-and-reload"))
                         .when(reload, |b| {
                             b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
@@ -2549,6 +2557,8 @@ pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
         .child((i + 1).to_string())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod draft_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
