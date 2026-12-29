@@ -244,7 +244,7 @@ fn the_dialog_of_a_tile_is_over_the_app() {
         says(&root, message, cx);
         draws(&root, &render(&sent), tree, cx);
     };
-    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.keys_owned(cx));
     let dialog = |title: &str| json!({"title": title, "wide": false, "children": [], "actions": []});
     again(
         of(&[text("t", "一覧"), part("ask", "dialog", dialog("聞く")), row(&[0, 1])]),
