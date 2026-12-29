@@ -20,6 +20,7 @@ use super::super::MediaEntry;
 use super::super::anim::{self, HoverColorsExt};
 use super::super::conversation_pick::{Kind, TextPicks};
 use super::super::detail::chat_px;
+use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::markdown_view::{self, CheckTask, CopyCode, Look, Md, OfPlugin, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
@@ -212,6 +213,7 @@ impl Drawing {
             stops: &self.kept.stops,
             copied: copied.as_deref(),
             copy_code,
+            code: &|_, text| mono_text(text),
             reply: None,
             pictures: Some(Pictures {
                 find: &find,
