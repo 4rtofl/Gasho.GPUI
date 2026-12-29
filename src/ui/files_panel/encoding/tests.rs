@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The conditions 1 to 5 of 4rtofl/Gasho.GPUI#696, on a.csv open in the files' panel.
+//! The conditions 1 to 5 of 4rtofl/Gasho.GPUI#696, on a.txt open in the files' panel.
 
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root
     cx.simulate_resize(size(px(1400.), px(900.)));
     root.update(cx, |root, cx| {
         connect_for_test(root, url, cx);
-        root.open_file("a.csv".into(), cx);
+        root.open_file("a.txt".into(), cx);
     });
     cx.run_until_parked();
     (root, cx)
@@ -55,7 +55,7 @@ fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root
 
 /// gasho-daemon's answer to file.get, with `file` in it.
 fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, file: Value) {
-    let mut told = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": false});
+    let mut told = json!({"path": "a.txt", "size": 9, "mtime": 0, "hash": "h1", "writable": false});
     told.as_object_mut().unwrap().extend(file.as_object().unwrap().clone());
     let event =
         hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": told["path"], "file": told}));
@@ -176,7 +176,7 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     next();
-    for (path, encoding) in [("b.csv", "auto"), ("a.csv", "EUC-JP")] {
+    for (path, encoding) in [("b.txt", "auto"), ("a.txt", "EUC-JP")] {
         root.update(cx, |root, cx| root.open_file(path.into(), cx));
         let asked = next();
         assert_eq!((&asked["path"], &asked["encoding"]), (&json!(path), &json!(encoding)));
@@ -190,7 +190,7 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
         root.follow_cleared(cx);
     });
     let asked = next();
-    assert_eq!((&asked["sessionId"], &asked["path"]), (&json!("s2"), &json!("a.csv")));
+    assert_eq!((&asked["sessionId"], &asked["path"]), (&json!("s2"), &json!("a.txt")));
     assert_eq!(asked["encoding"], "EUC-JP");
 }
 
@@ -207,7 +207,7 @@ fn a_file_made_anew_is_read_in_no_encoding_picked_before() {
     root.update(cx, |root, cx| {
         root.open_folder(String::new(), cx);
         let folder = root.files.key(true).expect("the folder").clone();
-        let path = "a.csv".to_owned();
+        let path = "a.txt".to_owned();
         root.files.writes.insert("make".into(), Write::Create { folder, path });
         let made = json!({"ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}});
         root.panel_file_result("make", &serde_json::from_value(made).unwrap(), cx);
@@ -396,15 +396,15 @@ fn a_list_left_open_does_not_open_again_by_itself() {
     assert!(!drawn(cx, "file-encoding-list"));
 
     // Nor in the field of a file gone back to by the keys, which shows at once as it was read.
-    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
     answer(
         &root,
         cx,
-        json!({"path": "b.csv", "text": "日本語", "encoding": "EUC-JP"}),
+        json!({"path": "b.txt", "text": "日本語", "encoding": "EUC-JP"}),
     );
     click(&root, cx, "file-encoding-field");
     assert!(drawn(cx, "file-encoding-list"));
-    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
     cx.run_until_parked();
     assert!(drawn(cx, "file-encoding-field"));
     assert!(!drawn(cx, "file-encoding-list"));
@@ -461,7 +461,7 @@ fn what_is_picked_of_a_text_goes_as_it_is_read_in_another_encoding() {
     assert_eq!(picked(cx), None);
 
     // Of lines, not of Markdown.
-    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
     answer(&root, cx, json!({"text": "abc def", "encoding": "Shift_JIS"}));
     let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.pick.ends.is_some());
     pick_word(&root, cx, |root| root.files.pick.place_in(0, 1));
@@ -480,7 +480,7 @@ fn a_read_that_failed_leaves_the_encoding_picked_in_the_field() {
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     next();
-    let failed = json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "error": "読めません。"});
+    let failed = json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.txt", "error": "読めません。"});
     root.update(cx, |root, cx| root.ws_event(hub_event(failed), cx));
     cx.run_until_parked();
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
@@ -543,12 +543,12 @@ fn only_the_file_asked_for_in_no_encoding_is_read_again() {
     next();
     told(&root, cx, true, true);
     // Another opened before it is answered: that one is asked for in an encoding.
-    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
     assert_eq!(next()["encoding"], "auto");
     answer(
         &root,
         cx,
-        json!({"path": "b.csv", "text": "日本語", "encoding": "Shift_JIS"}),
+        json!({"path": "b.txt", "text": "日本語", "encoding": "Shift_JIS"}),
     );
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     assert!(!root.read_with(cx, |root, _| root.files.loading));
