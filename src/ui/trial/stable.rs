@@ -195,7 +195,7 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
 }
 
 /// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
-pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+pub(in crate::ui) fn file_encoding(_: &Root, _: &App) -> Option<String> {
     None
 }
 
@@ -210,7 +210,7 @@ pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
 }
 
 /// …nor is one waited for…
-pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+pub(in crate::ui) fn file_encodings_awaited(_: &Root, _: &App) -> bool {
     false
 }
 

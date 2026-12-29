@@ -137,13 +137,16 @@ impl GraphPanel {
 }
 
 impl Root {
-    fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
-        self.graph.branches_open = !self.graph.branches_open;
-        let folded = !self.graph.branches_open;
+    pub(super) fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
+        let folded = self.dock.update(cx, |dock, cx| {
+            cx.notify();
+            dock.graph.branches_open = !dock.graph.branches_open;
+            !dock.graph.branches_open
+        });
         if let Err(e) = self.save_config(|saved| saved.panel_flags.branches_folded = folded) {
             self.notice = Some(i18n::text_with("graph-branches-not-kept", [("error", e.into())]).into());
+            cx.notify();
         }
-        cx.notify();
     }
 }
 
@@ -610,8 +613,8 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
     section
         .child(list().py_1().child(lazy_rows(
             graph.commits.len(),
-            cx.processor(move |root: &mut Root, rows: Range<usize>, _, _| {
-                root.graph
+            cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                (root.dock.read(cx).graph)
                     .shown
                     .as_ref()
                     .map_or_else(Vec::new, |shown| commit_rows(shown, rows, columns))

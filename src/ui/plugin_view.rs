@@ -1117,7 +1117,7 @@ impl Root {
             input.text().is_empty() && input.focus_handle(cx).is_focused(window)
         };
         let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-        (in_field && !waits()) || self.terminal_focused(window)
+        (in_field && !waits()) || self.terminal_focused(window, cx)
     }
 
     fn plugin_views(&self) -> Option<&Views> {

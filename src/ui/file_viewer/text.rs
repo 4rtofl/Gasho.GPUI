@@ -163,7 +163,7 @@ impl TextPane {
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                         this.let_go_of_text(cx);
-                        if let Some(pane) = this.viewed_text() {
+                        if let Some(pane) = this.viewed_text(cx) {
                             window.focus(&pane.focus, cx);
                             pane.markdown_picks
                                 .press(event.position, event.modifiers.shift, event.click_count);
@@ -224,7 +224,7 @@ impl TextPane {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.let_go_of_text(cx);
-                    if let Some(pane) = this.viewed_text() {
+                    if let Some(pane) = this.viewed_text(cx) {
                         window.focus(&pane.focus, cx);
                         pane.picks[at].press(event.position, event.modifiers.shift, event.click_count);
                         cx.notify();
@@ -232,11 +232,12 @@ impl TextPane {
                 }),
             );
         let follow = follow_pick(
-            |root| {
-                let wrap = root.files.wrap;
-                let pane = root.viewed_text()?;
-                let at = usize::from(pane.wrapped(wrap));
-                Some((&mut pane.picks[at], &pane.scroll))
+            |root, cx, with| {
+                let wrap = root.dock.read(cx).files.wrap;
+                root.viewed_text(cx).is_some_and(|pane| {
+                    let at = usize::from(pane.wrapped(wrap));
+                    with(&mut pane.picks[at], &pane.scroll)
+                })
             },
             cx,
         );
@@ -282,8 +283,8 @@ impl TextPane {
                 sideways("file-viewer-sideways").flex_1().child(
                     lazy_rows(
                         lines.lines.len(),
-                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, _| {
-                            root.viewed_text()
+                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                            root.viewed_text(cx)
                                 .map(|pane| pane.rows(rows, numbered))
                                 .unwrap_or_default()
                         }),
@@ -317,7 +318,7 @@ impl Root {
     /// A press out of the Markdown lets go of what is picked of it, but not one of the scrollbar beside it.
     fn press_out_of_viewed_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.button == MouseButton::Left
-            && (self.viewed_text())
+            && (self.viewed_text(cx))
                 .is_some_and(|pane| !pane.on_scrollbar(event.position) && pane.markdown_picks.clear())
         {
             cx.notify();
@@ -346,9 +347,10 @@ impl Root {
             return false;
         }
         let on_button = self.presses_in_viewer("space", window);
-        let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
-        let wrap = self.files.wrap;
-        let Some(pane) = self.viewed_text() else {
+        let files = &self.dock.read(cx).files;
+        let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, files));
+        let wrap = files.wrap;
+        let Some(pane) = self.viewed_text(cx) else {
             return false;
         };
         let wrap = pane.wrapped(wrap);

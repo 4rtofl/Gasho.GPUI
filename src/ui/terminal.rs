@@ -31,7 +31,7 @@ use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
-    dock_panel::Heading,
+    dock_panel::{DockView, Heading},
     fonts::cjk_in_sans,
     theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
     touch, trial,
@@ -424,23 +424,26 @@ impl Root {
         if self.panel_session().is_none() {
             return;
         }
-        if (self.terminal.as_ref()).is_none_or(|panel| panel.read(cx).plugin != plugin.id()) {
+        let dock = self.dock.read(cx);
+        let focus = dock.terminal_focus.clone();
+        if (dock.terminal.as_ref()).is_none_or(|panel| panel.read(cx).plugin != plugin.id()) {
             self.close_panel(cx);
-            let (root, focus) = (cx.weak_entity(), self.terminal_focus.clone());
-            self.terminal = Some(cx.new(|cx| {
-                let mut panel = Panel::new(root, plugin.id().into(), Some(plugin.api()), None, focus);
+            let root = cx.weak_entity();
+            let terminal = cx.new(|cx| {
+                let mut panel = Panel::new(root, plugin.id().into(), Some(plugin.api()), None, focus.clone());
                 panel.hear_focus(window, cx);
                 panel
-            }));
+            });
+            self.dock.update(cx, |dock, _| dock.terminal = Some(terminal));
             self.open_panel(SidePanel::Terminal, cx);
         }
-        window.focus(&self.terminal_focus, cx);
+        window.focus(&focus, cx);
     }
 
     /// The terminals on the screen: the one beside the conversation, and those in the plugins' views.
-    fn terminals(&self) -> Vec<Entity<Panel>> {
+    fn terminals(&self, cx: &App) -> Vec<Entity<Panel>> {
         let of_views = trial::plugin_terminals(self).map(|(panel, _)| panel);
-        self.terminal.iter().chain(of_views).cloned().collect()
+        self.dock.read(cx).terminal.iter().chain(of_views).cloned().collect()
     }
 
     /// The working server and the session whose folder the terminal `panel` is of.
@@ -504,7 +507,7 @@ impl Root {
 
     /// Opens the terminals that wait to be and can be now.
     pub(super) fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
+        for panel in self.terminals(cx) {
             self.open_waiting(&panel, cx);
         }
     }
@@ -536,7 +539,7 @@ impl Root {
     }
 
     pub(super) fn terminal_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
-        let panel = (self.terminals().into_iter()).find(|panel| panel.read(cx).takes(&message));
+        let panel = (self.terminals(cx).into_iter()).find(|panel| panel.read(cx).takes(&message));
         if let HubToClient::TerminalOpened {
             request_id,
             machine,
@@ -560,15 +563,20 @@ impl Root {
             }
         }
         let Some(panel) = panel else { return };
+        let open = panel.read(cx).terminal.id().is_some();
         for reply in panel.update(cx, |panel, cx| panel.receive(message, cx)) {
             if self.send_terminal(&reply).is_err() {
                 break;
             }
         }
+        // The button that ends the shell is then in the top bar, which [`Root`] draws.
+        if self.panel_alone() && panel.read(cx).terminal.id().is_some() != open {
+            cx.notify();
+        }
     }
 
     pub(super) fn terminal_disconnected(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
+        for panel in self.terminals(cx) {
             panel.update(cx, |panel, cx| {
                 panel.awaiting_snapshot = true;
                 panel.composing.clear();
@@ -579,7 +587,7 @@ impl Root {
     }
 
     pub(super) fn terminal_snapshot(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
+        for panel in self.terminals(cx) {
             panel.update(cx, |panel, cx| {
                 panel.awaiting_snapshot = false;
                 cx.notify();
@@ -587,8 +595,8 @@ impl Root {
         }
     }
 
-    pub(super) fn detach_terminal(&mut self, cx: &App) {
-        if let Some(panel) = self.terminal.take() {
+    pub(super) fn detach_terminal(&mut self, cx: &mut App) {
+        if let Some(panel) = self.dock.update(cx, |dock, _| dock.terminal.take()) {
             self.leave_terminal(&panel, cx);
         }
     }
@@ -609,8 +617,9 @@ impl Root {
     }
 
     /// Whether the keys go to a terminal.
-    pub(super) fn terminal_focused(&self, window: &Window) -> bool {
-        let beside = self.terminal.as_ref().map(|_| &self.terminal_focus);
+    pub(super) fn terminal_focused(&self, window: &Window, cx: &App) -> bool {
+        let dock = self.dock.read(cx);
+        let beside = dock.terminal.as_ref().map(|_| &dock.terminal_focus);
         let of_views = trial::plugin_terminals(self).map(|(_, focus)| focus);
         beside.into_iter().chain(of_views).any(|focus| focus.is_focused(window)) && !self.covered()
     }
@@ -619,20 +628,24 @@ impl Root {
 /// The button that ends the shell, while one is open.
 fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
     open.then(|| {
-        quiet_button("terminal-end", i18n::text("files-terminal-end"), true).on_click(cx.listener(|root, _, _, cx| {
-            if let Some(terminal) = (root.terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id()) {
-                root.send_terminal(&ClientToHub::TerminalEnd {
-                    terminal: terminal.into(),
-                })
-                .ok();
-            }
-        }))
+        quiet_button("terminal-end", i18n::text("files-terminal-end"), true)
+            .debug_selector(|| "terminal-end".into())
+            .on_click(cx.listener(|root, _, _, cx| {
+                if let Some(terminal) =
+                    (root.dock.read(cx).terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id())
+                {
+                    root.send_terminal(&ClientToHub::TerminalEnd {
+                        terminal: terminal.into(),
+                    })
+                    .ok();
+                }
+            }))
     })
 }
 
 /// The panel's title, and the button that ends the shell.
-pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
-    let open = (root.terminal.as_ref()).is_some_and(|panel| panel.read(cx).terminal.id().is_some());
+pub(super) fn heading(view: &DockView, cx: &Context<Root>) -> Heading {
+    let open = (view.terminal.as_ref()).is_some_and(|panel| panel.read(cx).terminal.id().is_some());
     Heading {
         title: i18n::text("files-terminal-title").into(),
         subtitle: None,
@@ -645,8 +658,8 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
 }
 
 /// `alone`: it takes the conversation's place (a narrow window), whose top bar has its heading.
-pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement {
-    let Some(panel) = &root.terminal else {
+pub(super) fn render(view: &DockView, alone: bool, cx: &Context<Root>) -> AnyElement {
+    let Some(panel) = &view.terminal else {
         return div().into_any_element();
     };
     div()
@@ -654,7 +667,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .flex_col()
         .min_h_0()
         .h_full()
-        .when(!alone, |b| b.child(heading(root, cx).beside(cx)))
+        .when(!alone, |b| b.child(heading(view, cx).beside(cx)))
         // The panel's body (`px-4 py-4`).
         .child(div().flex().flex_col().flex_1().min_h_0().p_4().child(panel.clone()))
         .into_any_element()
@@ -1590,13 +1603,13 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let panel = root.update(cx, |root, cx| {
-                let (weak, focus) = (cx.weak_entity(), root.terminal_focus.clone());
+                let (weak, focus) = (cx.weak_entity(), root.dock.read(cx).terminal_focus.clone());
                 let panel = cx.new(|_| {
                     let mut panel = Panel::new(weak, TERMINAL_TEST.id().into(), Some(TERMINAL_TEST.api()), None, focus);
                     panel.terminal.status = Status::Open("t1".into());
                     panel
                 });
-                root.terminal = Some(panel.clone());
+                root.dock.update(cx, |dock, _| dock.terminal = Some(panel.clone()));
                 panel
             });
             let (terminal, _counting) = notified(&panel, cx);
@@ -1644,7 +1657,8 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         root.update_in(cx, |root, window, cx| {
             root.open_terminal(TERMINAL_TEST, window, cx);
-            root.terminal.as_ref().unwrap().update(cx, |panel, _| {
+            let panel = root.dock.read(cx).terminal.clone().unwrap();
+            panel.update(cx, |panel, _| {
                 panel.awaiting_snapshot = true;
                 panel.terminal.status = Status::Open("t1".into());
             });
@@ -1657,10 +1671,7 @@ mod tests {
 
     /// The terminal drawn again, for what it draws to be read.
     fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext) {
-        root.update(cx, |root, cx| {
-            cx.notify();
-            root.parts.terminal.update(cx, |_, cx| cx.notify());
-        });
+        root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
@@ -1689,7 +1700,10 @@ mod tests {
             (f32::from(host.size.height).trunc() / f32::from(cell.height)).floor() as u16,
         );
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.terminal.as_ref().unwrap().read(cx).terminal.size(), fitted);
+            assert_eq!(
+                root.dock.read(cx).terminal.as_ref().unwrap().read(cx).terminal.size(),
+                fitted
+            );
         });
     }
 
@@ -1697,7 +1711,7 @@ mod tests {
     #[cfg(feature = "canary")]
     fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
         root.read_with(cx, |root, cx| {
-            let panel = root.terminal.as_ref().unwrap().read(cx);
+            let panel = root.dock.read(cx).terminal.as_ref().unwrap().read(cx);
             let screen = panel.terminal.screen();
             super::screen_spans(screen, Bounds::default(), size(px(8.), px(16.)))
                 .into_iter()
@@ -1787,7 +1801,9 @@ mod tests {
     fn the_cursor_blinks_while_the_terminal_has_the_focus(app: &mut TestAppContext) {
         let (root, cx) = terminal_window(app, "$ ");
         let on = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, cx| root.terminal.as_ref().unwrap().read(cx).cursor_on)
+            root.read_with(cx, |root, cx| {
+                root.dock.read(cx).terminal.as_ref().unwrap().read(cx).cursor_on
+            })
         };
         let wait = |cx: &mut VisualTestContext, time| {
             cx.executor().advance_clock(time);
@@ -1817,9 +1833,15 @@ mod tests {
     /// device used by touch up for it then.
     fn typed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
         cx.update(|window, cx| {
-            let panel = root.read(cx).terminal.clone().expect("a terminal is open");
+            let panel = root
+                .read(cx)
+                .dock
+                .read(cx)
+                .terminal
+                .clone()
+                .expect("a terminal is open");
             let takes = panel.update(cx, |panel, cx| panel.accepts_text_input(window, cx));
-            (root.read(cx).terminal_focused(window), takes)
+            (root.read(cx).terminal_focused(window, cx), takes)
         })
     }
 
@@ -1849,7 +1871,9 @@ mod tests {
             cx.update(|window, cx| window.focus(&to, cx));
             drawn(&root, cx);
         };
-        let [message, terminal] = root.read_with(cx, |root, cx| [root.focus(INPUT, cx), root.terminal_focus.clone()]);
+        let [message, terminal] = root.read_with(cx, |root, cx| {
+            [root.focus(INPUT, cx), root.dock.read(cx).terminal_focus.clone()]
+        });
         focus(message, cx);
         focus(terminal, cx);
         assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
@@ -1873,7 +1897,7 @@ mod tests {
                 });
             }
             let back = root.read_with(cx, |root, cx| {
-                let panel = root.terminal.as_ref().unwrap().read(cx);
+                let panel = root.dock.read(cx).terminal.as_ref().unwrap().read(cx);
                 panel.terminal.screen().scrollback()
             });
             assert_eq!(back, if touch { 6 } else { 0 }, "used by touch: {touch}");
@@ -1928,7 +1952,7 @@ mod tests {
             Some("second")
         );
         root.read_with(cx, |root, cx| {
-            let terminal = &root.terminal.as_ref().unwrap().read(cx).terminal;
+            let terminal = &root.dock.read(cx).terminal.as_ref().unwrap().read(cx).terminal;
             assert_eq!(terminal.selected_cols(1), Some(0..6));
         });
     }
@@ -1971,7 +1995,7 @@ mod tests {
         };
         let scrolled = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
-                let terminal = &root.terminal.as_ref().unwrap().read(cx).terminal;
+                let terminal = &root.dock.read(cx).terminal.as_ref().unwrap().read(cx).terminal;
                 let screen = terminal.screen();
                 let rows = screen.size().0.get();
                 assert!(
@@ -2110,7 +2134,7 @@ mod tests {
 
     /// What `typing` in the terminal sends to the shell: kept while the terminal opens, and sent as it does.
     fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, typing: impl FnOnce(&mut VisualTestContext)) -> String {
-        let panel = root.read_with(cx, |root, _| root.terminal.clone().unwrap());
+        let panel = root.read_with(cx, |root, cx| root.dock.read(cx).terminal.clone().unwrap());
         panel.update(cx, |panel, _| {
             (panel.terminal).open("r1".into(), "p".into(), "m1".into(), "s1".into());
         });
@@ -2159,7 +2183,7 @@ mod tests {
                 prefer_character_input: false,
             });
         };
-        let panel = root.read_with(cx, |root, _| root.terminal.clone().unwrap());
+        let panel = root.read_with(cx, |root, cx| root.dock.read(cx).terminal.clone().unwrap());
         panel.update_in(cx, |panel, window, cx| {
             panel.replace_and_mark_text_in_range(None, "に", None, window, cx);
         });

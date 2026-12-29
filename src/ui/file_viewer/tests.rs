@@ -1797,7 +1797,7 @@ pub(in crate::ui) mod window {
     use gpui::{
         Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
         MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -2588,9 +2588,8 @@ pub(in crate::ui) mod window {
 
         click(&root, cx, "file-viewer-text");
         palette(cx);
-        let focused = |root: &Root, window: &Window| text_focused(root, window);
         assert!(
-            cx.update(|window, cx| focused(root.read(cx), window)),
+            cx.update(|window, cx| text_focused(root.read(cx), window, cx)),
             "the text pressed"
         );
         cx.simulate_keystrokes("escape");
@@ -4442,8 +4441,10 @@ pub(in crate::ui) mod window {
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
         // Once a mail is written in it, as a save leaves it, it can be opened.
         root.update(cx, |root, cx| {
-            root.files.file.as_mut().expect("a file").text = Some("From".into());
-            root.files.shown = Some(Shown::new("From"));
+            root.dock.update(cx, |dock, _| {
+                dock.files.file.as_mut().expect("a file").text = Some("From".into());
+                dock.files.shown = Some(Shown::new("From"));
+            });
             cx.notify();
         });
         redraw(&root, cx);
@@ -4689,7 +4690,7 @@ pub(in crate::ui) mod window {
         for wrap in [false, true] {
             let mut app = TestAppContext::single();
             let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
-            root.update(cx, |root, _| root.files.wrap = wrap);
+            root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = wrap));
             redraw(&root, cx);
             let (_, end) = list_scrolled(&root, cx);
             assert!(end > px(1000.), "{end:?}");
@@ -4929,7 +4930,7 @@ pub(in crate::ui) mod window {
         cx.simulate_keystrokes("pagedown pagedown down");
         redraw(&root, cx);
         let row = 1 + root.read_with(cx, |root, cx| {
-            root.viewed_table().expect("the table is read").read(cx).place().0.0
+            root.viewed_table(cx).expect("the table is read").read(cx).place().0.0
         });
         assert!((20..200).contains(&row), "two pages down: {row}");
         for shown in ["cell", "picked"] {
@@ -4943,8 +4944,9 @@ pub(in crate::ui) mod window {
         scroll(cx, -24. * 50_000.);
         root.update(cx, |root, _| root.palette = Some(0));
         redraw(&root, cx);
-        let place =
-            |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.viewed_table().unwrap().read(cx).place().1);
+        let place = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
+        };
         let before = place(cx);
         assert!(before.y < px(-24. * 50_000.), "{before:?}");
         for _ in 0..40 {
@@ -5851,7 +5853,7 @@ pub(in crate::ui) mod window {
         let hub = Server::start(|_| reply(200, &"a,b\n".repeat(300_000)));
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
-        root.update(cx, |root, _| root.files.source = true);
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
         sent(&root, cx, "/repo/a.csv");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "file-viewer-table"));
@@ -6294,7 +6296,9 @@ pub(in crate::ui) mod window {
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
         }
         let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| (root.files.source, root.files.wrap))
+            root.read_with(cx, |root, cx| {
+                (root.dock.read(cx).files.source, root.dock.read(cx).files.wrap)
+            })
         };
         let before = shown(&root, cx);
         assert!(!before.0, "its Markdown is drawn");
@@ -7021,7 +7025,7 @@ pub(in crate::ui) mod window {
                 root.edit_panel_file(cx);
             });
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(root.read_with(cx, |root, cx| root.panel_file_input(cx).is_some()));
             assert!(!drawn(cx, "file-viewer"));
         }
 

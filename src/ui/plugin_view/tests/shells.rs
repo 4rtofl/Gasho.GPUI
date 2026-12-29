@@ -86,7 +86,7 @@ fn typed(sent: &impl Fn() -> Option<Value>) -> (String, String) {
 }
 
 fn in_terminal(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update_in(cx, |root, window, _| root.terminal_focused(window))
+    root.update_in(cx, |root, window, cx| root.terminal_focused(window, cx))
 }
 
 /// What is written to the session's agent.

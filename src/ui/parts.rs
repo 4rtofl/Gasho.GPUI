@@ -39,6 +39,7 @@ use gpui::{
 use super::anim::{self, Layer, Slots};
 use super::clock::Clock;
 use super::detail::{self, Files, WorkingSlot};
+use super::dock_panel::DockView;
 use super::focus_ring;
 use super::launcher::LaunchFormView;
 use super::reading;
@@ -48,7 +49,7 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, plugins_grid, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
+    dialogs, fonts, palette, plugins_grid, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -164,8 +165,6 @@ pub(super) struct Parts {
     /// The work going on, drawn over [`Self::working_slot`].
     pub(super) working: Entity<Part>,
     working_slot: WorkingSlot,
-    /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
-    pub(super) terminal: Entity<Part>,
     /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
@@ -202,9 +201,8 @@ pub(super) struct Parts {
     /// The detail of a plugin, over the screen: gpui draws what is deferred at one priority in the order it was deferred,
     /// and the cards' peek cards are at the detail's ([`dialogs::PLUGIN_DETAIL_PRIORITY`]).
     plugin_detail: Entity<Part>,
-    /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
-    /// conversation, when the window leaves too little room for both.
-    dock: Entity<Part>,
+    /// Where the panel of the session goes ([`super::dock_panel::DockView`]: the files, the Git graph, the terminal):
+    /// beside the conversation, over it when the window leaves too little room for both, or in its place in a narrow one.
     dock_spot: Spot,
     /// The room [`Root`] last laid the panel out in.
     dock_room: Cell<f32>,
@@ -249,7 +247,6 @@ impl Parts {
             clock: None,
             working: part(draw_working, cx),
             working_slot: WorkingSlot::default(),
-            terminal: part(draw_terminal, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
             beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
@@ -268,7 +265,6 @@ impl Parts {
             beneath_screen: cx.new(|_| Layer::new(beneath_screen_motion.clone())),
             beneath_screen_motion,
             plugin_detail: part(draw_plugin_detail, cx),
-            dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
             over_dock: cx.new(|_| Layer::new(dock_motion.clone())),
@@ -350,12 +346,6 @@ impl Parts {
         self.overlays.update(cx, |_, cx| cx.notify());
     }
 
-    /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn redraw_dock(&self, cx: &mut App) {
-        self.dock.update(cx, |_, cx| cx.notify());
-    }
-
     /// The ids of what moves under Just Chat's page.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn under_the_chat(&self, cx: &App) -> Vec<String> {
@@ -373,6 +363,22 @@ impl Parts {
             .h_full()
             .w(gpui::px(layout.width))
             .into_any_element()
+    }
+
+    /// Where the panel goes in the conversation's place, `room` wide: [`Shell`] draws it there.
+    pub(super) fn panel_alone(&self, room: f32) -> AnyElement {
+        self.dock_room.set(room);
+        self.dock_spot
+            .hold()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .into_any_element()
+    }
+
+    pub(super) fn dock_room(&self) -> f32 {
+        self.dock_room.get()
     }
 
     /// The conversation where [`Root`] laid it out, what moves in it, the work going on drawn over it, and what moves
@@ -447,11 +453,10 @@ impl Parts {
             }))
     }
 
-    /// The panel beside the conversation, where [`Root`] laid it out, and what moves in it. Its layer is drawn with
+    /// The panel, `dock`, where [`Root`] laid it out, and what moves in it. Its layer is drawn with
     /// it only: once the panel is not, what it laid out last is not where it lies.
-    fn dock_over_root(&self) -> impl IntoElement + use<> {
+    fn dock_over_root(&self, dock: Entity<DockView>) -> impl IntoElement + use<> {
         let spot = self.dock_spot.clone();
-        let dock = self.dock.clone();
         let over_dock = (self.dock_spot.clone(), self.over_dock.clone());
         let dock = div()
             .absolute()
@@ -554,7 +559,7 @@ impl Render for Shell {
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
-                this.drag_panel_image(event, cx);
+                this.dock.update(cx, |dock, cx| dock.drag_panel_image(event, cx));
                 this.drag_attached_image(event, cx);
                 this.drag_tab(event.position, cx);
                 this.drag_home_tile(event.position, cx);
@@ -576,7 +581,7 @@ impl Render for Shell {
                 MouseButton::Left,
                 window.listener_for(&self.root, |this, _: &MouseUpEvent, _, cx| {
                     this.release_edges(cx);
-                    this.stop_panel_image_drag(cx);
+                    this.dock.update(cx, DockView::stop_panel_image_drag);
                     this.stop_attached_image_drag(cx);
                     this.release_tab(cx);
                     this.release_home_tile(cx);
@@ -671,7 +676,7 @@ impl Shell {
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
             .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .children(super::trial::header_layer(root))
-            .child(parts.dock_over_root())
+            .child(parts.dock_over_root(root.dock.clone()))
             .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             // The settings, where they are a dialog.
@@ -931,9 +936,10 @@ impl Root {
             self.parts.conversation.update(cx, |_, cx| cx.notify());
         }
         // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
-        for part in [&self.parts.dock, &self.parts.overlays, &self.parts.plugin_detail] {
+        for part in [&self.parts.overlays, &self.parts.plugin_detail] {
             part.update(cx, |_, cx| cx.notify());
         }
+        App::notify(cx, self.dock.entity_id());
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
@@ -1032,10 +1038,6 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
     detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
 }
 
-fn draw_terminal(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
-    terminal::render(root, root.panel_alone(), cx)
-}
-
 fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     match &root.working {
         Some(work) => {
@@ -1050,12 +1052,6 @@ fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyE
         }
         None => Empty.into_any_element(),
     }
-}
-
-fn draw_dock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
-    root.parts.dock_motion.clear();
-    root.docked_panel(root.parts.dock_room.get(), window, cx)
-        .unwrap_or_else(|| Empty.into_any_element())
 }
 
 fn draw_plugin_detail(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
@@ -2840,39 +2836,42 @@ mod tests {
             (
                 root.parts.over_dock.clone(),
                 root.parts.over_root.clone(),
-                root.parts.dock.entity_id(),
+                root.dock.entity_id(),
             )
         });
 
-        type SetLoading = fn(&mut Root, bool);
+        type SetLoading = fn(&mut DockView, bool);
         let panels: [(&str, SidePanel, SetLoading); 2] = [
-            ("the Git graph", SidePanel::Graph { repo: None }, |root, loading| {
-                root.graph.loading = loading
+            ("the Git graph", SidePanel::Graph { repo: None }, |dock, loading| {
+                dock.graph.loading = loading
             }),
             (
                 "the files",
                 SidePanel::Folder { path: "/repo".into() },
-                |root, loading| root.files.loading = loading,
+                |dock, loading| dock.files.loading = loading,
             ),
         ];
         for (name, panel, loading) in panels {
-            change(&root, cx, |root| {
+            root.update(cx, |root, cx| {
                 root.panel = panel;
-                loading(root, true);
+                root.dock.update(cx, |dock, _| loading(dock, true));
+                cx.notify();
             });
             assert!(cx.debug_bounds("dock").is_some(), "{name}: beside the conversation");
             assert_eq!(drew(&over_dock, cx), 1, "{name}");
             a_frame_draws_only(&over_dock, dock, &root, cx);
 
-            // Narrow, `Root` draws the panel in the conversation's place: it turns over `Root`, and nothing is left
-            // where the panel was beside the conversation.
-            let dock_layer = drawn::times(over_dock.entity_id());
+            // Narrow, `Root` draws the panel's heading in the top bar: it turns over `Root`, and nothing does over the
+            // panel, in the conversation's place.
             cx.simulate_resize(size(px(700.), px(900.)));
             assert_eq!(drew(&over_root, cx), 1, "{name} alone");
-            assert_eq!(drawn::times(over_dock.entity_id()), dock_layer, "{name} alone");
+            assert_eq!(drew(&over_dock, cx), 0, "{name} alone");
             a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
 
-            change(&root, cx, |root| loading(root, false));
+            root.update(cx, |root, cx| {
+                root.dock.update(cx, |dock, _| loading(dock, false));
+                cx.notify();
+            });
             assert_eq!(drew(&over_root, cx), 0, "{name} read: nothing moves");
             cx.simulate_resize(size(px(1400.), px(900.)));
             assert_eq!(drew(&over_dock, cx), 0, "{name} read: nothing moves");
@@ -3616,8 +3615,7 @@ mod tests {
     /// The panel beside the conversation, and the terminal in it, as drawn now: their parts told to be drawn again.
     fn dock_drawn(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.dock.update(cx, |_, cx| cx.notify());
-            root.parts.terminal.update(cx, |_, cx| cx.notify());
+            root.dock.update(cx, |_, cx| cx.notify());
         });
         cx.run_until_parked();
     }
@@ -3684,21 +3682,23 @@ mod tests {
             })
             .collect();
         root.update(cx, |root, cx| {
-            root.graph.loading = false;
-            root.graph.error = None;
-            root.graph.show(GitGraph {
-                root: "/repo".into(),
-                head: Some("main".into()),
-                head_hash: None,
-                branches: Vec::new(),
-                commits,
-                truncated: false,
-                changes: None,
-                github: Some(GitHubRepo {
-                    owner: "o".into(),
-                    name: "r".into(),
-                    url: "https://github.com/o/r".into(),
-                }),
+            root.dock.update(cx, |dock, _| {
+                dock.graph.loading = false;
+                dock.graph.error = None;
+                dock.graph.show(GitGraph {
+                    root: "/repo".into(),
+                    head: Some("main".into()),
+                    head_hash: None,
+                    branches: Vec::new(),
+                    commits,
+                    truncated: false,
+                    changes: None,
+                    github: Some(GitHubRepo {
+                        owner: "o".into(),
+                        name: "r".into(),
+                        url: "https://github.com/o/r".into(),
+                    }),
+                });
             });
             cx.notify();
         });
@@ -3789,7 +3789,7 @@ mod tests {
         cx.simulate_click(heading.center(), gpui::Modifiers::none());
         cx.simulate_resize(size(px(700.), px(900.)));
         cx.run_until_parked();
-        let kept = cx.update(|window, cx| root.read(cx).panel_focus.is_focused(window));
+        let kept = cx.update(|window, cx| root.read(cx).dock.read(cx).focus.is_focused(window));
         assert!(!kept, "the keys leave the panel no longer beside the conversation");
         cx.simulate_keystrokes("escape");
         assert_eq!(panel(&root, cx), folder, "in the conversation's place");
