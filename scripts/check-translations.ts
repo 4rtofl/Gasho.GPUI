@@ -182,8 +182,12 @@ function close(tokens: Token[], open: number): number {
 function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: string[] } {
   const app: Token[] = [];
   const tests: string[] = [];
+  /** The modules written out in `file` that `i` is in, whose own files are in folders of their names. */
+  const inline: { name: string; end: number }[] = [];
   const attribute = (i: number) => (is(tokens[i], "#") && is(tokens[i + 1], "[") ? close(tokens, i + 1) : null);
   for (let i = 0; i < tokens.length; i++) {
+    while (inline.length > 0 && inline.at(-1)!.end <= i) inline.pop();
+    if (tokens[i].value === "mod" && tokens[i].kind === "name" && is(tokens[i + 2], "{")) inline.push({ name: tokens[i + 1].value, end: close(tokens, i + 2) });
     let end = attribute(i);
     const said = end === null ? "" : tokens.slice(i + 2, end).map((token) => token.value).join(" ");
     if (end === null || !/^(?:test$|cfg \( (?:test \)|all \( test ,))/.test(said)) {
@@ -201,7 +205,7 @@ function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: str
     if (is(tokens[i], "{")) i = close(tokens, i);
     else if (tokens[i - 2]?.value === "mod" && is(tokens[i], ";")) {
       const inside = /(?:^|\/)(?:mod|lib|main)\.rs$/.test(file) ? path.posix.dirname(file) : file.slice(0, -".rs".length);
-      tests.push(at === undefined ? path.posix.join(inside, tokens[i - 1].value) : path.posix.join(path.posix.dirname(file), at));
+      tests.push(at === undefined ? path.posix.join(inside, ...inline.map((module) => module.name), tokens[i - 1].value) : path.posix.join(path.posix.dirname(file), at));
     }
   }
   return { app, tests };
