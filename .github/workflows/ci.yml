@@ -110,14 +110,6 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
-      # 【一時的】4rtofl/Gasho.GPUI#1079: the time of each unit test of Gasho Canary's src/main.rs, with the programs the step
-      # above built. libtest tells it only with -Z unstable-options, which a stable toolchain takes with RUSTC_BOOTSTRAP,
-      # set for the test's program alone (the runner), so that nothing is built again.
-      - if: matrix.command == 'test'
-        name: the time of each test (temporary)
-        run: cargo test --workspace --locked --features canary --bin gasho-gpui -- -Z unstable-options --report-time
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env RUSTC_BOOTSTRAP=1
       # The programs of both apps' tests, each with its debug info, leave no room on the runner's disk for the archive. The
       # dependencies stay, for the build below.
       - if: matrix.command == 'test'
