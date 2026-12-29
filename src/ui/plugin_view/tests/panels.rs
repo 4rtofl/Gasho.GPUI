@@ -647,7 +647,7 @@ fn back_and_the_app_opened_again_go_to_the_tab_left(app: &mut TestAppContext) {
                 ..config::Sidebar::default()
             };
             root.replacing(cx, |root, cx| root.go(Route::Home, cx));
-            root.restore_sidebar(kept);
+            root.restore_sidebar(kept, cx);
             root.restore_selected(cx);
         });
         redraw(root, cx);
@@ -678,7 +678,7 @@ fn a_handler_goes_to_a_session_and_to_its_tab_of_a_worktree(app: &mut TestAppCon
             parents: Vec::new(),
         };
         root.live_mut().unwrap().machines.list.keep(kept.clone());
-        root.sidebar.kept = kept;
+        root.sidebar_view.as_mut(cx).kept = kept;
         cx.notify();
     });
     click(&root, "tab-plugin-p-ci", cx);

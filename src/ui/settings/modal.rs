@@ -80,7 +80,7 @@ impl Root {
             self.top_of_settings(cx);
             self.set_settings_field(SettingsField::Query, "", cx);
             self.popover = None;
-            self.sidebar.close_menus();
+            self.sidebar_view.as_mut(cx).close_menus();
             info_tip::close(cx);
         }
         self.plugin_fields(cx);

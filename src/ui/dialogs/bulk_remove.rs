@@ -507,7 +507,7 @@ impl Root {
         }
         drop(overlay);
         if let Some(key) = removed {
-            self.forget_worktree(&key);
+            self.forget_worktree(&key, cx);
         }
         if shows {
             self.replacing(cx, |this, cx| this.go(Route::Home, cx));
@@ -710,7 +710,7 @@ mod tests {
                 live.machines.list = vec![machine("online", true, true)].into();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 // Kept from when they had sessions.
-                root.sidebar.kept = worktree::Kept {
+                root.sidebar_view.as_mut(cx).kept = worktree::Kept {
                     worktrees: root
                         .live_mut()
                         .unwrap()
@@ -723,8 +723,10 @@ mod tests {
                         .collect(),
                     parents: Vec::new(),
                 };
-                let kept = |root: &Root, path: &str| root.sidebar.kept.worktrees.iter().any(|r| r.path == path);
-                assert!(kept(root, "/first") && kept(root, "/second"));
+                let kept = |root: &Root, path: &str, cx: &App| {
+                    root.sidebar_view.read(cx).kept.worktrees.iter().any(|r| r.path == path)
+                };
+                assert!(kept(root, "/first", cx) && kept(root, "/second", cx));
                 let keys = ["/first", "/repo", "/second"].map(|path| worktree::key("online", path));
                 root.open_bulk_remove(&keys, cx);
                 root.confirm_bulk_remove(cx);
@@ -761,7 +763,7 @@ mod tests {
                 assert!(matches!(d.targets[1].outcome, Outcome::Excluded(_)));
                 assert!(matches!(d.targets[2].outcome, Outcome::Removed));
                 assert!(
-                    kept(root, "/first") && !kept(root, "/second"),
+                    kept(root, "/first", cx) && !kept(root, "/second", cx),
                     "only the one removed is forgotten"
                 );
 
@@ -780,7 +782,7 @@ mod tests {
                 // As gasho-web's: once every one is gone, it closes, and the warnings show at the top.
                 assert!(root.bulk_remove(cx).is_none(), "closed once all are removed");
                 assert_eq!(root.notice.as_deref(), Some("ブランチ first は残りました。"));
-                assert!(!kept(root, "/first"));
+                assert!(!kept(root, "/first", cx));
                 let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                 client.join();
             });

@@ -973,8 +973,11 @@ pub(super) struct Page<'a> {
     /// The width of the screen beside the sidebar.
     pub(super) width: f32,
     pub(super) plugins: &'a super::plugins::Plugins,
-    /// How the sidebar shows, some of which is set here.
+    /// Where the sidebar is in the window, which how wide the settings' panel is goes by.
+    #[cfg(feature = "canary")]
     pub(super) sidebar: &'a super::SidebarState,
+    /// How the sidebar shows, some of which is set here.
+    pub(super) sidebar_view: &'a super::sidebar::view::SidebarView,
 }
 
 /// The settings, in categories ([`nav`]).
@@ -1030,7 +1033,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         notify,
         settings,
         fields,
-        sidebar,
+        sidebar_view: sidebar,
         ..
     } = page;
     let wanted = |category| only == category;

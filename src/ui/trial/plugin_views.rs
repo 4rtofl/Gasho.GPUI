@@ -107,7 +107,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
     if let Some(views) = views(root) {
         views.forget_rooms(cx);
     }
-    root.follow_session_list();
+    root.follow_session_list(cx);
     root.follow_bubble(cx);
     root.follow_unsent(cx);
     root.follow_plugin_pages(cx);
@@ -381,7 +381,7 @@ pub(in crate::ui) fn reorder_plugin_list(
     next: Vec<String>,
     cx: &mut Context<Root>,
 ) -> Option<Vec<String>> {
-    if plugin_list_ids(root, list).is_none() {
+    if plugin_list_ids(root, list, cx).is_none() {
         return Some(next);
     }
     reorder(root, list, next, cx);
@@ -389,22 +389,22 @@ pub(in crate::ui) fn reorder_plugin_list(
 }
 
 /// The plugin's categories stay in the order they show (`on`), or go to their latest.
-pub(in crate::ui) fn hold_plugin_list(root: &mut Root, on: bool) {
-    root.hold_session_list(on);
+pub(in crate::ui) fn hold_plugin_list(root: &mut Root, on: bool, cx: &App) {
+    root.hold_session_list(on, cx);
 }
 
 /// Another number for each list of the sessions that shows; none while the worktrees are listed.
-pub(in crate::ui) fn plugin_list_made(root: &Root, live: &Live) -> Option<u64> {
-    match root.session_list_mode(live) {
+pub(in crate::ui) fn plugin_list_made(root: &Root, live: &Live, cx: &App) -> Option<u64> {
+    match root.session_list_mode(live, cx) {
         Mode::Gasho { .. } => None,
         Mode::Pending { .. } => Some(0),
-        Mode::Plugin { .. } => root.session_list(live).map(|shown| shown.made),
+        Mode::Plugin { .. } => root.session_list(live, cx).map(|shown| shown.made),
     }
 }
 
 /// Under the worktrees' title: the plugin whose list they are in place of, which could not be shown.
-pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live) -> Option<SharedString> {
-    let Mode::Gasho { failed, .. } = root.session_list_mode(live) else {
+pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live, cx: &App) -> Option<SharedString> {
+    let Mode::Gasho { failed, .. } = root.session_list_mode(live, cx) else {
         return None;
     };
     let notice = |name: String| i18n::text_with("sidebar-list-not-shown", [("plugin", name.into())]);

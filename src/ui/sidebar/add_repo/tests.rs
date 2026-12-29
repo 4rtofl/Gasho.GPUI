@@ -235,9 +235,9 @@ fn a_path_typed_is_registered_and_why_it_could_not_be_shows_under_its_row() {
         .expect("its row stays");
     let why = cx.debug_bounds("repo-add-refused").expect("why it was refused");
     assert!(why.top() >= row.bottom(), "{why:?} under {row:?}");
-    root.read_with(cx, |root, _| {
+    root.read_with(cx, |root, cx| {
         assert_eq!(
-            root.sidebar.add_repo.refusal(),
+            root.sidebar_view.read(cx).add_repo.refusal(),
             Some("git のリポジトリではありません。")
         );
     });
@@ -430,7 +430,10 @@ fn the_panel_opens_beside_the_sidebar_or_below_its_button_and_closes() {
         press(&root, cx, "repo-add");
         assert!(drawn(cx, "repo-add-panel"), "{close}");
         cx.update(|window, cx| {
-            assert!(root.read(cx).sidebar.add_repo.focused(window, cx), "typed in at once");
+            assert!(
+                root.read(cx).sidebar_view.read(cx).add_repo.focused(window, cx),
+                "typed in at once"
+            );
         });
         match close {
             "button" => press(&root, cx, "repo-add"),
@@ -477,7 +480,7 @@ fn the_panel_closes_with_the_list_it_is_in() {
         }
         settle(&root, cx);
         cx.update(|window, cx| {
-            let add = &root.read(cx).sidebar.add_repo;
+            let add = &root.read(cx).sidebar_view.read(cx).add_repo;
             assert!(!add.is_open(), "narrowed: {narrowed}");
             assert!(!add.focused(window, cx));
         });

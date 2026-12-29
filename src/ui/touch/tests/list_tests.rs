@@ -102,7 +102,7 @@ fn a_finger_moved_across_the_sidebar_does_not_scroll_it_down() {
     for touch in [true, false] {
         let mut app = TestAppContext::single();
         let (root, cx) = with_worktrees(&mut app, touch);
-        let list = root.read_with(cx, |root, _| root.sidebar.list_scroll.clone());
+        let list = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.clone());
         assert!(list.max_offset().y > px(400.), "{:?}", list.max_offset());
         let at = list.bounds().center();
         assert_moved_down_alone(cx, touch, at, |_| list.offset().y);

@@ -16,7 +16,7 @@ use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name, not_connected,
 };
 use gasho_gpui::worktree::{self, shown_status};
-use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
+use gpui::{App, Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
 
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
@@ -219,7 +219,7 @@ impl Root {
             return;
         }
         let label = session_label(session);
-        if let Err(e) = self.send_removal(machine, session_id, false) {
+        if let Err(e) = self.send_removal(machine, session_id, false, cx) {
             self.notice = Some(not_removed(&label, &e).into());
         }
         cx.notify();
@@ -257,7 +257,7 @@ impl Root {
             return;
         }
         let (machine, session_id) = (d.machine.clone(), d.session.session_id.clone());
-        let sent = self.send_removal(&machine, &session_id, true);
+        let sent = self.send_removal(&machine, &session_id, true, cx);
         if let Some(Dialog::SessionRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
@@ -272,8 +272,8 @@ impl Root {
 
     /// Sends `session.remove` and keeps it until its answer comes, with where the session's page goes once it is gone,
     /// as the tabs are before it goes.
-    fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool) -> Result<String, SharedString> {
-        let from_list = trial::route_after_removal(self, machine, session_id);
+    fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool, cx: &App) -> Result<String, SharedString> {
+        let from_list = trial::route_after_removal(self, machine, session_id, cx);
         let (label, after) = {
             let live = self.live_mut().ok_or_else(|| SharedString::from(not_connected()))?;
             let (m, session) = live

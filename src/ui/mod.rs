@@ -225,6 +225,7 @@ use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
+use sidebar::view::SidebarView;
 use theme::StatusDot;
 
 /// How many transcript entries to ask for at a time.
@@ -348,7 +349,7 @@ struct ShownPage {
     category: Option<settings::Category>,
 }
 
-/// How the sidebar is drawn, kept while the app runs.
+/// Where the sidebar is in the window, which the page is laid out beside: what it shows is [`SidebarView`]'s.
 pub struct SidebarState {
     /// Folded to its icons.
     collapsed: bool,
@@ -358,82 +359,15 @@ pub struct SidebarState {
     edge: resize_edge::Edge,
     /// The window's width, as drawn last.
     window_width: f32,
-    /// The repositories to narrow the list to are being picked.
-    filter_open: bool,
-    /// The item of the filter's menu the keys or the pointer highlight, among its items in the order they show.
-    filter_highlight: Option<usize>,
-    /// The press under way began on the filter's button: it is not one outside its menu.
-    filter_pressed: bool,
-    /// 「その他のツール」's dropdown is open, the item of it highlighted, and the press under way began on its button
-    /// (the trial feature `sidebar-items`).
-    more_open: bool,
-    more_highlight: Option<usize>,
-    more_pressed: bool,
-    /// 「リポジトリを追加」's panel (the trial feature add-repo, Gasho Canary's).
-    #[cfg(feature = "canary")]
-    add_repo: sidebar::add_repo::AddRepo,
-    /// The repositories picked to narrow the list to, by [`worktree::RepoChoice::key`]: it is narrowed to those of them
-    /// a worktree is in ([`worktree::narrowed`]); none narrows nothing.
-    repos: HashSet<String>,
-    /// The worktrees are not nested under those they were started from ("worktree を入れ子にする" is off).
-    unnested: bool,
     /// The window's height when last drawn, which the filter's menu fits in.
     window_height: f32,
-    /// The worktrees whose nested worktrees are folded, by key.
-    folded: HashSet<String>,
-    /// The Reactions' stack is folded under their heading ([`config::Sidebar::reactions_folded`]).
-    reactions_folded: bool,
-    /// The items show as tiles with their icon alone ([`config::Sidebar::item_tiles`]), in Gasho Canary.
-    item_tiles: bool,
-    #[cfg(feature = "canary")]
-    tiles: sidebar::tiles::Tiles,
-    /// The keys of the worktrees in the order they were dragged into; empty until one is.
-    order: Vec<String>,
-    grouping: Grouping,
-    folded_groups: BTreeMap<Grouping, Vec<String>>,
-    /// What this device keeps of the plugins' lists of the sessions ([`config::Sidebar::plugin_lists`]), which Gasho Canary
-    /// shows.
-    plugin_lists: config::PluginLists,
-    /// The categories' order dragged into, by grouping ([`config::Sidebar::group_order`]).
-    group_order: BTreeMap<Grouping, Vec<String>>,
-    /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
-    row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
-    /// The worktrees kept in the list once their sessions are gone, as the working servers' list lists them.
-    kept: worktree::Kept,
-    /// The list as it showed when the pointer came over it, or the drawer opened: it shows so meanwhile.
-    held: Option<sidebar::sorting::Held>,
-    /// The pointer is over the list.
-    over_list: bool,
-    /// The worktrees and categories dragged into another order.
-    sort: sortable::Sorter<sidebar::sorting::SortList>,
-    /// What the worktrees scroll in: the list, or, while the part of the sidebar that stays leaves the list less than
-    /// [`sidebar::LIST_MIN`], the whole of the sidebar under its header.
-    list_scroll: ScrollHandle,
-    /// What brings the open worktree's row into its view.
-    reveal: sidebar::Reveal,
-    /// The tooltip beside a row.
-    tip: sidebar::Tip,
-    /// The row or heading pressed last, which Alt+↑↓ moves, until the mouse is pressed outside the list.
-    focused: Option<(sidebar::sorting::SortList, String)>,
-    /// Its controls, which Tab comes to.
-    stops: tab_stops::Stops,
-    /// The worktrees dropped under another heading, shown there until gasho-hub answers.
-    placing: Vec<Placing>,
-    /// Those refused of a drop that others of are still in [`Self::placing`], and how many drops there were.
-    refused: Vec<Refused>,
-    drops: u64,
-    /// Why those dropped last under another heading could not be put there, told under the worktrees' heading until
-    /// the task clears it ([`MOVE_ERROR`]) or another is dropped.
-    move_error: Option<(SharedString, Task<()>)>,
     /// The window was narrower than [`sidebar::NARROW`] when last drawn: the sidebar is not beside the page then, but
     /// opened over it from the top bar.
     narrow: bool,
     /// Opened over the page while the window is narrow, as gasho-web's drawer.
     drawer: bool,
-    /// The worktrees' rows selected together (pressed with Shift), by key: a menu of one of them is theirs.
-    selection: HashSet<String>,
-    /// The row a range of them starts from: the one opened last from the sidebar.
-    range_start: Option<String>,
+    /// The width it is drawn in, and the page laid out beside, as the window was drawn last ([`Self::follow_width`]).
+    drawn_width: f32,
 }
 
 /// How long the sidebar tells why a worktree could not be put under another heading (gasho-web's `MOVE_ERROR_MS`).
@@ -459,94 +393,33 @@ struct Refused {
 }
 
 impl SidebarState {
-    /// Whether a menu of its own, or the panel of a trial feature, is open.
-    fn menu_open(&self) -> bool {
-        self.filter_open || self.more_open || trial::sidebar_panel_open(self)
-    }
-
-    fn close_menus(&mut self) {
-        self.filter_open = false;
-        self.more_open = false;
-        trial::close_sidebar_panel(self);
-    }
-
     /// The sidebar as it was left, unfolded: a width out of [`sidebar::MIN_WIDTH`] and [`sidebar::MAX_WIDTH`] is
     /// brought within them.
     fn restore(kept: &config::Sidebar) -> Self {
         let width = kept.width.map_or(sidebar::WIDTH, |w| {
             f32::from(w).clamp(sidebar::MIN_WIDTH, sidebar::MAX_WIDTH)
         });
-        let list_scroll = ScrollHandle::new();
         Self {
             collapsed: false,
             width,
             edge: resize_edge::Edge::default(),
             window_width: 0.,
-            filter_open: false,
-            filter_highlight: None,
-            filter_pressed: false,
-            more_open: false,
-            more_highlight: None,
-            more_pressed: false,
-            #[cfg(feature = "canary")]
-            add_repo: sidebar::add_repo::AddRepo::default(),
-            repos: kept.repos.iter().cloned().collect(),
-            unnested: kept.unnested,
             window_height: 0.,
-            folded: kept.folded.iter().cloned().collect(),
-            reactions_folded: kept.reactions_folded,
-            item_tiles: kept.item_tiles,
-            #[cfg(feature = "canary")]
-            tiles: sidebar::tiles::Tiles::default(),
-            order: kept.order.clone(),
-            grouping: kept.grouping,
-            folded_groups: kept.folded_groups.clone(),
-            plugin_lists: kept.plugin_lists.clone(),
-            group_order: kept.group_order.clone(),
-            row_order: {
-                let mut rows = kept.row_order.clone();
-                // As a file written before `row_order` keeps the order under the headings made by hand.
-                if !kept.heading_order.is_empty() {
-                    rows.entry(Grouping::Manual)
-                        .or_insert_with(|| kept.heading_order.clone());
-                }
-                rows
-            },
-            kept: kept.kept.clone(),
-            held: None,
-            over_list: false,
-            sort: {
-                let sort = sortable::Sorter::new(sortable::Mode::List);
-                sort.scroll_in(&list_scroll);
-                sort
-            },
-            list_scroll,
-            reveal: sidebar::Reveal::default(),
-            tip: sidebar::Tip::default(),
-            focused: None,
-            placing: Vec::new(),
-            refused: Vec::new(),
-            drops: 0,
-            move_error: None,
-            stops: tab_stops::Stops::default(),
             narrow: false,
             drawer: false,
-            selection: HashSet::new(),
-            range_start: None,
+            drawn_width: 0.,
         }
     }
 
     /// Follows the window's width: widened past [`sidebar::NARROW`], the sidebar is beside the page again, and the
-    /// drawer is closed.
-    fn fit(&mut self, window_width: f32) {
+    /// drawer is closed. Whether the window became narrow, or no longer is.
+    fn fit(&mut self, window_width: f32) -> bool {
         self.window_width = window_width;
         let was_narrow = std::mem::replace(&mut self.narrow, sidebar::is_narrow(window_width));
-        if self.narrow != was_narrow {
-            trial::close_sidebar_panel(self);
-        }
         if !self.narrow {
             self.drawer = false;
         }
+        self.narrow != was_narrow
     }
 
     /// Its width unfolded beside the page: the one dragged to, or kept, within what the window has room for.
@@ -2473,6 +2346,8 @@ pub struct Root {
     #[cfg(test)]
     plus_for_test: Vec<plus_menu::PlusItem>,
     sidebar: SidebarState,
+    /// The sidebar, a view of its own: what it shows and how it was left are [`SidebarView`]'s.
+    sidebar_view: Entity<SidebarView>,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
     /// The palettes and the dialogs, a view of their own: its state is [`OverlayHost`]'s.
@@ -2819,6 +2694,10 @@ impl Root {
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
+            sidebar_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| SidebarView::new(root, &config::Sidebar::default()))
+            },
             overlay,
             palette_opener: None,
             dialog_opener: None,
@@ -2901,7 +2780,7 @@ impl Root {
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
-        root.restore_sidebar(kept);
+        root.restore_sidebar(kept, cx);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
         root.connect(cx);
@@ -2911,9 +2790,10 @@ impl Root {
 
     /// Takes back how the sidebar was left (`gpui.json`'s `sidebar`): its own state, and the sessions and the worktree
     /// open last.
-    fn restore_sidebar(&mut self, kept: config::Sidebar) {
+    fn restore_sidebar(&mut self, kept: config::Sidebar, cx: &mut Context<Self>) {
         self.kept_sidebar = Some(kept.clone());
         self.sidebar = SidebarState::restore(&kept);
+        self.sidebar_view.as_mut(cx).restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
         self.selected_tab = kept.selected_tab.filter(|_| trial::PLUGIN_TABS);
@@ -3143,7 +3023,7 @@ impl Root {
         self.automations
             .update(cx, |automations, _| automations.page.connection_lost());
         self.reactions_connection_lost();
-        self.sidebar.placing.clear();
+        self.sidebar_view.as_mut(cx).placing.clear();
         self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
                 this.overlay.update(cx, OverlayHost::reset);
@@ -3291,7 +3171,7 @@ impl Root {
             if let Screen::Connected(live) = &mut self.screen {
                 live.question_bubbles.follow(&live.machines);
             }
-            self.remember_worktrees();
+            self.remember_worktrees(cx);
             self.forget_stop_said();
             self.settle_picks();
             self.account_add_changed(cx);
@@ -3394,7 +3274,7 @@ impl Root {
                 live.sync_watch();
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
-                self.add_repo_lost();
+                self.add_repo_lost(cx);
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 trial::plugin_views_connected(self, cx);
@@ -3411,7 +3291,7 @@ impl Root {
                 live.connection_lost(cx);
                 self.remove_in_turn_lost();
                 #[cfg(feature = "canary")]
-                self.add_repo_lost();
+                self.add_repo_lost(cx);
                 self.clear_inflight_inputs();
                 self.resends_lost(cx);
                 trial::plugin_views_lost(self, cx);
@@ -3751,7 +3631,7 @@ impl Root {
             ws::Event::Unauthorized => {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.change_settings(cx, settings::Settings::connection_lost);
-                self.sidebar.placing.clear();
+                self.sidebar_view.as_mut(cx).placing.clear();
                 self.overlay.update(cx, OverlayHost::reset);
                 self.notice = None;
                 self.keep_written(cx);
@@ -3849,7 +3729,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        self.sidebar.reveal_focused(window, cx);
+        self.sidebar_view.read(cx).reveal_focused(window, cx);
         trial::reveal_in_plugin_views(self, window, cx);
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
@@ -4163,7 +4043,7 @@ impl Root {
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
-            self.keep_sidebar();
+            self.keep_sidebar(cx);
         }
         self.mark_open_session_read(cx);
         cx.notify();
@@ -5914,11 +5794,13 @@ impl Render for Root {
         {
             detail.scroll_to_bottom();
         }
-        let was_narrow = self.sidebar.narrow;
-        self.sidebar.fit(window_width);
-        // With nothing picked, the Reactions' screen opens a conversation on a computer's window alone.
-        if self.sidebar.narrow != was_narrow && self.reactions_open() {
-            self.sync_reactions(cx);
+        if self.sidebar.fit(window_width) {
+            self.sidebar_view
+                .update(cx, |sidebar, _| trial::close_sidebar_panel(sidebar));
+            // With nothing picked, the Reactions' screen opens a conversation on a computer's window alone.
+            if self.reactions_open() {
+                self.sync_reactions(cx);
+            }
         }
         // The list beside the アカウント button goes with it as the window narrows: the drawer has none.
         if self.sidebar.narrow && self.accounts_page(cx).open {
@@ -6017,14 +5899,9 @@ impl Render for Root {
         self.sync_placeholder(cx);
         self.clone_palette_frame(cx);
         let idle = self.task.is_none();
-        // The sidebar's list, beside the page or in the drawer once it is open: held while the pointer is over it, and
-        // the row dragged under the pointer.
-        let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_drawn(live, self.settings.read(cx), cx)))
-            && (!self.sidebar.narrow || self.sidebar.drawer);
-        if list {
-            self.sorting_frame(window, cx);
-        } else {
-            self.list_gone();
+        // Connected, the sidebar follows its list as it is drawn.
+        if !matches!(self.screen, Screen::Connected(_)) {
+            self.list_gone(cx);
         }
         self.tab_sorting_frame(window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
@@ -6048,6 +5925,9 @@ impl Render for Root {
             self.change_settings(cx, settings::Settings::not_drawn);
         }
         let page = div().id("root").relative().size_full().flex();
+        if matches!(self.screen, Screen::Connected(_)) {
+            self.sidebar.follow_width(window, cx);
+        }
         let not_shown = self.session_not_shown(cx);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
@@ -6185,7 +6065,7 @@ impl Render for Root {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
                     self.top_bar(live, cx),
-                    &self.sidebar.stops,
+                    &self.sidebar_view.read(cx).stops,
                     cx,
                 ))
             })
@@ -6204,38 +6084,12 @@ impl Render for Root {
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
-            menu.is_some() || self.sidebar.menu_open() || self.reactions.more_open,
+            menu.is_some() || self.sidebar_view.read(cx).menu_open() || self.reactions.more_open,
             |b| b.child(dialogs::menu_backdrop(window, cx)),
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page
-            .child(
-                div()
-                    .relative()
-                    .h_full()
-                    .flex_none()
-                    .flex()
-                    .map(|b| {
-                        let sidebar = sidebar::render(self, live, self.accounts_page(cx).shown(), cx);
-                        match traffic_lights::corner() {
-                            // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
-                            Some(corner) => b.flex_col().child(corner).child(
-                                div()
-                                    .debug_selector(|| "sidebar-beside".into())
-                                    .flex_1()
-                                    .min_h_0()
-                                    .flex()
-                                    .child(sidebar),
-                            ),
-                            None => b.child(sidebar),
-                        }
-                    })
-                    .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
-                        b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
-                    }),
-            )
-            .child(main);
+        let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
         page.children(turn_sheet).children(menu)
     }
 }
@@ -6393,16 +6247,17 @@ struct ListInputs {
 }
 
 impl ListInputs {
-    fn of(root: &Root, live: &Live) -> Self {
-        let sidebar = &root.sidebar;
+    fn of(root: &Root, live: &Live, cx: &App) -> Self {
+        let place = &root.sidebar;
+        let sidebar = root.sidebar_view.read(cx);
         Self {
             machines: live.machines.list.version(),
             headings: headings(live).map(<[_]>::to_vec),
             plugins: live.machines.plugins.clone(),
             online: matches!(live.link, Link::Online),
             route: live.route.clone(),
-            narrow: sidebar.narrow,
-            collapsed: sidebar.collapsed,
+            narrow: place.narrow,
+            collapsed: place.collapsed,
             grouping: sidebar.grouping,
             placing: sidebar
                 .placing
@@ -6424,13 +6279,13 @@ impl ListInputs {
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
             language: i18n::in_use(),
-            plugin_list: trial::plugin_list_made(root, live),
+            plugin_list: trial::plugin_list_made(root, live, cx),
         }
     }
 
     /// Whether `root` and `live` are still as these were taken from them, compared in place, so that nothing is copied
     /// while they are.
-    fn hold_for(&self, root: &Root, live: &Live) -> bool {
+    fn hold_for(&self, root: &Root, live: &Live, cx: &App) -> bool {
         let Self {
             machines,
             headings: kept_headings,
@@ -6456,18 +6311,19 @@ impl ListInputs {
             language,
             plugin_list,
         } = self;
-        let sidebar = &root.sidebar;
+        let place = &root.sidebar;
+        let sidebar = root.sidebar_view.read(cx);
         *machines == live.machines.list.version()
             && *reactions == reactions::shown(live)
             && *language == i18n::in_use()
-            && *plugin_list == trial::plugin_list_made(root, live)
+            && *plugin_list == trial::plugin_list_made(root, live, cx)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
             && *online == matches!(live.link, Link::Online)
             && *route == live.route
-            && *narrow == sidebar.narrow
-            && *collapsed == sidebar.collapsed
+            && *narrow == place.narrow
+            && *collapsed == place.collapsed
             && *grouping == sidebar.grouping
             && placing.len() == sidebar.placing.len()
             && placing
@@ -6527,13 +6383,13 @@ impl Lists {
         }
     }
 
-    fn of(root: &Root, live: &Live) -> Self {
+    fn of(root: &Root, live: &Live, cx: &App) -> Self {
         let all = live.machines.list.worktrees();
         let repos = worktree::repo_choices(all);
-        let narrowed = worktree::narrowed(&repos, &root.sidebar.repos);
-        let entries = root.sidebar_entries(live, &narrowed);
+        let narrowed = worktree::narrowed(&repos, &root.sidebar_view.read(cx).repos);
+        let entries = root.sidebar_entries(live, &narrowed, cx);
         let open = open_worktree_key(live, &entries);
-        let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref());
+        let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref(), cx);
         Self {
             repos,
             narrowed,
@@ -6545,9 +6401,9 @@ impl Lists {
         }
     }
 
-    fn palette(&self, root: &Root, live: &Live) -> &Palette {
+    fn palette(&self, root: &Root, live: &Live, cx: &App) -> &Palette {
         self.palette.get_or_init(|| {
-            let entries = root.palette_entries(live, self);
+            let entries = root.palette_entries(live, self, cx);
             Palette {
                 index: PaletteIndex::new(entries.iter().map(|e| &e.item)),
                 entries: Rc::new(entries),
@@ -6575,28 +6431,28 @@ impl Palette {
 /// The sidebar, the shortcuts and the command palette.
 impl Root {
     /// The sidebar's rows and the palette's commands, worked out again only once what they come from changes.
-    fn lists(&self, live: &Live) -> Rc<Lists> {
+    fn lists(&self, live: &Live, cx: &App) -> Rc<Lists> {
         if let Some((inputs, lists)) = &*self.lists.borrow()
-            && inputs.hold_for(self, live)
+            && inputs.hold_for(self, live, cx)
         {
             return lists.clone();
         }
-        let lists = Rc::new(Lists::of(self, live));
-        *self.lists.borrow_mut() = Some((ListInputs::of(self, live), lists.clone()));
+        let lists = Rc::new(Lists::of(self, live, cx));
+        *self.lists.borrow_mut() = Some((ListInputs::of(self, live, cx), lists.clone()));
         lists
     }
 
     /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
-    fn narrowed(&self, live: &Live) -> HashSet<String> {
+    fn narrowed(&self, live: &Live, cx: &App) -> HashSet<String> {
         worktree::narrowed(
             &worktree::repo_choices(live.machines.list.worktrees()),
-            &self.sidebar.repos,
+            &self.sidebar_view.read(cx).repos,
         )
     }
 
     /// `entries`, not nested under those they were started from while "worktree を入れ子にする" is off.
-    fn nested(&self, mut entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
-        if self.sidebar.unnested {
+    fn nested(&self, mut entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
+        if self.sidebar_view.read(cx).unnested {
             for entry in &mut entries {
                 entry.launched_from = None;
             }
@@ -6605,61 +6461,63 @@ impl Root {
     }
 
     /// The sidebar's rows, from `lists`.
-    fn shown_list<'a>(&'a self, live: &'a Live, lists: &'a Lists) -> sidebar::List<'a> {
+    fn shown_list<'a>(&'a self, live: &'a Live, lists: &'a Lists, cx: &'a App) -> sidebar::List<'a> {
         sidebar::List {
             entries: &lists.entries,
             rows: &lists.rows,
             groups: &lists.groups,
-            grouping: self.shown_grouping(live),
+            grouping: self.shown_grouping(live, cx),
             manual_offered: headings(live).is_some(),
             open: lists.open.as_deref(),
             repos: &lists.repos,
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
-            selection: &self.sidebar.selection,
+            selection: &self.sidebar_view.read(cx).selection,
             removals: &live.remove_in_turn,
-            ordered: self.has_order(self.shown_grouping(live)),
+            ordered: self.has_order(self.shown_grouping(live, cx), cx),
         }
     }
 
     /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
     /// and gasho-hub keeps no headings (an older one), as in Web.
-    fn shown_grouping(&self, live: &Live) -> Grouping {
-        match self.sidebar.grouping {
+    fn shown_grouping(&self, live: &Live, cx: &App) -> Grouping {
+        match self.sidebar_view.read(cx).grouping {
             Grouping::Manual if headings(live).is_none() => Grouping::Flat,
             grouping => grouping,
         }
     }
 
-    fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>) -> Arc<Vec<WorktreeEntry>> {
-        let grouping = self.shown_grouping(live);
+    fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
+        let sidebar = self.sidebar_view.read(cx);
+        let grouping = self.shown_grouping(live, cx);
         let all = live.machines.list.shared_worktrees();
-        let ordered = grouping == Grouping::Flat && (self.sidebar.held.is_some() || !self.sidebar.order.is_empty());
-        let placing = grouping == Grouping::Manual && !self.sidebar.placing.is_empty();
-        if !ordered && !placing && narrowed.is_empty() && !self.sidebar.unnested {
+        let ordered = grouping == Grouping::Flat && (sidebar.held.is_some() || !sidebar.order.is_empty());
+        let placing = grouping == Grouping::Manual && !sidebar.placing.is_empty();
+        if !ordered && !placing && narrowed.is_empty() && !sidebar.unnested {
             return all.clone();
         }
         let mut entries = all.to_vec();
         if grouping == Grouping::Manual {
             // A row dropped under another heading shows there while gasho-hub has not answered yet.
-            for placing in &self.sidebar.placing {
+            for placing in &sidebar.placing {
                 if let Some(entry) = entries.iter_mut().find(|e| e.key == placing.key) {
                     entry.heading = placing.heading.clone();
                 }
             }
         }
         let entries = if grouping == Grouping::Flat {
-            self.in_order(entries)
+            self.in_order(entries, cx)
         } else {
             entries
         };
-        Arc::new(self.nested(worktree::narrow(entries, narrowed)))
+        Arc::new(self.nested(worktree::narrow(entries, narrowed), cx))
     }
 
     /// `entries` as held, then in the order dragged into.
-    fn in_order(&self, entries: Vec<WorktreeEntry>) -> Vec<WorktreeEntry> {
-        let held = self.sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
-        worktree::arrange(worktree::arrange(entries, held), &self.sidebar.order)
+    fn in_order(&self, entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
+        let sidebar = self.sidebar_view.read(cx);
+        let held = sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
+        worktree::arrange(worktree::arrange(entries, held), &sidebar.order)
     }
 
     /// What puts the categories of `grouping` and their rows in order: the orders dragged into, and `held`.
@@ -6668,37 +6526,47 @@ impl Root {
         live: &'a Live,
         grouping: Grouping,
         held: Option<&'a [grouping::Held]>,
+        cx: &'a App,
     ) -> grouping::Order<'a> {
+        let sidebar = self.sidebar_view.read(cx);
         static NONE: BTreeMap<String, Vec<String>> = BTreeMap::new();
         grouping::Order {
             headings: headings(live).unwrap_or_default(),
-            categories: self.sidebar.group_order.get(&grouping).map_or(&[], Vec::as_slice),
-            rows: self.sidebar.row_order.get(&grouping).unwrap_or(&NONE),
+            categories: sidebar.group_order.get(&grouping).map_or(&[], Vec::as_slice),
+            rows: sidebar.row_order.get(&grouping).unwrap_or(&NONE),
             held,
         }
     }
 
-    fn sidebar_rows(&self, live: &Live, entries: &[WorktreeEntry], open: Option<&str>) -> (Vec<Row>, Vec<Group>) {
-        let grouping = self.shown_grouping(live);
+    fn sidebar_rows(
+        &self,
+        live: &Live,
+        entries: &[WorktreeEntry],
+        open: Option<&str>,
+        cx: &App,
+    ) -> (Vec<Row>, Vec<Group>) {
+        let sidebar = self.sidebar_view.read(cx);
+        let grouping = self.shown_grouping(live, cx);
         if grouping == Grouping::Flat {
-            return (worktree::rows(entries, &self.sidebar.folded, open), Vec::new());
+            return (worktree::rows(entries, &sidebar.folded, open), Vec::new());
         }
         let groups = grouping::groups(
             grouping,
             entries,
             live.machines.list.len() > 1,
-            self.sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
-            &self.sidebar.folded,
+            sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
+            &sidebar.folded,
             open,
             self.order_of(
                 live,
                 grouping,
-                self.sidebar
+                sidebar
                     .held
                     .as_ref()
                     .and_then(|h| h.categories.as_ref())
                     .filter(|(held, _)| *held == grouping)
                     .map(|(_, categories)| categories.as_slice()),
+                cx,
             ),
         );
         (Vec::new(), groups)
@@ -6706,13 +6574,19 @@ impl Root {
 
     /// What gasho-hub answered to a `worktree.place`: the row goes back where it was when it was refused.
     fn place_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some(at) = self.sidebar.placing.iter().position(|p| p.request_id == request_id) else {
+        let Some(at) = self
+            .sidebar_view
+            .read(cx)
+            .placing
+            .iter()
+            .position(|p| p.request_id == request_id)
+        else {
             return;
         };
-        let placing = self.sidebar.placing.remove(at);
+        let placing = self.sidebar_view.as_mut(cx).placing.remove(at);
         if !result.ok {
-            self.unplace_held(&placing);
-            self.sidebar.refused.push(Refused {
+            self.unplace_held(&placing, cx);
+            self.sidebar_view.as_mut(cx).refused.push(Refused {
                 key: placing.key,
                 reason: why_failed(result).into_owned(),
                 drop: placing.drop,
@@ -6762,78 +6636,80 @@ impl Root {
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
-                this.sidebar.move_error = None;
-                cx.notify();
+                this.sidebar_view.as_mut(cx).move_error = None;
             })
             .ok();
         });
-        self.sidebar.move_error = Some((text.into(), clear));
+        self.sidebar_view.as_mut(cx).move_error = Some((text.into(), clear));
     }
 
     /// The worktrees of all working servers, as held, and in the order dragged into where there is one.
-    fn arranged(&self, live: &Live) -> Vec<WorktreeEntry> {
-        self.in_order(live.machines.list.worktrees().to_vec())
+    fn arranged(&self, live: &Live, cx: &App) -> Vec<WorktreeEntry> {
+        self.in_order(live.machines.list.worktrees().to_vec(), cx)
     }
 
     /// Keeps the worktrees with sessions, so that they stay in the list once their sessions are gone, as gasho-web's
     /// `rememberWorktrees`; the list lists those kept.
-    fn remember_worktrees(&mut self) {
+    fn remember_worktrees(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live.machines.list.kept() != &self.sidebar.kept {
-            live.machines.list.keep(self.sidebar.kept.clone());
+        let known = &self.sidebar_view.read(cx).kept;
+        if live.machines.list.kept() != known {
+            live.machines.list.keep(known.clone());
         }
-        let Some(kept) = self.sidebar.kept.with(live.machines.list.worktrees()) else {
+        let Some(kept) = known.with(live.machines.list.worktrees()) else {
             return;
         };
         live.machines.list.keep(kept.clone());
-        self.sidebar.kept = kept;
+        self.sidebar_view.as_mut(cx).kept = kept;
         // Not written, they are kept while the app runs, as gasho-web keeps them for the page's view.
-        self.write_sidebar().ok();
+        self.write_sidebar(cx).ok();
     }
 
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
-    pub(super) fn forget_worktree(&mut self, key: &str) {
-        let Some(kept) = self.sidebar.kept.without(key) else {
+    pub(super) fn forget_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(kept) = self.sidebar_view.read(cx).kept.without(key) else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
-        self.sidebar.kept = kept;
-        self.write_sidebar().ok();
+        self.sidebar_view.as_mut(cx).kept = kept;
+        self.write_sidebar(cx).ok();
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
-    fn keep_sidebar(&mut self) {
-        if let Err(e) = self.write_sidebar() {
+    fn keep_sidebar(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.write_sidebar(cx) {
             self.notice = Some(i18n::text_with("app-sidebar-not-kept", [("error", e.into())]).into());
+            cx.notify();
         }
     }
 
     /// Writes how the sidebar was left into `gpui.json`, unless it is written so already.
-    fn write_sidebar(&mut self) -> Result<(), String> {
+    fn write_sidebar(&mut self, cx: &App) -> Result<(), String> {
         let sorted = |set: &HashSet<String>| {
             let mut keys: Vec<String> = set.iter().cloned().collect();
             keys.sort();
             keys
         };
+        let view = self.sidebar_view.read(cx);
         let sidebar = config::Sidebar {
             width: (self.sidebar.width != sidebar::WIDTH).then_some(self.sidebar.width.round() as u16),
-            repos: sorted(&self.sidebar.repos),
-            unnested: self.sidebar.unnested,
-            order: self.sidebar.order.clone(),
-            folded: sorted(&self.sidebar.folded),
-            reactions_folded: self.sidebar.reactions_folded,
-            item_tiles: self.sidebar.item_tiles,
-            grouping: self.sidebar.grouping,
-            folded_groups: self.sidebar.folded_groups.clone(),
-            plugin_lists: self.sidebar.plugin_lists.clone(),
-            group_order: self.sidebar.group_order.clone(),
-            row_order: self.sidebar.row_order.clone(),
+            repos: sorted(&view.repos),
+            unnested: view.unnested,
+            order: view.order.clone(),
+            folded: sorted(&view.folded),
+            reactions_folded: view.reactions_folded,
+            item_tiles: view.item_tiles,
+            grouping: view.grouping,
+            folded_groups: view.folded_groups.clone(),
+            plugin_lists: view.plugin_lists.clone(),
+            group_order: view.group_order.clone(),
+            row_order: view.row_order.clone(),
             heading_order: BTreeMap::new(),
-            kept: self.sidebar.kept.clone(),
+            kept: view.kept.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
             selected_tab: self.selected_tab.clone(),
@@ -6880,7 +6756,9 @@ impl Root {
             narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
             plugins: self.plugins_page(cx),
+            #[cfg(feature = "canary")]
             sidebar: &self.sidebar,
+            sidebar_view: self.sidebar_view.read(cx),
         }
     }
 
@@ -6974,7 +6852,7 @@ impl Root {
             self.sync_reactions(cx);
         }
         if self.select_open() {
-            self.keep_sidebar();
+            self.keep_sidebar(cx);
         }
         self.chat_sync(cx);
         cx.notify();
@@ -7080,8 +6958,10 @@ impl Root {
             return;
         };
         // Opened without Shift: the rows selected together are let go, and a range starts from this one.
-        self.sidebar.selection.clear();
-        self.sidebar.range_start = Some(key.to_owned());
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.selection.clear();
+        sidebar.range_start = Some(key.to_owned());
+        drop(sidebar);
         let route = match entry.session_to_open(self.last_opened.get(key).map(String::as_str)) {
             Some(session_id) => Route::Session {
                 machine: entry.machine_id.clone(),
@@ -7096,8 +6976,8 @@ impl Root {
     }
 
     /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.
-    fn shown_worktrees(&self, live: &Live) -> (Vec<String>, Option<String>) {
-        let lists = self.lists(live);
+    fn shown_worktrees(&self, live: &Live, cx: &App) -> (Vec<String>, Option<String>) {
+        let lists = self.lists(live, cx);
         let keys = lists
             .rows
             .iter()
@@ -7113,13 +6993,13 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if let Some(next) = trial::session_from(self, live, step) {
+        if let Some(next) = trial::session_from(self, live, step, cx) {
             if let Some((machine, session_id)) = next {
                 self.open_session(&machine, &session_id, cx);
             }
             return;
         }
-        let next = self.lists(live).worktree_from(step).map(str::to_owned);
+        let next = self.lists(live, cx).worktree_from(step).map(str::to_owned);
         if let Some(key) = next {
             self.open_worktree(&key, cx);
         }
@@ -7131,40 +7011,39 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (shown, open) = self.shown_worktrees(live);
-        let start = [self.sidebar.range_start.clone(), open]
+        let (shown, open) = self.shown_worktrees(live, cx);
+        let start = [self.sidebar_view.read(cx).range_start.clone(), open]
             .into_iter()
             .flatten()
             .find(|k| shown.contains(k))
             .unwrap_or_else(|| key.to_owned());
-        self.sidebar.selection = worktree::range(&shown, &start, key).into_iter().collect();
-        self.sidebar.range_start = Some(start);
-        cx.notify();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.selection = worktree::range(&shown, &start, key).into_iter().collect();
+        sidebar.range_start = Some(start);
     }
 
     /// The worktrees selected together, in the order the sidebar shows them.
-    fn selected_worktrees(&self, live: &Live) -> Vec<String> {
-        let (shown, _) = self.shown_worktrees(live);
+    fn selected_worktrees(&self, live: &Live, cx: &App) -> Vec<String> {
+        let (shown, _) = self.shown_worktrees(live, cx);
         shown
             .into_iter()
-            .filter(|k| self.sidebar.selection.contains(k))
+            .filter(|k| self.sidebar_view.read(cx).selection.contains(k))
             .collect()
     }
 
     fn clear_worktree_selection(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.selection.clear();
-        cx.notify();
+        self.sidebar_view.as_mut(cx).selection.clear();
     }
 
     /// Folds the sidebar to its icons or unfolds it; while the window is narrow, opens or closes the drawer instead.
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         if self.sidebar.narrow {
             self.sidebar.drawer = !self.sidebar.drawer;
         } else {
             self.sidebar.collapsed = !self.sidebar.collapsed;
             self.sidebar.edge.cancel();
-            self.sidebar.tip.go();
+            self.sidebar_view.as_mut(cx).tip.go();
         }
         cx.notify();
     }
@@ -7191,7 +7070,7 @@ impl Root {
     fn close_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.drawer {
             self.sidebar.drawer = false;
-            self.sidebar.close_menus();
+            self.sidebar_view.as_mut(cx).close_menus();
             cx.notify();
         }
     }
@@ -7222,22 +7101,27 @@ impl Root {
     }
 
     fn toggle_filter(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.filter_open = !self.sidebar.filter_open;
-        self.sidebar.filter_highlight = None;
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.filter_open = !sidebar.filter_open;
+        sidebar.filter_highlight = None;
+        drop(sidebar);
+        // The menu's backdrop is the window's.
         cx.notify();
     }
 
     fn close_filter(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.filter_open {
-            self.sidebar.filter_open = false;
+        if self.sidebar_view.read(cx).filter_open {
+            self.sidebar_view.as_mut(cx).filter_open = false;
             cx.notify();
         }
     }
 
     fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
-        self.sidebar.grouping = grouping;
-        self.sidebar.close_menus();
-        self.keep_sidebar();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.grouping = grouping;
+        sidebar.close_menus();
+        drop(sidebar);
+        self.keep_sidebar(cx);
         cx.notify();
     }
 
@@ -7245,18 +7129,19 @@ impl Root {
         if trial::fold_plugin_category(self, id, cx) {
             return;
         }
-        let grouping = self.sidebar.grouping;
-        let folded = self.sidebar.folded_groups.entry(grouping).or_default();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        let grouping = sidebar.grouping;
+        let folded = sidebar.folded_groups.entry(grouping).or_default();
         if let Some(i) = folded.iter().position(|key| key == id) {
             folded.remove(i);
             if folded.is_empty() {
-                self.sidebar.folded_groups.remove(&grouping);
+                sidebar.folded_groups.remove(&grouping);
             }
         } else {
             folded.push(id.to_owned());
         }
-        self.keep_sidebar();
-        cx.notify();
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// Narrows the list to a repository too, or no longer; `None` shows them all.
@@ -7264,45 +7149,48 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        let mut sidebar = self.sidebar_view.as_mut(cx);
         // As gasho-web's: those checked now, of the repositories offered; one picked before that is not among them goes.
-        self.sidebar.repos = match repo {
+        sidebar.repos = match repo {
             None => HashSet::new(),
             Some(repo) => worktree::repo_choices(live.machines.list.worktrees())
                 .into_iter()
-                .filter(|c| (c.key == repo) != self.sidebar.repos.contains(&c.key))
+                .filter(|c| (c.key == repo) != sidebar.repos.contains(&c.key))
                 .map(|c| c.key)
                 .collect(),
         };
-        self.keep_sidebar();
-        cx.notify();
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// The repository just cloned into `path` on `machine` is added to those the list is narrowed to, while it is
     /// narrowed: it would not show otherwise (gasho-web's `showCloned`).
-    pub(super) fn show_cloned(&mut self, machine: &str, path: &str) {
+    pub(super) fn show_cloned(&mut self, machine: &str, path: &str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if self.narrowed(live).is_empty() {
+        if self.narrowed(live, cx).is_empty() {
             return;
         }
-        self.sidebar.repos.insert(worktree::key(machine, path));
-        self.keep_sidebar();
+        self.sidebar_view.as_mut(cx).repos.insert(worktree::key(machine, path));
+        self.keep_sidebar(cx);
     }
 
     /// Nests the worktrees under those they were started from, or no longer.
     fn toggle_nesting(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.unnested = !self.sidebar.unnested;
-        self.keep_sidebar();
-        cx.notify();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.unnested = !sidebar.unnested;
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     fn toggle_fold_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        if !self.sidebar.folded.remove(key) {
-            self.sidebar.folded.insert(key.to_owned());
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        if !sidebar.folded.remove(key) {
+            sidebar.folded.insert(key.to_owned());
         }
-        self.keep_sidebar();
-        cx.notify();
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
@@ -7365,7 +7253,7 @@ impl Root {
             .find(|m| m.connected && m.can_launch)
             .or_else(|| machines.first());
         let machine = machine.map(|m| m.id.clone()).unwrap_or_default();
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         self.open_launcher(&machine, "", placement, cx);
     }
 
@@ -7395,7 +7283,7 @@ impl Root {
             .chain(chat_name)
             .chain(self.account_add_fields(cx))
             .chain((self.settings_fields(cx).iter()).map(|&field| &self.settings.read(cx).fields[field]))
-            .chain(trial::sidebar_field(&self.sidebar))
+            .chain(trial::sidebar_field(self.sidebar_view.read(cx)))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self, cx).filter(move |_| !self.palette_open(cx)))
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
@@ -7462,7 +7350,7 @@ impl Root {
     fn keys_beside_popover(&self, cx: &App) -> bool {
         self.palette_open(cx)
             || self.menu.is_some()
-            || self.sidebar.menu_open()
+            || self.sidebar_view.read(cx).menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
             || self.accounts_page(cx).open
@@ -7559,9 +7447,13 @@ impl Root {
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar.filter_open && !m.modified() && self.filter_key(&keystroke.key, window, cx) => {}
+                if self.sidebar_view.read(cx).filter_open
+                    && !m.modified()
+                    && self.filter_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
+                if self.sidebar_view.read(cx).more_open
+                    && !m.modified()
+                    && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
@@ -7638,14 +7530,14 @@ impl Root {
                     && !self.modal_open(cx)
                     && self.menu.is_none()
                     && self.popover.is_none()
-                    && !self.sidebar.menu_open()
+                    && !self.sidebar_view.read(cx).menu_open()
                     && !self.accounts_page(cx).open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette_open(cx) && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
-            "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
-            "escape" if self.sidebar.more_open => self.close_more(cx),
+            "escape" if self.sidebar_view.read(cx).filter_open => self.toggle_filter(cx),
+            "escape" if self.sidebar_view.read(cx).more_open => self.close_more(cx),
             "escape" if self.reactions.more_open => self.close_reactions_more(cx),
-            "escape" if !self.sidebar.selection.is_empty() && self.focus.is_focused(window) => {
+            "escape" if !self.sidebar_view.read(cx).selection.is_empty() && self.focus.is_focused(window) => {
                 self.clear_worktree_selection(cx)
             }
             // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
@@ -7707,7 +7599,7 @@ impl Root {
         }
         self.menu = None;
         self.popover = None;
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         self.palette_opener = window.focused(cx);
         {
             let mut overlay = self.overlay.as_mut(cx);
@@ -7745,8 +7637,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return read(&[], &[]);
         };
-        let lists = self.lists(live);
-        let palette = lists.palette(self, live);
+        let lists = self.lists(live, cx);
+        let palette = lists.palette(self, live, cx);
         read(
             &palette.entries,
             &palette.found(self.field(PALETTE, cx).read(cx).text()),
@@ -7804,7 +7696,7 @@ impl Root {
     /// The palette's commands, as gasho-web's `paletteItems`: what can be done, each with the keys of its shortcut and,
     /// while it cannot be done, why; the sidebar's pages; every worktree, however the sidebar narrows, groups or folds
     /// them, in the order dragged into; and the sessions, those of the worktree used last first.
-    fn palette_entries(&self, live: &Live, lists: &Lists) -> Vec<PaletteEntry> {
+    fn palette_entries(&self, live: &Live, lists: &Lists, cx: &App) -> Vec<PaletteEntry> {
         let entry =
             |group: &str, label: &str, description: String, icon: &'static str, command: Command| PaletteEntry {
                 item: PaletteItem {
@@ -7840,7 +7732,7 @@ impl Root {
         let several = live.machines.list.len() > 1;
         let unread = session_tabs::Unread::of(&live.machines);
         // The rows of the sidebar's list: the worktrees, or the sessions of a plugin's categories.
-        let from = |step| trial::session_from(self, live, step);
+        let from = |step| trial::session_from(self, live, step, cx);
         let of_sessions = from(1).is_some();
         let goes = |step| from(step).map_or_else(|| lists.worktree_from(step).is_some(), |next| next.is_some());
         let mut items = vec![
@@ -7916,10 +7808,15 @@ impl Root {
         fn key<'a>(entry: &'a &WorktreeEntry) -> &'a str {
             &entry.key
         }
-        let held = self.sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
+        let held = self
+            .sidebar_view
+            .read(cx)
+            .held
+            .as_ref()
+            .map_or(&[][..], |h| h.order.as_slice());
         let worktrees = worktree::arrange_by(
             worktree::arrange_by(all.iter().collect(), held, key),
-            &self.sidebar.order,
+            &self.sidebar_view.read(cx).order,
             key,
         );
         let sessions: HashMap<(&str, &str), (&MachineInfo, &SessionInfo)> = live
@@ -9984,8 +9881,12 @@ mod tests {
             root.show_move_error(&[refused], cx)
         });
         let told = |app: &mut gpui::TestAppContext| {
-            root.read_with(app, |root, _| {
-                root.sidebar.move_error.as_ref().map(|(text, _)| text.clone())
+            root.read_with(app, |root, cx| {
+                root.sidebar_view
+                    .read(cx)
+                    .move_error
+                    .as_ref()
+                    .map(|(text, _)| text.clone())
             })
         };
         assert_eq!(
@@ -10119,6 +10020,10 @@ mod tests {
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
+            sidebar_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| SidebarView::new(root, &config::Sidebar::default()))
+            },
             overlay,
             palette_opener: None,
             dialog_opener: None,
@@ -11388,7 +11293,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let palette = root.palette_entries(live, &root.lists(live));
+                    let palette = root.palette_entries(live, &root.lists(live, cx), cx);
                     let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
                     assert_eq!(remove.keys, ["Ctrl", "Alt", "W"]);
                     assert_eq!(remove.unavailable.as_deref(), reason);
@@ -11433,7 +11338,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!();
                 };
-                let palette = root.palette_entries(live, &root.lists(live));
+                let palette = root.palette_entries(live, &root.lists(live, cx), cx);
                 let remove = palette.iter().find(|e| e.command == Command::RemoveSession).unwrap();
                 assert_eq!(
                     remove.unavailable.as_deref(),
@@ -12567,13 +12472,13 @@ mod tests {
         }))
     }
 
-    fn kept_lists(root: &Root) -> Rc<Lists> {
+    fn kept_lists(root: &Root, cx: &App) -> Rc<Lists> {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let lists = root.lists(live);
+        let lists = root.lists(live, cx);
         // Kept, it is what would be worked out now: the same rows, in the same order.
-        let fresh = Lists::of(root, live);
+        let fresh = Lists::of(root, live, cx);
         let keys = |l: &Lists| l.entries.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
         let groups = |l: &Lists| {
             l.groups
@@ -12603,7 +12508,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.ws_event(two_folders(), cx);
-                let kept = kept_lists(root);
+                let kept = kept_lists(root, cx);
                 assert_eq!(shown_paths(&kept), ["/a", "/b"]);
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!()
@@ -12611,37 +12516,37 @@ mod tests {
                 assert!(Arc::ptr_eq(&kept.entries, live.machines.list.shared_worktrees()));
                 assert_eq!(kept.open, Some(worktree::key("m1", "/a")));
                 // Drawn again, or told what is not of the machines: the same.
-                assert!(Rc::ptr_eq(&kept, &kept_lists(root)));
+                assert!(Rc::ptr_eq(&kept, &kept_lists(root, cx)));
                 root.ws_event(
                     hub_event(serde_json::json!({"type": "notification.read", "ids": []})),
                     cx,
                 );
-                assert!(Rc::ptr_eq(&kept, &kept_lists(root)));
+                assert!(Rc::ptr_eq(&kept, &kept_lists(root, cx)));
 
                 // Each of what the rows come from works them out again.
                 let a = worktree::key("m1", "/a");
                 let b = worktree::key("m1", "/b");
                 let mut last = kept;
-                let mut worked_out_again = |root: &Root, what: &str| {
-                    let now = kept_lists(root);
+                let mut worked_out_again = |root: &Root, what: &str, cx: &App| {
+                    let now = kept_lists(root, cx);
                     assert!(!Rc::ptr_eq(&last, &now), "{what}");
                     last = now;
                 };
-                root.sidebar.order = vec![b.clone(), a.clone()];
-                worked_out_again(root, "order");
-                root.sidebar.folded.insert(a.clone());
-                worked_out_again(root, "folded");
-                root.sidebar.repos.insert("gasho".into());
-                worked_out_again(root, "narrowed");
-                root.sidebar.unnested = true;
-                worked_out_again(root, "nesting");
-                root.sidebar.grouping = Grouping::Status;
-                worked_out_again(root, "grouping");
+                root.sidebar_view.as_mut(cx).order = vec![b.clone(), a.clone()];
+                worked_out_again(root, "order", cx);
+                root.sidebar_view.as_mut(cx).folded.insert(a.clone());
+                worked_out_again(root, "folded", cx);
+                root.sidebar_view.as_mut(cx).repos.insert("gasho".into());
+                worked_out_again(root, "narrowed", cx);
+                root.sidebar_view.as_mut(cx).unnested = true;
+                worked_out_again(root, "nesting", cx);
+                root.sidebar_view.as_mut(cx).grouping = Grouping::Status;
+                worked_out_again(root, "grouping", cx);
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
                 };
                 live.route = Route::Home;
-                worked_out_again(root, "route");
+                worked_out_again(root, "route", cx);
                 root.ws_event(
                     hub_event(serde_json::json!({
                         "type": "machine",
@@ -12651,7 +12556,7 @@ mod tests {
                     })),
                     cx,
                 );
-                worked_out_again(root, "machines");
+                worked_out_again(root, "machines", cx);
                 let notification = |id: &str, read: bool| {
                     hub_event(serde_json::json!({
                         "type": "notification",
@@ -12661,16 +12566,16 @@ mod tests {
                     }))
                 };
                 root.ws_event(notification("n1", false), cx);
-                worked_out_again(root, "a notification come");
+                worked_out_again(root, "a notification come", cx);
                 root.ws_event(
                     hub_event(serde_json::json!({"type": "notification.read", "ids": ["n1"]})),
                     cx,
                 );
-                worked_out_again(root, "a notification read");
+                worked_out_again(root, "a notification read", cx);
                 assert_eq!(last.open, None);
                 // A notification already read shows no bell: the same.
                 root.ws_event(notification("n2", true), cx);
-                assert!(Rc::ptr_eq(&last, &kept_lists(root)));
+                assert!(Rc::ptr_eq(&last, &kept_lists(root, cx)));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -12685,14 +12590,14 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!();
                 };
-                let lists = root.lists(live);
-                let palette = lists.palette(root, live);
-                let made = root.palette_entries(live, &lists);
+                let lists = root.lists(live, cx);
+                let palette = lists.palette(root, live, cx);
+                let made = root.palette_entries(live, &lists, cx);
                 assert_eq!(
                     palette.entries.iter().map(|e| &e.command).collect::<Vec<_>>(),
                     made.iter().map(|e| &e.command).collect::<Vec<_>>()
                 );
-                assert!(std::ptr::eq(palette, root.lists(live).palette(root, live)));
+                assert!(std::ptr::eq(palette, root.lists(live, cx).palette(root, live, cx)));
 
                 let items: Vec<_> = made.into_iter().map(|e| e.item).collect();
                 let all = palette.found("");
@@ -12712,13 +12617,13 @@ mod tests {
     fn the_palette_s_pages_are_the_sidebar_s() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let labels = |root: &Root, group: &str| {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!();
                     };
-                    let lists = root.lists(live);
-                    let palette = lists.palette(root, live);
+                    let lists = root.lists(live, cx);
+                    let palette = lists.palette(root, live, cx);
                     palette
                         .entries
                         .iter()
@@ -12740,7 +12645,7 @@ mod tests {
 
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
                 };
@@ -12762,7 +12667,7 @@ mod tests {
                         unreachable!();
                     };
                     let mut dots: Vec<(String, StatusDot)> = root
-                        .palette_entries(live, &root.lists(live))
+                        .palette_entries(live, &root.lists(live, cx), cx)
                         .into_iter()
                         .filter_map(|e| e.dot)
                         .map(|(key, dot)| (key.to_string(), dot))

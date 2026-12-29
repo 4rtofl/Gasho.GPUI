@@ -2472,7 +2472,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .inset_0()
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.sidebar.close_menus();
+                this.sidebar_view.as_mut(cx).close_menus();
                 this.reactions.more_open = false;
                 this.close_menu(cx);
             })),
@@ -3418,8 +3418,10 @@ impl Root {
     /// it closes (Radix's `ContextMenu` and `DropdownMenu`). A dialog opened from it gives them back there too as it
     /// closes.
     pub(super) fn sync_menu_focus(&mut self, window: &mut Window, cx: &mut App) {
-        let open =
-            self.menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open;
+        let open = self.menu.is_some()
+            || self.sidebar_view.read(cx).filter_open
+            || self.sidebar_view.read(cx).more_open
+            || self.reactions.more_open;
         if open && !self.menu_keys {
             self.menu_keys = true;
             self.menu_opener = window.focused(cx).filter(|f| *f != self.focus);
@@ -3527,7 +3529,7 @@ impl Root {
         }
         self.menu = None;
         self.drop_palette(cx);
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         cx.notify();
     }
 
@@ -3793,7 +3795,7 @@ impl Root {
         anchor: gpui::Anchor,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         self.menu = Some(OpenMenu {
             menu,
             at,
@@ -3808,11 +3810,11 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let selection = self.selected_worktrees(live);
+        let selection = self.selected_worktrees(live, cx);
         let menu = if selection.len() > 1 && selection.iter().any(|k| k == key) {
             Menu::Worktrees(selection)
         } else {
-            trial::worktree_menu(live, self.sidebar.grouping, key)
+            trial::worktree_menu(live, self.sidebar_view.read(cx).grouping, key)
         };
         self.open_menu(menu, at, cx);
     }
@@ -4655,7 +4657,7 @@ impl Root {
         if let Some(warning) = result.warning.clone() {
             self.notice = Some(warning.into());
         }
-        self.forget_worktree(&worktree::key(&machine, &path));
+        self.forget_worktree(&worktree::key(&machine, &path), cx);
         if shows {
             // As gasho-web's worktree menu: the page of the worktree removed is replaced.
             self.replacing(cx, |this, cx| this.go(Route::Home, cx));

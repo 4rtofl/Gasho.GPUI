@@ -967,6 +967,38 @@ mod window_tests {
         assert!(told::at(cx, empty), "right of the tabs");
     }
 
+    // The sidebar is a view of its own: the window is dragged by its top in the frames that draw the sidebar and not
+    // [`Root`], and in those that draw what is beside it, the sidebar from gpui's cache.
+    #[test]
+    fn on_windows_the_window_is_dragged_by_the_sidebar_s_top_whichever_of_them_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        for folded in [false, true] {
+            if folded {
+                root.update(cx, |root, cx| root.toggle_sidebar(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(800));
+                redraw(&root, cx);
+            }
+            let top = laid(cx, "sidebar-drag");
+            let at = point(top.center().x, top.top() + px(4.));
+            assert!(drags_in_a_cached_frame(&root, cx, at), "folded: {folded}");
+            let (sidebar, conversation) = root.read_with(cx, |root, _| {
+                (root.sidebar_view.entity_id(), root.parts.conversation.entity_id())
+            });
+            for view in [sidebar, conversation] {
+                let (view_drawn, root_drawn) = (drawn::times(view), drawn::times(root.entity_id()));
+                cx.update(|_, cx| cx.notify(view));
+                cx.run_until_parked();
+                assert!(drawn::times(view) > view_drawn, "a frame was drawn");
+                assert_eq!(drawn::times(root.entity_id()), root_drawn, "Root from the cache");
+                assert!(told::under_pointer(cx), "folded: {folded}");
+                let under = point(at.x, top.bottom() + px(30.));
+                assert!(!told::at(cx, under), "under its top");
+                assert!(told::at(cx, at));
+            }
+        }
+    }
+
     #[test]
     fn on_windows_nothing_pressed_in_the_tabs_row_drags_the_window() {
         let mut app = TestAppContext::single();

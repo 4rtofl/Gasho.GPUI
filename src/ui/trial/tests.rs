@@ -467,7 +467,10 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     root.update(cx, |root, cx| {
-        root.restore_sidebar(serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"));
+        root.restore_sidebar(
+            serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"),
+            cx,
+        );
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };

@@ -371,7 +371,7 @@ fn page(app: &mut TestAppContext, takes: bool, codex: bool) -> (Entity<Root>, &m
     let server = json!({"orchestration": {"commander": {"agent": "claude", "model": "sonnet"}}});
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        root.sidebar.grouping = gasho_gpui::worktree::grouping::Grouping::Repo;
+        root.sidebar_view.as_mut(cx).grouping = gasho_gpui::worktree::grouping::Grouping::Repo;
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };

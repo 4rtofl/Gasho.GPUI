@@ -116,7 +116,7 @@ impl Root {
         if of_session
             || history.is_some()
             || self.toolbar_focus.has(window)
-            || self.sidebar.stops.focused(window)
+            || self.sidebar_view.read(cx).stops.focused(window)
             || self.tab_sort.stops.focused(window)
             || self.dock.read(cx).files.stops.focused(window)
             || self.chat_stops(cx).is_some_and(|chat| chat.focused(window))
