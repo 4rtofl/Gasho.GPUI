@@ -129,3 +129,87 @@ fn this_app_s_own_update_goes_under_the_panel_and_what_went_wrong_stays_in_its_c
     click(&root, cx, "app-retry");
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
+
+fn offered(root: &Entity<Root>, cx: &VisualTestContext) -> Option<String> {
+    root.read_with(cx, |root, _| root.app_update_offered())
+}
+
+/// The Gasho server can be updated too, so that 「すべて更新」 asks of it and of this app.
+fn with_the_gasho_server(root: &Entity<Root>, cx: &mut VisualTestContext, url: &str) {
+    root.update(cx, |root, cx| {
+        connect_for_test(root, url, cx);
+        let live = live(root);
+        live.machines.received = true;
+        live.machines.server =
+            serde_json::from_value(json!({"version": "1.0.0", "update": {"canUpdate": true}})).unwrap();
+        live.machines.latest = serde_json::from_value(json!({"hub": "2.0.0"})).unwrap();
+    });
+}
+
+fn newer() -> Offer {
+    Offer {
+        version: Version::parse("999.1.0").unwrap(),
+        ..offer(None)
+    }
+}
+
+// The version the dialog of 「すべて更新」 named is the one downloaded (the review of 4rtofl/Gasho.GPUI#1062).
+#[test]
+fn a_newer_version_found_while_all_are_asked_about_is_left_for_the_next_look() {
+    let (feed, asked) = no_releases();
+    let place = place("asked");
+    let (url, next) = ws_hub(&["hub.update"]);
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place), None));
+    with_the_gasho_server(&root, cx, &url);
+    found(&root, cx, offer(None));
+    click(&root, cx, "devices-update-all");
+    assert!(
+        drawn(cx, "update-all-name-1"),
+        "the Gasho server and this app are asked about"
+    );
+
+    // A newer version is found while the person reads the dialog: the one it names stays the one offered.
+    found(&root, cx, newer());
+    assert_eq!(offered(&root, cx).as_deref(), Some(NEW));
+
+    click(&root, cx, "device-update-run");
+    assert_eq!(next()["type"], "hub.update");
+    step(&root, cx);
+    let asked = asked.lock().unwrap().clone();
+    assert!(asked.iter().any(|path| path.contains(NEW)), "{asked:?}");
+    assert!(!asked.iter().any(|path| path.contains("999.1.0")), "{asked:?}");
+    set(&root, cx, State::Quiet);
+}
+
+// Should the version offered differ from the one asked about all the same, it is not downloaded in its place.
+#[test]
+fn another_version_than_the_one_asked_about_is_not_downloaded() {
+    let (feed, asked) = no_releases();
+    let place = place("changed");
+    let (url, next) = ws_hub(&["hub.update"]);
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place), None));
+    with_the_gasho_server(&root, cx, &url);
+    found(&root, cx, offer(None));
+    click(&root, cx, "devices-update-all");
+    set(&root, cx, State::Offered(newer()));
+
+    click(&root, cx, "device-update-run");
+    assert_eq!(next()["type"], "hub.update");
+    step(&root, cx);
+    assert!(asked.lock().unwrap().is_empty(), "nothing is downloaded");
+    let (_, rows) = lock(&root, cx).expect("the panel is over the window");
+    assert_eq!(rows[1].0, "GPUI");
+    assert_eq!(
+        rows[1].1,
+        Stand::Failed(
+            "999.0.0 への更新を始められませんでした。999.1.0 が出ています。もう一度、更新してください。".into()
+        )
+    );
+    // The newer one is still offered, to be asked about again.
+    assert_eq!(offered(&root, cx).as_deref(), Some("999.1.0"));
+    set(&root, cx, State::Quiet);
+}

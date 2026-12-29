@@ -408,6 +408,64 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
     });
 }
 
+// A Senju that went back from the very version out is not among those 「すべて更新」 updates, and its card still
+// offers the update: picked there, it is the Senju that is updated (the review of 4rtofl/Gasho.GPUI#1062).
+#[test]
+fn a_senju_that_went_back_is_updated_again_from_its_card_as_a_senju() {
+    let (url, next) = ws_hub(&SENT);
+    gpui_platform::headless().run(move |cx| {
+        let root = cx.new(devices_root);
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            offer(root);
+            machines(root).senju.as_mut().unwrap()[0].update = serde_json::from_value(json!({
+                "canUpdate": true, "rolledBack": {"from": NEW, "to": "1.133.0", "at": 3.0}
+            }))
+            .unwrap();
+            let all = all_targets(live(root), &root.devices.together);
+            assert!(
+                !all.iter().any(|target| matches!(target.kind, Kind::Senju(_))),
+                "{all:?}"
+            );
+
+            let items = card_items(live(root), Some("desk"), false);
+            let target = (items.first())
+                .and_then(|item| match &item.action {
+                    Some(MenuAction::DeviceUpdate(target)) => Some(target.clone()),
+                    _ => None,
+                })
+                .expect("its 「…」 offers the update again");
+            let ask = update_ask(root, target);
+            match &ask {
+                UpdateAsk::Together(ask) => {
+                    assert_eq!(ask.targets.len(), 1);
+                    assert_eq!(ask.targets[0].kind, Kind::Senju("desk".into()));
+                    assert_eq!(ask.targets[0].from.as_deref(), Some("1.133.0"));
+                    assert_eq!(ask.targets[0].to, NEW);
+                }
+                _ => panic!("a Senju's update is asked as a Senju's"),
+            }
+            run(root, ask, cx);
+            let sent = next();
+            assert_eq!(
+                (sent["type"].as_str(), sent["device"].as_str(), sent["version"].as_str()),
+                (Some("senju.update"), Some("desk"), Some(NEW))
+            );
+            assert_eq!(lock(root).1.len(), 1);
+
+            // A working server of the same version is still asked as one.
+            let build = UpdateTarget {
+                machine: Some("build".into()),
+                name: "build".into(),
+                version: NEW.into(),
+                back: false,
+            };
+            assert!(matches!(update_ask(root, build), UpdateAsk::One(_)));
+        });
+        quit(cx);
+    });
+}
+
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         root.update(cx, |_, cx| cx.notify());
