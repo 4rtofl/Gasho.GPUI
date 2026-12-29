@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The trees of revision 2 as this app reads them, and those of revision 1 in its shape (src/plugin_tree.rs):
+// The trees of revision 2 as this app reads them, and those of revision 1 in its shape (crates/core/src/plugin_tree.rs):
 // 4rtofl/Gasho.GPUI#851's 1, 2, 11 and 13, of what is read of a tree and kept of it. The WIT and the trees are copies of
 // Gasho.Plugins' wit/parts-2.wit and of Gasho.Web's apps/web/test/fixtures; fixtures/parts-1/upgraded.json is what
 // Gasho.Web's upgradeTree makes of trees.json.

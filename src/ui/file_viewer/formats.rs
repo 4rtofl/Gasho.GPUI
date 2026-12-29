@@ -6,17 +6,22 @@
 //! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
 //! row, with what makes a PDF of it ([`Reads::Pages`]).
 
+use std::io::Write;
+
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
+use super::archive::{self, Listing};
 use super::table::Table;
-use super::{MAX_BYTES, TOO_LARGE, excel, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, excel, word};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    /// The files an archive holds.
+    Archive(Listing),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
@@ -52,6 +57,16 @@ pub(super) struct Format {
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "archive",
+        takes: |name| {
+            has_extension(name, &["zip", "7z", "tgz"])
+                || has_extension(name, &["gz"]) && has_extension(&name[..name.len() - 3], &["tar"])
+        },
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(archive::read),
+    },
     Format {
         id: "pdf",
         takes: |name| has_extension(name, &["pdf"]),
@@ -89,6 +104,15 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
+
+/// Writes to `to` the file that a file of `format` holds under the number `part`, or gives the id of why it cannot
+/// be. A format whose files hold others has its line here.
+pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
+    match format.id {
+        "archive" => archive::take(bytes, part, to),
+        _ => Err(NOT_SHOWN),
+    }
+}
 
 /// The id of what is said of a text larger than one is read.
 pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
