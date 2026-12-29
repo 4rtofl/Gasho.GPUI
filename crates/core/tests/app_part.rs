@@ -17,7 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
-use gasho_gpui_core::app_part::{AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of, tell};
+use gasho_gpui_core::app_part::{
+    AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of, tell, why_not_run,
+};
 use gasho_gpui_core::plugin::PluginInfo;
 use gasho_gpui_core::plugin_host::Now;
 use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo, SessionInfo, SessionStatus};
@@ -546,7 +548,7 @@ fn the_part_reads_its_own_state_and_the_working_servers() {
     let shown = texts(&tree);
     assert_eq!(shown[0], "id probe");
     assert_eq!(shown[1], "version 1.2.3");
-    assert_eq!(shown[2], "api 2.2");
+    assert_eq!(shown[2], "api 2.3");
     assert_eq!(shown[3], r#"settings {"lang":"ja"}"#);
     assert_eq!(shown[4], "data-dir true");
     assert_eq!(shown[5], "servers m1 Mac true 1.2.3, m2 Linux false ");
@@ -593,12 +595,32 @@ fn a_part_of_either_revision_draws_and_handles() {
             Ok(vec![json!({"type": "toast", "message": "search f q=合掌"})])
         );
         assert_eq!(does(&run, "v1", "fail"), Err("probe: handle failed".into()));
-        // Its host is of 2.2, whatever it is built for.
+        // Its host is of 2.3, whatever it is built for.
         let shown = texts(&wait(run.parts.render("probe", "v2", view("info", &[]))).unwrap());
-        assert_eq!(shown[2], "api 2.2");
+        assert_eq!(shown[2], "api 2.3");
         assert!(wait(run.parts.render("probe", "bad", view("bad", &[]))).is_err());
         assert_eq!(run.parts.status("probe"), Some(PartStatus::Running));
     }
+}
+
+/// 4rtofl/Gasho.GPUI#1071 の完了の条件 12：`wasm.api` が 2.3 のプラグインの app の部分が動く。2.3 の WIT は 2.2 と同じなので、
+/// component は 2.2 のもの。2.4 のものは動かさない。
+#[test]
+fn a_part_of_a_plugin_of_plugin_api_2_3_runs() {
+    let Some(bytes) = probe() else { return };
+    let sha = sha256_hex(&bytes);
+    let run = run_in(dir("api-2-3"), bytes);
+    let mut of_2_3 = info(&sha);
+    of_2_3.manifest.wasm.as_mut().unwrap().api = "2.3".into();
+    assert_eq!(why_not_run(&of_2_3), None);
+    run.parts.ensure(&of_2_3).unwrap();
+    let drawn = wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
+    assert!(texts(&drawn).contains(&"id ok".to_string()));
+    assert_eq!(run.parts.status("probe"), Some(PartStatus::Running));
+
+    let mut later = info(&sha);
+    later.manifest.wasm.as_mut().unwrap().api = "2.4".into();
+    assert!(why_not_run(&later).is_some());
 }
 
 /// An app that does not draw the parts of 2.2 yet says so, in place of the view.

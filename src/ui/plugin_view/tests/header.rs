@@ -15,7 +15,7 @@ use super::super::super::{Popover, SidePanel};
 use super::places::{bounds, click, has, header_buttons, kit, m1, over, screen, tells};
 use super::*;
 
-const GROUP: &str = "meta-group-github";
+pub(super) const GROUP: &str = "meta-group-github";
 const MENU: &str = "panel-group-menu";
 
 /// The plugin `id` for plugin API 2.3, with `panels` and `groups`.
@@ -26,7 +26,7 @@ fn of(id: &str, groups: Value, panels: Value) -> Value {
 }
 
 /// git and github, whose panels are in the group github, and shell, whose one is in none.
-fn plugins() -> Value {
+pub(super) fn plugins() -> Value {
     let github =
         json!([{"id": "github", "label": "GitHub", "icon": "github", "title": "GitHub のパネル", "order": 50}]);
     json!([
@@ -52,7 +52,7 @@ fn plugins() -> Value {
     ])
 }
 
-fn at_panel(plugin: &str, id: &str) -> SidePanel {
+pub(super) fn at_panel(plugin: &str, id: &str) -> SidePanel {
     SidePanel::Plugin(PluginAt {
         plugin: plugin.into(),
         id: id.into(),
@@ -60,7 +60,7 @@ fn at_panel(plugin: &str, id: &str) -> SidePanel {
     })
 }
 
-fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> (SidePanel, Option<Popover>) {
+pub(super) fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> (SidePanel, Option<Popover>) {
     root.read_with(cx, |root, _| (root.panel.clone(), root.popover))
 }
 
