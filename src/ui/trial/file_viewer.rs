@@ -33,8 +33,8 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, or go from
-/// cell to cell of its table: whether `keystroke` was one.
+/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
+/// go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
@@ -46,6 +46,7 @@ pub(in crate::ui) fn viewed_file_key(
         || root.viewed_mail_key(keystroke, window, cx)
         || root.viewed_pages_key(keystroke, window, cx)
         || root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_sound_key(keystroke, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.

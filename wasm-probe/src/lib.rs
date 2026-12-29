@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// An app part for the tests (tests/app_part.rs): its views try one thing the host allows or refuses, and say what came
+// An app part for the tests (crates/core/tests/app_part.rs): its views try one thing the host allows or refuses, and say what came
 // of it, by their id (view-context.id). It is of plugin API 2.2 (ui_2.rs), or with the feature api-2-0 of 2.0 (ui_1.rs,
 // built with that WIT), as the plugins released for it are: the same views, drawn with the parts of either revision.
 //

@@ -67,9 +67,6 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2"
 # The app parts' answers come over its channels (src/ui/plugin_view/app.rs): the version gpui 0.3.0 already brings in
 # Cargo.lock. Gasho Canary's alone, as the app parts.
 futures = { version = "0.3", optional = true }
-# For tests/app_part.rs alone, which reads the host's own words and limits: a dev-dependency cannot be optional, and Gasho
-# is built without wasmtime. At the commit of crates/core/Cargo.toml, which has the app parts.
-gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 # The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
 hayro = { version = "0.10.0", optional = true }
 # The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), how large an image of an archive is
@@ -85,6 +82,18 @@ sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
 # The archives of the Viewer (src/ui/file_viewer/archive.rs), at crates/core/Cargo.toml's versions.
 flate2 = { version = "1.1", optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
+# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac.
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac",
+    "adpcm",
+    "alac",
+    "all-meta",
+    "flac",
+    "isomp4",
+    "mp3",
+    "pcm",
+    "wav",
+], optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -98,6 +107,8 @@ wasm-bindgen = "0.2"
 # versions.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
+# To load ALSA's library as Gasho Canary's Viewer plays a sound (src/ui/file_viewer/output/alsa.rs).
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
@@ -106,6 +117,11 @@ objc = "0.2"
 # to Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# What plays those sounds (src/ui/file_viewer/output). On Linux cpal links ALSA's library, which a computer may not have:
+# Gasho Canary loads it itself as it plays one. The web's app has no Viewer.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
 
 # The icon and the version in the Windows exe (build.rs): the version gpui 0.3.0 already links its manifest with.
 [build-dependencies]
@@ -124,15 +140,11 @@ usvg = { version = "0.49", default-features = false }
 # What the tests stand in for gasho-hub and the releases with, at crates/core/Cargo.toml's versions.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 flate2 = "1.1"
+gasho-gpui-test-support = { path = "crates/test-support" }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-ureq = "3"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
-
-# The signal a test's app is killed by (tests/config.rs).
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
 
 # The app the tests of the updates replace (tests/self_update.rs): a program that starts, or fails to, as it is told.
 [[example]]
@@ -149,8 +161,10 @@ canary = [
     "dep:syntect",
     "dep:two-face",
     "dep:encoding_rs",
-    "dep:gasho-wasm-host",
     "dep:futures",
+    "dep:cpal",
+    "dep:libc",
+    "dep:symphonia",
     "dep:hayro",
     "dep:image",
     "dep:mail-parser",
@@ -174,7 +188,7 @@ path = "plugins/just-chat"
 optional = true
 
 [workspace]
-members = ["crates/core", "plugins/just-chat"]
+members = ["crates/core", "crates/test-support", "plugins/just-chat"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]
@@ -189,22 +203,23 @@ version = "0.1.0"
 git = "https://github.com/wooorm/markdown-rs"
 rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
-# gpui 0.3.0 on crates.io does not forward touchscreen input on Wayland or Windows and hit-tests Windows custom
-# titlebar controls using the last mouse position (4rtofl/Gasho.Epic#1934, 4rtofl/Gasho.Epic#1985): this pins
-# 4rtofl/gpui's v0.3.0-touch (Wayland zed-industries/gpui#446, Windows WM_NCHITTEST zed-industries/gpui#814, and
-# Windows WM_POINTER* touch support zed-industries/gpui#1227). To be taken out once crates.io has a gpui release with
-# these fixes. Separate tables so scripts/web.ts can still append `[patch.crates-io]` once.
+# gpui 0.3.0 on crates.io does not forward touchscreen input on Wayland or Windows, hit-tests Windows custom titlebar
+# controls using the last mouse position (4rtofl/Gasho.Epic#1934, 4rtofl/Gasho.Epic#1985), and does not emit
+# TouchPhase::Started/Ended for Wayland finger scroll (4rtofl/Gasho.Epic#1988): this pins 4rtofl/gpui's v0.3.0-touch
+# (Wayland zed-industries/gpui#446 + AxisStop touch phases, Windows WM_NCHITTEST zed-industries/gpui#814, and Windows
+# WM_POINTER* touch support zed-industries/gpui#1227). To be taken out once crates.io has a gpui release with these
+# fixes. Separate tables so scripts/web.ts can still append `[patch.crates-io]` once.
 [patch.crates-io.gpui]
 git = "https://github.com/4rtofl/gpui"
-rev = "f8fd6961bada5d6103f1d25e7130f8ac29522405"
+rev = "6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 
 [patch.crates-io.gpui_platform]
 git = "https://github.com/4rtofl/gpui"
-rev = "f8fd6961bada5d6103f1d25e7130f8ac29522405"
+rev = "6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 
 [patch.crates-io.gpui_platform_web]
 git = "https://github.com/4rtofl/gpui"
-rev = "f8fd6961bada5d6103f1d25e7130f8ac29522405"
+rev = "6bab5dd10e12769f816b2f51adc3e85359a3aedb"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"
