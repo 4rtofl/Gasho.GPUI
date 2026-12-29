@@ -17,8 +17,7 @@ use crate::bulk_update::{self, WAIT, version_key};
 use crate::devices_cards::{Summary, SummaryMark};
 use crate::i18n;
 use crate::state::{
-    LatestVersions, MachineInfo, Machines, RESULT_LOST, SenjuInfo, ServerInfo, UpdateFailure, UpdateProgress,
-    UpdateRollback,
+    LatestVersions, MachineInfo, Machines, SenjuInfo, ServerInfo, UpdateFailure, UpdateProgress, UpdateRollback,
 };
 
 /// How long the start of an update is waited for, once its command is sent: its answer, or a sign of it in what the
@@ -91,7 +90,7 @@ pub fn targets(machines: &Machines, app: Option<(&str, &str)>) -> Vec<Target> {
     let earlier = bulk_update::targets(machines);
     let hub = earlier.iter().filter(|t| t.machine.is_none()).map(|t| Target {
         kind: Kind::Hub,
-        name: i18n::text("devices-hub-name").into_owned(),
+        name: i18n::text("together-hub-name").into_owned(),
         from: machines.server.as_ref().map(|s| s.version.clone()),
         to: t.version.clone(),
     });
@@ -136,18 +135,18 @@ pub fn names(targets: &[Target]) -> String {
     let senju = count(|kind| matches!(kind, Kind::Senju(_)));
     let mut names = vec![];
     if count(|kind| *kind == Kind::Hub) > 0 {
-        names.push(i18n::text("devices-hub-name").into_owned());
+        names.push(i18n::text("together-hub-name").into_owned());
     }
     if daemons > 0 {
-        names.push(i18n::text_with("devices-names-daemons", [("count", daemons.into())]));
+        names.push(i18n::text_with("together-names-daemons", [("count", daemons.into())]));
     }
     if senju > 0 {
-        names.push(i18n::text_with("devices-names-senju", [("count", senju.into())]));
+        names.push(i18n::text_with("together-names-senju", [("count", senju.into())]));
     }
     if count(|kind| *kind == Kind::App) > 0 {
         names.push(APP_NAME.to_owned());
     }
-    names.join(&i18n::text("devices-names-separator"))
+    names.join(&i18n::text("together-names-separator"))
 }
 
 /// The sentence at the top with all of `targets` in it, from the one [`crate::devices_cards::summarize`] says of the
@@ -169,14 +168,14 @@ pub fn summary(base: Summary, targets: &[Target], manual: bool) -> Summary {
         SummaryMark::Up | SummaryMark::Latest | SummaryMark::Done => {
             let names = names(targets);
             let can = if follows_closely(&names) {
-                i18n::text_with("devices-summary-can-close", [("names", names.into())])
+                i18n::text_with("together-summary-can-close", [("names", names.into())])
             } else {
-                i18n::text_with("devices-summary-can", [("names", names.into())])
+                i18n::text_with("together-summary-can", [("names", names.into())])
             };
             let by_command = base.sub.filter(|_| manual && base.mark == SummaryMark::Up);
             Summary {
                 mark: SummaryMark::Up,
-                title: i18n::text_with("devices-summary-out", [("version", highest_to(targets).into())]),
+                title: i18n::text_with("together-summary-out", [("version", highest_to(targets).into())]),
                 sub: Some(by_command.unwrap_or(can)),
                 bar: None,
                 update: true,
@@ -261,15 +260,15 @@ const SENJU_STEPS: [&str; 2] = ["install", "restart"];
 /// What a step is, as the panel says it.
 fn step_label(kind: &Kind, step: &str) -> String {
     let id = match (kind, step) {
-        (_, "install") => "devices-step-install",
-        (Kind::Hub, "check") => "devices-step-check-hub",
-        (_, "check") => "devices-step-check",
-        (_, "wait") => "devices-step-wait",
-        (_, "drain") => "devices-step-drain",
-        (Kind::Hub, "restart") => "devices-step-restart-hub",
-        (_, "restart") => "devices-step-restart",
-        (_, "trial") => "devices-step-trial",
-        _ => "devices-step-other",
+        (_, "install") => "together-step-install",
+        (Kind::Hub, "check") => "together-step-check-hub",
+        (_, "check") => "together-step-check",
+        (_, "wait") => "together-step-wait",
+        (_, "drain") => "together-step-drain",
+        (Kind::Hub, "restart") => "together-step-restart-hub",
+        (_, "restart") => "together-step-restart",
+        (_, "trial") => "together-step-trial",
+        _ => "together-step-other",
     };
     i18n::text(id).into_owned()
 }
@@ -292,10 +291,10 @@ fn at_step(kind: &Kind, step: &str) -> Stand {
 /// What is said of an update that failed and changed nothing.
 pub fn failed_text(failed: &UpdateFailure) -> String {
     if failed.error.trim().is_empty() {
-        i18n::text_with("devices-failed-plain", [("version", failed.version.as_str().into())])
+        i18n::text_with("together-failed-plain", [("version", failed.version.as_str().into())])
     } else {
         i18n::text_with(
-            "devices-failed",
+            "together-failed",
             [
                 ("version", failed.version.as_str().into()),
                 ("error", failed.error.as_str().into()),
@@ -307,7 +306,7 @@ pub fn failed_text(failed: &UpdateFailure) -> String {
 /// What is said of a new version that did not start and was put back.
 pub fn rolled_back_text(rolled_back: &UpdateRollback) -> String {
     i18n::text_with(
-        "devices-rolled-back",
+        "together-rolled-back",
         [
             ("from", rolled_back.from.as_str().into()),
             ("to", rolled_back.to.as_str().into()),
@@ -331,7 +330,7 @@ impl Row {
         self.request = None;
         self.gave_up = true;
         let said = i18n::text_with(
-            "devices-not-started",
+            "together-not-started",
             [("version", self.target.to.as_str().into()), ("error", error.into())],
         );
         self.stand = Stand::Failed(said.trim_end().to_owned());
@@ -391,7 +390,7 @@ impl Run {
                 };
                 Row {
                     stand: Stand::Running {
-                        label: i18n::text("devices-step-starting").into_owned(),
+                        label: i18n::text("together-step-starting").into_owned(),
                         done: 0.,
                     },
                     sent: target.kind == Kind::App,
@@ -476,7 +475,7 @@ impl Run {
                             let percent = (done.clamp(0., 1.) * 100.).round();
                             row.stand = Stand::Running {
                                 label: i18n::text_with(
-                                    "devices-step-download",
+                                    "together-step-download",
                                     [
                                         ("version", row.target.to.as_str().into()),
                                         ("percent", i18n::plain(percent)),
@@ -489,7 +488,7 @@ impl Run {
                         Some(AppStand::Checking) => {
                             row.stand = Stand::Running {
                                 label: i18n::text_with(
-                                    "devices-step-checking",
+                                    "together-step-checking",
                                     [("version", row.target.to.as_str().into())],
                                 ),
                                 done: 0.8,
@@ -535,9 +534,9 @@ impl Run {
                 };
                 if now.saturating_duration_since(since) >= wait {
                     let why = if row.lost {
-                        RESULT_LOST.to_owned()
+                        crate::state::result_lost().into_owned()
                     } else {
-                        i18n::text("devices-not-answered").into_owned()
+                        i18n::text("together-not-answered").into_owned()
                     };
                     row.fail_to_start(&why);
                     continue;
@@ -547,7 +546,7 @@ impl Run {
                 row.request = None;
                 row.gave_up = true;
                 row.stand = Stand::Failed(i18n::text_with(
-                    "devices-timed-out",
+                    "together-timed-out",
                     [("version", row.target.to.as_str().into())],
                 ));
             }
@@ -607,7 +606,7 @@ impl Run {
 /// It is not registered any more.
 fn gone(row: &mut Row) {
     row.gave_up = true;
-    row.stand = Stand::Failed(i18n::text("devices-gone").into_owned());
+    row.stand = Stand::Failed(i18n::text("together-gone").into_owned());
 }
 
 fn follow_hub(row: &mut Row, server: &ServerInfo) {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::bulk_update::WAIT;
 use gasho_gpui::devices_cards::{Summary, SummaryMark};
-use gasho_gpui::state::{ClientToHub, LatestVersions, MachineInfo, Machines, RESULT_LOST, SenjuInfo};
+use gasho_gpui::state::{ClientToHub, LatestVersions, MachineInfo, Machines, SenjuInfo, result_lost};
 use gasho_gpui::trial::update_together::{
     ANSWER_WAIT, AppStand, End, Kind, Run, SENJU_ANSWER_WAIT, Stand, Target, names, senju_targets, senju_update_to,
     summary, targets,
@@ -575,7 +575,7 @@ fn the_run_goes_on_while_the_gasho_server_restarts_and_follows_the_rest_once_con
         Stand::Running { .. }
     ));
     run.observe(&machines, true, None, later + ANSWER_WAIT);
-    let why = format!("1.134.0 への更新を始められませんでした。{RESULT_LOST}");
+    let why = format!("1.134.0 への更新を始められませんでした。{}", result_lost());
     assert_eq!(stand(&run, &Kind::Daemon("studio".into())), Stand::Failed(why.clone()));
     assert_eq!(run.gave_up(), [(Kind::Daemon("studio".into()), why)]);
     assert!(matches!(

@@ -14,7 +14,7 @@ use std::time::Duration;
 use gasho_gpui::bulk_update::{self, UpdateTarget};
 use gasho_gpui::devices_cards::{CardNote, Mark, Summary, Tone};
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, CommandResult, NOT_CONNECTED, SenjuInfo};
+use gasho_gpui::state::{ClientToHub, CommandResult, SenjuInfo, not_connected};
 use gasho_gpui::trial::update_together::{self as together, AppStand, End, Kind, Run, Stand, Target};
 use gpui::{
     AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement, KeyDownEvent, MouseButton,
@@ -280,7 +280,7 @@ fn start(root: &mut Root, targets: Vec<Target>, cx: &mut Context<Root>) {
 fn send(root: &mut Root, target: &Target) -> Result<String, String> {
     let request_id = root.request_id();
     let Screen::Connected(live) = &root.screen else {
-        return Err(NOT_CONNECTED.into());
+        return Err(not_connected().into_owned());
     };
     let version = target.to.clone();
     let message = match &target.kind {
@@ -318,7 +318,7 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
         let sent = if online {
             send(root, &target)
         } else {
-            Err(NOT_CONNECTED.to_owned())
+            Err(not_connected().into_owned())
         };
         let Some(active) = &mut root.devices.together.active else {
             return;
@@ -442,7 +442,7 @@ pub(in crate::ui) fn senju_update_items(live: &Live, id: &str, running: bool) ->
         return vec![];
     };
     vec![CardItem {
-        label: i18n::text_with("devices-senju-update", [("version", to.as_str().into())]),
+        label: i18n::text_with("together-senju-update", [("version", to.as_str().into())]),
         action: (!running).then(|| {
             MenuAction::DeviceUpdate(UpdateTarget {
                 machine: Some(id.to_owned()),
@@ -491,7 +491,7 @@ pub(in crate::ui) fn senju_update_notes(live: &Live, devices: &Devices, senju: &
             (senju.version.as_deref()).is_none_or(|v| bulk_update::version_key(to) > bulk_update::version_key(v))
         });
     if newer && !update.can_update {
-        let why = (update.reason.clone()).unwrap_or_else(|| i18n::text("devices-senju-cannot").into_owned());
+        let why = (update.reason.clone()).unwrap_or_else(|| i18n::text("together-senju-cannot").into_owned());
         return vec![said(Tone::Muted, why)];
     }
     vec![]
@@ -499,12 +499,12 @@ pub(in crate::ui) fn senju_update_notes(live: &Live, devices: &Devices, senju: &
 
 /// What the dialog of one update says last: that Gasho cannot be used until it is done. Going back goes as before.
 pub(in crate::ui) fn update_lock_line(back: bool) -> Option<String> {
-    (!back).then(|| i18n::text("devices-ask-lock").into_owned())
+    (!back).then(|| i18n::text("together-ask-lock").into_owned())
 }
 
 /// The words of 「更新する」.
 fn run_label() -> SharedString {
-    i18n::text("devices-ask-run").into_owned().into()
+    i18n::text("together-ask-run").into_owned().into()
 }
 
 /// What the dialog asks before several are updated at once, or a Senju alone: its title, its body, and its button.
@@ -523,13 +523,13 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
     if let [target] = ask.targets.as_slice() {
         let to = target.to.as_str();
         let title = i18n::text_with(
-            "devices-ask-senju",
+            "together-ask-senju",
             [("name", target.name.as_str().into()), ("version", to.into())],
         );
         let body = lines(vec![
-            i18n::text_with("devices-ask-senju-does", [("version", to.into())]),
-            i18n::text("devices-ask-senju-meanwhile").into_owned(),
-            i18n::text("devices-ask-lock").into_owned(),
+            i18n::text_with("together-ask-senju-does", [("version", to.into())]),
+            i18n::text("together-ask-senju-meanwhile").into_owned(),
+            i18n::text("together-ask-lock").into_owned(),
         ])
         .mt_2()
         .tw_text_sm()
@@ -539,9 +539,9 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
     let count = ask.targets.len();
     let to = together::highest_to(&ask.targets);
     let title = if ask.targets.iter().all(|target| target.to == to) {
-        i18n::text_with("devices-ask-all-to", [("count", count.into()), ("version", to.into())])
+        i18n::text_with("together-ask-all-to", [("count", count.into()), ("version", to.into())])
     } else {
-        i18n::text_with("devices-ask-all", [("count", count.into())])
+        i18n::text_with("together-ask-all", [("count", count.into())])
     };
     let list = div()
         .flex()
@@ -559,7 +559,7 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
             let versions = match changes_url(target) {
                 Some(url) => versions
                     .cursor_pointer()
-                    .tooltip(tooltip::text(i18n::text("devices-ask-changes").into_owned()))
+                    .tooltip(tooltip::text(i18n::text("together-ask-changes").into_owned()))
                     .hover_now(|s| s.underline().text_color(FOREGROUND()))
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element(),
@@ -575,12 +575,12 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
             let inputs = (inputs > 0).then(|| {
                 div()
                     .debug_selector(move || format!("update-all-inputs-{i}"))
-                    .child(i18n::text_with("devices-ask-inputs", [("count", inputs.into())]))
+                    .child(i18n::text_with("together-ask-inputs", [("count", inputs.into())]))
             });
             let requests = (requests > 0).then(|| {
                 div()
                     .debug_selector(move || format!("update-all-requests-{i}"))
-                    .child(i18n::text_with("devices-ask-requests", [("count", requests.into())]))
+                    .child(i18n::text_with("together-ask-requests", [("count", requests.into())]))
             });
             div()
                 .flex()
@@ -613,11 +613,11 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
                 .children([inputs, requests].into_iter().flatten().map(|waits| waits.tw_text_xs()))
         }));
     let mut says = vec![
-        i18n::text("devices-ask-together").into_owned(),
-        i18n::text("devices-ask-back").into_owned(),
+        i18n::text("together-ask-together").into_owned(),
+        i18n::text("together-ask-back").into_owned(),
     ];
     if ask.targets.iter().any(|target| target.kind == Kind::App) {
-        says.push(i18n::text("devices-ask-app-last").into_owned());
+        says.push(i18n::text("together-ask-app-last").into_owned());
     }
     let body = div()
         .mt(px(14.))
@@ -757,38 +757,38 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                 [one] => {
                     // With no space after a name that does not end in Latin letters.
                     let id = if together::follows_closely(&one.name) {
-                        "devices-lock-title-one-close"
+                        "together-lock-title-one-close"
                     } else {
-                        "devices-lock-title-one"
+                        "together-lock-title-one"
                     };
                     i18n::text_with(id, [("name", one.name.as_str().into())])
                 }
-                _ => i18n::text_with("devices-lock-title", [("count", total.into())]),
+                _ => i18n::text_with("together-lock-title", [("count", total.into())]),
             };
-            (title, Some(i18n::text("devices-lock-sub").into_owned()))
+            (title, Some(i18n::text("together-lock-sub").into_owned()))
         }
         Phase::Done => (
-            i18n::text_with("devices-lock-done", [("version", highest.as_str().into())]),
+            i18n::text_with("together-lock-done", [("version", highest.as_str().into())]),
             None,
         ),
         Phase::Leaving => (
-            i18n::text_with("devices-lock-leaving", [("version", app_to.as_str().into())]),
+            i18n::text_with("together-lock-leaving", [("version", app_to.as_str().into())]),
             None,
         ),
         Phase::Ready => {
             let sub = if root.unsaved_files(cx) {
-                "devices-lock-ready-sub-files"
+                "together-lock-ready-sub-files"
             } else {
-                "devices-lock-ready-sub"
+                "together-lock-ready-sub"
             };
             (
-                i18n::text_with("devices-lock-ready", [("version", app_to.as_str().into())]),
+                i18n::text_with("together-lock-ready", [("version", app_to.as_str().into())]),
                 Some(i18n::text(sub).into_owned()),
             )
         }
         Phase::Failed { count, .. } => (
-            i18n::text_with("devices-lock-failed", [("version", highest.as_str().into())]),
-            Some(i18n::text_with("devices-lock-failed-sub", [("count", count.into())])),
+            i18n::text_with("together-lock-failed", [("version", highest.as_str().into())]),
+            Some(i18n::text_with("together-lock-failed-sub", [("count", count.into())])),
         ),
     };
     let counted = (total > 1 && active.phase == Phase::Running).then(|| {
@@ -842,15 +842,15 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                 Stand::Ready => {
                     let to = target.to.as_str();
                     let step = if active.phase == Phase::Leaving {
-                        i18n::text_with("devices-step-leaving", [("version", to.into())])
+                        i18n::text_with("together-step-leaving", [("version", to.into())])
                     } else if ended {
-                        i18n::text_with("devices-step-ready", [("version", to.into())])
+                        i18n::text_with("together-step-ready", [("version", to.into())])
                     } else {
-                        i18n::text("devices-step-waiting").into_owned()
+                        i18n::text("together-step-waiting").into_owned()
                     };
                     (step, None, false)
                 }
-                Stand::Done => (i18n::text("devices-step-done").into_owned(), None, false),
+                Stand::Done => (i18n::text("together-step-done").into_owned(), None, false),
                 Stand::Failed(why) => (why.clone(), None, true),
             };
             let mark = match (done, failed) {
@@ -934,9 +934,9 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
             .gap_2()
             .children(buttons.into_iter().map(|(press, focus)| {
                 let (id, label) = match (press, active.phase) {
-                    (Press::Reopen, _) => ("update-lock-reopen", "devices-lock-reopen"),
-                    (Press::Dismiss, Phase::Ready) => ("update-lock-later", "devices-lock-later"),
-                    (Press::Dismiss, _) => ("update-lock-close", "devices-lock-close"),
+                    (Press::Reopen, _) => ("update-lock-reopen", "together-lock-reopen"),
+                    (Press::Dismiss, Phase::Ready) => ("update-lock-later", "together-lock-later"),
+                    (Press::Dismiss, _) => ("update-lock-close", "together-lock-close"),
                 };
                 let label = i18n::text(label).into_owned();
                 let button = match press {

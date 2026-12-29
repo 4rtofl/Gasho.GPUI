@@ -7,6 +7,7 @@ use gasho_gpui::dashboard::{
     recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
     tokens_period, waiting_count, waiting_label,
 };
+use gasho_gpui::i18n::{ENGLISH, use_language_on_this_thread};
 use gasho_gpui::state::{
     BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionProfile,
     SessionStatus, TokenUsage,
@@ -254,6 +255,40 @@ fn writes_numbers_in_japanese_at_a_glance() {
 }
 
 #[test]
+fn numbers_at_a_glance_are_in_the_units_of_the_language() {
+    use_language_on_this_thread(&ENGLISH);
+    for (n, said) in [
+        (999, "999"),
+        (1_847, "1.8K"),
+        (75_808, "75.8K"),
+        (999_999, "1M"),
+        (12_345_678, "12.3M"),
+        (1_200_000_000, "1.2B"),
+        (3_000_000_000_000, "3T"),
+    ] {
+        assert_eq!(compact(n), said);
+    }
+}
+
+// What gasho-daemon marks an answer with chooses the words: a mark this app does not know has no text after it, in any
+// language.
+#[test]
+fn an_operation_is_told_by_its_mark_in_either_language() {
+    let told = |summary: &str| {
+        operation_text(&MachineHookEvent {
+            event: "Gasho:permission.answer".into(),
+            summary: Some(summary.into()),
+            ..MachineHookEvent::default()
+        })
+    };
+    assert_eq!(told("[allow] Bash npm test"), "許可：Bash npm test");
+    assert_eq!(told("[new] Bash npm test"), "権限の確認に回答");
+    use_language_on_this_thread(&ENGLISH);
+    assert_eq!(told("[allow] Bash npm test"), "Allowed: Bash npm test");
+    assert_eq!(told("[new] Bash npm test"), "Answered a permission request");
+}
+
+#[test]
 fn writes_shares_with_one_decimal_and_never_a_small_one_as_zero() {
     assert_eq!(share(1, 2), "50%");
     assert_eq!(share(1, 3), "33.3%");
@@ -284,10 +319,10 @@ fn memory_turns_amber_from_80_and_red_from_90_percent() {
     assert_eq!(meter(12.7).level, MemoryLevel::Normal);
     let caution = meter(12.8);
     assert_eq!((caution.percent, caution.level), (80, MemoryLevel::Caution));
-    assert_eq!(caution.level.word(), Some("注意"));
+    assert_eq!(caution.level.word().as_deref(), Some("注意"));
     let warning = meter(14.4);
     assert_eq!((warning.percent, warning.level), (90, MemoryLevel::Warning));
-    assert_eq!(warning.level.word(), Some("警告"));
+    assert_eq!(warning.level.word().as_deref(), Some("警告"));
     assert_eq!(meter(20.).percent, 100);
 }
 

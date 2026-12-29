@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::state::{AgentDefaultField, CLAUDE, CatalogModel, agent_name};
 use gpui::{
@@ -86,8 +87,8 @@ impl Offers {
         }
         let Some(catalog) = default_catalog(machines) else {
             let fable = offers_fable(machines);
-            let aliases = (model::MODELS.into_iter()).filter(|&(id, ..)| id != "default" && (id != "fable" || fable));
-            return all(aliases.map(|(id, name, _)| Offer::new(id, name, id)).collect());
+            let aliases = (model::MODELS.into_iter()).filter(|m| m.id != "default" && (m.id != "fable" || fable));
+            return all(aliases.map(|m| Offer::new(m.id, &m.name(), m.id)).collect());
         };
         let offer = |m: &CatalogModel| {
             let name = Some(&m.display_name).filter(|name| !name.is_empty());
@@ -243,7 +244,7 @@ impl Root {
 pub(super) fn button(agent: &'static str, offers: &Offers, pending: bool, page: &Page, cx: &Context<Root>) -> Div {
     let current = saved(agent, page.live);
     let label = current.map_or_else(
-        || "モデルを選ぶ".to_owned(),
+        || i18n::text("settings-defaults-pick-model").into(),
         |value| name(agent, value, offers, page.live),
     );
     let open = (page.settings.modal.open.as_ref())
@@ -342,7 +343,7 @@ fn under_the_button(rows: AnyElement, cx: &Context<Root>) -> AnyElement {
 }
 
 fn from_the_bottom(agent: &'static str, rows: AnyElement, cx: &Context<Root>) -> AnyElement {
-    let title = format!("{} のモデル", agent_name(agent));
+    let title = i18n::text_with("settings-defaults-models", [("agent", agent_name(agent).into())]);
     sheet(
         "model-list",
         div()
@@ -417,7 +418,7 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                             .pb_1()
                             .tw_text_xs()
                             .text_color(MUTED_FG())
-                            .child("その他のモデル"),
+                            .child(i18n::text("settings-more-models")),
                     )
                 })
                 .child(row)

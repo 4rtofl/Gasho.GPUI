@@ -11,6 +11,7 @@
 
 use egpui::PromptToolButton;
 use gasho_gpui::attachment;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{
@@ -33,7 +34,7 @@ thread_local! {
 }
 
 /// Why no file is attached to a shell command.
-pub(super) const NO_FILES_IN_SHELL: &str = "シェルのコマンドには添付できません";
+pub(super) const NO_FILES_IN_SHELL: &str = "composer-attach-not-to-shell";
 
 /// What choosing an item does.
 pub(super) type Run = fn(&mut Root, &mut Window, &mut Context<Root>);
@@ -56,12 +57,12 @@ pub(super) struct PlusItem {
 pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, added: &[PlusItem]) -> Vec<PlusItem> {
     let attach = allow_attachments.then(|| PlusItem {
         id: "attach",
-        label: "ファイルを添付".into(),
+        label: i18n::text("composer-attach").into(),
         icon: "paperclip",
         disabled: if shell {
-            Some(NO_FILES_IN_SHELL.into())
+            Some(i18n::text(NO_FILES_IN_SHELL).into())
         } else if attachments >= attachment::MAX_FILES {
-            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
+            Some(attachment::too_many_files().into())
         } else {
             None
         },
@@ -85,7 +86,7 @@ pub(super) fn render(
             div()
                 .id("plus-menu-tip")
                 .flex_none()
-                .tooltip(super::tooltip::text("ファイルを添付など"))
+                .tooltip(super::tooltip::text(i18n::text("composer-plus-tip")))
                 .child(
                     PromptToolButton::new("plus-menu-button")
                         .disabled(!enabled)

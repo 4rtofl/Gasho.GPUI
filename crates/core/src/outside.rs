@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
 use crate::state::{MachineInfo, SessionInfo};
 
 /// Maximum number of worktrees kept in the dismissed list (`MAX = 100` on gasho-web).
@@ -94,9 +95,7 @@ impl OutsideDismissed {
 
 /// Banner notice shown after `session.end` succeeds, matching gasho-web's `EndDialog`.
 pub fn end_notice(ended_count: usize, warning: Option<&str>) -> String {
-    let base = format!(
-        "{ended_count} 件の会話の Claude Code を終了しました。タブの左の過去の会話から、Gasho で開き直せます。"
-    );
+    let base = i18n::text_with("devices-outside-ended", [("count", i18n::plain(ended_count))]);
     match warning.map(str::trim).filter(|w| !w.is_empty()) {
         Some(w) => format!("{base} {w}"),
         None => base,

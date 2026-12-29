@@ -7,10 +7,12 @@
 //! the orchestrator over them; then what each model is good at. Each change is sent at once (`orchestration.set`, the whole of what is set) and shown so at once;
 //! one that was not kept stays as it was made, with why, to be sent again or dropped.
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, MachineInfo, QWEN, RESULT_LOST, agent_name};
+use gasho_gpui::i18n::{self, plain};
+use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, MachineInfo, QWEN, agent_name, result_lost};
 use gasho_gpui::trial::orchestration::orchestrates;
 use gasho_gpui::trial::orchestration::settings::{
     self as kept, Candidate, Commander, Defaults, Known, LEVELS, MAX_CANDIDATES, MAX_NOTE, MAX_ROLE_NAME, MAX_ROLES,
@@ -24,7 +26,7 @@ use gpui::{
 use super::super::accounts::{primary_button, small_button};
 use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt, Hovered};
 use super::super::icons::icon;
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::session_tabs::mark_of;
 use super::super::sortable::{Mode, Sorter, moved};
@@ -38,21 +40,6 @@ use super::{
 
 mod limits;
 
-const ROLES: &str = "役割を受け持つモデル";
-const ROLES_ABOUT: &str = concat!(
-    "司令塔が任せる作業の役割です。上の候補から順に、最初に使えるモデルが受け持ちます。",
-    "どの端末でも同じです。"
-);
-const MODELS: &str = "モデルの特徴";
-const MODELS_ABOUT: &str = "司令塔が、作業を任せるモデルを選ぶときに読みます。どの端末でも同じです。";
-const COMMANDER: &str = "司令塔";
-const COMMANDER_ABOUT: &str = "開始画面で「オーケストレーション」をオンにしたとき、最初に選ぶモデル";
-const ASK_RESET: &str =
-    "オーケストレーションの設定をすべて消して、組込の既定に戻しますか？ 足した役割と、書きかえた特徴も消えます。";
-const OLD_HUB: &str =
-    "この設定を保存できる版の Gasho サーバー（gasho-hub）が要ります。gasho-hub を更新すると、ここで変えられます。";
-const OLD_DAEMON: &str =
-    "この設定に対応した gasho-daemon の working server がありません。gasho-daemon を更新すると、ここで変えられます。";
 /// The width of the column of the names…
 const NAME: f32 = 192.;
 /// …of that of the effort levels, which the candidates' are in too…
@@ -133,7 +120,7 @@ impl Default for Orchestration {
 }
 
 fn not_kept(why: &str) -> SharedString {
-    format!("保存できませんでした：{why}").into()
+    i18n::text_with("orchestration-not-kept", [("why", why.into())]).into()
 }
 
 impl Orchestration {
@@ -164,7 +151,7 @@ impl Orchestration {
 
     pub(super) fn connection_lost(&mut self) {
         if self.pending.take().is_some() {
-            self.error = Some(not_kept(RESULT_LOST));
+            self.error = Some(not_kept(&result_lost()));
         }
     }
 
@@ -176,27 +163,32 @@ impl Orchestration {
 }
 
 /// What gasho-hub keeps and what is built in, or what is to be updated for it to be set.
-fn set_and_built_in(live: &Live) -> Result<(&kept::Settings, &Defaults), &'static str> {
+fn set_and_built_in(live: &Live) -> Result<(&kept::Settings, &Defaults), Cow<'static, str>> {
     let told = live.machines.server.as_ref().and_then(|s| s.orchestration.as_deref());
     Ok((
-        told.ok_or(OLD_HUB)?,
-        kept::defaults(&live.machines.list).ok_or(OLD_DAEMON)?,
+        told.ok_or_else(|| i18n::text("orchestration-old-hub"))?,
+        kept::defaults(&live.machines.list).ok_or_else(|| i18n::text("orchestration-old-daemon"))?,
     ))
 }
 
 /// What the category's row says it is set to.
 pub(in crate::ui) fn summary(live: &Live) -> String {
     match set_and_built_in(live) {
-        Ok((told, defaults)) => format!(
-            "役割 {} 個・{}",
-            told.roles_over(defaults).len(),
-            if told.is_empty() {
-                "組込のまま"
+        Ok((told, defaults)) => {
+            let changed = i18n::text(if told.is_empty() {
+                "orchestration-value-built-in"
             } else {
-                "変更あり"
-            }
-        ),
-        Err(_) => "更新が要ります".to_owned(),
+                "orchestration-value-changed"
+            });
+            i18n::text_with(
+                "orchestration-value",
+                [
+                    ("count", plain(told.roles_over(defaults).len())),
+                    ("changed", changed.into()),
+                ],
+            )
+        }
+        Err(_) => i18n::text("orchestration-needs-update").into(),
     }
 }
 
@@ -233,8 +225,8 @@ impl Root {
                 let timeout = cx.spawn(async move |this, cx| {
                     timer.await;
                     this.update(cx, |this, cx| {
-                        let none = Some("応答がありませんでした。");
-                        if this.settings.orchestration.answered(&id, none) {
+                        let none = i18n::text("common-no-reply");
+                        if this.settings.orchestration.answered(&id, Some(&none)) {
                             cx.notify();
                         }
                     })
@@ -311,7 +303,7 @@ impl Root {
     fn show_new_role(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.orchestration.new_role = on.then(|| {
             let name = cx.new(|cx| {
-                TextInput::new(false, "", "役割の名前（例：翻訳）", cx)
+                TextInput::new(false, "", Placeholder::Text("orchestration-role-new-name"), cx)
                     .field()
                     .pass_tab()
                     .max_len(MAX_ROLE_NAME)
@@ -351,13 +343,13 @@ impl Root {
         let Some(new) = &mut state.new_role else { return };
         let name = new.name.read(cx).text().trim().to_owned();
         new.error = if name.is_empty() {
-            Some("役割の名前を入れてください。".into())
+            Some(i18n::text("orchestration-role-no-name").into())
         } else if there.iter().any(|role| role.name == name) {
-            Some(format!("「{name}」は、もうあります。").into())
+            Some(i18n::text_with("orchestration-role-there", [("name", name.as_str().into())]).into())
         } else if new.first.is_none() {
-            Some("受け持つモデルを選んでください。".into())
+            Some(i18n::text("orchestration-role-pick-model").into())
         } else if full {
-            Some(format!("変えた役割と足した役割は、合わせて {MAX_ROLES} 個までです。").into())
+            Some(i18n::text_with("orchestration-role-too-many", [("max", plain(MAX_ROLES))]).into())
         } else {
             None
         };
@@ -379,10 +371,12 @@ impl Root {
             return;
         };
         let profile = self.settings.orchestration.shown(told).profile(defaults, of);
-        let (tags, note) = profile.map_or_else(Default::default, |p| (p.tags.join("、"), p.note.clone()));
+        let (tags, note) = profile.map_or_else(Default::default, |p| (i18n::listed(&p.tags), p.note.clone()));
         let mut field = |wraps: bool, text: &str, placeholder: &'static str, max: Option<usize>| {
             let field = cx.new(|cx| {
-                let field = TextInput::new(wraps, text, placeholder, cx).field().pass_tab();
+                let field = TextInput::new(wraps, text, Placeholder::Text(placeholder), cx)
+                    .field()
+                    .pass_tab();
                 match max {
                     Some(max) => field.max_len(max),
                     None => field,
@@ -400,8 +394,8 @@ impl Root {
             });
             (field, heard)
         };
-        let (tags, tags_heard) = field(false, &tags, "例：高速、調査", None);
-        let (note, note_heard) = field(true, &note, "例：Rust のレビューが得意", Some(MAX_NOTE));
+        let (tags, tags_heard) = field(false, &tags, "orchestration-tags-example", None);
+        let (note, note_heard) = field(true, &note, "orchestration-note-example", Some(MAX_NOTE));
         window.focus(&tags.focus_handle(cx), cx);
         self.settings.orchestration.editing = Some(Editing {
             of: of.clone(),
@@ -427,9 +421,9 @@ impl Root {
         let note = editing.note.read(cx).text().split_whitespace().collect::<Vec<_>>();
         let note = note.join(" ");
         editing.error = if tags.len() > MAX_TAGS {
-            Some(format!("得意なことは {MAX_TAGS} 個までです。").into())
+            Some(i18n::text_with("orchestration-tags-too-many", [("max", plain(MAX_TAGS))]).into())
         } else if tags.iter().any(|tag| tag.encode_utf16().count() > MAX_TAG) {
-            Some(format!("得意なことは、1 つ {MAX_TAG} 文字までです。").into())
+            Some(i18n::text_with("orchestration-tag-too-long", [("max", plain(MAX_TAG))]).into())
         } else {
             None
         };
@@ -579,7 +573,7 @@ impl Drawn<'_> {
             .child(input.clone())
     }
 
-    /// A section of the category, the 「i」 beside its title saying what it is `about`.
+    /// A section of the category, the 「i」 beside its title saying what it is `about`; both are ids of texts.
     fn section(
         &self,
         key: &str,
@@ -590,11 +584,11 @@ impl Drawn<'_> {
     ) -> Div {
         // The 「i」 keeps where it is itself.
         self.stop(format!("info-tip-settings-{key}"));
-        let title = (Some(glyph), title.into());
+        let title = (Some(glyph), i18n::text(title).into());
         headed(
             key.to_owned(),
             title,
-            Some(about.into()),
+            Some(i18n::text(about).into()),
             action,
             notes,
             self.settings,
@@ -602,7 +596,7 @@ impl Drawn<'_> {
         )
     }
 
-    /// A button of a card, as those of the headings'.
+    /// A button of a card, as those of the headings'; `label` and `title` are ids of texts.
     fn button(
         &self,
         id: String,
@@ -616,8 +610,8 @@ impl Drawn<'_> {
         let button = heading_button(
             id.clone(),
             glyph,
-            label,
-            title,
+            label.map(|label| i18n::text(label).into()),
+            title.map(|title| i18n::text(title).into()),
             secondary,
             act,
             id.to_string(),
@@ -661,24 +655,33 @@ impl Drawn<'_> {
                 .debug_selector(|| "orchestration-unkept".into())
                 .child(div().text_color(DESTRUCTIVE()).child(why.clone()))
                 .child(
-                    div().text_color(MUTED_FG()).child(
-                        "ここに出ているのは、まだ保存していない中身です。ほかの端末と gasho-daemon は、前の設定のままです。",
-                    ),
+                    div()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("orchestration-not-saved-yet")),
                 )
                 .child(
                     choices()
-                        .child(self.focusable(
-                            "orchestration-discard",
-                            small_button("orchestration-discard", "変更を捨てる", None, true)
-                                .debug_selector(|| "orchestration-discard".into())
-                                .on_click(self.cx.listener(|this, _, _, cx| this.discard_orchestration(cx))),
-                        ))
-                        .child(self.focusable(
-                            "orchestration-retry",
-                            primary_button("orchestration-retry", "もう一度保存", None, true)
+                        .child(
+                            self.focusable(
+                                "orchestration-discard",
+                                small_button("orchestration-discard", i18n::text("orchestration-discard"), None, true)
+                                    .debug_selector(|| "orchestration-discard".into())
+                                    .on_click(self.cx.listener(|this, _, _, cx| this.discard_orchestration(cx))),
+                            ),
+                        )
+                        .child(
+                            self.focusable(
+                                "orchestration-retry",
+                                primary_button(
+                                    "orchestration-retry",
+                                    i18n::text("orchestration-save-again"),
+                                    None,
+                                    true,
+                                )
                                 .debug_selector(|| "orchestration-retry".into())
                                 .on_click(self.cx.listener(|this, _, _, cx| this.retry_orchestration(cx))),
-                        )),
+                            ),
+                        ),
                 ),
         )
     }
@@ -709,7 +712,7 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         Err(update) => {
             return vec![card(
                 "orchestration-update".to_owned(),
-                "更新が要ります".into(),
+                i18n::text("orchestration-needs-update").into(),
                 None,
                 None,
                 notes([div().tw_text_xs().text_color(MUTED_FG()).child(update)]),
@@ -815,14 +818,20 @@ fn field_label(text: impl Into<SharedString>) -> Div {
 /// What the columns have, over the roles.
 fn columns_head(wide: bool) -> Div {
     let (name, model) = if wide {
-        ("役割", Some("受け持つモデル"))
+        ("orchestration-role", Some("orchestration-role-model"))
     } else {
-        ("役割と受け持つモデル", None)
+        ("orchestration-role-and-model", None)
     };
-    columns(name, model.map(|model| div().child(model)), "Effort", None::<Div>, wide)
-        .h(px(32.))
-        .tw_text_xs()
-        .text_color(MUTED_FG())
+    columns(
+        i18n::text(name),
+        model.map(|model| div().child(i18n::text(model))),
+        "Effort",
+        None::<Div>,
+        wide,
+    )
+    .h(px(32.))
+    .tw_text_xs()
+    .text_color(MUTED_FG())
 }
 
 fn roles_card(drawn: &Drawn) -> Div {
@@ -832,7 +841,7 @@ fn roles_card(drawn: &Drawn) -> Div {
             .button(
                 "orchestration-reset".to_owned(),
                 "rotate-ccw",
-                Some("初期設定に戻す"),
+                Some("orchestration-reset"),
                 None,
                 true,
                 Some(act(cx, |this, _, cx| this.ask_orchestration_reset(true, cx))),
@@ -840,22 +849,32 @@ fn roles_card(drawn: &Drawn) -> Div {
             .into_any_element()
     });
     let asked = (state.asking && !drawn.set.is_empty()).then(|| {
-        notice().child(ASK_RESET).child(
+        notice().child(i18n::text("orchestration-reset-ask")).child(
             choices()
                 .child(
                     drawn.focusable(
                         "orchestration-reset-dismiss",
-                        small_button("orchestration-reset-dismiss", "やめる", None, true)
-                            .debug_selector(|| "orchestration-reset-dismiss".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_orchestration_reset(false, cx))),
+                        small_button(
+                            "orchestration-reset-dismiss",
+                            i18n::text("common-stop-doing"),
+                            None,
+                            true,
+                        )
+                        .debug_selector(|| "orchestration-reset-dismiss".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.ask_orchestration_reset(false, cx))),
                     ),
                 )
                 .child(
                     drawn.focusable(
                         "orchestration-reset-confirm",
-                        primary_button("orchestration-reset-confirm", "組込の既定に戻す", None, true)
-                            .debug_selector(|| "orchestration-reset-confirm".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.reset_orchestration(cx))),
+                        primary_button(
+                            "orchestration-reset-confirm",
+                            i18n::text("orchestration-reset-confirm"),
+                            None,
+                            true,
+                        )
+                        .debug_selector(|| "orchestration-reset-confirm".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_orchestration(cx))),
                     ),
                 ),
         )
@@ -863,7 +882,13 @@ fn roles_card(drawn: &Drawn) -> Div {
     let roles = drawn.set.roles_over(drawn.defaults);
     let notes = notes(asked.into_iter().chain(drawn.unkept_at(&Place::Roles)));
     drawn
-        .section("orchestration-roles", ("workflow", ROLES), ROLES_ABOUT, reset, notes)
+        .section(
+            "orchestration-roles",
+            ("workflow", "orchestration-roles"),
+            "orchestration-roles-about",
+            reset,
+            notes,
+        )
         .child(commander_row(drawn).mx_2())
         .child(line())
         .child(columns_head(drawn.wide).mx_2())
@@ -877,7 +902,7 @@ const AGENTS: [&str; 4] = [CLAUDE, CODEX, ANTIGRAVITY, QWEN];
 /// 「司令塔」 over the roles: the model the launch form picks as orchestration is switched on.
 fn commander_row(drawn: &Drawn) -> Div {
     let mut picks: Vec<Option<Commander>> = vec![None];
-    let mut options = vec![SelectOption::new("決めない（開始画面で選ぶ）")];
+    let mut options = vec![SelectOption::new(i18n::text("orchestration-commander-none"))];
     for agent in AGENTS.into_iter().filter(|agent| orchestrates(agent)) {
         let of_agent: Vec<&Known> = drawn.known.iter().filter(|k| k.of.agent == agent).collect();
         if of_agent.is_empty() {
@@ -894,7 +919,10 @@ fn commander_row(drawn: &Drawn) -> Div {
             account: k.of.account.clone(),
             model: k.of.account.is_none().then(|| k.of.model.clone()),
         });
-        options.push(SelectOption::new(format!("{}・既定のモデル", agent_name(agent))));
+        options.push(SelectOption::new(model_of(
+            agent,
+            &i18n::text("orchestration-own-model"),
+        )));
         options.extend(of_agent.iter().map(|k| SelectOption::new(full_name(&k.of, &k.name))));
         picks.push(Some(own.clone()));
         picks.extend(models.map(Some));
@@ -912,7 +940,7 @@ fn commander_row(drawn: &Drawn) -> Div {
             let name = set
                 .model
                 .as_ref()
-                .map_or("既定のモデル".to_owned(), |_| drawn.name(&of));
+                .map_or_else(|| i18n::text("orchestration-own-model").into(), |_| drawn.name(&of));
             options.push(SelectOption::new(full_name(&of, &name)));
             // Its agent's default model has no name to be listed by.
             let standing = kept::standing(drawn.machines, &of);
@@ -929,7 +957,10 @@ fn commander_row(drawn: &Drawn) -> Div {
         })
         .small();
     labelled(
-        div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(COMMANDER),
+        div()
+            .tw_text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .child(i18n::text("orchestration-commander")),
         28.,
         div()
             .flex()
@@ -942,7 +973,11 @@ fn commander_row(drawn: &Drawn) -> Div {
                     .child(field),
             )
             .children(why)
-            .child(div().text_color(MUTED_FG()).child(COMMANDER_ABOUT)),
+            .child(
+                div()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("orchestration-commander-about")),
+            ),
         drawn.wide,
     )
     .pt_1()
@@ -952,21 +987,30 @@ fn commander_row(drawn: &Drawn) -> Div {
 /// A model with its agent, as a list of those of every agent has it.
 fn full_name(of: &ModelRef, name: &str) -> String {
     match of.account {
-        Some(_) => format!("{}・{name}（API 接続）", agent_name(&of.agent)),
-        None => format!("{}・{name}", agent_name(&of.agent)),
+        Some(_) => i18n::text_with(
+            "orchestration-model-of-api",
+            [("agent", agent_name(&of.agent).into()), ("model", name.into())],
+        ),
+        None => model_of(&of.agent, name),
     }
+}
+
+fn model_of(agent: &str, name: &str) -> String {
+    i18n::text_with(
+        "orchestration-model-of",
+        [("agent", agent_name(agent).into()), ("model", name.into())],
+    )
 }
 
 /// Why it is not known yet whether `of` can be used.
 fn unread_about(of: &ModelRef) -> String {
-    let agent = agent_name(&of.agent);
-    format!("gasho-daemon は、最初に作業を任せるときに、{agent} のモデルの一覧を読みます")
+    i18n::text_with("orchestration-unread", [("agent", agent_name(&of.agent).into())])
 }
 
 /// An effort level's name, 「推奨」 among them.
-fn effort_name(effort: &str) -> &str {
+fn effort_name(effort: &str) -> Cow<'_, str> {
     if effort == RECOMMENDED {
-        "推奨"
+        i18n::text("orchestration-effort-recommended")
     } else {
         agent_effort(effort).0
     }
@@ -975,27 +1019,33 @@ fn effort_name(effort: &str) -> &str {
 /// What `role` worked on at `effort` says it is: for 「推奨」, the level it is recommended for.
 pub(super) fn role_effort(role: &Role, effort: &str) -> String {
     let Some(recommended) = role.recommended.as_ref().filter(|_| effort == RECOMMENDED) else {
-        return effort_name(effort).to_owned();
+        return effort_name(effort).into();
     };
     let usual = effort_name(&recommended.effort);
     match recommended.hard.as_deref().map(effort_name) {
-        None => usual.to_owned(),
-        Some(hard) => format!("{usual}〜{hard}"),
+        None => usual.into(),
+        Some(hard) => i18n::text_with(
+            "orchestration-effort-range",
+            [("usual", usual.into()), ("hard", hard.into())],
+        ),
     }
 }
 
 /// What `effort` does for `role`.
 fn effort_about(role: &Role, effort: &str) -> String {
     if effort != RECOMMENDED {
-        return "司令塔がどう決めても、この段階で動かします。モデルに無いときは、近い段階にします。".to_owned();
+        return i18n::text("orchestration-effort-fixed-about").into();
     }
     let Some(recommended) = &role.recommended else {
-        return "司令塔が、作業の難しさに合わせて決めます。".to_owned();
+        return i18n::text("orchestration-effort-about").into();
     };
     let usual = effort_name(&recommended.effort);
     match recommended.hard.as_deref().map(effort_name) {
-        None => format!("普段は {usual} です。司令塔が作業に合わせて変えることもあります。"),
-        Some(hard) => format!("普段は {usual}、難しい作業は {hard} です。司令塔が変えることもあります。"),
+        None => i18n::text_with("orchestration-effort-usual-about", [("usual", usual.into())]),
+        Some(hard) => i18n::text_with(
+            "orchestration-effort-range-about",
+            [("usual", usual.into()), ("hard", hard.into())],
+        ),
     }
 }
 
@@ -1009,7 +1059,7 @@ fn level(name: String, set: Option<String>) -> Div {
         .tw_text_xs()
         .text_color(if set.is_some() { FOREGROUND() } else { MUTED_FG() })
         .child(name)
-        .children(set.map(|id| word("固定").debug_selector(move || id)))
+        .children(set.map(|id| word(i18n::text("orchestration-effort-fixed")).debug_selector(move || id)))
 }
 
 /// A row that is pressed to open it, lit under the pointer.
@@ -1033,8 +1083,8 @@ fn role_row(role: &Role, drawn: &Drawn) -> Div {
     let open = state.open.as_ref() == Some(&role.name);
     let id = format!("orchestration-role-{}", role.name);
     let badge = match (role.built_in, role.changed) {
-        (false, _) => Some("独自"),
-        (true, true) => Some("変更あり"),
+        (false, _) => Some(i18n::text("orchestration-role-own")),
+        (true, true) => Some(i18n::text("orchestration-role-changed")),
         (true, false) => None,
     };
     let takes = role.candidates.iter().find(|c| drawn.why(&c.of).is_none());
@@ -1108,9 +1158,20 @@ fn taking(role: &Role, takes: Option<&Candidate>, drawn: &Drawn) -> Div {
             .tw_text_xs()
             .text_color(rgb(AMBER_400))
             .child(icon("triangle-alert", 16., rgb(AMBER_400)))
-            .child(div().min_w_0().truncate().child("いま使えるモデルがありません"));
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(i18n::text("orchestration-role-no-model")),
+            );
     };
-    let passed = (role.candidates.iter()).map_while(|c| Some(format!("{}：{}", drawn.name(&c.of), drawn.why(&c.of)?)));
+    let passed = (role.candidates.iter()).map_while(|c| {
+        let why = drawn.why(&c.of)?;
+        Some(i18n::text_with(
+            "orchestration-passed",
+            [("model", drawn.name(&c.of).into()), ("why", why.into())],
+        ))
+    });
     let said: Vec<String> = passed.chain(drawn.unread(of).then(|| unread_about(of))).collect();
     let id = format!("orchestration-takes-{}-{}", role.name, of.key());
     let others = role.candidates.len() - 1;
@@ -1125,7 +1186,9 @@ fn taking(role: &Role, takes: Option<&Candidate>, drawn: &Drawn) -> Div {
             .when(!said.is_empty(), |b| b.tooltip(tooltip::text(said.join("\n"))))
             .children(mark_of(&of.agent, 16.))
             .child(div().min_w_0().truncate().tw_text_sm().child(drawn.name(of)))
-            .children((others > 0).then(|| word(format!("ほか {others} 個")))),
+            .children(
+                (others > 0).then(|| word(i18n::text_with("orchestration-role-others", [("count", plain(others))]))),
+            ),
     )
 }
 
@@ -1139,7 +1202,7 @@ fn effort_options(
     let offered = LEVELS
         .into_iter()
         .filter(|&level| set == Some(level) || levels.is_none_or(|levels| levels.iter().any(|l| l == level)))
-        .map(|level| (Some(level), effort_name(level).to_owned()));
+        .map(|level| (Some(level), effort_name(level).into_owned()));
     let (ids, options): (Vec<_>, Vec<_>) = (first.into_iter().chain(offered))
         .map(|(id, name)| (id.map(str::to_owned), SelectOption::new(name)))
         .unzip();
@@ -1151,8 +1214,11 @@ fn effort_options(
 fn open_role(role: &Role, drawn: &Drawn) -> Div {
     let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
     let recommended = match &role.recommended {
-        Some(_) => format!("推奨（{}）", role_effort(role, RECOMMENDED)),
-        None => effort_name(RECOMMENDED).to_owned(),
+        Some(_) => i18n::text_with(
+            "orchestration-effort-recommended-of",
+            [("levels", role_effort(role, RECOMMENDED).into())],
+        ),
+        None => effort_name(RECOMMENDED).into(),
     };
     let (ids, options, selected) = effort_options(vec![(Some(RECOMMENDED), recommended)], None, Some(&role.effort));
     let name = role.name.clone();
@@ -1178,7 +1244,7 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
         .filter(|known| !full && role.candidates.iter().all(|c| c.of != known.of))
         .collect();
     let add = (!addable.is_empty()).then(|| {
-        let options = std::iter::once(SelectOption::new("モデルを足す…").disabled())
+        let options = std::iter::once(SelectOption::new(i18n::text("orchestration-candidate-add")).disabled())
             .chain(addable.iter().map(|k| SelectOption::new(full_name(&k.of, &k.name))))
             .collect();
         let models: Vec<ModelRef> = addable.iter().map(|k| k.of.clone()).collect();
@@ -1198,9 +1264,9 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
     let forget = role.changed.then(|| {
         let name = role.name.clone();
         let (glyph, label) = if role.built_in {
-            ("rotate-ccw", "この役割を組込に戻す")
+            ("rotate-ccw", "orchestration-role-reset")
         } else {
-            ("trash-2", "この役割を消す")
+            ("trash-2", "orchestration-role-delete")
         };
         drawn.button(
             "orchestration-forget-role".to_owned(),
@@ -1293,12 +1359,12 @@ fn candidate_row(
             .flex()
             .items_center()
             .px(px(FIELD_PAD))
-            .child(word("Effort なし"))
+            .child(word(i18n::text("settings-no-effort")))
             .into_any_element()
     } else {
         let first = vec![
-            (None, "役割と同じ".to_owned()),
-            (Some(RECOMMENDED), effort_name(RECOMMENDED).to_owned()),
+            (None, i18n::text("orchestration-effort-as-role").into()),
+            (Some(RECOMMENDED), effort_name(RECOMMENDED).into()),
         ];
         let (ids, options, selected) = effort_options(first, efforts, candidate.effort.as_deref());
         let (role, of) = (role.name.clone(), of.clone());
@@ -1319,7 +1385,7 @@ fn candidate_row(
     // Its own level shows also at rest, where its field has it.
     let own = candidate.effort.as_deref().filter(|_| !shown).map(|effort| {
         let set = (effort != RECOMMENDED).then(|| id("candidate-effort-set"));
-        level(effort_name(effort).to_owned(), set)
+        level(effort_name(effort).into(), set)
             .absolute()
             .top_0()
             .left_0()
@@ -1346,7 +1412,7 @@ fn candidate_row(
             let (role, keys) = (role.name.clone(), moved(keys, at, to));
             act(cx, move |this, _, cx| this.order_candidates(&role, &keys, cx))
         });
-        let button = step_button(id(part), glyph, title, step, drawn.settings, cx);
+        let button = step_button(id(part), glyph, i18n::text(title).into(), step, drawn.settings, cx);
         drawn.place(id(part), div().flex_none()).child(button)
     };
     let steps_id = id(if shown { "controls-shown" } else { "controls" });
@@ -1355,11 +1421,11 @@ fn candidate_row(
             .debug_selector(move || steps_id)
             .flex_none()
             .flex()
-            .child(step("up", "chevron-up", "上へ", at.checked_sub(1)))
+            .child(step("up", "chevron-up", "settings-move-up", at.checked_sub(1)))
             .child(step(
                 "down",
                 "chevron-down",
-                "下へ",
+                "settings-move-down",
                 (at + 1 < keys.len()).then_some(at + 1),
             )),
     );
@@ -1370,7 +1436,14 @@ fn candidate_row(
             this.change_candidates(&role, cx, |candidates| candidates.retain(|c| c.of != of))
         })
     });
-    let remove = step_button(id("remove"), "x", "候補から外す", remove, drawn.settings, cx);
+    let remove = step_button(
+        id("remove"),
+        "x",
+        i18n::text("orchestration-candidate-remove").into(),
+        remove,
+        drawn.settings,
+        cx,
+    );
     let remove = drawn.place(id("remove"), div()).child(remove);
     let remove = reveal(div().flex_none().child(remove));
 
@@ -1383,7 +1456,7 @@ fn candidate_row(
     let (note_id, note, about) = match &why {
         Some(why) => (id("why"), why.clone(), Some(why.clone())),
         None if drawn.unread(of) => {
-            let note = "使えるかは、まだ分かりません".to_owned();
+            let note = i18n::text("orchestration-unread-short").into();
             (id("unread"), note, Some(unread_about(of)))
         }
         None => (id("agent"), agent_label(of), None),
@@ -1470,7 +1543,7 @@ fn candidate_row(
 /// Whose model it is, beside its name.
 pub(in crate::ui) fn agent_label(of: &ModelRef) -> String {
     match of.account {
-        Some(_) => format!("{} の API 接続", agent_name(&of.agent)),
+        Some(_) => i18n::text_with("orchestration-api-of", [("agent", agent_name(&of.agent).into())]),
         None => agent_name(&of.agent).to_owned(),
     }
 }
@@ -1482,13 +1555,13 @@ fn new_role(drawn: &Drawn) -> Div {
         return div().flex().child(drawn.button(
             "orchestration-new-role".to_owned(),
             "plus",
-            Some("役割を足す"),
+            Some("orchestration-role-new"),
             None,
             true,
             Some(act(cx, |this, window, cx| this.show_new_role(true, window, cx))),
         ));
     };
-    let options = std::iter::once(SelectOption::new("受け持つモデル…").disabled())
+    let options = std::iter::once(SelectOption::new(i18n::text("orchestration-role-new-model")).disabled())
         .chain(drawn.known.iter().map(|k| SelectOption::new(full_name(&k.of, &k.name))))
         .collect();
     let models: Vec<ModelRef> = drawn.known.iter().map(|k| k.of.clone()).collect();
@@ -1527,7 +1600,7 @@ fn new_role(drawn: &Drawn) -> Div {
                 .child(drawn.button(
                     "orchestration-new-role-add".to_owned(),
                     "plus",
-                    Some("足す"),
+                    Some("orchestration-role-new-add"),
                     None,
                     true,
                     Some(act(cx, |this, _, cx| this.add_role(cx))),
@@ -1536,7 +1609,7 @@ fn new_role(drawn: &Drawn) -> Div {
                     "orchestration-new-role-dismiss".to_owned(),
                     "x",
                     None,
-                    Some("やめる"),
+                    Some("common-stop-doing"),
                     false,
                     Some(act(cx, |this, window, cx| this.show_new_role(false, window, cx))),
                 )),
@@ -1564,9 +1637,9 @@ fn models_card(drawn: &Drawn) -> Div {
     let folded = others.iter().filter(|of| folds(of)).count();
     let more = (folded > 0).then(|| {
         let label = if all {
-            "いま使えないモデルをたたむ".to_owned()
+            i18n::text("orchestration-models-fold").into()
         } else {
-            format!("いま使えないモデル {folded} 個も出す")
+            i18n::text_with("orchestration-models-show-all", [("count", plain(folded))])
         };
         let id = "orchestration-all-models";
         div().flex().child(
@@ -1581,7 +1654,13 @@ fn models_card(drawn: &Drawn) -> Div {
     let last = more.is_none();
     let notes = notes(drawn.unkept_at(&Place::Models));
     drawn
-        .section("orchestration-models", ("tag", MODELS), MODELS_ABOUT, None, notes)
+        .section(
+            "orchestration-models",
+            ("tag", "orchestration-models"),
+            "orchestration-models-about",
+            None,
+            notes,
+        )
         .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
         .children(more.map(foot))
 }
@@ -1601,8 +1680,8 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
         // Its fields say it.
         None if open => (String::new(), SUBTLE_FG()),
         None if !note.is_empty() => (note.to_owned(), MUTED_FG()),
-        None if !tags.is_empty() => (tags.join("、"), MUTED_FG()),
-        None => ("特徴はまだ書かれていません".to_owned(), SUBTLE_FG()),
+        None if !tags.is_empty() => (i18n::listed(tags), MUTED_FG()),
+        None => (i18n::text("orchestration-models-none").into(), SUBTLE_FG()),
     };
     let name = div()
         .flex()
@@ -1633,8 +1712,8 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
         .gap_2()
         .px_2()
         .child(first)
-        .children(of.account.is_some().then(|| word("API 接続")))
-        .children(set.then(|| word("変更あり")))
+        .children(of.account.is_some().then(|| word(i18n::text("accounts-api"))))
+        .children(set.then(|| word(i18n::text("orchestration-role-changed"))))
         .child(
             div()
                 .flex_none()
@@ -1667,24 +1746,24 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
     let cx = drawn.cx;
     let field = |label: &'static str, id: &'static str, input: &Entity<TextInput>| {
         let input = div().flex().flex_col().child(drawn.field(id, input));
-        labelled(field_label(label), 34., input, drawn.wide)
+        labelled(field_label(i18n::text(label)), 34., input, drawn.wide)
     };
     let unread = drawn.unread(&editing.of).then(|| unread_about(&editing.of));
     let of = editing.of.clone();
     let built_in = drawn.defaults.models.iter().any(|p| p.of == of);
-    let forget = if built_in { "組込に戻す" } else { "特徴を消す" };
+    let forget = i18n::text(if built_in {
+        "orchestration-model-reset"
+    } else {
+        "orchestration-model-clear"
+    });
     div()
         .flex()
         .flex_col()
         .gap_3()
         .pt_1()
         .pb_3()
-        .child(field(
-            "得意なこと（、で区切ります）",
-            "orchestration-model-tags",
-            &editing.tags,
-        ))
-        .child(field("メモ", "orchestration-model-note", &editing.note))
+        .child(field("orchestration-tags", "orchestration-model-tags", &editing.tags))
+        .child(field("orchestration-note", "orchestration-model-note", &editing.note))
         .children(unread.map(|unread| field_label(unread).px_2()))
         .children(super::error(editing.error.as_ref()).map(|error| error.px_2()))
         .child(
@@ -1707,15 +1786,20 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
                 .child(
                     drawn.focusable(
                         "orchestration-model-dismiss",
-                        small_button("orchestration-model-dismiss", "やめる", None, true)
-                            .debug_selector(|| "orchestration-model-dismiss".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.close_model(cx))),
+                        small_button(
+                            "orchestration-model-dismiss",
+                            i18n::text("common-stop-doing"),
+                            None,
+                            true,
+                        )
+                        .debug_selector(|| "orchestration-model-dismiss".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.close_model(cx))),
                     ),
                 )
                 .child(
                     drawn.focusable(
                         "orchestration-model-save",
-                        primary_button("orchestration-model-save", "保存", None, true)
+                        primary_button("orchestration-model-save", i18n::text("common-save"), None, true)
                             .debug_selector(|| "orchestration-model-save".into())
                             .on_click(cx.listener(|this, _, _, cx| this.save_model(cx))),
                     ),
