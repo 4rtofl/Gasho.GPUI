@@ -72,9 +72,7 @@ impl Root {
         if live.home_kept.as_ref().is_some_and(waits) {
             std::mem::swap(&mut live.launcher, &mut live.home_kept);
             let started = live.launcher.as_mut().and_then(|l| l.result(request_id, result));
-            self.swap_launch_fields();
             self.tool_result(request_id, result, cx);
-            self.swap_launch_fields();
             if let Screen::Connected(live) = &mut self.screen {
                 std::mem::swap(&mut live.launcher, &mut live.home_kept);
             }

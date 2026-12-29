@@ -9,6 +9,7 @@
 
 use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, HIGHLIGHT, alpha, rgb, soft, well};
 use std::borrow::Cow;
+use std::ops::Index;
 use std::rc::Rc;
 
 use gasho_gpui::folders::{
@@ -36,7 +37,8 @@ use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
 use super::{
-    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool, trial,
+    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_FIELDS, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus,
+    Tool, trial,
 };
 
 #[cfg(feature = "canary")]
@@ -87,8 +89,22 @@ pub(super) fn picked_folder(launcher: &Launcher, machine: &MachineInfo) -> Optio
     }
 }
 
+/// The fields of a launch form, by their places in [`Root::inputs`]: the home's form has its own, and the dialog the
+/// window's.
+#[derive(Clone, Copy)]
+pub(super) struct LaunchInputs<'a>(pub(super) [&'a Entity<TextInput>; LAUNCH_FIELDS.len()]);
+
+impl Index<usize> for LaunchInputs<'_> {
+    type Output = Entity<TextInput>;
+
+    fn index(&self, field: usize) -> &Entity<TextInput> {
+        let at = LAUNCH_FIELDS.iter().position(|&index| index == field);
+        self.0[at.expect("a field of a launch form")]
+    }
+}
+
 /// The folder the session starts in: the one picked, or the one typed in (gasho-web's `cwd`).
-pub(super) fn launch_cwd(launcher: &Launcher, machine: &MachineInfo, inputs: &[Entity<TextInput>], cx: &App) -> String {
+pub(super) fn launch_cwd(launcher: &Launcher, machine: &MachineInfo, inputs: LaunchInputs, cx: &App) -> String {
     picked_folder(launcher, machine).unwrap_or_else(|| inputs[FOLDER].read(cx).text().trim().to_owned())
 }
 
@@ -110,7 +126,7 @@ fn trust_asked<'a>(launcher: &'a Launcher, machine: &MachineInfo) -> Option<(&'a
 pub(super) fn visible_fields(
     live: &Live,
     launcher: &Launcher,
-    inputs: &[Entity<TextInput>],
+    inputs: LaunchInputs,
     cx: &gpui::App,
 ) -> &'static [usize] {
     let Some(machine) = selected_machine(live, launcher) else {
@@ -133,7 +149,7 @@ pub(super) fn visible_fields(
 
 /// What Tab goes through in the form, in the order gasho-web's shows them, each with whether it can be used now (a
 /// disabled control is passed over).
-pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput>], cx: &App) -> Vec<(Stop, bool)> {
+pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: LaunchInputs, cx: &App) -> Vec<(Stop, bool)> {
     let control = |c: Control, usable: bool| (Stop::Control(c), usable);
     let busy = launcher.busy();
     let mut stops = vec![control(Control::Close, !busy)];
@@ -210,7 +226,7 @@ pub(super) fn name_placeholder(machine: &MachineInfo, agent: &str) -> Cow<'stati
 pub fn render(
     live: &Live,
     launcher: &Launcher,
-    inputs: &[Entity<TextInput>],
+    inputs: LaunchInputs,
     focus: &DialogFocus,
     layer: &Slots,
     window_width: f32,
@@ -226,12 +242,12 @@ pub fn render(
     )
 }
 
-/// The form on the home: what moves in it is laid out over `layer`, `Root`'s layer. `focus` is none while it is kept
+/// The form on the home: what moves in it is laid out over `layer`, the screen's layer. `focus` is none while it is kept
 /// under a dialog, where nothing of it is reached.
 pub(super) fn render_home(
     live: &Live,
     launcher: &Launcher,
-    inputs: &[Entity<TextInput>],
+    inputs: LaunchInputs,
     focus: Option<&DialogFocus>,
     layer: &Slots,
     window_width: f32,
@@ -295,7 +311,7 @@ impl Drawn<'_> {
 fn content(
     live: &Live,
     launcher: &Launcher,
-    inputs: &[Entity<TextInput>],
+    inputs: LaunchInputs,
     dialog: bool,
     layer: &Slots,
     drawn: Drawn,
@@ -405,7 +421,7 @@ fn render_form(
     machine: &MachineInfo,
     candidates: &[&MachineInfo],
     launcher: &Launcher,
-    inputs: &[Entity<TextInput>],
+    inputs: LaunchInputs,
     live: &Live,
     layer: &Slots,
     drawn: &Drawn,
@@ -1019,7 +1035,10 @@ impl Root {
         };
         let launcher = live.launcher.as_ref()?;
         let machine = selected_machine(live, launcher)?;
-        Some((machine.id.clone(), launch_cwd(launcher, machine, &self.inputs, cx)))
+        Some((
+            machine.id.clone(),
+            launch_cwd(launcher, machine, self.launch_inputs(cx), cx),
+        ))
     }
 
     /// Sends a tool's command for the folder picked: the `requestId`, once sent.

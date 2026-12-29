@@ -64,6 +64,12 @@ use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRA
 use super::tooltip;
 use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher, window_controls};
 
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
+pub(super) use view::HomeView;
+
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: Shade = CHART_AMBER;
 const METER_EMERALD: Shade = Shade::new(0x10b981, 0x059669);
@@ -155,7 +161,6 @@ pub(super) struct TileOrder {
     follow: Cell<Option<&'static str>>,
     /// The tiles dragged by their handles (gasho-web's `useSortable` in "grid" mode).
     sort: Sorter<()>,
-    /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
     /// The buttons in the header and the tiles that Tab reaches (gasho-web's `<button>`s), as last drawn.
     buttons: RefCell<Buttons>,
@@ -243,6 +248,16 @@ impl TileOrder {
             all_sessions: false,
             screen_open: HashSet::new(),
         }
+    }
+
+    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
+    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
+    /// them itself.
+    fn keyed(&self, window: &Window, cx: &App) -> Vec<&'static str> {
+        FOCUSED_TILES
+            .into_iter()
+            .filter(|id| focus_ring::focus_visible(&self.cards[id].handle, window, cx))
+            .collect()
     }
 
     /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
@@ -420,17 +435,18 @@ fn collapse_spaces(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn render_home(
+fn render_home(
     live: &Live,
     root: &Root,
-    main_width: f32,
+    view: &HomeView,
     window: &mut Window,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let HomeView { tiles: kept, .. } = view;
     let machines = &live.machines.list;
     let now = now();
     let narrow = root.sidebar.narrow;
-    let width = content_width(main_width, narrow);
+    let width = content_width(root.room(), narrow);
     let columns = columns(width);
     let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
     let tile_width = |size: Size| {
@@ -438,13 +454,14 @@ pub fn render_home(
         column_width * n + GAP * (n - 1.)
     };
     let tile_inner = |size: Size| tile_width(size) - 32.;
-    let totals = &mut *root.home_tiles.totals.borrow_mut();
+    let totals = &mut *kept.totals.borrow_mut();
     let (rows, summary) = totals.sessions(machines);
     let sent = totals.sent(&live.machines, now);
     let tokens = totals.tokens(machines.version(), rows.clone(), now);
     let unread = unread_notifications(live);
     let launch = live.launcher_at(LaunchPlacement::Home);
-    let buttons = &root.home_tiles.buttons;
+    let inputs = view.launch_inputs();
+    let buttons = &kept.buttons;
     buttons.borrow_mut().redraw();
 
     let header = window_controls::vacant()
@@ -482,7 +499,7 @@ pub fn render_home(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .when(root.home_tiles.ids != root.home_tiles.defaults, |b| {
+                .when(kept.ids != kept.defaults, |b| {
                     b.child(focusable_button(
                         div()
                             .id("home-reset-order")
@@ -503,7 +520,7 @@ pub fn render_home(
                             )
                             .child(i18n::text("home-reset-order"))
                             .tooltip(tooltip::text(i18n::text("home-reset-order-tip"))),
-                        &root.home_tiles.reset,
+                        &kept.reset,
                         |this, window, cx| this.reset_home_tiles(window, cx),
                         cx,
                     ))
@@ -539,13 +556,13 @@ pub fn render_home(
     let stat =
         |state: State, count: &dashboard::StateCount| stat_card(state.card(count, summary.online), wide, reduced);
     let offset = local_time::offset_seconds((now / 1000.) as i64);
-    let keyed = root.keyed_tiles(window, cx);
+    let keyed = kept.keyed(window, cx);
     let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| CardTrend {
         steps,
         labels,
         previous,
         previous_label: i18n::text("home-day-before").into(),
-        focus: root.home_tiles.cards[id].clone(),
+        focus: kept.cards[id].clone(),
         keyed: keyed.contains(&id),
     };
     // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
@@ -602,8 +619,8 @@ pub fn render_home(
                 now,
                 tile_inner(Size::Large),
                 live,
-                &root.parts.root_motion,
-                root.home_tiles.all_sessions,
+                &root.parts.screen_motion,
+                kept.all_sessions,
                 gasho_gpui::trial::PROMPT_TOOLS,
                 gasho_gpui::trial::CVP_MODEL_LABEL,
                 gasho_gpui::trial::SENJU.then_some(&live.senju),
@@ -622,7 +639,7 @@ pub fn render_home(
             .pb_2()
             .child(render_notifications(
                 &unread,
-                &root.notifications,
+                &view.notifications,
                 now,
                 tile_width(Size::Small) - 16.,
                 window,
@@ -686,7 +703,7 @@ pub fn render_home(
         tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
             .debug_selector(|| format!("home-titled-{}", i18n::text(HEATMAP_TITLE)))
             .child(render_heatmap(live, now, |days, end| {
-                activity_heatmap(days, end, root.home_tiles.cards[HEATMAP].clone(), reduced)
+                activity_heatmap(days, end, kept.cards[HEATMAP].clone(), reduced)
             }))
             .into_any_element(),
     ));
@@ -695,7 +712,7 @@ pub fn render_home(
         false,
         "operations",
         tile(Some(("circle-dot", "home-operations")))
-            .child(render_operations(live, &root.home_tiles.screen_open, now, buttons, cx))
+            .child(render_operations(live, &kept.screen_open, now, buttons, cx))
             .into_any_element(),
     ));
     tiles.push((
@@ -714,15 +731,15 @@ pub fn render_home(
             .child(render_memory(live))
             .into_any_element(),
     ));
-    let of_plugins = super::trial::plugin_tiles(live, &root.home_tiles, cx);
+    let of_plugins = super::trial::plugin_tiles(live, kept, cx);
     tiles.extend((of_plugins.into_iter()).map(|(size, id, tile)| (size, false, id, tile)));
 
     // While a tile is dragged, in the order it would be dropped in (gasho-web's `preview`).
-    let sort = &root.home_tiles.sort;
-    sort.scroll_in(&root.home_scroll);
+    let sort = &kept.sort;
+    sort.scroll_in(&view.scroll);
     let shown = match sort.order(&()) {
-        Some(order) => arrange_tiles(&root.home_tiles.defaults, order),
-        None => root.home_tiles.ids.clone(),
+        Some(order) => arrange_tiles(&kept.defaults, order),
+        None => kept.ids.clone(),
     };
     tiles.sort_by_key(|(_, _, id, _)| shown.iter().position(|other| other == id));
     let generation = {
@@ -731,9 +748,9 @@ pub fn render_home(
         hasher.finish()
     };
     let grid = div()
-        .when_some(root.home_tiles.follow.take(), |grid, id| {
-            let focus = root.home_tiles.focus[id].clone();
-            let scroll = root.home_scroll.clone();
+        .when_some(kept.follow.take(), |grid, id| {
+            let focus = kept.focus[id].clone();
+            let (scroll, home) = (view.scroll.clone(), root.home.entity_id());
             grid.on_children_prepainted(move |_, window, _| {
                 let (focus, scroll) = (focus.clone(), scroll.clone());
                 window.on_next_frame(move |window, cx| {
@@ -741,7 +758,7 @@ pub fn render_home(
                         let before = scroll.offset();
                         focus.focus(None, &scroll, window, cx);
                         if scroll.offset() != before {
-                            window.refresh();
+                            App::notify(cx, home);
                         }
                     }
                 });
@@ -751,7 +768,7 @@ pub fn render_home(
         .grid_cols(columns)
         .gap(px(GAP))
         .children(tiles.into_iter().map(|(size, fit, id, content)| {
-            let focus = &root.home_tiles.focus[id];
+            let focus = &kept.focus[id];
             let lifted = sort.lifted(&(), id);
             let shown = lifted || focus_ring::focus_visible(&focus.handle, window, cx);
             let grip = div()
@@ -768,8 +785,7 @@ pub fn render_home(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.press_home_tile(id, event.position);
-                        cx.notify();
+                        this.press_home_tile(id, event.position, cx);
                     }),
                 )
                 .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
@@ -851,7 +867,7 @@ pub fn render_home(
         .debug_selector(|| "home".into())
         .size_full()
         .scroll_down()
-        .track_scroll(&root.home_scroll)
+        .track_scroll(&view.scroll)
         .child(
             window_controls::page()
                 .debug_selector(|| "home-content".into())
@@ -867,9 +883,9 @@ pub fn render_home(
                     launcher::render_home(
                         live,
                         launch,
-                        &root.inputs,
+                        inputs,
                         Some(&root.dialog_focus),
-                        &root.parts.root_motion,
+                        &root.parts.screen_motion,
                         root.sidebar.window_width,
                         cx,
                     )
@@ -877,15 +893,14 @@ pub fn render_home(
                 }))
                 // Kept under a dialog, with its own fields: drawn as it was, reached by nothing.
                 .children(live.home_kept.as_ref().filter(|_| launch.is_none()).map(|kept| {
-                    let inputs = root.kept_home_inputs();
                     let width = root.sidebar.window_width;
-                    launcher::render_home(live, kept, &inputs, None, &root.parts.root_motion, width, cx)
+                    launcher::render_home(live, kept, inputs, None, &root.parts.screen_motion, width, cx)
                         .into_any_element()
                 }))
                 .child(grid),
         )
         .scrollbars()
-        .handle(&root.home_scroll)
+        .handle(&view.scroll)
 }
 
 /// A tile under its icon and its title, by the text's id, if it has them.
@@ -1085,8 +1100,7 @@ fn render_sessions<'a>(
                         }),
                     &focus,
                     |this, _, cx| {
-                        this.home_tiles.all_sessions = !this.home_tiles.all_sessions;
-                        cx.notify();
+                        this.update_home(cx, |home| home.tiles.all_sessions = !home.tiles.all_sessions);
                     },
                     cx,
                 )),
@@ -1302,16 +1316,6 @@ pub(super) fn home_shown(live: &Live) -> bool {
 }
 
 impl Root {
-    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
-    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
-    /// them itself.
-    fn keyed_tiles(&self, window: &Window, cx: &App) -> Vec<&'static str> {
-        FOCUSED_TILES
-            .into_iter()
-            .filter(|id| focus_ring::focus_visible(&self.home_tiles.cards[id].handle, window, cx))
-            .collect()
-    }
-
     pub(super) fn tab_home_tiles(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         if m.control
@@ -1340,18 +1344,22 @@ impl Root {
             return false;
         }
 
-        let buttons = self.home_tiles.buttons.borrow();
-        let stops: Vec<ScrollFocus> = (self.home_tiles.ids != self.home_tiles.defaults)
-            .then_some(&self.home_tiles.reset)
+        let HomeView {
+            tiles, notifications, ..
+        } = self.home.read(cx);
+        let (in_stack, stack) = (notifications.focus.clone(), notifications.stops.clone());
+        let buttons = tiles.buttons.borrow();
+        let stops: Vec<ScrollFocus> = (tiles.ids != tiles.defaults)
+            .then_some(&tiles.reset)
             .into_iter()
             .chain(buttons.of(HEADER))
-            .chain(self.home_tiles.ids.iter().flat_map(|id| {
+            .chain(tiles.ids.iter().flat_map(|id| {
                 // In gasho-web's page, a tile's buttons, then the tile's own focus, then its handle.
                 buttons
                     .of(id)
                     .iter()
-                    .chain(self.home_tiles.cards.get(id))
-                    .chain([&self.home_tiles.focus[id]])
+                    .chain(tiles.cards.get(id))
+                    .chain([&tiles.focus[id]])
             }))
             .cloned()
             .collect();
@@ -1377,11 +1385,11 @@ impl Root {
             None if m.shift => items.last(),
             None => items.first(),
         };
-        if self.notifications.focus.contains_focused(window, cx) {
+        if in_stack.contains_focused(window, cx) {
             // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
             // the tiles.
             tab_stops::step(m.shift, window, cx);
-            if !self.notifications.focus.contains_focused(window, cx) {
+            if !in_stack.contains_focused(window, cx) {
                 match round.filter(|_| m.shift) {
                     Some(item) => window.focus(item, cx),
                     None => self.tab_to_home_stop(&edge, m.shift, window, cx),
@@ -1407,11 +1415,10 @@ impl Root {
 
         // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
         // from the first tile at the last.
-        let stops = &self.notifications.stops;
         let entered = if !m.shift {
-            stops.focus_first(window, cx)
+            stack.focus_first(window, cx)
         } else {
-            left_tiles && stops.focus_last(window, cx)
+            left_tiles && stack.focus_last(window, cx)
         };
         if !entered {
             match round.filter(|_| left_tiles) {
@@ -1425,8 +1432,14 @@ impl Root {
     /// Tab came to `stop`, or before it, to what is in the tile it is the handle of.
     fn tab_to_home_stop(&self, stop: &ScrollFocus, back: bool, window: &mut Window, cx: &mut App) {
         if back || !super::trial::enter_home_tile(self, &stop.handle, window, cx) {
-            stop.focus(None, &self.home_scroll, window, cx);
+            self.focus_home_stop(stop, window, cx);
         }
+    }
+
+    /// The focus goes to `stop`, brought into what is seen of the home.
+    pub(super) fn focus_home_stop(&self, stop: &ScrollFocus, window: &mut Window, cx: &mut App) {
+        let scroll = self.home.read(cx).scroll.clone();
+        stop.focus(None, &scroll, window, cx);
     }
 
     pub(super) fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
@@ -1438,68 +1451,68 @@ impl Root {
         {
             return;
         }
-        let Some(index) = self.home_tiles.ids.iter().position(|&tile| tile == id) else {
+        let ids = &self.home.read(cx).tiles.ids;
+        let Some(index) = ids.iter().position(|&tile| tile == id) else {
             return;
         };
         let to = match reading::along(&key.key) {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
             "home" => Some(0),
-            "end" => Some(self.home_tiles.ids.len() - 1),
+            "end" => Some(ids.len() - 1),
             _ => return,
         };
         if let Some(to) = to
             && self.move_home_tile(id, to, cx)
         {
-            self.home_tiles.follow.set(Some(id));
+            self.change_home(cx, |home| home.tiles.follow.set(Some(id)));
         }
         cx.stop_propagation();
     }
 
     /// The mouse pressed the handle of the tile `id` at `at`: the tile is dragged once the pointer moves.
-    fn press_home_tile(&mut self, id: &'static str, at: Point<Pixels>) {
-        let order = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
-        self.home_tiles.sort.press((), id, order, 0, at);
+    fn press_home_tile(&mut self, id: &'static str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.update_home(cx, |home| {
+            let order = home.tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+            home.tiles.sort.press((), id, order, 0, at);
+        });
     }
 
     /// The pointer moved to `at`, the button held.
     pub(super) fn drag_home_tile(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.home_tiles.sort.pointer(at) {
-            cx.notify();
-        }
+        self.home.update(cx, |home, cx| {
+            if home.tiles.sort.pointer(at) {
+                cx.notify();
+            }
+        });
     }
 
     /// The button was let go: the tiles are kept in the order they were dragged into.
     pub(super) fn release_home_tile(&mut self, cx: &mut Context<Self>) {
-        if let Some(dropped) = self.home_tiles.sort.release() {
-            let ids: Vec<String> = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+        if let Some(dropped) = self.change_home(cx, |home| home.tiles.sort.release()) {
+            let tiles = &self.home.read(cx).tiles;
+            let ids: Vec<String> = tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
             if let Some(next) = dropped.next(&ids) {
-                self.set_home_tile_order(arrange_tiles(&self.home_tiles.defaults, &next), cx);
+                self.set_home_tile_order(arrange_tiles(&tiles.defaults, &next), cx);
             }
-            cx.notify();
+            self.home.update(cx, |_, cx| cx.notify());
         }
-        self.home_tiles.sort.clicked();
+        self.change_home(cx, |home| home.tiles.sort.clicked());
     }
 
     /// Esc while a tile is dragged: the order goes back. Whether one was, as Esc then does nothing else.
     pub(super) fn cancel_home_tile_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.home_tiles.sort.cancel();
-        if cancelled {
-            cx.notify();
-        }
-        cancelled
-    }
-
-    /// Before the home is drawn: the tile dragged follows the pointer again.
-    pub(super) fn home_sorting_frame(&mut self, window: &mut Window, cx: &App) {
-        if self.home_tiles.sort.frame(cx.background_executor().now()) {
-            window.request_animation_frame();
-        }
-        self.home_tiles.sort.drawing();
+        self.home.update(cx, |home, cx| {
+            let cancelled = home.tiles.sort.cancel();
+            if cancelled {
+                cx.notify();
+            }
+            cancelled
+        })
     }
 
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
-        let mut order = self.home_tiles.ids.clone();
+        let mut order = self.home.read(cx).tiles.ids.clone();
         let from = order.iter().position(|&tile| tile == id).unwrap();
         if from == to || to >= order.len() {
             return false;
@@ -1511,10 +1524,12 @@ impl Root {
 
     fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is no tile now is forgotten too.
-        let saved = std::mem::take(&mut self.home_tiles.saved);
-        if !self.set_home_tile_order(self.home_tiles.defaults.clone(), cx) {
-            self.home_tiles.saved = saved;
-        } else if self.home_tiles.reset.handle.is_focused(window) {
+        let (saved, defaults) = self.change_home(cx, |home| {
+            (std::mem::take(&mut home.tiles.saved), home.tiles.defaults.clone())
+        });
+        if !self.set_home_tile_order(defaults, cx) {
+            self.change_home(cx, |home| home.tiles.saved = saved);
+        } else if self.home.read(cx).tiles.reset.handle.is_focused(window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -1523,7 +1538,7 @@ impl Root {
         if self.task.is_some() {
             return false;
         }
-        let kept = &self.home_tiles;
+        let kept = &self.home.read(cx).tiles;
         let tiles = super::trial::tiles_to_save(&order, &kept.defaults, &kept.saved);
         let save = || -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -1533,14 +1548,15 @@ impl Root {
             saved.home_tile_order.clone_from(&tiles);
             config::save(path, &saved).map_err(|e| e.to_string())
         };
-        let result = save();
-        cx.notify();
-        if let Err(e) = result {
+        if let Err(e) = save() {
+            cx.notify();
             self.notice = Some(i18n::text_with("home-order-not-saved", [("error", e.into())]).into());
             return false;
         }
-        self.home_tiles.ids = order;
-        self.home_tiles.saved = tiles;
+        self.update_home(cx, |home| {
+            home.tiles.ids = order;
+            home.tiles.saved = tiles;
+        });
         true
     }
 }
@@ -1581,7 +1597,7 @@ impl Root {
             || self.palette.is_some()
             || self.menu.is_some()
             || self.modal_open()
-            || !self.notifications.focus.contains_focused(window, cx)
+            || !self.home.read(cx).notifications.focused(window, cx)
         {
             return false;
         }
@@ -2028,10 +2044,11 @@ fn render_operations(
                     ))),
                 &focus,
                 move |this, _, cx| {
-                    if !this.home_tiles.screen_open.remove(&key) {
-                        this.home_tiles.screen_open.insert(key.clone());
-                    }
-                    cx.notify();
+                    this.update_home(cx, |home| {
+                        if !home.tiles.screen_open.remove(&key) {
+                            home.tiles.screen_open.insert(key.clone());
+                        }
+                    });
                 },
                 cx,
             );
@@ -2805,12 +2822,12 @@ mod home_window_tests {
         let (root, cx) = home(&mut app, false);
         let keyed = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
-            root.update_in(cx, |root, window, cx| root.keyed_tiles(window, cx))
+            root.update_in(cx, |root, window, cx| root.home.read(cx).tiles.keyed(window, cx))
         };
         assert!(keyed(cx).is_empty());
         // Tab from the handle of the tile before.
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.focus["idle"].handle, cx);
+            window.focus(&root.home.read(cx).tiles.focus["idle"].handle.clone(), cx);
         });
         cx.simulate_keystrokes("tab");
         assert_eq!(keyed(cx), ["sent"]);
@@ -2819,7 +2836,7 @@ mod home_window_tests {
         cx.simulate_mouse_down(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.cards["tokens"].handle, cx);
+            window.focus(&root.home.read(cx).tiles.cards["tokens"].handle.clone(), cx);
         });
         assert!(keyed(cx).is_empty(), "a click gave it the focus");
     }
@@ -2855,7 +2872,9 @@ mod home_window_tests {
         });
         cx.run_until_parked();
         let stops = |root: &Entity<Root>, cx: &mut VisualTestContext, tile: &'static str| {
-            root.read_with(cx, |root, _| root.home_tiles.buttons.borrow().of(tile).to_vec())
+            root.read_with(cx, |root, cx| {
+                root.home.read(cx).tiles.buttons.borrow().of(tile).to_vec()
+            })
         };
         let focused_at = |root: &Entity<Root>, cx: &mut VisualTestContext, tile: &'static str| {
             let stops = stops(root, cx, tile);
@@ -2870,7 +2889,7 @@ mod home_window_tests {
 
         // From the handle of the tile before, Tab comes to the cards, one after another, then the button.
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.focus["sent"].handle, cx)
+            window.focus(&root.home.read(cx).tiles.focus["sent"].handle.clone(), cx)
         });
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
@@ -2885,12 +2904,12 @@ mod home_window_tests {
 
         // Enter shows them all, and the button stays where the focus is, reading 「少なく表示」.
         cx.simulate_keystrokes("enter");
-        assert!(root.read_with(cx, |root, _| root.home_tiles.all_sessions));
+        assert!(root.read_with(cx, |root, cx| root.home.read(cx).tiles.all_sessions));
         assert_eq!(stops(&root, cx, "sessions").len(), 12);
         assert_eq!(focused_at(&root, cx, "sessions"), Some(11));
         // Space shows fewer again.
         cx.simulate_keystrokes("space");
-        assert!(!root.read_with(cx, |root, _| root.home_tiles.all_sessions));
+        assert!(!root.read_with(cx, |root, cx| root.home.read(cx).tiles.all_sessions));
         assert_eq!(stops(&root, cx, "sessions").len(), 10);
 
         // Enter on a card opens its session.
@@ -2924,10 +2943,10 @@ mod home_window_tests {
         let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
                 let devices = root.devices.read(cx).page.scroll.offset().y;
-                (root.home_scroll.offset().y, devices)
+                (root.home.read(cx).scroll.offset().y, devices)
             })
         };
-        root.update(cx, |root, _| root.home_scroll.set_offset(down));
+        root.update(cx, |root, cx| root.home.read(cx).scroll.set_offset(down));
         redraw(&root, cx);
         assert_eq!(at(&root, cx).0, px(-120.), "kept while the home shows");
 
@@ -3084,8 +3103,10 @@ mod home_window_tests {
             redraw(&root, cx);
         }
         let middle = cx.debug_bounds("notification-n1").expect("the card is drawn").center();
-        root.update(cx, |root, _| {
-            root.home_scroll
+        root.update(cx, |root, cx| {
+            root.home
+                .read(cx)
+                .scroll
                 .set_offset(gpui::point(px(0.), (px(240.) - middle.y).min(px(0.))));
         });
         redraw(&root, cx);
@@ -3105,7 +3126,7 @@ mod home_window_tests {
     fn the_wheel_over_a_notification_scrolls_the_home() {
         let mut app = TestAppContext::single();
         let (root, cx, at) = stacked_notifications(&mut app);
-        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.home_scroll.offset().y);
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y);
         let from = offset(cx);
         cx.simulate_event(gpui::ScrollEvent {
             position: at,
@@ -3187,7 +3208,7 @@ mod home_window_tests {
             assert!((apart - px(12.)).abs() <= px(1.), "{apart:?}, beside 「{label}」");
 
             root.update_in(cx, |root, window, cx| {
-                assert!(root.notifications.stops.focus_first(window, cx));
+                assert!(root.home.read(cx).notifications.stops.clone().focus_first(window, cx));
             });
             let (left, right) = ring(cx);
             assert!(left < read_all[0] && read_all[1] < right, "around 「すべて既読」");
@@ -3215,7 +3236,7 @@ mod home_window_tests {
             (painted_boxes(cx).iter()).any(|b| b.sides == [true; 4] && b.border == 0x737373ff)
         };
         root.update_in(cx, |root, window, cx| {
-            assert!(root.notifications.stops.focus_first(window, cx));
+            assert!(root.home.read(cx).notifications.stops.clone().focus_first(window, cx));
         });
         assert!(ringed(cx), "a key came to 「すべて既読」");
         cx.simulate_keystrokes("tab");
@@ -3319,7 +3340,9 @@ mod home_window_tests {
         });
         cx.run_until_parked();
         let stops = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.home_tiles.buttons.borrow().of("operations").to_vec())
+            root.read_with(cx, |root, cx| {
+                root.home.read(cx).tiles.buttons.borrow().of("operations").to_vec()
+            })
         };
         let press = |root: &Entity<Root>, cx: &mut VisualTestContext, at: usize| {
             let focus = stops(root, cx)[at].clone();
@@ -3347,7 +3370,9 @@ mod home_window_tests {
             redraw(root, cx);
         };
         press(&root, cx, 0);
-        let key = root.read_with(cx, |root, _| root.home_tiles.screen_open.iter().next().cloned());
+        let key = root.read_with(cx, |root, cx| {
+            root.home.read(cx).tiles.screen_open.iter().next().cloned()
+        });
         let chevron = format!("screen-chevron-{}", key.expect("the open row"));
         let turned = |cx: &mut VisualTestContext, degrees: u32| {
             cx.debug_bounds(format!("{chevron}-turned-{degrees}").leak()).is_some()
@@ -3457,16 +3482,18 @@ pub(super) mod tile_sort_tests {
     }
 
     fn kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
-        root.read_with(cx, |root, _| root.home_tiles.ids.clone())
+        root.read_with(cx, |root, cx| root.home.read(cx).tiles.ids.clone())
     }
 
     fn dragging(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-        root.read_with(cx, |root, _| root.home_tiles.sort.dragging())
+        root.read_with(cx, |root, cx| root.home.read(cx).tiles.sort.dragging())
     }
 
     /// The order the tiles show in while one is dragged.
     fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
-        root.read_with(cx, |root, _| root.home_tiles.sort.order(&()).map(<[String]>::to_vec))
+        root.read_with(cx, |root, cx| {
+            root.home.read(cx).tiles.sort.order(&()).map(<[String]>::to_vec)
+        })
     }
 
     /// The tiles in their first order, with `id` moved to `to`.
@@ -3522,7 +3549,7 @@ pub(super) mod tile_sort_tests {
         assert_eq!(shown(&root, cx), Some(with("busy", 2)));
         // The others make room: waiting is laid out where busy was; the place busy will be dropped in, outlined, is
         // where idle was.
-        let laid = root.read_with(cx, |root, _| root.home_tiles.sort.laid(&(), "waiting"));
+        let laid = root.read_with(cx, |root, cx| root.home.read(cx).tiles.sort.laid(&(), "waiting"));
         assert_eq!(laid, Some(busy));
         assert_eq!(cx.debug_bounds("home-tile-place"), Some(idle));
 

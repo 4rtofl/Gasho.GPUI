@@ -1292,9 +1292,14 @@ mod window_tests {
         go(&root, cx, Route::Home);
         let left = page_left(&root, cx);
         for down in [24., 120., 200.] {
-            root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-down))));
+            root.update(cx, |root, cx| {
+                root.home.read(cx).scroll.set_offset(point(px(0.), px(-down)))
+            });
             redraw(&root, cx);
-            assert_eq!(root.read_with(cx, |root, _| root.home_scroll.offset().y), px(-down));
+            assert_eq!(
+                root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y),
+                px(-down)
+            );
             assert!(
                 told::at(cx, point(left + px(8.), px(8.))),
                 "beside what it holds, {down} down"
@@ -1304,7 +1309,9 @@ mod window_tests {
         // Wide enough for the home, 1280 at most, to end before the window's buttons.
         cx.simulate_resize(size(px(2000.), px(300.)));
         redraw(&root, cx);
-        root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-24.))));
+        root.update(cx, |root, cx| {
+            root.home.read(cx).scroll.set_offset(point(px(0.), px(-24.)))
+        });
         redraw(&root, cx);
         let launch = laid(cx, "home-launch");
         let at = point(launch.center().x, px(HEIGHT - 4.));

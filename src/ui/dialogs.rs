@@ -3569,7 +3569,7 @@ impl Root {
         };
         match (&live.dialog, &live.launcher) {
             (Some(dialog), _) => dialog.stops(live, &self.inputs, &self.dialog_focus, cx),
-            (None, Some(launcher)) => Some(launcher::stops(live, launcher, &self.inputs, cx)),
+            (None, Some(launcher)) => Some(launcher::stops(live, launcher, self.launch_inputs(cx), cx)),
             (None, None) => None,
         }
     }

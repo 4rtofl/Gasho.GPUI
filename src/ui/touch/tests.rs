@@ -774,7 +774,7 @@ fn a_new_folder_is_named_over_the_keyboard_on_the_home() {
             tool: Some(Tool::Folder),
             ..Launcher::new("m1", LaunchPlacement::Home)
         });
-        (root.inputs[FOLDER_NAME].clone(), root.home_scroll.clone())
+        (root.field(FOLDER_NAME, cx).clone(), root.home.read(cx).scroll.clone())
     });
     settle(&root, cx);
     assert_brought_over(&root, cx, &field, &scroll);

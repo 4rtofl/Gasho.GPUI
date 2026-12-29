@@ -495,7 +495,7 @@ impl Root {
     }
 
     fn sync_plugin_place(&mut self, at: At, cx: &mut Context<Self>) {
-        let home = self.home_scroll.clone();
+        let home = self.home.read(cx).scroll.clone();
         let Some(live) = self.live_mut() else { return };
         let before = live.plugin_views.pages.slot(at).take();
         let old: Vec<_> = (before.iter().flat_map(|placed| &placed.views))

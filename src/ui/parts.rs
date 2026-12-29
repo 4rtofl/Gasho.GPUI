@@ -895,6 +895,7 @@ impl Root {
                 Route::Plugins => Some(self.plugins.clone().into()),
                 Route::Accounts => Some(self.accounts.clone().into()),
                 Route::Settings => Some(self.settings.clone().into()),
+                _ if super::home::home_shown(live) => Some(self.home.clone().into()),
                 _ => None,
             },
             _ => None,
@@ -1837,18 +1838,24 @@ mod tests {
     }
 
     #[test]
-    fn the_home_pings_a_session_at_work_over_the_window_s_layer() {
+    fn the_home_pings_a_session_at_work_over_the_screen_s_layer() {
         let mut app = TestAppContext::single();
         let (root, cx) = home(&mut app, working(), 20.);
-        let (over_root, _) = moving(&root, cx);
-        assert!(over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+        let over_screen = root.read_with(cx, |root, cx| root.parts.over_screen.read(cx).laid_out_ids());
+        assert!(
+            over_screen.iter().any(|laid| laid == "home-ping-m1-s1"),
+            "{over_screen:?}"
+        );
 
         root.update(cx, |root, cx| {
             serving(root, idle());
             cx.notify();
         });
-        let (over_root, _) = moving(&root, cx);
-        assert!(!over_root.iter().any(|laid| laid == "home-ping-m1-s1"), "{over_root:?}");
+        let over_screen = root.read_with(cx, |root, cx| root.parts.over_screen.read(cx).laid_out_ids());
+        assert!(
+            !over_screen.iter().any(|laid| laid == "home-ping-m1-s1"),
+            "{over_screen:?}"
+        );
     }
 
     #[test]

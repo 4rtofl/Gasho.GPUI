@@ -46,7 +46,15 @@ fn has(root: &Entity<Root>, plugins: Value, cx: &mut VisualTestContext) {
 }
 
 fn ids(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
-    root.read_with(cx, |root, _| root.home_tiles.ids.clone())
+    root.read_with(cx, |root, cx| root.home.read(cx).tiles.ids.clone())
+}
+
+/// The tiles in the order `saved`, as the app starts with it.
+fn arrange(root: &Entity<Root>, saved: &[String], cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let tiles = TileOrder::new(saved, cx);
+        root.change_home(cx, |home| home.tiles = tiles);
+    });
 }
 
 fn place(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Option<usize> {
@@ -138,7 +146,7 @@ fn a_plugin_s_tile_stays_where_it_was_moved(app: &mut TestAppContext) {
             .home_tile_order
     });
     assert_eq!(saved.iter().position(|id| id == TILE), Some(1));
-    root.update(cx, |root, cx| root.home_tiles = TileOrder::new(&saved, cx));
+    arrange(&root, &saved, cx);
     redraw(&root, cx);
     assert_eq!(place(&root, TILE, cx), Some(1));
 }
@@ -149,7 +157,7 @@ fn a_tile_saved_by_an_id_it_had_before_is_there(app: &mut TestAppContext) {
     let (root, cx, _) = home(app, json!([repos()]));
     for before in ["github", "github.repos"] {
         let saved = ["busy", before, "waiting"].map(str::to_owned);
-        root.update(cx, |root, cx| root.home_tiles = TileOrder::new(&saved, cx));
+        arrange(&root, &saved, cx);
         redraw(&root, cx);
         assert_eq!(place(&root, TILE, cx), Some(1), "{before}");
     }
@@ -210,7 +218,7 @@ fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppCon
         let live = root.live_mut().unwrap();
         live.plugin_views.all().next().unwrap().read(cx).instance.clone()
     });
-    let scroll = root.read_with(cx, |root, _| root.home_scroll.clone());
+    let scroll = root.read_with(cx, |root, cx| root.home.read(cx).scroll.clone());
     assert!(scroll.max_offset().y > px(40.));
     scroll.set_offset(point(px(0.), px(-40.)));
     for next in [
@@ -287,13 +295,13 @@ fn tab_goes_through_what_is_in_a_plugin_s_tile(app: &mut TestAppContext) {
             if view.stops.focused(window) {
                 return "in it";
             }
-            let tiles = &root.home_tiles.focus;
+            let tiles = &root.home.read(cx).tiles.focus;
             let id = tiles.iter().find(|(_, focus)| focus.handle.is_focused(window));
             id.map_or("nowhere", |(id, _)| id)
         })
     };
     root.update_in(cx, |root, window, cx| {
-        window.focus(&root.home_tiles.focus["operations"].handle, cx);
+        window.focus(&root.home.read(cx).tiles.focus["operations"].handle.clone(), cx);
     });
     for (key, to) in [
         ("tab", "in it"),
