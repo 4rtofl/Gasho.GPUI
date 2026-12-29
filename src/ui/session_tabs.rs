@@ -911,7 +911,7 @@ pub(super) fn render_worktree_tabs(
     let room = super::window_controls::shown();
     let worktree = match &live.route {
         Route::PluginTab { .. } if tabbed(live).is_some() => {
-            return render_tabs(live, None, sort, None, popover, layers, room, narrow, cx);
+            return render_tabs(live, None, sort, None, None, popover, layers, room, narrow, cx);
         }
         Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
             Some(worktree::key(machine, path))
