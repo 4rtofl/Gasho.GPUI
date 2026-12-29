@@ -118,7 +118,7 @@ fn of_it<T>(
     cx: &mut VisualTestContext,
     read: impl FnOnce(&gasho_gpui::terminal::Terminal) -> T,
 ) -> T {
-    panel(root, cx).read_with(cx, |panel, _| read(&panel.terminal))
+    panel(root, cx).read_with(cx, |panel, cx| read(panel.own.get(cx).expect("on the screen")))
 }
 
 fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {

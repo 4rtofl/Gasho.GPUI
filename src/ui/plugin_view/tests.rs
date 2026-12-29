@@ -1120,7 +1120,7 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let app = (self.agent.clone(), cx.weak_entity());
+                let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let heads = cx.observe(&view, |_, _, _| {});

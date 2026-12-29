@@ -13,7 +13,7 @@ use super::*;
 
 /// What `terminal` shows.
 fn shown(terminal: &Entity<terminal::Panel>, cx: &mut VisualTestContext) -> String {
-    let shown = terminal.read_with(cx, |panel, _| panel.shown());
+    let shown = terminal.read_with(cx, |panel, cx| panel.shown(cx));
     shown.trim_end().to_owned()
 }
 

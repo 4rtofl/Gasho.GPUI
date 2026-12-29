@@ -207,8 +207,12 @@ impl PluginView {
                 self.turnover.came.push(key.clone());
                 let focus = cx.focus_handle().tab_stop(true);
                 let of = (session.machine.clone(), session.session_id.clone());
-                let (root, plugin, keys) = (self.root.clone(), self.key.plugin.clone(), focus.clone());
-                let panel = cx.new(|_| terminal::Panel::new(root, plugin, None, Some(of), keys));
+                let (app, plugin, keys) = (
+                    (self.root.clone(), &self.terminals),
+                    self.key.plugin.clone(),
+                    focus.clone(),
+                );
+                let panel = cx.new(|cx| terminal::Panel::new(app, plugin, None, Some(of), keys, cx));
                 let node = key.clone();
                 let said = cx.subscribe(&panel, move |view, _, _: &terminal::ShellEnded, cx| {
                     view.shell_ended(&node, cx);
@@ -773,7 +777,7 @@ impl Root {
         }
     }
 
-    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &App) {
+    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &mut App) {
         for panel in shells {
             self.leave_terminal(&panel, cx);
         }
