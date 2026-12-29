@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The header over a session in Gasho Canary (4rtofl/Gasho.Epic#1996): one row, 44px high, of where the session is
-//! ([`place`]), its state, when it was last used and its cost, and the buttons that open the panels beside it
-//! ([`buttons`]), those of a group of plugins' panels behind one ([`group`]). Gasho has gasho-web's
+//! ([`place`]), its state where that is told in words, when it was last used and its cost, and the buttons that open the
+//! panels beside it ([`buttons`]), those of a group of plugins' panels behind one ([`group`]). Gasho has gasho-web's
 //! (`session_tabs::render_header`).
 //!
 //! Each part is worked out from the session ([`Place::of`], [`buttons::buttons`]) apart from how it is drawn, so that a header
@@ -20,13 +20,15 @@ mod place;
 mod tests;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::SessionInfo;
+use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus};
 use gasho_gpui::usage::{now_ms, relative_time};
+use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 
+use super::anim::Slots;
+use super::badge::worded;
 use super::detail::View;
 use super::icons::icon;
-use super::session_tabs::status_badge;
 use super::theme::*;
 use super::{Detail, Live, Popover, Root, SidePanel, tooltip};
 
@@ -76,15 +78,25 @@ pub(super) fn render(
         graph_open: matches!(view.panel, SidePanel::Graph { .. }),
         repos_open: view.popover == Some(Popover::Repos),
     };
-    // The top bar of a narrow window says the state.
     let state = (!view.narrow)
-        .then(|| status_badge("header-ping", &live.machines, machine, session, view.layers.root))
+        .then(|| state(live, machine, session, view.layers.root))
         .flatten();
     row.child(place::crumbs(&Place::of(live, machine, session), session, shown, cx))
         .child(div().flex_1())
         .children(state.map(|state| div().debug_selector(|| "header-state".into()).flex_none().child(state)))
         .children(used(session).filter(|_| width >= USED_FROM))
         .child(buttons::row(live, machine, session, view, cx))
+}
+
+/// The state of the session, where it is told in words: an error stopped it, it comes back, or it is not known. The dot
+/// of one at work or at rest is on its tab, right over the row, and the top bar of a narrow window has them all. None
+/// where the page itself says it: while it waits for an answer, and while its working server is offline
+/// (4rtofl/Gasho.Epic#1751).
+fn state(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> Option<AnyElement> {
+    let failed = live.machines.stopped_by_error(machine, session);
+    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+        .then(|| worded("header-ping", session, failed, over))
+        .flatten()
 }
 
 /// When the session was last used and its cost, each saying what it is under the pointer. None where neither is known.
