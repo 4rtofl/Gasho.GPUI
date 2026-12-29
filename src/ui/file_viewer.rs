@@ -8,14 +8,17 @@
 //! has for it.
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
-//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF goes on to draw its pages as
-//! they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops both.
+//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
+//! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
+//! both.
 //!
 //! A text that is also drawn as what it says, as a CSV is as a table, is drawn so in the file panel too (`views.rs`).
 
 mod archive;
 mod archive_pane;
+mod audio;
 mod csv;
+mod doc;
 mod excel;
 mod formats;
 mod grid;
@@ -24,18 +27,24 @@ mod local;
 mod mail;
 mod mail_pane;
 mod memory;
+mod office;
+mod output;
 mod page_layout;
 mod page_pane;
 mod pages;
 mod pdf;
+mod playback;
+mod player_controls;
 mod reader;
 mod sheets;
 mod sort;
+mod sound;
 mod table;
 #[cfg(test)]
 mod tests;
 mod text;
 mod views;
+mod word;
 
 use std::path::Path;
 use std::process::Command;
@@ -63,6 +72,7 @@ use self::mail_pane::MailPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
+use self::sound::SoundPane;
 use self::text::{TextPane, draws_markdown};
 use self::views::View;
 use super::anim::HoverColorsExt;
@@ -190,6 +200,7 @@ enum Stage {
     Text(Box<TextPane>),
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
+    Sound(Box<SoundPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
     /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
@@ -572,6 +583,9 @@ impl Root {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
             Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Sound { rate, frames, peaks }, bytes)) => {
+                Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks)))
+            }
             Ok(ReadFile::Whole(Contents::Archive(listing), _)) if listing.rows.is_empty() => {
                 Stage::Said(i18n::text("viewer-archive-empty").into())
             }
@@ -596,7 +610,9 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
-            Ok(ReadFile::Whole(Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok(ReadFile::Whole(Contents::Samples(_) | Contents::Unknown, _)) => {
+                Stage::Said(i18n::text(NOT_SHOWN).into())
+            }
             Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
             Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
             Err(why) => Stage::Said(why.into()),
@@ -611,6 +627,13 @@ impl Root {
             Stage::Text(pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             Stage::Mail(pane) => pane.text_mut(),
+            _ => None,
+        }
+    }
+
+    fn viewed_sound(&mut self) -> Option<&mut SoundPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sound(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -1008,6 +1031,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex_col()
                 .gap_2()
                 .child(render_stage(root, detail, viewer, window, cx))
+                .children(render_note(viewer))
                 .child(render_info(root, detail, viewer, online, cx))
                 .children(outcomes(viewer))
                 .scrollbars(),
@@ -1062,6 +1086,7 @@ fn render_stage(
             .child(pane.render(&viewer.name, &root.files, detail, cx));
     }
     let said = match &viewer.stage {
+        Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
         Stage::Archive(pane) => {
             // The app keeps its window at least 720px wide, but not every window manager does.
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
@@ -1087,6 +1112,29 @@ fn render_stage(
         .text_color(MUTED_FG())
         .child(icon("file-text", 40., MUTED_FG()))
         .child(div().debug_selector(move || selector).child(said))
+}
+
+/// Right under the box: how the pages in it differ from the file as the app that made it shows it.
+fn render_note(viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
+    let Stage::Pages(_) = viewer.stage else {
+        return None;
+    };
+    let note = SharedString::from(i18n::text(Format::of(&viewer.name)?.note()?));
+    let color = rgba(0xffffffd9);
+    Some(
+        div()
+            .debug_selector({
+                let note = note.clone();
+                move || format!("file-viewer-note {note}")
+            })
+            .flex_none()
+            .flex()
+            .gap(px(6.))
+            .tw_text_xs()
+            .text_color(color)
+            .child(icon("info", 14., color).mt(px(1.)))
+            .child(div().flex_1().min_w_0().child(note)),
+    )
 }
 
 /// Under the box: the file's kind and size, how its text or its pages are shown, 「別のアプリで開く」 and 「保存」.

@@ -112,9 +112,6 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../tests/common/mod.rs"]
-mod test_hub;
 mod theme;
 mod toolbar_keys;
 mod tooltip;
@@ -181,6 +178,8 @@ use gasho_gpui::working::{self, Working};
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row, WorktreeEntry};
 use gasho_gpui::ws;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui_test_support as test_hub;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px,

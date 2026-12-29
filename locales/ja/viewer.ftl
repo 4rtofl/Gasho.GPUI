@@ -44,6 +44,22 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A sound
+
+viewer-play = 再生
+viewer-pause = 一時停止
+# { $why }: one of the texts below.
+viewer-sound-not-played = 再生できません。{ $why }
+viewer-sound-broken = この音声は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-sound-timed-out = 30 秒たっても音を読み終わらないので、止めました。
+viewer-sound-reader-stopped = 音を読み取る処理が、途中で止まりました。
+viewer-sound-no-device = 音を出す機器が見つかりません。
+viewer-sound-device-busy = 音を出す機器を、ほかのアプリが使っています。
+# { $error }: as the OS says it.
+viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $error }）。
+# On Linux.
+viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
+
 ## Of an archive
 
 # Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
@@ -107,6 +123,14 @@ viewer-page-drawing = 描いています…
 # On a page too small for the texts above, where a line is 50 pixels wide.
 viewer-page-not-shown-short = 描けません
 viewer-page-drawing-short = 描画中…
+
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-word-no-text = ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。
+viewer-word-95 = ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。
+# Under the pages of a .doc.
+viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
 
 ## Under the box, how large the pages are shown
 
