@@ -22,6 +22,7 @@ use gpui::{
 
 use super::super::anim::Hovered;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
@@ -159,6 +160,20 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
+pub(in crate::ui) use super::super::highlight::FileColors;
+
+/// …the text `text` of a code block said to be in `lang`, in its colors…
+pub(in crate::ui) fn code_text(detail: &Detail, lang: &str, text: SharedString, cx: &Context<Root>) -> MonoText {
+    let colors = detail.transcript_cache.code_colors.draw(lang, &text, cx);
+    mono_text(text).colored(colors)
+}
+
+/// …which the code blocks of `opened`, a session shown again, may have from before.
+pub(in crate::ui) fn share_code_colors(colors: &FileColors, opened: &mut Detail) {
+    opened.transcript_cache.code_colors = colors.blocks.clone();
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,

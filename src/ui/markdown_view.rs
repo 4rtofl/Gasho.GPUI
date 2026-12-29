@@ -28,7 +28,7 @@ use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
 use super::detail::{VisualTurn, place};
 use super::focus_ring::FocusRingExt;
-use super::fonts::{is_cjk, mono_text};
+use super::fonts::{MonoText, is_cjk, mono_text};
 use super::icons::icon;
 use super::reply_visuals;
 use super::rich_text::{CODE_ROOM, Follow, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
@@ -74,6 +74,8 @@ pub(super) struct Md<'a> {
     /// The key of the code block copied last, while its button says so.
     pub(super) copied: Option<&'a str>,
     pub(super) copy_code: CopyCode,
+    /// The text (the second) of a code block said to be in a language (the first), as it is drawn.
+    pub(super) code: &'a dyn Fn(&str, SharedString) -> MonoText,
     /// An agent's reply in the conversation, with what it has besides.
     pub(super) reply: Option<Reply<'a>>,
     /// Its images are pictures.
@@ -666,7 +668,12 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .children(self.code_lines(key, code, &figure.inside(format!("{key}-pre"), Kind::Block))),
+                            .children(self.code_lines(
+                                key,
+                                lang,
+                                code,
+                                &figure.inside(format!("{key}-pre"), Kind::Block),
+                            )),
                     )
                     .scrollbars()
                     .handle(code_stop.scroll())
@@ -678,7 +685,7 @@ impl Md<'_> {
 
     /// The lines of `code`, in one piece; with some of them set off ([`OfPlugin::tones`]), each of those in a piece of its
     /// own, as wide as the whole.
-    fn code_lines(&self, key: &str, code: &str, path: &Path) -> Vec<AnyElement> {
+    fn code_lines(&self, key: &str, lang: &str, code: &str, path: &Path) -> Vec<AnyElement> {
         let piece = |n: usize, code: &str, path: Path| {
             let name = if n == 0 {
                 format!("{key}-code-text")
@@ -687,7 +694,7 @@ impl Md<'_> {
             };
             let drawn = SharedString::from(expand_tabs(code));
             let mark = Mark::new(name, drawn.clone(), path, Copied::code(code));
-            self.piece(mono_text(drawn), mark)
+            self.piece((self.code)(lang, drawn), mark)
         };
         let Some(plugin) = self.plugin.as_ref().filter(|plugin| !plugin.tones.is_empty()) else {
             return vec![piece(0, code, path.clone())];
@@ -2007,6 +2014,7 @@ mod window_tests {
                     stops: &detail.stops,
                     copied: None,
                     copy_code: std::rc::Rc::new(|_: &str, _: &str, _: &mut gpui::App| {}),
+                    code: &|_, text| super::mono_text(text),
                     reply: reply.then_some(super::Reply {
                         detail,
                         data_table: false,
