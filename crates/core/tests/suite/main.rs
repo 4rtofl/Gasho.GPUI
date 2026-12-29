@@ -51,6 +51,7 @@ mod plugin_views;
 mod prompt_history;
 mod protocol_orchestration;
 mod protocol_plugin;
+mod protocol_state;
 mod question;
 mod reply_visual;
 mod reply_visual_check;
