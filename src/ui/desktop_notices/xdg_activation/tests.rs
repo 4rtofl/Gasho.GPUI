@@ -58,16 +58,18 @@ fn compositor(mut stream: UnixStream, globals: &[&str]) -> Vec<(String, u32)> {
         let mut args = vec![0; (size_and_opcode >> 16) as usize - 8];
         stream.read_exact(&mut args).unwrap();
         let args = &mut args.as_slice();
-        let mut send = |object: u32, opcode: u32, args: &[u8]| {
+        let event = |object: u32, opcode: u32, args: &[u8]| {
             let size_and_opcode = (args.len() as u32 + 8) << 16 | opcode;
             let head = [object, size_and_opcode].map(u32::to_ne_bytes);
-            stream.write_all(&[head.as_flattened(), args].concat()).unwrap();
+            [head.as_flattened(), args].concat()
         };
         match (interfaces[&object].as_str(), size_and_opcode & 0xffff) {
             ("wl_display", 0) => {
                 let sync = uint(args);
-                send(sync, 0, &0u32.to_ne_bytes());
-                send(1, 1, &sync.to_ne_bytes());
+                let done = event(sync, 0, &0u32.to_ne_bytes());
+                let deleted = event(1, 1, &sync.to_ne_bytes());
+                // Not one after the other: the client may leave as soon as it reads the first.
+                stream.write_all(&[done, deleted].concat()).unwrap();
             }
             ("wl_display", 1) => {
                 let registry = uint(args);
@@ -76,11 +78,8 @@ fn compositor(mut stream: UnixStream, globals: &[&str]) -> Vec<(String, u32)> {
                     let mut string = interface.as_bytes().to_vec();
                     string.resize((interface.len() + 1).next_multiple_of(4), 0);
                     let head = [name, interface.len() as u32 + 1].map(u32::to_ne_bytes);
-                    send(
-                        registry,
-                        0,
-                        &[head.as_flattened(), &string, &1u32.to_ne_bytes()].concat(),
-                    );
+                    let args = [head.as_flattened(), &string, &1u32.to_ne_bytes()].concat();
+                    stream.write_all(&event(registry, 0, &args)).unwrap();
                 }
             }
             ("wl_registry", 0) => {
