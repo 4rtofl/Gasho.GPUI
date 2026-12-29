@@ -17,7 +17,7 @@ use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
 use super::super::theme::{self, NEUTRAL_100, SURFACE_HOVER, builtin::BuiltinTheme};
 use super::super::touch::set_for_test;
-use super::super::{INPUT, LaunchPlacement, Link, ws};
+use super::super::{INPUT, LaunchPlacement, Link, sidebar, traffic_lights, window_controls, ws};
 use super::look::{self, Body};
 use super::*;
 
@@ -836,6 +836,86 @@ fn in_a_narrow_window_the_browser_takes_the_conversation_s_place() {
     assert!(!root.read_with(cx, |root, _| root.browser_shown()));
 }
 
+// On Windows the window's buttons are at its top right: beside the conversation the panel begins under them, its × at its
+// own right as elsewhere, and in a narrow window its bar ends where they begin.
+#[test]
+fn on_windows_the_panel_s_bar_ends_where_the_window_s_buttons_begin_only_beside_them() {
+    for controls in [true, false] {
+        window_controls::show_for_test(controls);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let hub = hub(&root, cx, &["browser.open"]);
+        open(&root, cx, &hub);
+        let tabs: Vec<_> = (1..=8)
+            .map(|i| json!({"id": format!("t{i}"), "url": "http://localhost:3000/", "title": "The list of the things"}))
+            .collect();
+        tell(&root, cx, state(json!(tabs), "t1"));
+        for full in [false, true] {
+            let (panel, close) = (bounds(cx, "browser-panel"), bounds(cx, "browser-close"));
+            assert_eq!(panel.right() - close.right(), px(8.), "{controls} {full}");
+            assert!(
+                bounds(cx, "browser-tab-add").right() < close.left(),
+                "{controls} {full}"
+            );
+            if controls {
+                let buttons = bounds(cx, "window-controls");
+                assert!(panel.top() >= buttons.bottom(), "{full}: under the window's buttons");
+            }
+            if !full {
+                click(&root, cx, "browser-full");
+            }
+        }
+
+        cx.simulate_resize(size(px(700.), px(800.)));
+        redraw(&root, cx);
+        let (bar, add) = (bounds(cx, "browser-tabs"), bounds(cx, "browser-tab-add"));
+        assert_eq!((bar.origin.y, bar.right()), (px(0.), px(700.)));
+        assert_eq!(cx.debug_bounds("browser-drag").is_some(), controls);
+        let end = if controls {
+            bounds(cx, "window-controls").left()
+        } else {
+            bar.right()
+        };
+        assert!(add.right() <= end - px(8.), "{controls}: {add:?}");
+    }
+}
+
+// On macOS the window's three buttons are at its top left: the panel alone in a narrow window begins its bar past them,
+// at the middle of it, and moves the window by it.
+#[test]
+fn on_macos_the_bar_of_the_panel_alone_begins_past_the_window_s_three_buttons() {
+    for lights in [true, false] {
+        traffic_lights::show_for_test(lights);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        cx.simulate_resize(size(px(700.), px(800.)));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.toggle_browser(cx));
+        redraw(&root, cx);
+        let row = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| traffic_lights::lay(root.read(cx), window).map(traffic_lights::Place::row))
+        };
+        let (bar, back) = (bounds(cx, "browser-tabs"), bounds(cx, "browser-back-to-session"));
+        assert_eq!(bar.origin, point(px(0.), px(0.)));
+        let room = if lights { traffic_lights::ROOM } else { 8. };
+        assert_eq!(back.left(), px(room));
+        assert_eq!(cx.debug_bounds("browser-drag").is_some(), lights);
+        assert_eq!(row(cx), lights.then(|| f32::from(bar.size.height)));
+
+        // In full screen macOS hides them.
+        cx.update(|window, _| window.toggle_fullscreen());
+        redraw(&root, cx);
+        assert_eq!(bounds(cx, "browser-back-to-session").left(), px(8.));
+        assert!(cx.debug_bounds("browser-drag").is_none());
+        cx.update(|window, _| window.toggle_fullscreen());
+        redraw(&root, cx);
+
+        click(&root, cx, "browser-back-to-session");
+        assert!(!root.read_with(cx, |root, _| root.browser_shown()));
+        assert_eq!(row(cx), lights.then_some(sidebar::TOP_BAR));
+    }
+}
+
 /// Not for an iPhone (4rtofl/Gasho.Epic#1554): on a device used by touch, however wide its window, no button opens the
 /// browser, and nothing else does.
 #[test]
@@ -941,6 +1021,17 @@ fn the_menus_of_the_panel_are_in_the_colors_of_the_theme_picked() {
         assert_eq!(ground(cx, "browser-width-tablet"), lit, "{theme:?}: the menu");
         assert_eq!(ground(cx, "browser-width-phone"), 0, "{theme:?}: not pointed at");
         click(&root, cx, "browser-width-panel");
+
+        // The × of a tab is on the theme's own overlay: white over a dark ground, and dark over a light one.
+        let at = bounds(cx, "browser-tab-close-t1").center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        redraw(&root, cx);
+        cx.executor().advance_clock(Duration::from_millis(800));
+        redraw(&root, cx);
+        let over = theme::to_hex(theme::overlay(0xff));
+        let under = ground(cx, "browser-tab-close-t1");
+        assert_eq!(under >> 8, over, "{theme:?}: the × of a tab");
+        assert!(under & 0xff > 0, "{theme:?}: it is seen");
 
         cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
         redraw(&root, cx);
