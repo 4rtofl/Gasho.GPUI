@@ -492,8 +492,11 @@ fn tiff_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((side(256)?, side(257)?))
 }
 
-/// The first frame of a GIF, as a GIF of its own; `None` of one cut short or with no frame.
-pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
+/// What a picture of a GIF begins with.
+const GIF_PICTURE: u8 = 0x2c;
+
+/// Where each block of a GIF after its header begins, as far as it can be read: its pictures and its extensions.
+fn gif_blocks(bytes: &[u8]) -> impl Iterator<Item = usize> {
     // How long the colour table is that a field of flags tells of.
     let colours = |flags: u8| {
         if flags & 0x80 == 0 {
@@ -503,7 +506,7 @@ pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
         }
     };
     // Where the blocks of data at `at` end: each its length and as many bytes, an empty one last.
-    let after_data = |mut at: usize| {
+    let after_data = move |mut at: usize| {
         loop {
             let length = usize::from(*bytes.get(at)?);
             at += 1 + length;
@@ -512,21 +515,48 @@ pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
             }
         }
     };
-    let mut at = 13 + colours(*bytes.get(10)?);
-    loop {
-        match *bytes.get(at)? {
-            // An extension: its label, then its data.
-            0x21 => at = after_data(at + 2)?,
-            // The picture: where it goes, its colours, how its codes are written, then its data.
-            0x2c => {
-                let end = after_data(at + 10 + colours(*bytes.get(at + 9)?) + 1)?;
-                let mut frame = bytes.get(..end)?.to_vec();
-                frame.push(0x3b);
-                return Some(frame);
-            }
-            _ => return None,
-        }
-    }
+    let first = bytes.get(10).map(|&flags| 13 + colours(flags));
+    std::iter::successors(first, move |&at| match *bytes.get(at)? {
+        // An extension: its label, then its data.
+        0x21 => after_data(at + 2),
+        // The picture: where it goes, its colours, how its codes are written, then its data.
+        GIF_PICTURE => after_data(at + 10 + colours(*bytes.get(at + 9)?) + 1),
+        _ => None,
+    })
+}
+
+/// The first frame of a GIF, as a GIF of its own; `None` of one cut short or with no frame.
+pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut blocks = gif_blocks(bytes);
+    blocks.find(|&at| bytes.get(at) == Some(&GIF_PICTURE))?;
+    let mut frame = bytes.get(..blocks.next()?)?.to_vec();
+    frame.push(0x3b);
+    Some(frame)
+}
+
+/// How many pixels an image has as gpui decodes it: those of all its frames, each as large as the picture. `None` when
+/// its header does not tell.
+pub fn decoded_pixels(mime: &str, bytes: &[u8]) -> Option<u64> {
+    let (width, height) = image_dimensions(Some(mime), bytes)?;
+    let frames = match mime {
+        "image/gif" => gif_blocks(bytes)
+            .filter(|&at| bytes.get(at) == Some(&GIF_PICTURE))
+            .count(),
+        "image/webp" if is_animated_webp(bytes) => webp_frames(bytes),
+        _ => 1,
+    };
+    Some((u64::from(width) * u64::from(height)).saturating_mul(frames as u64))
+}
+
+/// How many frames an animated WebP has, as far as it can be read.
+fn webp_frames(bytes: &[u8]) -> usize {
+    // Each chunk: its name, how long it is, and as many bytes, one more after an odd number.
+    std::iter::successors(Some(12_usize), |&at| {
+        let length = u32::from_le_bytes(*bytes.get(at + 4..)?.first_chunk()?) as usize;
+        at.checked_add(8)?.checked_add(length.checked_next_multiple_of(2)?)
+    })
+    .filter(|&at| bytes.get(at..).is_some_and(|chunk| chunk.starts_with(b"ANMF")))
+    .count()
 }
 
 /// Whether a WebP tells of more than one frame.

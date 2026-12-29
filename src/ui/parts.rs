@@ -565,6 +565,7 @@ impl Shell {
                         "window-drag-top",
                     ))
                 })
+                .child(window_controls::tell())
                 // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
                 .child(
                     deferred(div().absolute().top_0().right_0().child(window_controls::render(
@@ -877,6 +878,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
+                file_viewer_drawn = a.in_file;
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
@@ -942,7 +944,7 @@ pub(super) fn window_for_test(
     (root, cx)
 }
 
-/// The pointer the window shows once the mouse is moved to `at`.
+/// The pointer the window shows once the mouse is moved to `at`: the arrow where nothing asks for another.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) -> gpui::CursorStyle {
     cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
@@ -954,8 +956,9 @@ pub(super) fn cursor_at(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels
         .as_array()
         .and_then(|windows| windows.iter().find(|w| w["id"] == id))
         .unwrap_or_else(|| panic!("window {id} in {state}"));
-    serde_json::from_value(window["cursor_style"].clone())
-        .unwrap_or_else(|e| panic!("a pointer over {at:?}: {e}, in {window}"))
+    serde_json::from_value::<Option<gpui::CursorStyle>>(window["cursor_style"].clone())
+        .unwrap_or_else(|e| panic!("the pointer over {at:?}: {e}, in {window}"))
+        .unwrap_or_default()
 }
 
 /// A box the window painted: its ground and the color of its border as 0xRRGGBBAA, 0 without one, and the sides its

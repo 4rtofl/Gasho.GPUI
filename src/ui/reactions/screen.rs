@@ -66,7 +66,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
     };
     // Narrow, the right is shown in the list's place while something is picked.
     let main_alone = *pane != Pane::Latest;
-    div()
+    window_controls::page()
         .debug_selector(|| "reactions".into())
         .flex()
         .size_full()
@@ -75,7 +75,15 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
             b.child(reaction_list(root, live, &list, picked.as_ref(), narrow, cx))
         })
         .when(!narrow || main_alone, |b| {
-            b.child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(main))
+            b.child(
+                window_controls::vacant()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(main),
+            )
         })
         .into_any_element()
 }
@@ -137,7 +145,7 @@ fn reaction_list(
             )
     };
     let groups = groups(list);
-    div()
+    window_controls::vacant()
         .debug_selector(|| "reaction-list".into())
         .flex()
         .flex_col()
@@ -149,7 +157,7 @@ fn reaction_list(
         .when(narrow, |b| b.w_full())
         .when(!narrow, |b| b.w(px(LIST_WIDTH)))
         .child(
-            div()
+            window_controls::vacant()
                 .p_2()
                 .child(new_button(live, "reaction-new", "square-pen", false, stops, cx)),
         )
@@ -316,7 +324,7 @@ fn new_button(
 
 /// A line at the top left of the right, across it (gasho-web's `<p className="p-6 text-sm …">`).
 fn note(text: &'static str) -> Div {
-    div()
+    window_controls::words()
         .debug_selector(|| "reactions-note".into())
         .p_6()
         .tw_text_sm()
@@ -326,7 +334,7 @@ fn note(text: &'static str) -> Div {
 
 /// A note in the middle of the right (Just Chat's `Notice`).
 fn notice(text: impl IntoElement) -> Div {
-    div()
+    window_controls::vacant()
         .debug_selector(|| "reactions-notice".into())
         .mx_auto()
         .w_full()
@@ -357,7 +365,7 @@ fn preparing() -> Div {
 
 /// The right while there is no Reaction at all.
 fn none_yet(live: &Live, stops: &Stops, cx: &Context<Root>) -> AnyElement {
-    div()
+    window_controls::vacant()
         .debug_selector(|| "reactions-none-yet".into())
         .flex()
         .flex_1()
@@ -394,7 +402,7 @@ fn pane_header(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> Div {
-    div()
+    window_controls::vacant()
         .flex_none()
         .flex()
         .items_center()
@@ -408,7 +416,7 @@ fn pane_header(
         .border_b_1()
         .border_color(border())
         .when(narrow, |b| b.child(back(stops, cx)))
-        .child(div().flex_1().min_w_0().child(title).child(under))
+        .child(window_controls::words().flex_1().min_w_0().child(title).child(under))
         .children(buttons)
 }
 
@@ -468,7 +476,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
         Some(open),
         cx,
     );
-    div()
+    window_controls::vacant()
         .flex()
         .flex_col()
         .size_full()
@@ -683,7 +691,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
             None => preparing().into_any_element(),
         },
     };
-    div()
+    window_controls::vacant()
         .debug_selector(|| "reaction-chat".into())
         .flex()
         .flex_col()
@@ -720,6 +728,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     let view = detail::View {
         header_open: false,
         controls_room: false,
+        under_tabs: None,
         narrow: root.sidebar.narrow,
         popover: root.popover,
         slash: root.slash_matches(cx),

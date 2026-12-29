@@ -17,7 +17,7 @@ use gpui::{
 
 use self::model_picker::Picker;
 use super::nav::{self, Row};
-use super::{Category, PRIORITY, Page, scrolled_page, sections};
+use super::{Category, PRIORITY, Page, language, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
 use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
@@ -119,6 +119,7 @@ impl Root {
             .map(|i| &self.inputs[i])
             .chain(self.plugins.setting_inputs(&self.settings))
             .chain(self.settings.orchestration.fields())
+            .chain(language::field(self))
     }
 
     /// Whether a control or a field of the settings has the focus.
@@ -182,7 +183,7 @@ impl Root {
                 // The heading has its name back: the next Esc closes them.
                 self.cancel_heading_rename(cx);
             }
-        } else if !self.escape_orchestration(window, cx) {
+        } else if !language::leave_field(self, window, cx) && !self.escape_orchestration(window, cx) {
             self.close_settings(cx);
         }
         true
@@ -456,12 +457,12 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
 }
 
 fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement {
-    let (id, name) = (row.id, row.name);
+    let (id, name, selector) = (row.id, row.name.clone(), row.name.clone());
     let color = if on { FOREGROUND() } else { MUTED_FG() };
     pressable(
         div()
             .id(("settings-category", id as usize))
-            .debug_selector(move || format!("settings-category:{name}"))
+            .debug_selector(move || format!("settings-category:{selector}"))
             .h(px(if page.narrow { 44. } else { 36. }))
             .flex()
             .items_center()

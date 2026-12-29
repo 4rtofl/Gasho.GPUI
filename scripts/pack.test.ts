@@ -50,7 +50,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  for (const d of ["plugins", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
@@ -135,20 +135,25 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows and of macOS
   }
   for (const platform of ["darwin-arm64", "linux-x64"]) {
     const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim().split("\n");
-    assert.equal(listing.length, 3, listing.join("\n"));
+    assert.equal(listing.length, 1 + LICENSES.length, listing.join("\n"));
     assert.match(listing[0], /^-rwxr-xr-x .* gasho-gpui$/);
-    assert.match(listing[1], /^-rw-r--r-- .* licenses\/gen-interface-jp-OFL\.txt$/);
-    assert.match(listing[2], /^-rw-r--r-- .* licenses\/noto-emoji-OFL\.txt$/);
-    for (const l of LICENSES) {
+    for (const [i, l] of LICENSES.entries()) {
+      assert.match(listing[1 + i], /^-rw-r--r-- /);
+      assert.ok(listing[1 + i].endsWith(` ${l}`), listing[1 + i]);
       const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), l]);
       assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets", l)));
     }
   }
   const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
-  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"]);
+  assert.deepEqual(entries.map((e) => e.name), [
+    "gasho-gpui.exe",
+    "licenses/gen-interface-jp-OFL.txt",
+    "licenses/noto-emoji-OFL.txt",
+    "licenses/foxit-fonts-BSD.txt",
+    "licenses/adobe-cmaps-BSD.txt",
+  ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
-  assert.deepEqual(entries[1].data, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
-  assert.deepEqual(entries[2].data, fs.readFileSync(path.join(ROOT, "assets/licenses/noto-emoji-OFL.txt")));
+  for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));
   assert.deepEqual(check(out, root, CANARY), []);
 
   // The same programs give the same archives.

@@ -150,6 +150,7 @@ use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::github_refs::Reading;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model;
@@ -2714,10 +2715,20 @@ pub struct Root {
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
+    /// 「言語」 in 「表示」: the language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    language: settings::language::Picker,
     window_active: bool,
     /// The app's own updates.
     updates: app_update::Updates,
     parts: parts::Parts,
+}
+
+/// The language the screens open in, on an OS set to `os`: the one picked, as the settings kept it, or else the OS's, among
+/// those this app offers (Gasho Japanese alone: display-language).
+fn language_at_start(saved: Option<&config::Config>, os: Option<&str>) -> &'static i18n::Language {
+    let picked = saved.and_then(|c| c.language.as_deref());
+    i18n::resolve(&gasho_gpui::trial::LANGUAGES, picked, os)
 }
 
 impl Root {
@@ -2743,6 +2754,11 @@ impl Root {
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let ctrl_enter_send = saved.as_ref().is_some_and(|c| c.ctrl_enter_send);
+        // Before anything of the screens is made: a field keeps the placeholder it is made with.
+        let os_language = i18n::os_language();
+        i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        #[cfg(feature = "canary")]
+        let language = settings::language::Picker::new(saved.as_ref(), os_language, cx);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2951,6 +2967,8 @@ impl Root {
             ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme,
+            #[cfg(feature = "canary")]
+            language,
             window_active: window.is_window_active(),
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
@@ -5682,6 +5700,66 @@ impl Root {
             suggested,
         } = file;
         let agent = self.download_agent.clone();
+        let (from_machine, from_session) = (machine.clone(), session_id.clone());
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move {
+                hub::download_media(&agent, &server, &device, &from_machine, &from_session, &path, &dest).await
+            },
+            cx,
+        );
+    }
+
+    /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
+    /// file is known by while it is saved.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    fn save_as(
+        &mut self,
+        path: String,
+        suggested: String,
+        save: impl FnOnce(&std::path::Path) -> Result<u64, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let op_id = self.next_op_id();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if detail.saving_file.is_some() {
+            return;
+        }
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        detail.saving_file = Some((op_id, path));
+        detail.error = None;
+        detail.notice = None;
+        cx.notify();
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move { save(&dest) },
+            cx,
+        );
+    }
+
+    /// Asks where to keep a file in the OS's dialog, first called `suggested`, and has `work` write it there, as the
+    /// save `op_id` of the session `session_id` on `machine`.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_as<F>(
+        &mut self,
+        op_id: u64,
+        machine: String,
+        session_id: String,
+        suggested: String,
+        work: impl FnOnce(PathBuf) -> F + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: std::future::Future<Output = Result<u64, hub::Error>> + Send + 'static,
+    {
         let dir = default_download_dir();
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -5704,9 +5782,8 @@ impl Root {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
                             && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                            && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
-                            detail.saving_file = None;
                             detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
                             trial::told_of_file(detail, &path);
                             cx.notify();
@@ -5716,29 +5793,12 @@ impl Root {
                     return;
                 }
             };
-            let dest_for_work = picked.clone();
-            let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
-            let download = cx.background_executor().spawn(async move {
-                hub::download_media(
-                    &agent,
-                    &server,
-                    &device,
-                    &machine_for_work,
-                    &session_for_work,
-                    &path_for_work,
-                    &dest_for_work,
-                )
-                .await
-            });
-            let result = download.await;
+            let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&machine, &session_id)
-                    && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                    && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
-                    detail.saving_file = None;
                     match result {
                         Ok(_) => {
                             detail.error = None;
@@ -6039,6 +6099,7 @@ impl Render for Root {
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
         trial::candidates_sorting_frame(self, window, cx);
+        window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6062,6 +6123,9 @@ impl Render for Root {
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
+        let mut dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = match (&live.route, &live.detail, alone) {
             // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
@@ -6080,9 +6144,8 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown()
-                        && !self.sidebar.narrow
-                        && self.dock_layout(main_width).is_none(),
+                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    under_tabs: dock.take_if(|_| window_controls::shown()),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -6164,9 +6227,13 @@ impl Render for Root {
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
         #[cfg(not(feature = "just-chat"))]
         let chat_stopped = None::<gpui::Empty>;
-        let dock = self
-            .dock_layout(main_width)
-            .map(|layout| self.parts.docked(layout, main_width));
+        // The page of a session not shown has no row of tabs to have it under.
+        let dock = match (dock, self.dock_layout(main_width)) {
+            (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
+            (dock, _) => dock,
+        };
+        // One over the page keeps the mouse for itself.
+        let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()
             .flex_1()
             .min_w_0()
@@ -6203,6 +6270,7 @@ impl Render for Root {
                     .min_w_0()
                     .flex()
                     .child(main)
+                    .children(window_controls::top("page-drag", beside.map_or(0., |dock| dock.width)))
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
@@ -6891,6 +6959,8 @@ impl Root {
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
+            #[cfg(feature = "canary")]
+            language: &self.language,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: trial::settings_narrow(&self.sidebar),
@@ -7407,6 +7477,7 @@ impl Root {
                     .into_iter()
                     .flatten(),
             )
+            .chain(trial::language_field(self).filter(move |_| under_none))
             .chain(
                 (under_none && trial::settings_shown(self))
                     .then(|| trial::orchestration_fields(&self.settings))
@@ -7569,12 +7640,12 @@ impl Root {
             "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
-            "escape" if viewing => self.close_viewer(cx),
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
+            "escape" if viewing => self.close_viewed(cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
+            "left" if viewing => self.step_viewer(-1, cx),
+            "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -9222,6 +9293,15 @@ impl Root {
         !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
     }
 
+    /// Closes the image or the file seen over the window: one opened from another file there goes back to that file.
+    fn close_viewed(&mut self, cx: &mut Context<Self>) {
+        if self.detail_mut().is_some_and(trial::close_inner_file) {
+            cx.notify();
+        } else {
+            self.close_viewer(cx);
+        }
+    }
+
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.stop_viewing();
@@ -9905,6 +9985,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            language: None,
                             plugin_kept: Default::default(),
                             #[cfg(feature = "canary")]
                             plugin_views: Default::default(),
@@ -10271,6 +10352,9 @@ mod tests {
             ctrl_enter_send: false,
             #[cfg(feature = "canary")]
             picked_theme: None,
+            // On an OS in Japanese.
+            #[cfg(feature = "canary")]
+            language: settings::language::Picker::new(None, Some("ja-JP".into()), cx),
             window_active: false,
             updates: app_update::Updates::default(),
             parts: parts::Parts::new(cx),

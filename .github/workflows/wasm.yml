@@ -53,7 +53,7 @@ jobs:
         id: built
         with:
           path: dist/web
-          key: web-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/**', 'plugins/**', 'assets/**', 'scripts/web.ts') }}
+          key: web-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/**', 'plugins/**', 'assets/**', 'locales/**', 'scripts/web.ts') }}
       - if: steps.built.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:

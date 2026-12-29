@@ -22,7 +22,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{CUT_OFF, MAX_REDIRECTS, Response, SendError, Times};
+use crate::http::{MAX_REDIRECTS, Response, SendError, Times, connection_cut};
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -666,7 +666,7 @@ pub async fn fetch_media_with_limit(
 /// it began to read it, as a log that is written on does.
 fn cut_off(why: impl fmt::Display) -> String {
     let why = why.to_string();
-    if why == CUT_OFF {
+    if why == connection_cut() {
         "通信が途中で切れたか、読んでいる間にファイルが変わりました".into()
     } else {
         why
@@ -675,7 +675,7 @@ fn cut_off(why: impl fmt::Display) -> String {
 
 /// `e`, for which gasho-hub did not begin to answer with a file: `failed`, when it had taken the request.
 fn unanswered(e: SendError, failed: &str) -> Error {
-    if e.to_string() == CUT_OFF {
+    if e.to_string() == connection_cut() {
         other(format!("{failed}: {}", cut_off(e)))
     } else {
         Error::Unreachable
@@ -901,13 +901,24 @@ pub async fn download_media(
             format!("ファイルを取得できませんでした（{status}）: {}", clip(why, 200))
         }));
     }
+    write_whole(dest, |file| {
+        io::copy(&mut response.reader(), file)
+            .and_then(|n| file.flush().map(|()| n))
+            .map_err(|e| other(format!("ファイルを保存し切れませんでした: {}", cut_off(e))))
+    })
+}
+
+/// Has `write` write the file `dest`, which it takes the place of once complete: it is staged into a sibling temporary
+/// file.
+#[cfg(not(target_family = "wasm"))]
+pub fn write_whole(dest: &Path, write: impl FnOnce(&mut File) -> Result<u64, Error>) -> Result<u64, Error> {
     let (mut file, tmp_path) = create_sibling_temp(dest)?;
-    let written = match io::copy(&mut response.reader(), &mut file).and_then(|n| file.flush().map(|()| n)) {
+    let written = match write(&mut file) {
         Ok(written) => written,
         Err(e) => {
             drop(file);
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(other(format!("ファイルを保存し切れませんでした: {}", cut_off(e))));
+            return Err(e);
         }
     };
     drop(file);

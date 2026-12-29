@@ -8,6 +8,9 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::ENGLISH;
+use gasho_gpui::i18n::JAPANESE;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -23,7 +26,7 @@ use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
-use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
+use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, language_at_start, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
 /// Reactions, and switches the model, the effort, Ultracode and Fast; s2 is pinned.
@@ -117,6 +120,49 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     }))
     .expect("the settings");
     assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
+/// 設定 › 表示 has no languages to pick from (display-language).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
+    let saved: gasho_gpui::config::Config =
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    for os in [Some("en-US"), Some("ja-JP"), None] {
+        for saved in [Some(&saved), None] {
+            assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
+        }
+    }
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-language"));
+}
+
+/// Gasho Canary: the screens open in the language picked, or else in the OS's, or else in English.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
+    let picked = |language: Option<&str>| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    };
+    for (saved, os, language) in [
+        (Some("en"), Some("ja-JP"), &ENGLISH),
+        (Some("ja"), Some("en-US"), &JAPANESE),
+        (None, Some("ja-JP"), &JAPANESE),
+        (None, Some("en-GB"), &ENGLISH),
+        (None, Some("fr-FR"), &ENGLISH),
+    ] {
+        assert_eq!(
+            language_at_start(Some(&picked(saved)), os),
+            language,
+            "{saved:?} on {os:?}"
+        );
+    }
+    assert_eq!(language_at_start(None, Some("ja-JP")), &JAPANESE);
 }
 
 /// Gasho: Light picked in Gasho Canary's settings does nothing (theme-setting), and a theme plugin of light colors
@@ -272,8 +318,8 @@ fn gasho_canary_has_the_trial_features() {
 }
 
 /// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
-/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
-/// tried in `file_viewer/tests.rs`.)
+/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing.
+/// (Gasho Canary's Viewer is tried in `file_viewer/tests.rs`.)
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_opens_no_viewer_of_a_file() {
@@ -338,6 +384,18 @@ fn gasho_opens_no_viewer_of_a_file() {
     redraw(&root, cx);
     assert!(!viewing(&root, cx));
     assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+
+    // A PDF that is all text shows it.
+    root.update(cx, |root, cx| {
+        root.open_file("a.pdf".into(), cx);
+        let file = json!({"path": "a.pdf", "size": 4, "mtime": 1, "text": "%PDF", "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-file-text"));
     assert!(!drawn(cx, "panel-file-viewer"));
     assert_eq!(hub.routes(), Vec::<String>::new());
 }

@@ -327,13 +327,13 @@ impl Drawing {
                 {
                     // Nowhere this app goes.
                     return words(div().id(self.id("link", id)))
-                        .tw_text_sm()
+                        .tw_text_sm_by(self.scale)
                         .text_color(FOREGROUND())
                         .into_any_element();
                 }
                 let waits = self.waits(id) && matches!(press, Press::Action(_));
                 let link = words(div().id(self.id("link", id)))
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(FOREGROUND())
                     .underline()
                     .when_else(waits, |b| b.opacity(0.5), |b| b.cursor_pointer());
@@ -492,7 +492,7 @@ impl Drawing {
                     .items_center()
                     .gap(px(4.))
                     .cursor_pointer()
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(MUTED_FG())
                     .hover_now(|s| s.text_color(FOREGROUND()))
                     .child(icon(

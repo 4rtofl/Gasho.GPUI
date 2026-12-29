@@ -935,6 +935,9 @@ struct Tabbed {
     reactions: Vec<AnyElement>,
 }
 
+/// How high the row of the tabs is, with its line.
+pub(super) const ROW: f32 = 37.;
+
 /// The row of the tabs (gasho-web's `nav`): the worktree's past conversations, the sessions' tabs and "+", which scroll
 /// together sideways in `sort`'s, where it `scrolls`. With `room`, it ends where the window's buttons begin
 /// ([`super::window_controls`]), and its tabs scroll in what is left. Its sides are `px-2 md:px-4`: 8px in a `narrow`
@@ -1087,10 +1090,12 @@ fn tab_bar(
                     .child(error),
             )
         });
+    // Its own while the tabs do not scroll, for where they lie.
+    let row = (scroll.cloned()).or_else(|| super::window_controls::shown().then(ScrollHandle::new));
     div()
         .debug_selector(|| "tab-bar".into())
         .flex_none()
-        .h(px(37.))
+        .h(px(ROW))
         .flex()
         .items_center()
         .when(room, |b| b.pr(px(super::window_controls::WIDTH)))
@@ -1103,10 +1108,14 @@ fn tab_bar(
                 .min_w_0()
                 .h_full()
                 .flex()
-                .child(match scroll {
-                    Some(scroll) => tabs.track_scroll(scroll),
+                .child(match &row {
+                    Some(row) => tabs.track_scroll(row),
                     None => tabs,
                 })
+                .children(
+                    row.filter(|_| super::window_controls::shown())
+                        .map(|row| super::window_controls::along("tabs-drag", row)),
+                )
                 .when_some(scroll.cloned(), |b, scroll| b.child(wheel_across(scroll, cx))),
         )
 }
@@ -2843,6 +2852,7 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
             plugin_views: Default::default(),
@@ -4159,6 +4169,7 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
             plugin_views: Default::default(),
