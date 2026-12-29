@@ -18,7 +18,7 @@ path = "src/gasho_gpui.rs"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.8"
+egpui = "0.3.9"
 # What the app does apart from its screens (crates/core). Its features are the root's below, not its own default.
 gasho-gpui-core = { path = "crates/core", default-features = false }
 gpui = "0.3.0"
@@ -43,12 +43,14 @@ vt100 = "0.18.1"
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
-# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs), and the texts of a msg in
+# the code pages of Windows (src/ui/file_viewer/mail/msg.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho
+# Canary's alone, as the Viewer.
 encoding_rs = { version = "0.8", optional = true }
 # The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
 # version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
-# encoding it says the number of: `codepage`, at calamine's version too, tells which.
+# encoding it says the number of: `codepage`, at calamine's version too, tells which. `cfb` also reads the storages and
+# the streams that hold the properties of a msg (src/ui/file_viewer/mail/msg.rs).
 calamine = { version = "0.40.0", optional = true }
 cfb = { version = "0.17", optional = true }
 codepage = { version = "0.1.3", optional = true }
@@ -63,6 +65,9 @@ hayro = { version = "0.10.0", optional = true }
 # once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the version and the formats gpui 0.3.0
 # already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
 image = { version = "0.25", default-features = false, optional = true }
+# An eml in the Viewer (src/ui/file_viewer/mail/eml.rs), in the encodings of Japanese, Chinese and Korean too, and the
+# text of an HTML, of a msg as well. Gasho Canary's alone, as the Viewer.
+mail-parser = { version = "1.0", features = ["full_encoding"], optional = true }
 # A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
 # otherwise, and no password. Gasho Canary's alone, as the Viewer.
 sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
@@ -97,7 +102,7 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
-egpui = { version = "0.3.8", features = ["test-support"] }
+egpui = { version = "0.3.9", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The tests look for the app's symbols in the fonts of the web's app (src/ui/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
@@ -132,6 +137,7 @@ canary = [
     "dep:futures",
     "dep:hayro",
     "dep:image",
+    "dep:mail-parser",
     "dep:sevenz-rust2",
     "dep:calamine",
     "dep:cfb",

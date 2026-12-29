@@ -685,6 +685,8 @@ struct Live {
     question_bubbles: QuestionBubbles,
     /// The plugins' views (plugin API 2) and the app parts that draw them (the trial feature wasm-plugins).
     plugin_views: trial::PluginViews,
+    /// The sessions the open one handed work to (the trial feature orchestration).
+    subtasks: trial::Subtasks,
 }
 
 /// What the launcher makes in the folder picked before starting there.
@@ -1923,6 +1925,7 @@ impl Live {
             dialog.connection_lost();
         }
         self.cloneable.connection_lost(Instant::now());
+        trial::subtasks_lost(&mut self.subtasks);
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -1950,8 +1953,8 @@ impl Live {
     }
 
     /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
-    /// sessions the posts at work are in ([`Self::posts_at_work`]), and those the plugins' views show; it sends the
-    /// appends of those only. Then asks for what is to be read of the posts' sessions.
+    /// sessions the posts at work are in ([`Self::posts_at_work`]), those the plugins' views show, and the subtask's in
+    /// the panel; it sends the appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
         let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
@@ -1962,7 +1965,8 @@ impl Live {
                     .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
             )
             .collect();
-        let talks = trial::plugin_talks(&self.plugin_views);
+        let mut talks = trial::plugin_talks(&self.plugin_views);
+        talks.extend(trial::subtask_talk(&self.subtasks));
         for (machine, session_id) in &talks {
             let talk = (machine.as_str(), session_id.as_str());
             if !shown.contains(&talk) {
@@ -2255,6 +2259,7 @@ impl Live {
 
     /// A new connection: the open transcript may have grown meanwhile, and gasho-hub appends only once asked.
     fn snapshot_for_detail(&mut self) {
+        trial::reload_subtask(self);
         let Some(detail) = &mut self.detail else {
             return;
         };
@@ -2544,6 +2549,11 @@ enum SidePanel {
     /// A plugin's (the trial feature wasm-plugins).
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]
     Plugin(PluginAt),
+    /// The conversation of a session the open one handed work to (the trial feature orchestration).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Subtask {
+        session_id: String,
+    },
 }
 
 pub struct Root {
@@ -3275,6 +3285,7 @@ impl Root {
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: trial::PluginViews::default(),
+            subtasks: trial::Subtasks::default(),
         }));
         self.restoring = true;
         self.open_ws(cx);
@@ -3425,7 +3436,7 @@ impl Root {
             self.answers_lost(after, cx);
         }
         if let ws::Event::Message(message) = &event
-            && trial::plugin_talk_message(self, message, cx)
+            && (trial::plugin_talk_message(self, message, cx) || trial::subtask_message(self, message, cx))
         {
             return;
         }
@@ -3537,6 +3548,7 @@ impl Root {
                 );
                 let check_panel_connection = machines_changed && self.panel != SidePanel::None;
                 let panel_was_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_were_taken = check_panel_connection && trial::file_encodings_taken(live);
                 let device_count = live.machines.list.len();
                 // A notification gasho-hub sends again is not news.
                 if let HubToClient::Notification { notification } = &message
@@ -3597,6 +3609,7 @@ impl Root {
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
+                let encodings_told = panel_connected && !encodings_were_taken && trial::file_encodings_taken(live);
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {
                     self.menu = None;
                 }
@@ -3791,9 +3804,11 @@ impl Root {
                 if reload_devices {
                     self.devices_reload(cx);
                 }
-                if panel_connected && (snapshot || !panel_was_connected) {
+                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self) {
                     trial::panel_file_read_again(self);
                     self.reload_panel(cx);
+                } else if encodings_told {
+                    trial::file_encodings_told(self, cx);
                 }
             }
             ws::Event::Unauthorized => {
@@ -3879,16 +3894,12 @@ impl Root {
         }
     }
 
-    /// The text fields of the open session's permission forms, including plan feedback.
+    /// The text fields of the permission forms of the conversations on the screen, including plan feedback.
     fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let detail = match &self.screen {
-            Screen::Connected(live) if self.palette.is_none() && !self.modal_open() => {
-                live.detail.as_ref().filter(|d| !d.viewing())
-            }
-            _ => None,
-        };
-        detail
-            .into_iter()
+        let under_none =
+            self.palette.is_none() && !self.modal_open() && !self.detail_ref().is_some_and(Detail::viewing);
+        self.details()
+            .filter(move |_| under_none)
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
     }
 
@@ -3925,16 +3936,24 @@ impl Root {
         if let Some(stop) = page.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
-        let Some(detail) = &live.detail else {
-            return;
-        };
-        let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
-        if let Some(stop) = stop {
+        if let Some(detail) = &live.detail {
             let scroll = if live.shown_turns().is_some() {
                 &detail.paging.scroll
             } else {
                 &detail.scroll
             };
+            self.reveal_in_conversation(detail, scroll, window, cx);
+        }
+        if let Some(detail) = trial::beside(&live.subtasks) {
+            self.reveal_in_conversation(detail, &detail.scroll, window, cx);
+        }
+    }
+
+    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls, or of what is asked
+    /// in it.
+    fn reveal_in_conversation(&self, detail: &Detail, scroll: &ScrollHandle, window: &Window, cx: &App) {
+        let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
+        if let Some(stop) = stop {
             tab_stops::reveal(stop.bounds(), [scroll]);
         } else if let Some(stop) = detail.over.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
@@ -3949,9 +3968,11 @@ impl Root {
     /// What the field of a card typed in on a device used by touch scrolls in, the innermost first: a question's is in
     /// the list of the questions, in that of the cards.
     fn card_typed_in(&self, window: &Window, cx: &App) -> Option<Vec<&ScrollHandle>> {
-        let detail = self.detail_ref()?;
-        let mut forms = detail.forms.iter();
-        let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+        let (detail, form) = self.details().find_map(|detail| {
+            let mut forms = detail.forms.iter();
+            let form = forms.find(|form| form.fields.iter().any(|field| field.read(cx).typed_in(window)))?;
+            Some((detail, form))
+        })?;
         let questions = form.question.as_ref().map(|controls| &controls.scroll);
         Some(questions.into_iter().chain([&detail.permission_scroll]).collect())
     }
@@ -4346,6 +4367,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
+            encoding: trial::reply_file_encoding(live),
         };
         let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {
@@ -4398,6 +4420,7 @@ impl Root {
             return;
         };
         let svg_renderer = cx.svg_renderer();
+        let at = trial::Conversation::now();
         let work = cx.background_executor().spawn(async move {
             let bytes = match picture {
                 Picture::Base64(data) => decode_base64(&data),
@@ -4410,8 +4433,10 @@ impl Root {
         });
         cx.spawn(async move |this, cx| {
             let (path, entry) = work.await;
-            this.update(cx, |this, cx| this.media_done(&path, generation, entry, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                at.on(this, |this| this.media_done(&path, generation, entry, cx));
+            })
+            .ok();
         })
         .detach();
     }
@@ -4455,6 +4480,7 @@ impl Root {
             .make_mut()
             .insert(key.clone(), MediaEntry::Loading(generation));
         let svg_renderer = cx.svg_renderer();
+        let at = trial::Conversation::now();
         let work = cx.background_executor().spawn(async move {
             match read.await {
                 Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
@@ -4466,8 +4492,10 @@ impl Root {
         });
         cx.spawn(async move |this, cx| {
             let (key, entry) = work.await;
-            this.update(cx, |this, cx| this.media_done(&key, generation, entry, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                at.on(this, |this| this.media_done(&key, generation, entry, cx));
+            })
+            .ok();
         })
         .detach();
     }
@@ -4501,28 +4529,23 @@ impl Root {
         cx.notify();
     }
 
-    /// Frees, in every window, the images no longer held by the open session (closed, switched, logged out of, read
-    /// again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
+    /// Frees, in every window, the images no longer held by the conversations on the screen (closed, switched, logged
+    /// out of, read again or sent again): GPUI keeps an image drawn from its own bytes until it is told to drop it.
     fn release_images(&mut self, cx: &mut Context<Self>) {
         if self.images.is_empty() {
             return;
         }
-        let mut held: HashSet<*const gpui::RenderImage> = match &self.screen {
-            Screen::Connected(live) => live
-                .detail
-                .iter()
-                .flat_map(|d| {
-                    d.media
-                        .values()
-                        .filter_map(|e| match e {
-                            MediaEntry::Loaded(image) => Some(Arc::as_ptr(image)),
-                            _ => None,
-                        })
-                        .chain(d.attachment_thumbs.values().map(Arc::as_ptr))
-                })
-                .collect(),
-            _ => HashSet::new(),
-        };
+        let mut held: HashSet<*const gpui::RenderImage> = (self.details())
+            .flat_map(|d| {
+                d.media
+                    .values()
+                    .filter_map(|e| match e {
+                        MediaEntry::Loaded(image) => Some(Arc::as_ptr(image)),
+                        _ => None,
+                    })
+                    .chain(d.attachment_thumbs.values().map(Arc::as_ptr))
+            })
+            .collect();
         held.extend(self.drafts.values().flat_map(|d| d.thumbs.values().map(Arc::as_ptr)));
         self.images.retain(|image| {
             let kept = held.contains(&Arc::as_ptr(image));
@@ -5051,17 +5074,20 @@ impl Root {
 
     /// Lets the card whose answer went as the request `request_id` send again once [`ANSWERED_FOR`] has passed.
     fn forget_answered(request_id: String, cx: &mut Context<Self>) {
+        let at = trial::Conversation::now();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED_FOR).await;
             this.update(cx, |this, cx| {
-                let Some(detail) = this.detail_mut() else {
-                    return;
-                };
-                let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
-                if detail.answers.values().any(sent) {
-                    detail.answers.retain(|_, a| !sent(a));
-                    cx.notify();
-                }
+                at.on(this, |this| {
+                    let Some(detail) = this.detail_mut() else {
+                        return;
+                    };
+                    let sent = |a: &Answer| matches!(a, Answer::Sent { request_id: r } if *r == request_id);
+                    if detail.answers.values().any(sent) {
+                        detail.answers.retain(|_, a| !sent(a));
+                        cx.notify();
+                    }
+                });
             })
             .ok();
         })
@@ -6026,6 +6052,7 @@ impl Render for Root {
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
+            && !trial::file_encoding_focused(self, window, cx)
             && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
@@ -7457,11 +7484,10 @@ impl Root {
 
     /// Whether a plan's 直してほしいところを伝える has the focus, given back from the field it opened.
     fn revise_focused(&self, window: &Window) -> bool {
-        self.detail_ref().is_some_and(|d| {
-            (d.forms.iter())
-                .filter_map(|f| f.revise.as_ref())
-                .any(|button| button.is_focused(window))
-        })
+        self.details()
+            .flat_map(|d| &d.forms)
+            .filter_map(|f| f.revise.as_ref())
+            .any(|button| button.is_focused(window))
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
@@ -8519,6 +8545,7 @@ impl Root {
             None => vec![],
         };
         let speaker = agent_speaker(live.open_session().map_or(CLAUDE, |(_, session)| session.agent())).to_owned();
+        let at = trial::Conversation::now();
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -8539,13 +8566,15 @@ impl Root {
                                     .tab_stop()
                             });
                             let permission = request.id.clone();
-                            cx.subscribe(&field, move |this, field, event, cx| match event {
-                                InputEvent::Submit => this.answer_questions(&permission, cx),
-                                InputEvent::Edited => {
-                                    let text = field.read(cx).text().to_owned();
-                                    this.write_answer(&permission, q, &text, cx);
-                                }
-                                _ => {}
+                            cx.subscribe(&field, move |this, field, event, cx| {
+                                at.on(this, |this| match event {
+                                    InputEvent::Submit => this.answer_questions(&permission, cx),
+                                    InputEvent::Edited => {
+                                        let text = field.read(cx).text().to_owned();
+                                        this.write_answer(&permission, q, &text, cx);
+                                    }
+                                    _ => {}
+                                });
                             })
                             .detach();
                             cx.observe(&field, |_, _, cx| cx.notify()).detach();
@@ -8584,7 +8613,7 @@ impl Root {
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
-                            this.send_back_plan(&permission, cx);
+                            at.on(this, |this| this.send_back_plan(&permission, cx));
                         }
                     })
                     .detach();
@@ -8607,7 +8636,7 @@ impl Root {
                     let permission = request.id.clone();
                     cx.subscribe(&field, move |this, _, event, cx| {
                         if matches!(event, InputEvent::Submit) {
-                            this.send_back_plan(&permission, cx);
+                            at.on(this, |this| this.send_back_plan(&permission, cx));
                         }
                     })
                     .detach();
@@ -8797,6 +8826,16 @@ impl Root {
             Screen::Connected(live) => live.detail.as_ref(),
             _ => None,
         }
+    }
+
+    /// The conversations on the screen: the open session's, then the one in the panel beside it.
+    fn details(&self) -> impl Iterator<Item = &Detail> {
+        let live = match &self.screen {
+            Screen::Connected(live) => Some(live),
+            _ => None,
+        };
+        live.into_iter()
+            .flat_map(|live| live.detail.iter().chain(trial::beside(&live.subtasks)))
     }
 
     /// A window of a computer's width, high enough for the header and the conversation (gasho-web's `ROOMY`).
@@ -9250,12 +9289,15 @@ impl Root {
     fn copy_code(&mut self, key: &str, code: &str, hold: Duration, cx: &mut Context<Self>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.to_owned()));
         let timer = cx.background_executor().timer(hold);
+        let at = trial::Conversation::now();
         let until = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                if let Some(detail) = this.detail_mut() {
-                    detail.copied = None;
-                }
+                at.on(this, |this| {
+                    if let Some(detail) = this.detail_mut() {
+                        detail.copied = None;
+                    }
+                });
                 cx.notify();
             })
             .ok();
@@ -10287,6 +10329,7 @@ mod tests {
             #[cfg(feature = "canary")]
             question_bubbles: QuestionBubbles::default(),
             plugin_views: trial::PluginViews::default(),
+            subtasks: trial::Subtasks::default(),
         };
         cx.observe_self(Root::parts_changed).detach();
         Root {
