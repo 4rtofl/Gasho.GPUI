@@ -1833,7 +1833,18 @@ pub(in crate::ui) mod window {
     /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
     /// others, as an older gasho-daemon does.
     fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::ZERO, files)
+    }
+
+    /// [`hub`], each of whose answers comes well after the window has nothing left to do: what is read of the window
+    /// before the answer came is seen to be.
+    fn slow_hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::from_millis(100), files)
+    }
+
+    fn hub_that_takes(time: Duration, files: &'static [(&'static str, &'static str)]) -> Server {
         Server::start(move |request| {
+            std::thread::sleep(time);
             match files.iter().find(|(name, _)| {
                 request.path.starts_with("/media/m1/s1?path=")
                     && request.path.trim_end_matches("&download=1").ends_with(name)
@@ -2154,7 +2165,7 @@ pub(in crate::ui) mod window {
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
-        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -2198,7 +2209,7 @@ pub(in crate::ui) mod window {
     // One hid the other, and what the conversation says of anything else took their place.
     #[test]
     fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
-        let hub = hub(&[("a.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -6836,7 +6847,7 @@ pub(in crate::ui) mod window {
 
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             READER.set(Some(|| drawer("keys", 1, 0)));
             let text = format!("見て\n@{ATTACHED}a.PDF");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
@@ -6966,7 +6977,7 @@ pub(in crate::ui) mod window {
                 cx.notify();
             }
 
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
