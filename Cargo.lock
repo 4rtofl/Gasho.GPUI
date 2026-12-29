@@ -2520,6 +2520,7 @@ dependencies = [
  "flate2",
  "futures",
  "gasho-gpui-core",
+ "gasho-gpui-primitives",
  "gasho-gpui-test-support",
  "gpui",
  "gpui_platform",
@@ -2532,6 +2533,7 @@ dependencies = [
  "mail-parser",
  "markdown",
  "objc",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -2546,6 +2548,8 @@ dependencies = [
  "usvg",
  "vt100",
  "wasm-bindgen",
+ "wayland-client",
+ "wayland-protocols",
  "web-time",
  "windows 0.61.3",
  "zip",
@@ -2560,6 +2564,7 @@ dependencies = [
  "flate2",
  "fluent-bundle",
  "futures",
+ "futures-lite",
  "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
@@ -2590,7 +2595,18 @@ dependencies = [
  "windows 0.61.3",
  "windows-core 0.61.2",
  "windows-registry",
+ "zbus 6.6.0",
  "zip",
+]
+
+[[package]]
+name = "gasho-gpui-primitives"
+version = "0.1.0"
+dependencies = [
+ "egpui",
+ "gpui",
+ "icu_segmenter",
+ "web-time",
 ]
 
 [[package]]

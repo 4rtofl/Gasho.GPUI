@@ -147,7 +147,11 @@ impl State {
                 // space before it in French: under the sentence.
                 let colon = why.split_once(gasho_gpui::not_shown!('：'));
                 let (why, detail) = match colon.or_else(|| why.split_once(": ")) {
-                    Some((why, detail)) => (why.trim_end(), Some(detail.to_owned())),
+                    // Without the marks around what is filled in, in a language read from right to left: it is alone here.
+                    Some((why, detail)) => (
+                        why.trim_end(),
+                        Some(detail.trim_matches(['\u{2068}', '\u{2069}']).to_owned()),
+                    ),
                     None => (why.as_str(), None),
                 };
                 // The last is Hindi's and Bengali's full stop.
