@@ -344,8 +344,27 @@ fn drawn_as(popover: Popover) -> (&'static str, Option<Popover>) {
         Popover::SentPrompts => ("sent-prompts-menu", Some(Popover::Usage)),
         Popover::Usage => ("usage-details", Some(Popover::Repos)),
         Popover::Repos => ("repos-popover", Some(Popover::Plus)),
-        Popover::Plus => ("plus-menu", None),
+        Popover::Plus => ("plus-menu", Some(Popover::PanelGroup)),
+        Popover::PanelGroup => ("panel-group-menu", None),
     }
+}
+
+/// A plugin on m1 with `panels` panels in the group g, whose list is the one to open.
+fn live_with_a_group(root: &mut Root, panels: usize) {
+    let Screen::Connected(live) = &mut root.screen else {
+        unreachable!("the tests' window is connected")
+    };
+    let panel = |i: usize| json!({"id": format!("p{i}"), "label": format!("{i} 番目のパネル"), "group": "g"});
+    let panels: Vec<Value> = (0..panels).map(panel).collect();
+    live.machines.plugins = serde_json::from_value(json!([{
+        "id": "kit", "enabled": true, "daemon": {"m1": {"state": "running", "wasm": true}},
+        "manifest": {"id": "kit", "name": "kit", "version": "1.0.0", "api": "1.21", "wasm": {
+            "api": "2.3", "daemon": "daemon.wasm",
+            "contributes": {"sessionPanelGroups": [{"id": "g", "label": "まとまり"}], "sessionPanel": panels}
+        }}
+    }]))
+    .expect("a plugin");
+    live.plugin_views.header.group = Some("g".into());
 }
 
 /// The window of [`window`], the keyboard up, with `popover` open: as large as it gets, by what opens it as far to the
@@ -406,7 +425,10 @@ fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Ent
             run: |_, _, _| {},
         };
         root.plus_for_test = vec![item; 20];
-        if popover == Popover::Repos && !root.header_open() {
+        if popover == Popover::PanelGroup {
+            live_with_a_group(root, 20);
+        }
+        if matches!(popover, Popover::Repos | Popover::PanelGroup) && !root.header_open() {
             root.toggle_header(cx);
         }
     });

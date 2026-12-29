@@ -39,6 +39,8 @@ mod ends;
 mod fills;
 /// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
 mod fingers;
+/// The buttons of the panels in the header over a session, and those of a group (4rtofl/Gasho.GPUI#1070).
+mod header;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).

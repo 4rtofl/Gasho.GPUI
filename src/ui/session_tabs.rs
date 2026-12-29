@@ -3917,6 +3917,7 @@ mod dragging {
 #[cfg(all(test, target_os = "linux"))]
 mod header_tests {
     use std::path::{Path, PathBuf};
+    #[cfg(not(feature = "canary"))]
     use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
@@ -3926,6 +3927,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    #[cfg(not(feature = "canary"))]
     use super::super::tooltip::said_over;
     use super::*;
 
@@ -3975,6 +3977,8 @@ mod header_tests {
             .collect()
     }
 
+    // Gasho Canary's header is `session_header`'s, with tests of its own.
+    #[cfg(not(feature = "canary"))]
     const META: [&str; 6] = [
         "meta-repo",
         "meta-repos",
@@ -3986,6 +3990,7 @@ mod header_tests {
 
     // gasho-web's `repoText` and `branch`: the folder's name outside GitHub, no "HEAD" there; a folder of one repository
     // shows it, and no path for its branch; one of several, "複数のリポジトリ…" and "ブランチ…".
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_shows_the_repository_and_branch_as_gasho_web_does() {
         for (session, shown) in [
@@ -4055,8 +4060,10 @@ mod header_tests {
     }
 
     /// Longer than a `title` waits for the pointer to rest.
+    #[cfg(not(feature = "canary"))]
     const TITLE_WAIT: Duration = Duration::from_millis(600);
 
+    #[cfg(not(feature = "canary"))]
     fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         let at = cx
             .debug_bounds(selector)
@@ -4073,6 +4080,7 @@ mod header_tests {
 
     // gasho-web's `title`s on the header's line: the branch's graph, GitHub, the files, a pull request's repository, and
     // the account; the account after the place, as gasho-web puts it.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_parts_say_what_they_are_under_the_pointer() {
         let mut app = TestAppContext::single();
@@ -4112,6 +4120,7 @@ mod header_tests {
     }
 
     // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_account_says_whether_it_is_an_api_connection() {
         for (account, says) in [
@@ -4142,6 +4151,7 @@ mod header_tests {
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):
     // that line is 18.5px high, the button 2.5px down it, so that what follows it in the header (`space-y-2`) comes
     // 2.5px lower than under a button of 16px alone.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_lines_are_where_gasho_web_s_are() {
         let mut app = TestAppContext::single();
