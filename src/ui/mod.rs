@@ -6117,6 +6117,9 @@ impl Render for Root {
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.alone_panel(main_width, cx);
+        let mut dock = self
+            .dock_layout(main_width)
+            .map(|layout| self.parts.docked(layout, main_width));
         let main = match (&live.route, &live.detail, alone) {
             // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
@@ -6135,9 +6138,8 @@ impl Render for Root {
                 let focus_within = self.focus_within_box(window, cx);
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown()
-                        && !self.sidebar.narrow
-                        && self.dock_layout(main_width).is_none(),
+                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    under_tabs: dock.take_if(|_| window_controls::shown()),
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
@@ -6219,9 +6221,11 @@ impl Render for Root {
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
         #[cfg(not(feature = "just-chat"))]
         let chat_stopped = None::<gpui::Empty>;
-        let dock = self
-            .dock_layout(main_width)
-            .map(|layout| self.parts.docked(layout, main_width));
+        // The page of a session not shown has no row of tabs to have it under.
+        let dock = match (dock, self.dock_layout(main_width)) {
+            (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
+            (dock, _) => dock,
+        };
         // One over the page keeps the mouse for itself.
         let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()

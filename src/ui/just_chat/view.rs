@@ -763,6 +763,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     let view = detail::View {
         header_open: false,
         controls_room: false,
+        under_tabs: None,
         narrow: root.sidebar.narrow,
         popover: root.popover,
         slash: root.slash_matches(cx),
