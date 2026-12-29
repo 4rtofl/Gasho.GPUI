@@ -23,6 +23,7 @@ use super::model_picker::{self, Offers};
 use crate::ui::Root;
 use crate::ui::gauge::Pick;
 use crate::ui::info_tip::info_tip;
+use crate::ui::reading;
 use crate::ui::session_tabs::mark_of;
 use crate::ui::tab_stops::focusable;
 use crate::ui::tabs::tab_bar;
@@ -359,7 +360,7 @@ impl Radios {
             .rounded(px(RADIUS_XL))
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 // The tabs take ← → Home End of the one picked themselves.
-                let to = match (event.keystroke.key.as_str(), at) {
+                let to = match (reading::along(&event.keystroke.key), at) {
                     _ if event.keystroke.modifiers.modified() => return,
                     ("down", Some(at)) => (at + 1) % count,
                     ("up", Some(at)) => (at + count - 1) % count,
@@ -372,7 +373,7 @@ impl Radios {
                     pick(&to, window, cx);
                 }
             })
-            .child(bar);
+            .child(reading::keys_along(bar));
         let bar = stop.drawn(bar);
         if at.is_some() {
             bar.into_any_element()

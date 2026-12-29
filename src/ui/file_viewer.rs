@@ -83,7 +83,9 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
+use super::{
+    Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, reading, rich_text, tooltip, trial, window_controls,
+};
 
 pub(super) use self::views::PanelView;
 
@@ -1105,7 +1107,11 @@ fn render_stage(
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
-        Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
+        Stage::Pages(pane) => {
+            // Each page is drawn in parts, put where they are from its left.
+            let pages = reading::left_to_right(pane.render(cx));
+            return stage.bg(SURFACE()).p(px(4.)).child(pages);
+        }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         _ => i18n::text("viewer-loading").into(),

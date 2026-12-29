@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 pub use crate::version::compare_versions;
 
 use crate::i18n;
+use crate::just_chat::JustChat;
 use crate::palette::fold;
 use crate::state::{MachineInfo, null_as_default};
 use crate::version::{api_parts, api_up_to};
@@ -55,14 +56,12 @@ fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, Co
     }
 }
 
-/// The plugin of the built-in Chat, which goes on with it once its screens are of plugin API 2.
-const JUST_CHAT: &str = "just-chat";
-
-/// Built-in screens share a specific API contract with their daemon plugin.
+/// Built-in screens share a specific API contract with their daemon plugin. The built-in Chat goes on with its plugin once
+/// its screens are of plugin API 2.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, Cow<'a, str>> {
     let info = turned_on(infos, id)?;
     let own = &info.manifest.api;
-    let serves = own == api || (id == JUST_CHAT && api_up_to(own, WASM_API));
+    let serves = own == api || (id == JustChat::ID && api_up_to(own, WASM_API));
     if !serves || !api_supported(api) {
         return Err(i18n::text("plugins-api-unsupported"));
     }

@@ -127,7 +127,7 @@ pub(in crate::ui) fn worktree_row(
     let under = if under.is_empty() {
         entry.path.clone()
     } else {
-        under.join(" · ")
+        i18n::in_a_row(under)
     };
     row(id, mark, entry.title().to_owned(), under, scale, None)
 }

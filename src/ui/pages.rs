@@ -257,10 +257,10 @@ fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> 
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
-    let place = format!("{} · {}", entry.machine_name, entry.path);
+    let place = i18n::in_a_row([&entry.machine_name, &entry.path]);
     match &entry.name {
         None => place,
-        Some(_) => format!("{} · {place}", entry.origin()),
+        Some(_) => i18n::in_a_row([entry.origin().as_str(), &entry.machine_name, &entry.path]),
     }
 }
 
@@ -423,7 +423,6 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-#[cfg(feature = "just-chat")]
 pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     warning_band("chat-stopped", narrow)
         .child(div().flex_1().min_w_0().child(text))

@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+//! The built-in Chat's plugin, just-chat: its id and API, its chats as its daemon part gives them, and what comes next
+//! for a chat's conversation.
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};

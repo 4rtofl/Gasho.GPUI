@@ -130,6 +130,25 @@ fn two_clicks_pick_a_word_of_a_file_s_text_and_three_a_line() {
     assert_eq!(copy(cx), "end");
 }
 
+// 4rtofl/Gasho.Epic#1310.
+#[test]
+fn a_file_s_text_is_from_left_to_right_where_the_language_is_read_from_the_right() {
+    let drawn = |cx: &mut VisualTestContext| cx.debug_bounds("panel-file-text").expect("the text is drawn");
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, "src/a.rs", "let first = second;");
+    let (ground, word) = (drawn(cx), place(&root, cx, 0, "let fir".len()));
+
+    gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+    let mut app = TestAppContext::single();
+    let (_root, cx) = window(&mut app, "src/a.rs", "let first = second;");
+    let turned = drawn(cx);
+    assert!(turned.right() < px(700.), "in the panel on the left: {turned:?}");
+    // As far from the left of the text as on the other screens.
+    let at = point(turned.left() + (word.x - ground.left()), word.y);
+    click(cx, at, 2);
+    assert_eq!(copy(cx), "first");
+}
+
 #[test]
 fn a_drag_past_the_foot_of_a_file_s_text_scrolls_it_and_picks_on() {
     let mut app = TestAppContext::single();
