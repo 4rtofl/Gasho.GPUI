@@ -24,13 +24,13 @@ impl Root {
     }
 
     /// This device is registered with `server`: what was kept of another one's sessions is forgotten.
-    pub(super) fn written_belongs_to(&mut self, server: &str) {
+    pub(super) fn written_belongs_to(&mut self, server: &str, cx: &mut Context<Self>) {
         if self.written_on.take().is_some_and(|on| on != server) {
-            self.forget_written();
+            self.forget_written(cx);
         }
     }
 
-    pub(super) fn forget_written(&mut self) {
+    pub(super) fn forget_written(&mut self, cx: &mut Context<Self>) {
         self.drafts.clear();
         self.kept_picks.clear();
         self.sending_inputs.clear();
@@ -38,6 +38,7 @@ impl Root {
         self.pending_inputs.clear();
         self.prompt_histories.clear();
         self.files.forget_drafts();
+        trial::forget_comments(self, cx);
     }
 }
 

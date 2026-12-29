@@ -517,6 +517,18 @@ impl Root {
         self.browser.comments.stacks.remove(of);
     }
 
+    /// The comments of every session go, and the one being written with them.
+    pub(in crate::ui) fn forget_all_comments(&mut self, cx: &mut Context<Self>) {
+        let comments = &mut self.browser.comments;
+        comments.stacks.clear();
+        comments.bubble = None;
+        comments.focus_field = false;
+        comments.waited = None;
+        comments.hovered = None;
+        comments.field.update(cx, |field, cx| field.set_text("", cx));
+        self.comments_changed(cx);
+    }
+
     pub(super) fn toggle_post_now(&mut self, cx: &mut Context<Self>) {
         let on = !self.browser.comments.post_now;
         self.browser.comments.post_now = on;
