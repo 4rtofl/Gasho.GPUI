@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-gpui-protocol"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "What Gasho's native app and gasho-hub say to each other, as types read from and written to JSON"
+license = "MPL-2.0"
+
+# Not gasho-gpui-core, the screens' crates nor gpui: this crate is below them (4rtofl/Gasho.Epic#2028).
+
+[features]
+# What gasho-hub says to Gasho Canary's trial features alone. gasho-gpui-core passes its own on, and does not build when
+# they differ (../core/src/lib.rs).
+canary = []

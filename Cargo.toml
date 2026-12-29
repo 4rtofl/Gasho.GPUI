@@ -187,7 +187,7 @@ canary = [
 ]
 
 [workspace]
-members = ["crates/core", "crates/primitives", "crates/test-support", "crates/ui-kit"]
+members = ["crates/core", "crates/primitives", "crates/protocol", "crates/test-support", "crates/ui-kit"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]

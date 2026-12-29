@@ -16,6 +16,8 @@ license = "MPL-2.0"
 # The texts of the screens in each language (src/i18n.rs, locales/): Project Fluent's files, with the forms a number
 # gives a text in each language.
 fluent-bundle = "0.16"
+# What gasho-hub and the app say to each other (crates/protocol). Its feature is this crate's below.
+gasho-gpui-protocol = { path = "../protocol" }
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
@@ -123,4 +125,4 @@ gasho-gpui-test-support = { path = "../test-support" }
 # The root's of the same name, which turns this on (../../Cargo.toml). The root does not build with others.
 [features]
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "gasho-gpui-protocol/canary"]
