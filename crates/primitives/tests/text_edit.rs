@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gasho_gpui::text_edit::TextBuffer;
+use gasho_gpui_primitives::text_edit::TextBuffer;
 
 fn single(text: &str) -> TextBuffer {
     let mut buffer = TextBuffer::new(false);

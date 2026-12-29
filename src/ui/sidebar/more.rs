@@ -357,7 +357,7 @@ impl Root {
     }
 }
 
-#[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     // 「その他のツール」 is sidebar-items', Gasho Canary's: Gasho has one test of these, without the helpers of the
     // others.

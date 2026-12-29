@@ -14,11 +14,14 @@ const ROOT = new URL("..", import.meta.url);
 
 interface Metadata {
   packages: { id: string; name: string }[];
-  resolve: { root: string; nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
+  resolve: { nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
 }
 
-/** The names of the packages the build `features` links gasho-gpui with: its dependencies, theirs, and on. */
-function linked(features: string[]): Set<string> {
+/**
+ * The names of the packages the build `features` links the package `root` with: its dependencies, theirs, and on. With
+ * `tests`, what its own tests and build script take too.
+ */
+function linked(features: string[], root = "gasho-gpui", tests = false): Set<string> {
   const out = execFileSync("cargo", ["metadata", "--locked", "--format-version", "1", ...features], {
     cwd: ROOT,
     encoding: "utf8",
@@ -28,14 +31,16 @@ function linked(features: string[]): Set<string> {
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
   const names = new Map(metadata.packages.map((p) => [p.id, p.name]));
   const seen = new Set<string>();
-  const next = [metadata.resolve.root];
+  const start = metadata.packages.find((p) => p.name === root)?.id;
+  assert.ok(start, `the workspace has ${root}`);
+  const next = [start];
   while (next.length > 0) {
     const id = next.pop()!;
     if (seen.has(id)) continue;
     seen.add(id);
     for (const dep of nodes.get(id)?.deps ?? []) {
       // What the program is linked with: neither the tests' (dev) nor the build scripts' dependencies.
-      if (dep.dep_kinds.some((k) => k.kind === null)) next.push(dep.pkg);
+      if (dep.dep_kinds.some((k) => k.kind === null) || (tests && id === start)) next.push(dep.pkg);
     }
   }
   return new Set([...seen].map((id) => names.get(id)!));
@@ -67,5 +72,14 @@ test("no build of the app has gasho-gpui-test-support", () => {
     const app = linked(features);
     assert.ok(app.has("gasho-gpui-core"));
     assert.ok(!app.has("gasho-gpui-test-support"), `linked with ${features.join(" ") || "the default features"}`);
+  }
+});
+
+// 4rtofl/Gasho.Epic#1867: gasho-gpui-primitives (crates/primitives) is below gasho-gpui-core, and its tests are too.
+test("gasho-gpui-primitives has nothing of gasho-gpui-core", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    assert.ok(linked(features).has("gasho-gpui-primitives"));
+    const primitives = linked(features, "gasho-gpui-primitives", true);
+    for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!primitives.has(name), `gasho-gpui-primitives has ${name}`);
   }
 });

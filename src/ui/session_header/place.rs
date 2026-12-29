@@ -95,7 +95,7 @@ impl Place {
 }
 
 fn about(machine: &MachineInfo, session: &SessionInfo) -> String {
-    let mut about = format!("{} · {}", machine.name, session.cwd);
+    let mut about = i18n::in_a_row([&machine.name, &session.cwd]);
     if let Some(account) = other_account(machine, session) {
         let name = account_name(account).into_owned();
         about.push('\n');

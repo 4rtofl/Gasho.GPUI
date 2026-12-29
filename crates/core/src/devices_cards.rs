@@ -10,7 +10,6 @@
 
 use std::borrow::Cow;
 
-use crate::bulk_update::version_key;
 use crate::i18n;
 use crate::state::{
     ANTIGRAVITY, ANTIGRAVITY_HUB_VERSION, AntigravityAbsence, CLAUDE, CODEX, LatestVersions, MachineInfo, OTHER_AGENTS,
@@ -18,6 +17,7 @@ use crate::state::{
     agent_status_label,
 };
 use crate::usage::{elapsed_time, relative_time};
+use crate::version::version_key;
 
 /// The clock the cards' texts are read by. The screen implements it so that it is drawn again once a time shown reads
 /// otherwise.

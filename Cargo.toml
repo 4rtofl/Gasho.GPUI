@@ -19,14 +19,15 @@ path = "src/gasho_gpui.rs"
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.9"
-# What the app does apart from its screens (crates/core). Its features are the root's below, not its own default.
-gasho-gpui-core = { path = "crates/core", default-features = false }
+# What the app does apart from its screens (crates/core). Its features are the root's below.
+gasho-gpui-core = { path = "crates/core" }
+# What the screens' parts are built on (crates/primitives).
+gasho-gpui-primitives = { path = "crates/primitives" }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
-# Japanese as Chromium's, and the characters a field's keys go over and delete (src/text_edit.rs): the version and the
-# data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
+# Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
 markdown = "1.0.0"
@@ -109,6 +110,11 @@ wasm-bindgen = "0.2"
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
 # To load ALSA's library as Gasho Canary's Viewer plays a sound (src/ui/file_viewer/output/alsa.rs).
 libc = { version = "0.2", optional = true }
+# The window brought to the front by the token of a notification's press (src/ui/desktop_notices/xdg_activation.rs), by the
+# crates gpui 0.3.0 already talks to Wayland with, at its versions.
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
@@ -152,10 +158,7 @@ name = "self_update_app"
 path = "tests/self_update/app.rs"
 
 [features]
-# gasho-gpui-core's are turned on with the root's: src/gasho_gpui.rs does not build when they differ. Its default is here
-# too, so that a build with --workspace and one without have the same features, and share what they built.
-default = ["just-chat", "gasho-gpui-core/default"]
-just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
+# gasho-gpui-core's are turned on with the root's: src/gasho_gpui.rs does not build when they differ.
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 canary = [
     "dep:syntect",
@@ -183,12 +186,8 @@ canary = [
     "gasho-gpui-core/canary",
 ]
 
-[dependencies.gasho-gpui-just-chat]
-path = "plugins/just-chat"
-optional = true
-
 [workspace]
-members = ["crates/core", "crates/test-support", "plugins/just-chat"]
+members = ["crates/core", "crates/primitives", "crates/test-support"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]
@@ -205,23 +204,24 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
 # gpui 0.3.0 on crates.io does not forward touchscreen input on Wayland or Windows, hit-tests Windows custom titlebar
 # controls using the last mouse position (4rtofl/Gasho.Epic#1934, 4rtofl/Gasho.Epic#1985), does not emit
-# TouchPhase::Started/Ended for Wayland finger scroll (4rtofl/Gasho.Epic#1988), and lets the candidates of a Windows IME
-# cover the line being typed (4rtofl/Gasho.Epic#1992): this pins 4rtofl/gpui's v0.3.0-touch-ime (Wayland
+# TouchPhase::Started/Ended for Wayland finger scroll (4rtofl/Gasho.Epic#1988), lets the candidates of a Windows IME
+# cover the line being typed (4rtofl/Gasho.Epic#1992), and does not lay windows out from right to left
+# (4rtofl/Gasho.Epic#1310): this pins 4rtofl/gpui's v0.3.0-rtl, whose FORK.md lists what it changes (Wayland
 # zed-industries/gpui#446 + AxisStop touch phases, Windows WM_NCHITTEST zed-industries/gpui#814, Windows WM_POINTER*
-# touch support zed-industries/gpui#1227, and the caret's rectangle for the IME, zed-industries/gpui#165). To be taken
+# touch support zed-industries/gpui#1227, the caret's rectangle for the IME, zed-industries/gpui#165, and right-to-left windows). To be taken
 # out once crates.io has a gpui release with these fixes. Separate tables so scripts/web.ts can still append
 # `[patch.crates-io]` once.
 [patch.crates-io.gpui]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [patch.crates-io.gpui_platform]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [patch.crates-io.gpui_platform_web]
 git = "https://github.com/4rtofl/gpui"
-rev = "2ba221889f9398d61b5a9d7dd112903a33e58d88"
+rev = "f932877dab365019d20a57cad2520e776ee34e5d"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"

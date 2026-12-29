@@ -51,7 +51,6 @@ mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
 mod input;
-#[cfg(feature = "just-chat")]
 mod just_chat;
 mod launcher;
 mod lazy_rows;
@@ -77,6 +76,7 @@ mod question_bubble;
 mod radios;
 mod range;
 mod reactions;
+mod reading;
 mod reconnect;
 mod ref_card;
 mod registered_again;
@@ -155,7 +155,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model;
-use gasho_gpui::notify;
+use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
@@ -289,7 +289,6 @@ pub enum Route {
     Plugins,
     /// The automations of the working servers, shown in the sidebar.
     Automations,
-    #[cfg(feature = "just-chat")]
     JustChat,
     Settings,
     /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
@@ -583,7 +582,6 @@ enum Command {
     Launch,
     Repos,
     CloneRepo,
-    #[cfg(feature = "just-chat")]
     Chat,
     Go(Route),
     /// The Reactions screen, at the one opened last (gasho-web's `go({ name: "automations" })`).
@@ -630,7 +628,6 @@ struct Live {
     /// What was sent of the Senjus and is not answered yet (the trial feature senju).
     senju: screens::SenjuOps,
     route: Route,
-    #[cfg(feature = "just-chat")]
     chat: just_chat::ChatPage,
     /// The connection and the task that takes its events to the screen. Dropping them stops both, and no event of the
     /// connection reaches the screen after.
@@ -933,7 +930,7 @@ fn headings(live: &Live) -> Option<&[gasho_gpui::state::WorktreeHeading]> {
 }
 
 fn failed(what: &str, result: &CommandResult) -> SharedString {
-    format!("{what}: {}", why_failed(result)).into()
+    format!("{what}: {}", i18n::apart(&why_failed(result))).into()
 }
 
 /// Why what `result` answers failed, as gasho-hub said it.
@@ -1846,12 +1843,11 @@ impl Live {
     /// Whether Chat is offered (the sidebar's item, the palette's, and opening it): Just Chat is installed and
     /// enabled, as gasho-web shows an enabled plugin's sidebar items. Its page tells why a working server cannot start
     /// one.
-    #[cfg(feature = "just-chat")]
     fn has_chat(&self) -> bool {
         gasho_gpui::plugin::installed_builtin(
             &self.machines.plugins,
-            gasho_gpui_just_chat::JustChat::ID,
-            gasho_gpui_just_chat::JustChat::API,
+            gasho_gpui::just_chat::JustChat::ID,
+            gasho_gpui::just_chat::JustChat::API,
         )
         .is_ok()
     }
@@ -3274,7 +3270,6 @@ impl Root {
             reaction_records: reactions::Records::default(),
             senju: screens::SenjuOps::default(),
             route: Route::Home,
-            #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
             ws: None,
             detail: None,
@@ -3389,7 +3384,6 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
-        #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         if after.restore {
             self.restore_selected(cx);
@@ -3509,7 +3503,6 @@ impl Root {
                 self.accounts.connection_lost();
                 self.automations.connection_lost();
                 self.reactions_connection_lost();
-                #[cfg(feature = "just-chat")]
                 self.chat_disconnected(cx);
             }
             ws::Event::Message(message) => {
@@ -3547,7 +3540,6 @@ impl Root {
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));
                 let snapshot = matches!(message, HubToClient::Snapshot { .. });
-                #[cfg(feature = "just-chat")]
                 let chat_answer = live.chat.hub_message(&message, snapshot);
                 let restore = snapshot && std::mem::take(&mut self.restoring);
                 after.restore |= restore;
@@ -3808,10 +3800,8 @@ impl Root {
                     self.worktree_history_result(&request_id, &result, cx);
                     self.reactions_result(&request_id, &result, cx);
                     self.pin_result(&request_id, &result, cx);
-                    #[cfg(feature = "just-chat")]
                     self.chat_command_result(&request_id, &result, cx);
                 }
-                #[cfg(feature = "just-chat")]
                 if let Some((id, result)) = chat_answer {
                     self.chat_plugin_result(&id, result, cx);
                 }
@@ -3874,7 +3864,6 @@ impl Root {
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
-                #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
                     // The name being changed too, unlike under an image, gives the keys to the Viewer.
                     if live.detail.as_ref().is_some_and(trial::viewing_file) {
@@ -4121,7 +4110,6 @@ impl Root {
                         window.focus(&self.focus(INPUT, cx), cx);
                     }
                 }
-                #[cfg(feature = "just-chat")]
                 RENAME if self.chat_open() => self.chat_save_name(cx),
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
@@ -4668,10 +4656,7 @@ impl Root {
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
         let input_request = request_id.clone();
         // Just Chat's box sends as a plugin's does in gasho-web (`sendFromPlugin`), which the operations log names.
-        #[cfg(feature = "just-chat")]
-        let via = (live.route == Route::JustChat).then(|| gasho_gpui_just_chat::JustChat::ID.to_owned());
-        #[cfg(not(feature = "just-chat"))]
-        let via = None;
+        let via = (live.route == Route::JustChat).then(|| gasho_gpui::just_chat::JustChat::ID.to_owned());
         // Up to 10 MB of files, encoded where the screen does not wait for them.
         let sent = live.send_with(move || ClientToHub::SessionInput {
             request_id: input_request,
@@ -5309,7 +5294,6 @@ impl Root {
         let shown = match live.route {
             Route::Session { .. } => true,
             Route::Automations => self.reactions.conversation_visible(live, self.sidebar.narrow),
-            #[cfg(feature = "just-chat")]
             Route::JustChat => live.chat.conversation_visible(live),
             _ => false,
         };
@@ -5989,7 +5973,6 @@ impl Render for Root {
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
         self.sync_name_fields(cx);
-        #[cfg(feature = "just-chat")]
         self.sync_chat_name(cx);
         self.blur_waiting_fields(window, cx);
         self.sync_dialog_focus(cx);
@@ -6141,10 +6124,7 @@ impl Render for Root {
                 live.route,
                 Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. }
             );
-            #[cfg(feature = "just-chat")]
             let chat_stopped = just_chat::stopped(live).is_some();
-            #[cfg(not(feature = "just-chat"))]
-            let chat_stopped = false;
             // What is told over the page is at the window's top in its place.
             let told_over = live.protocol.is_some() || live.list_unread || self.notice.is_some() || chat_stopped;
             traffic_lights::new_page(tabs_first, told_over);
@@ -6262,7 +6242,6 @@ impl Render for Root {
             (Route::Automations, _, _) => {
                 automations::render(live, &self.automations, main_width, self.sidebar.narrow, cx).into_any_element()
             }
-            #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
@@ -6272,11 +6251,8 @@ impl Render for Root {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
-        #[cfg(feature = "just-chat")]
         let chat_stopped =
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
-        #[cfg(not(feature = "just-chat"))]
-        let chat_stopped = None::<gpui::Empty>;
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -6440,11 +6416,13 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
             Some(Some(worktree::key(machine, path)))
         }
-        Route::Home | Route::Devices | Route::Plugins | Route::Automations | Route::Settings | Route::Accounts => {
-            Some(None)
-        }
-        #[cfg(feature = "just-chat")]
-        Route::JustChat => Some(None),
+        Route::Home
+        | Route::Devices
+        | Route::Plugins
+        | Route::Automations
+        | Route::JustChat
+        | Route::Settings
+        | Route::Accounts => Some(None),
         #[cfg(feature = "canary")]
         Route::Plugin(_) => Some(None),
     }
@@ -6509,25 +6487,25 @@ impl Root {
     fn on_notification_clicked(
         notification: &GashoNotification,
         cx: &mut Context<Self>,
-    ) -> impl FnOnce() + Send + 'static {
-        let (clicked, click) = async_channel::bounded::<()>(1);
+    ) -> impl FnOnce(Press) + Send + 'static {
+        let (clicked, click) = async_channel::bounded(1);
         let (id, machine, session_id) = (
             notification.id.clone(),
             notification.machine.clone(),
             notification.session_id.clone(),
         );
         cx.spawn(async move |this, cx| {
-            if click.recv().await.is_ok() {
+            if let Ok(press) = click.recv().await {
                 this.update(cx, |this, cx| {
-                    cx.activate(true);
+                    desktop_notices::bring_to_front(desktop_notices::BY_WINDOW, &press, cx);
                     this.open_notification(&id, &machine, &session_id, cx);
                 })
                 .ok();
             }
         })
         .detach();
-        move || {
-            clicked.try_send(()).ok();
+        move |press| {
+            clicked.try_send(press).ok();
         }
     }
 }
@@ -7092,7 +7070,6 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        #[cfg(feature = "just-chat")]
         if route == Route::JustChat {
             live.chat.enter();
         }
@@ -7142,7 +7119,6 @@ impl Root {
         if self.select_open() {
             self.keep_sidebar();
         }
-        #[cfg(feature = "just-chat")]
         self.chat_sync(cx);
         cx.notify();
     }
@@ -7361,7 +7337,6 @@ impl Root {
     fn open_sidebar_item(&mut self, open: Command, cx: &mut Context<Self>) {
         match open {
             Command::Go(route) => self.pick_page(route, cx),
-            #[cfg(feature = "just-chat")]
             Command::Chat => {
                 self.close_drawer(cx);
                 self.open_chat(cx);
@@ -7717,8 +7692,7 @@ impl Root {
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
+            "left" | "right" if viewing => self.step_viewer(reading::step(&keystroke.key), cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -7728,7 +7702,7 @@ impl Root {
                     && self.panel_image_focused(window)
                     && self.panel_image_has_others() =>
             {
-                self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);
+                self.step_panel_image(reading::step(&keystroke.key), cx);
             }
             // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
             _ if self.toolbar_key(keystroke, window, cx) => {}
@@ -7746,7 +7720,6 @@ impl Root {
                     && !m.platform
                     && self.popover == Some(Popover::EffortSlider)
                     && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
-            #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
             "escape" if self.escape_settings_field(window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
@@ -7809,9 +7782,8 @@ impl Root {
                     && self.card_key(keystroke.key.as_str(), window, cx) => {}
             // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
             "left" | "right"
-                if !m.modified()
-                    && !self.keys_owned()
-                    && self.flip_page(if keystroke.key == "left" { -1 } else { 1 }, window, cx) => {}
+                if !m.modified() && !self.keys_owned() && self.flip_page(reading::step(&keystroke.key), window, cx) => {
+            }
             "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
                 && !viewing
@@ -7864,12 +7836,11 @@ impl Root {
         cx.notify();
     }
 
-    #[cfg(feature = "just-chat")]
     fn open_chat(&mut self, cx: &mut Context<Self>) {
         if matches!(&self.screen, Screen::Connected(live) if live.has_chat())
             && let Some(plugin) = builtin_plugins::REGISTERED
                 .iter()
-                .find(|plugin| plugin.id() == gasho_gpui_just_chat::JustChat::ID)
+                .find(|plugin| plugin.id() == gasho_gpui::just_chat::JustChat::ID)
             && let Some(route) = plugin.route()
         {
             self.go(route, cx);
@@ -7931,7 +7902,6 @@ impl Root {
             Command::Launch => self.new_session(LaunchPlacement::Modal, cx),
             Command::Repos => trial::register_repos(self, window, cx),
             Command::CloneRepo => self.open_clone(window, cx),
-            #[cfg(feature = "just-chat")]
             Command::Chat => self.open_chat(cx),
             Command::Go(route) => self.go(route, cx),
             Command::Reactions => self.open_reactions(cx),
@@ -8079,15 +8049,15 @@ impl Root {
                 Some(branch) => i18n::text_with("app-palette-branch", [("branch", branch.as_str().into())]),
                 None => i18n::text_with("app-palette-folder", [("folder", w.label.as_str().into())]),
             });
-            let description = [
-                w.repo.as_deref(),
-                several.then_some(w.machine_name.as_str()),
-                origin.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
+            let description = i18n::in_a_row(
+                [
+                    w.repo.as_deref(),
+                    several.then_some(w.machine_name.as_str()),
+                    origin.as_deref(),
+                ]
+                .into_iter()
+                .flatten(),
+            );
             items.push(PaletteEntry {
                 dot: Some((format!("worktree-{}", w.key).into(), sidebar::worktree_dot(w, &unread))),
                 ..entry(
@@ -8112,7 +8082,7 @@ impl Root {
                     .then_with(|| a.session_id.cmp(&b.session_id))
             });
             let description = if several {
-                format!("{} · {}", w.title(), w.machine_name)
+                i18n::in_a_row([w.title(), &w.machine_name])
             } else {
                 w.title().to_owned()
             };
@@ -8759,7 +8729,7 @@ impl Root {
         };
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
-        let selected = match event.keystroke.key.as_str() {
+        let selected = match reading::along(&event.keystroke.key) {
             // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
@@ -10336,7 +10306,6 @@ mod tests {
                 machine: open_machine.into(),
                 session_id: open_session.into(),
             },
-            #[cfg(feature = "just-chat")]
             chat: just_chat::ChatPage::default(),
             ws: None,
             // Read with its turns asked for, which came without: the conversation as a whole until a test gives it
