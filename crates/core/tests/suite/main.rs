@@ -31,6 +31,7 @@ mod markdown;
 mod media_controller;
 mod model;
 mod model_catalog;
+mod notice_queue;
 mod orchestration;
 mod orchestration_handoff;
 mod orchestration_settings;
