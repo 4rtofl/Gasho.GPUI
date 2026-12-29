@@ -30,8 +30,10 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
-# Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of:
-# the version gpui 0.3.0 already brings in Cargo.lock.
+# Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
+# For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
+# how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs). The
+# version and the formats gpui 0.3.0 already brings in Cargo.lock.
 image = { version = "0.25", default-features = false, features = ["gif"] }
 markdown = "1.0.0"
 serde = { version = "1", features = ["derive"] }
@@ -48,6 +50,9 @@ web-time = "1.1"
 # What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
 # WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+encoding_rs = { version = "0.8", optional = true }
 # The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
 # version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
 # encoding it says the number of: `codepage`, at calamine's version too, tells which.
@@ -65,11 +70,16 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
+# The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
+hayro = { version = "0.10.0", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
+# otherwise, and no password. Gasho Canary's alone, as the Viewer.
+sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 # The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
@@ -142,7 +152,17 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:calamine", "dep:cfb", "dep:codepage"]
+canary = [
+    "dep:encoding_rs",
+    "dep:gasho-wasm-host",
+    "dep:futures",
+    "dep:hayro",
+    "dep:sevenz-rust2",
+    "dep:tokio",
+    "dep:calamine",
+    "dep:cfb",
+    "dep:codepage",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

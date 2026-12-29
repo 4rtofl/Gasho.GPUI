@@ -52,6 +52,60 @@ viewer-frames-stop = Stop
 viewer-frame-previous = Previous frame
 viewer-frame-next = Next frame
 
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = { $count ->
+    [one] { $count } file · { $size } unpacked
+   *[other] { $count } files · { $size } unpacked
+}
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = { $count ->
+    [one] There are too many files to list, so only the first { $count } row is shown.
+   *[other] There are too many files to list, so only the first { $count } rows are shown.
+}
+viewer-archive-empty = There are no files in this archive.
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = Can’t open this, because it’s protected by a password.
+viewer-archive-unsupported = Can’t open this, because it’s compressed with an unsupported method.
+viewer-archive-too-much-memory = Can’t open this, because it would take too much memory.
+viewer-archive-split = Can’t open this, because it’s one part of a split archive.
+viewer-archive-broken = Couldn’t open the file. It can’t be read as an archive, and may be damaged.
+viewer-archive-broken-file = Couldn’t extract the file from the archive. It may be damaged.
+viewer-archive-no-file = Can’t open this, because it’s a link or something else with no contents of its own.
+
+## Of a file held by another, as by an archive
+
+viewer-image-broken = Couldn’t show the image. It may be damaged.
+viewer-image-too-large = This image is too large, so it isn’t shown.
+# Why it was not saved.
+viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
+viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
+viewer-pdf-locked = Can’t open this file, because it’s protected with a password.
+viewer-pdf-unknown-lock = Can’t open this PDF, because the way it’s encrypted isn’t supported.
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = Can’t show this page. { $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = Can’t show this page at this zoom level. { $why }
+viewer-page-timed-out = It still wasn’t drawn after 30 seconds, so drawing was stopped.
+viewer-page-stopped = The process that draws it stopped partway.
+viewer-page-drawing = Drawing the page…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = Can’t draw
+viewer-page-drawing-short = Wait…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = Zoom level
+viewer-zoom-in = Zoom in
+viewer-zoom-out = Zoom out
+viewer-zoom-width = Fit width
+viewer-zoom-width-tip = Fit the width of the pages to the box
+
 ## Of an Excel file, and the table of a sheet of it
 
 viewer-excel-locked = Can’t open this file, because it’s protected, such as with a password.

@@ -337,11 +337,13 @@ fn play_button(
 
 /// The buttons under an image of several frames, in `color`: the frame before, play or stop, the frame after; and which
 /// of its frames it is at, as 「3 / 24」. The keys come to each at the `stop` of its id, and it is then ringed in `ring`.
+/// `on_viewer`: they are drawn on the Viewer, as those of an image opened from an archive ([`tooltip::said`]).
 pub(super) fn controls(
     playback: &Playback,
     image: &Arc<RenderImage>,
     color: Rgba,
     ring: Rgba,
+    on_viewer: bool,
     stop: impl Fn(&'static str) -> Stop,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
@@ -362,7 +364,7 @@ pub(super) fn controls(
         watch_pointer(div())
             .id(SharedString::from(format!("{id}-{name}")))
             .debug_selector(move || id.into())
-            .tooltip(tooltip::text(title))
+            .tooltip(tooltip::said(title, on_viewer))
             .size(px(36.))
             .flex_none()
             .flex()

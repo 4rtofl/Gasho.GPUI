@@ -174,6 +174,7 @@ pub(in crate::ui) fn frame_controls(
     _: &Arc<RenderImage>,
     _color: Rgba,
     _ring: Rgba,
+    _on_viewer: bool,
     _stop: impl Fn(&'static str) -> tab_stops::Stop,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
