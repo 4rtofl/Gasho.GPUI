@@ -92,6 +92,8 @@ mod screens;
 mod scrollbar;
 mod search_bar;
 mod select;
+#[cfg(feature = "canary")]
+mod session_header;
 mod session_pages;
 mod session_tabs;
 mod settings;
@@ -954,6 +956,21 @@ pub enum Popover {
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
     Plus,
+    /// The panels of a group of plugins' buttons, from its button in the header.
+    #[cfg(feature = "canary")]
+    PanelGroup,
+}
+
+impl Popover {
+    /// Whether it took the keys from the message box as it opened, for the window's own ([`Root::key_down`]).
+    fn takes_keys(self) -> bool {
+        match self {
+            Self::SentPrompts | Self::EffortSlider | Self::Model | Self::Effort | Self::Tools | Self::Plus => true,
+            #[cfg(feature = "canary")]
+            Self::PanelGroup => true,
+            Self::History | Self::Usage | Self::Repos => false,
+        }
+    }
 }
 
 /// Whether the session screen shows its full header, as gasho-web's `lib/session-header` keeps it: in a roomy window
@@ -6043,17 +6060,7 @@ impl Render for Root {
             && !trial::file_text_focused(self, window)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
-            && !(matches!(
-                self.popover,
-                Some(
-                    Popover::SentPrompts
-                        | Popover::EffortSlider
-                        | Popover::Model
-                        | Popover::Effort
-                        | Popover::Tools
-                        | Popover::Plus
-                )
-            ) && self.focus.is_focused(window))
+            && !(self.popover.is_some_and(Popover::takes_keys) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
             // The window has them for the card of what is asked.
@@ -8891,6 +8898,8 @@ impl Root {
                 | Popover::SentPrompts
                 | Popover::Repos
                 | Popover::Plus => {}
+                #[cfg(feature = "canary")]
+                Popover::PanelGroup => {}
             }
         }
         cx.notify();

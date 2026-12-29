@@ -53,6 +53,8 @@ tabs-home = בית
 tabs-session-account = החשבון של הסשן הזה (לא ברירת המחדל)
 # { $model }: the model asked for through an API key.
 tabs-session-api = חיבור ה-API של הסשן הזה ({ $model })
+# Of a session whose account is not the default, after where it is.
+tabs-header-account = חשבון: { $account }
 tabs-files = קבצים
 tabs-files-tip = פתיחת הקבצים שבתיקייה של הסשן הזה
 # { $ago }: how long ago, such as 3 hours ago.
@@ -66,6 +68,7 @@ tabs-repos = כמה מאגרים…
 tabs-repos-tip = בחירת מאגר לפתיחה ב-GitHub
 # Over the list of them.
 tabs-repos-count = מאגרים ({ $count })
+tabs-repo-on-github = פתיחה ב-GitHub
 tabs-repo-without-github = לא ב-GitHub
 tabs-repo-without-github-tip = אין למאגר remote ב-GitHub (origin)
 tabs-branches = ענפים…
