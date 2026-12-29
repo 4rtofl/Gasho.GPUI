@@ -66,6 +66,21 @@ files-too-large = This file is too large to show ({ $size }). Text can be up to 
 files-not-text = This isn’t a text file (it’s binary, or its encoding isn’t UTF-8), so it isn’t shown.
 files-empty-file = This file is empty.
 
+## The encoding a file is read in (src/ui/files_panel/encoding.rs)
+
+# In the field where the encoding a file is read in is picked, beside names such as Shift_JIS: Gasho tells it itself.
+files-encoding-auto = Auto
+# Of a file whose text is not UTF-8.
+files-view-only = View only
+files-view-only-tip = Only files that read correctly as UTF-8 can be edited and saved
+# Over "CRLF", for a file that is only looked at.
+files-crlf-view-only = This file has CRLF line endings.
+# In place of the text, while it is read in the one picked.
+files-loading = Loading…
+# "The field above" is where the encoding is picked.
+files-line-too-long = A line is too long, so the text isn’t shown. If the encoding is wrong, pick another in the field above.
+files-not-text-in-encoding = This file can’t be read as text, so it isn’t shown. Try picking another encoding in the field above.
+
 ## Saving a file
 
 files-not-saved = Couldn’t save the file.
