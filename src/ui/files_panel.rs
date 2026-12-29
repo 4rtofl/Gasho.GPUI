@@ -5,7 +5,7 @@
 use crate::ui::theme::{HIGHLIGHT, Tint, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::Range,
     rc::Rc,
@@ -14,9 +14,11 @@ use std::{
 
 use gasho_gpui::{
     config::PanelFlags,
+    file_editor::{Conflict, SaveMode},
+    file_router::FileKey,
     file_text::{
-        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
-        new_file_name_problem, parent_path, path_steps,
+        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count, parent_path,
+        path_steps,
     },
     i18n,
     image_view::{
@@ -61,56 +63,14 @@ use super::{
     tooltip, trial,
 };
 
+mod drafts;
 #[cfg(feature = "canary")]
 pub(super) mod encoding;
 
+use drafts::{Drafts, Editing};
+
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 pub(super) const MAX_NUMBERED_LINES: usize = 5000;
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct FileKey {
-    machine: String,
-    session_id: String,
-    path: String,
-}
-
-struct Draft {
-    input: Entity<TextInput>,
-    _changes: Subscription,
-    original: EditableText,
-    base_hash: Option<String>,
-    conflict: bool,
-    error: Option<String>,
-    /// When it was last saved, while nothing is typed since.
-    saved_at: Option<f64>,
-    /// The lines of the text being edited, by its version.
-    lines: Cell<Option<(u64, usize)>>,
-    /// What the buttons over it were last drawn from ([`Self::buttons`]).
-    drawn: Cell<Option<(bool, bool)>>,
-}
-
-impl Draft {
-    fn dirty(&self, cx: &App) -> bool {
-        self.input.read(cx).text() != self.original.value
-    }
-
-    /// What of the text the buttons over it say: whether it differs from the file's, and whether the IME converts in it.
-    fn buttons(&self, cx: &App) -> (bool, bool) {
-        (self.dirty(cx), self.input.read(cx).is_composing())
-    }
-
-    fn line_count(&self, cx: &App) -> usize {
-        let input = self.input.read(cx);
-        match self.lines.get() {
-            Some((version, lines)) if version == input.version() => lines,
-            _ => {
-                let lines = line_count(input.text());
-                self.lines.set(Some((input.version(), lines)));
-                lines
-            }
-        }
-    }
-}
 
 struct CreateForm {
     input: Entity<TextInput>,
@@ -118,9 +78,10 @@ struct CreateForm {
     error: Option<String>,
 }
 
-enum Write {
-    Create { folder: FileKey, path: String },
-    Save { key: FileKey, value: String },
+/// A new file on its way to be made, from the form of `folder`.
+struct NewFile {
+    folder: FileKey,
+    path: String,
 }
 
 /// What a picture is drawn from: an image as gasho-daemon sends it, or an SVG's own text.
@@ -236,8 +197,9 @@ pub(super) struct Files {
     pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
-    drafts: HashMap<FileKey, Draft>,
-    writes: HashMap<String, Write>,
+    drafts: Drafts,
+    /// By the ids of what asked for them.
+    new_files: HashMap<String, NewFile>,
     create: Option<CreateForm>,
     pub(super) wrap: bool,
     pub(super) source: bool,
@@ -271,17 +233,16 @@ pub(super) struct Files {
     pub(super) stops: Stops,
 }
 
-/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`.
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`, where it takes the place of
+/// what was there.
 fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
-    *kept = std::mem::take(kept)
-        .into_iter()
-        .map(|(mut key, of_file)| {
-            if key.machine == machine && key.session_id == from {
-                key.session_id = to.to_owned();
-            }
-            (key, of_file)
-        })
+    let moved: Vec<_> = kept
+        .extract_if(|key, _| key.machine == machine && key.session_id == from)
         .collect();
+    kept.extend(moved.into_iter().map(|(key, of_file)| {
+        let session_id = to.to_owned();
+        (FileKey { session_id, ..key }, of_file)
+    }));
 }
 
 impl Files {
@@ -320,34 +281,20 @@ impl Files {
         self.view.read(&path, text, &self.stops, &self.scroll, cx);
     }
 
-    fn draft(&self) -> Option<&Draft> {
+    fn draft(&self) -> Option<Editing<'_>> {
         self.drafts.get(self.key(false)?)
     }
 
     fn creating(&self) -> bool {
-        self.key(true).is_some_and(|key| {
-            self.writes
-                .values()
-                .any(|write| matches!(write, Write::Create { folder, .. } if folder == key))
-        })
-    }
-
-    fn saving(&self, key: &FileKey) -> bool {
-        self.writes
-            .values()
-            .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
+        self.key(true)
+            .is_some_and(|key| self.new_files.values().any(|new| new.folder == *key))
     }
 
     /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
     /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        move_kept(&mut self.drafts, machine, from, to);
+        self.drafts.move_session(machine, from, to);
         trial::move_file_encodings(self, machine, from, to);
-    }
-
-    /// Whether a file is being edited and not saved.
-    fn unsaved(&self, cx: &App) -> bool {
-        self.drafts.values().any(|draft| draft.dirty(cx))
     }
 
     /// The files once the registration ended: what is written in them, and how their text is shown.
@@ -361,13 +308,7 @@ impl Files {
     }
 
     pub(super) fn forget_drafts(&mut self) {
-        self.drafts.clear();
-    }
-
-    fn prune_draft(&mut self, key: &FileKey, cx: &App) {
-        if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
-            self.drafts.remove(key);
-        }
+        self.drafts.forget();
     }
 
     /// The picture shown of the file at `path`: an image's, or an SVG's while its text is not asked for.
@@ -417,21 +358,14 @@ impl Files {
     /// The connection is lost: whether what was being written was is not known.
     fn connection_lost(&mut self) {
         self.loading = false;
-        for (_, write) in std::mem::take(&mut self.writes) {
-            match write {
-                Write::Create { folder, .. } if self.key(true) == Some(&folder) => {
-                    if let Some(form) = &mut self.create {
-                        form.error = Some(result_lost().into());
-                    }
-                }
-                Write::Save { key, .. } => {
-                    if let Some(draft) = self.drafts.get_mut(&key) {
-                        draft.error = Some(result_lost().into());
-                    }
-                }
-                _ => {}
+        for (_, new) in std::mem::take(&mut self.new_files) {
+            if self.key(true) == Some(&new.folder)
+                && let Some(form) = &mut self.create
+            {
+                form.error = Some(result_lost().into());
             }
         }
+        self.drafts.connection_lost();
     }
 
     pub(super) fn release_image(&mut self, cx: &mut Context<DockView>) {
@@ -550,7 +484,7 @@ impl Root {
 
     /// Whether a file is being edited and not saved (gasho-web's `hasUnsavedFiles`).
     pub(super) fn unsaved_files(&self, cx: &App) -> bool {
-        self.dock.read(cx).files.unsaved(cx)
+        self.dock.read(cx).files.drafts.unsaved(cx)
     }
 
     /// Asks, while a file is being edited and not saved, whether to leave it, as gasho-web's `beforeunload` has
@@ -592,18 +526,22 @@ impl Root {
             path: path.into(),
         };
         self.dock.update(cx, |dock, cx| {
-            dock.start_draft(key.clone(), EditableText::new(""), None, cx);
-            let input = &dock.files.drafts[&key].input;
-            input.update(cx, |input, cx| input.set_text(text, cx));
+            dock.edit_new_file(key.clone(), None, cx);
+            let draft = dock.files.drafts.get(&key).expect("the editor");
+            draft.input.update(cx, |input, cx| input.set_text(text, cx));
         });
     }
 
     /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
-        (self.dock.read(cx).files.drafts.iter())
-            .find(|(key, _)| key.machine == "m1" && key.session_id == "s1" && key.path == path)
-            .map(|(_, draft)| draft.input.read(cx).text().to_owned())
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        let draft = self.dock.read(cx).files.drafts.get(&key)?;
+        Some(draft.input.read(cx).text().to_owned())
     }
 
     /// Writes how the file panel shows its text into `gpui.json`.
@@ -626,7 +564,7 @@ impl Root {
 
     pub(super) fn panel_file_input<'a>(&self, cx: &'a App) -> Option<&'a Entity<TextInput>> {
         let files = &self.dock.read(cx).files;
-        (files.create.as_ref().map(|form| &form.input)).or_else(|| files.draft().map(|draft| &draft.input))
+        (files.create.as_ref().map(|form| &form.input)).or_else(|| files.draft().map(|draft| draft.input))
     }
 
     pub(super) fn focus_panel_file_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -696,115 +634,6 @@ impl Root {
         });
     }
 
-    fn create_panel_file(&mut self, cx: &mut Context<Self>) {
-        let files = &self.dock.read(cx).files;
-        if !self.files_online() || files.creating() {
-            return;
-        }
-        let (Some(folder), Some(form)) = (files.key(true).cloned(), &files.create) else {
-            return;
-        };
-        let input = form.input.read(cx);
-        // As gasho-web's form, whose 作る waits for a name.
-        if input.is_composing() || input.text().trim().is_empty() {
-            return;
-        }
-        if let Some(problem) = new_file_name_problem(input.text()) {
-            self.say_of_creation(Some(problem.into()), cx);
-            return;
-        }
-        let path = join_path(&folder.path, input.text());
-        let request_id = self.request_id();
-        let message = ClientToHub::FileWrite {
-            request_id: request_id.clone(),
-            machine: folder.machine.clone(),
-            session_id: folder.session_id.clone(),
-            path: path.clone(),
-            content: String::new(),
-            base_hash: None,
-            create: Some(true),
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let sent = live.send(&message);
-        if sent.is_ok() {
-            self.dock.update(cx, |dock, _| {
-                let write = Write::Create { folder, path };
-                dock.files.writes.insert(request_id, write);
-            });
-        }
-        self.say_of_creation(sent.err().map(|error| error.to_string()), cx);
-    }
-
-    pub(super) fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
-        let files = &self.dock.read(cx).files;
-        let Some(key) = files.key(false).cloned() else {
-            return;
-        };
-        if files.drafts.contains_key(&key) {
-            return;
-        }
-        let Some(file) = files.file.as_ref().filter(|file| file.writable) else {
-            return;
-        };
-        let Some(text) = file.text.as_deref() else {
-            return;
-        };
-        let original = EditableText::new(text);
-        let base_hash = file.hash.clone();
-        self.dock
-            .update(cx, |dock, cx| dock.start_draft(key, original, base_hash, cx));
-        cx.notify();
-    }
-
-    pub(super) fn save_panel_file(&mut self, cx: &mut Context<Self>) {
-        self.write_panel_file(false, cx);
-    }
-
-    fn write_panel_file(&mut self, overwrite: bool, cx: &mut Context<Self>) {
-        let files = &self.dock.read(cx).files;
-        let Some(key) = files.key(false).cloned() else {
-            return;
-        };
-        if !self.files_online() || files.saving(&key) || !files.file.as_ref().is_some_and(|file| file.writable) {
-            return;
-        }
-        let Some(draft) = files.drafts.get(&key) else {
-            return;
-        };
-        let input = draft.input.read(cx);
-        if input.is_composing() || (!overwrite && !draft.dirty(cx)) {
-            return;
-        }
-        let value = input.text().to_owned();
-        let content = draft.original.encode(&value);
-        let base_hash = (!overwrite).then(|| draft.base_hash.clone()).flatten();
-        let request_id = self.request_id();
-        let message = ClientToHub::FileWrite {
-            request_id: request_id.clone(),
-            machine: key.machine.clone(),
-            session_id: key.session_id.clone(),
-            path: key.path.clone(),
-            content,
-            base_hash,
-            create: None,
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let sent = live.send(&message);
-        self.dock.update(cx, |dock, _| {
-            if let Some(draft) = dock.files.drafts.get_mut(&key) {
-                draft.error = sent.as_ref().err().map(ToString::to_string);
-            }
-            if sent.is_ok() {
-                dock.files.writes.insert(request_id, Write::Save { key, value });
-            }
-        });
-        self.panel_shows(cx);
-    }
-
     pub(super) fn panel_file_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let answered = (self.dock).update(cx, |dock, cx| dock.file_written(request_id, result, cx));
         match answered {
@@ -816,59 +645,10 @@ impl Root {
                 // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
                 self.dock.update(cx, |dock, cx| {
                     if let Some(key) = dock.files.key(false).cloned() {
-                        let base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
-                        dock.start_draft(key, EditableText::new(""), base_hash, cx);
+                        dock.edit_new_file(key, result.written.as_ref(), cx);
                     }
                 });
             }
-        }
-        cx.notify();
-    }
-
-    fn discard_panel_draft(&mut self, reload: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let files = &self.dock.read(cx).files;
-        let Some(key) = files.key(false).cloned() else {
-            return;
-        };
-        if files.saving(&key) {
-            return;
-        }
-        if files.draft().is_some_and(|draft| draft.dirty(cx)) {
-            // gasho-web's `window.confirm`, which asks one thing for leaving the editor and another for reading again.
-            let question = i18n::text(if reload {
-                "files-discard-and-reload-question"
-            } else {
-                "files-discard-question"
-            });
-            let answer = window.prompt(
-                PromptLevel::Warning,
-                &question,
-                None,
-                &[
-                    PromptButton::Ok("OK".into()),
-                    PromptButton::Cancel(i18n::text("common-cancel").into()),
-                ],
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                if answer.await == Ok(0) {
-                    this.update(cx, |this, cx| this.finish_discard(&key, reload, cx)).ok();
-                }
-            })
-            .detach();
-        } else {
-            self.finish_discard(&key, reload, cx);
-        }
-    }
-
-    fn finish_discard(&mut self, key: &FileKey, reload: bool, cx: &mut Context<Self>) {
-        let files = &self.dock.read(cx).files;
-        if files.key(false) != Some(key) || files.saving(key) {
-            return;
-        }
-        self.dock.update(cx, |dock, _| dock.files.drafts.remove(key));
-        if reload {
-            self.reload_panel(cx);
         }
         cx.notify();
     }
@@ -955,7 +735,7 @@ impl DockView {
         }
         let old = self.files.active.take();
         if let Some((old, false)) = &old {
-            self.files.prune_draft(old, cx);
+            self.files.drafts.left(old, cx);
         }
         self.files.release_image(cx);
         // An image opened from its folder's list, or the next image of the same folder, keeps the listing it was in.
@@ -1169,123 +949,25 @@ impl DockView {
         cx.notify();
     }
 
-    /// Opens the editor of the file at `key` on its text `original`, of the version `base_hash`.
-    fn start_draft(&mut self, key: FileKey, original: EditableText, base_hash: Option<String>, cx: &mut Context<Self>) {
-        let wrap = self.files.wrap;
-        let scroll = self.files.scroll.clone();
-        let input = cx.new(|cx| {
-            let mut input = TextInput::editor(&original.value, wrap, cx);
-            input.set_outer_scroll(scroll);
-            input
-        });
-        let changes = cx.observe(&input, Self::draft_changed);
-        self.files.drafts.insert(
-            key,
-            Draft {
-                input,
-                _changes: changes,
-                original,
-                base_hash,
-                conflict: false,
-                error: None,
-                saved_at: None,
-                lines: Cell::new(None),
-                drawn: Cell::new(None),
-            },
-        );
-        // As gasho-web's, the editor opens without taking the focus.
-        cx.notify();
-    }
-
-    /// What the editor `input` shows changed. In the conversation's place, the buttons over it are in the top bar, which
-    /// [`Root`] draws: it is told once they say something else.
-    fn draft_changed(&mut self, _: Entity<TextInput>, cx: &mut Context<Self>) {
-        cx.notify();
-        let told = (self.files.draft()).is_some_and(|draft| draft.drawn.get() == Some(draft.buttons(cx)));
-        if !told {
-            (self.root)
-                .update(cx, |root, cx| {
-                    if root.panel_alone() {
-                        cx.notify();
-                    }
-                })
-                .ok();
-        }
-    }
-
     /// The answer to the write `request_id`, if it is one of the files': what is left to do of it.
     fn file_written(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) -> Option<Written> {
-        match self.files.writes.remove(request_id)? {
-            Write::Create { folder, path } if self.files.key(true) == Some(&folder) => {
-                if result.ok {
-                    trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
-                    return Some(Written::Created(path));
-                } else if let Some(form) = &mut self.files.create {
-                    form.error = Some(
-                        result
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| i18n::text("files-not-created").into()),
-                    );
-                }
-            }
-            Write::Save { key, value } => {
-                let active = self.files.key(false) == Some(&key);
-                if let Some(draft) = self.files.drafts.get_mut(&key) {
-                    draft.conflict = result.conflict;
-                    draft.error = (!result.ok && !result.conflict).then(|| {
-                        result
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| i18n::text("files-not-saved").into())
-                    });
-                    draft.saved_at = result.ok.then(now_ms);
-                    if result.ok {
-                        let text = draft.original.encode(&value);
-                        // Written just now, it is known as it was written (gasho-web's `saveFile`).
-                        let written = |file: &mut FileContent| {
-                            file.text = Some(text.clone());
-                            file.image = None;
-                            file.binary = false;
-                            file.too_large = false;
-                            file.writable = true;
-                            if let Some(stamp) = &result.written {
-                                file.hash = Some(stamp.hash.clone());
-                                file.size = stamp.size;
-                                file.mtime = stamp.mtime;
-                            }
-                        };
-                        if result.written.is_some()
-                            && let Some((file, at)) = self.files.reads.get_mut(&key)
-                        {
-                            written(file);
-                            *at = now_ms();
-                        }
-                        if active && let Some(file) = &mut self.files.file {
-                            self.files.shown = Some(Shown::new(&text));
-                            written(file);
-                            if result.written.is_some() {
-                                self.files.at = Some(now_ms());
-                            }
-                        }
-                        draft.original.value = value;
-                        draft.base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
-                    }
-                }
-                if active {
-                    if result.ok {
-                        self.files.read_view(cx);
-                    }
-                    if result.ok && result.written.is_none() {
-                        return Some(Written::Unread);
-                    } else if result.ok && is_svg(&key.path) {
-                        self.draw_panel_picture(None, cx);
-                    }
-                } else {
-                    self.files.prune_draft(&key, cx);
-                }
-            }
-            Write::Create { .. } => return None,
+        let Some(NewFile { folder, path }) = self.files.new_files.remove(request_id) else {
+            return self.draft_answered(request_id, result, cx);
+        };
+        if self.files.key(true) != Some(&folder) {
+            return None;
+        }
+        if result.ok {
+            trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
+            return Some(Written::Created(path));
+        }
+        if let Some(form) = &mut self.files.create {
+            form.error = Some(
+                result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("files-not-created").into()),
+            );
         }
         Some(Written::Said)
     }
@@ -1468,12 +1150,12 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         .as_ref()
         .is_some_and(|file| file.writable && file.text.is_some());
     if let Some(draft) = files.draft() {
-        let saving = files.key(false).is_some_and(|key| files.saving(key));
-        let (dirty, composing) = draft.buttons(cx);
-        draft.drawn.set(Some((dirty, composing)));
+        let saving = draft.state.saving();
+        let (dirty, composing) = draft.draw_buttons(cx);
         let can_save = online && writable && dirty && !composing && !saving;
         return vec![
             panel_button("cancel-panel-edit", !saving)
+                .debug_selector(|| "cancel-panel-edit".into())
                 .text_color(FOREGROUND())
                 .child(i18n::text(if dirty { "files-stop-editing" } else { "common-close" }))
                 .when(!saving, |b| {
@@ -1774,7 +1456,7 @@ fn folder_row(
             path: next_path.clone(),
             ..origin.clone()
         };
-        files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
+        files.drafts.get(&key).is_some_and(|draft| draft.state.unsaved())
     });
     // What cannot be opened says why.
     let why = if entry.outside {
@@ -1826,6 +1508,10 @@ fn folder_row(
                 .when(dirty, |b| {
                     b.child(
                         message(i18n::text("files-unsaved"), AMBER_400)
+                            .debug_selector({
+                                let id = format!("file-unsaved/{next_path}");
+                                move || id
+                            })
                             .flex_none()
                             .whitespace_nowrap(),
                     )
@@ -1892,7 +1578,7 @@ fn render_file(
 ) -> AnyElement {
     let file = files.file.as_ref();
     let draft = files.draft();
-    let dirty = draft.is_some_and(|draft| draft.dirty(cx));
+    let dirty = draft.is_some_and(|draft| draft.state.unsaved());
     let mut body =
         div()
             .flex()
@@ -1901,7 +1587,7 @@ fn render_file(
 
     if let Some(file) = file {
         let shown = files.shown.as_ref();
-        let crlf = draft.map_or_else(|| shown.is_some_and(|shown| shown.crlf), |draft| draft.original.crlf);
+        let crlf = draft.map_or_else(|| shown.is_some_and(|shown| shown.crlf), |draft| draft.state.crlf());
         let lines = draft.map_or_else(
             || shown.map(|shown| shown.line_count),
             |draft| Some(draft.line_count(cx)),
@@ -1956,6 +1642,7 @@ fn render_file(
                 .when(dirty, |b| {
                     b.child(
                         div()
+                            .debug_selector(|| "file-unsaved".into())
                             .text_color(rgb(AMBER_400))
                             .child(i18n::text("files-unsaved-changes")),
                     )
@@ -1974,18 +1661,14 @@ fn render_file(
             .gap_3()
             .children(read_notice(files, shows, file.is_none() && draft.is_none()));
     if let Some(draft) = draft {
-        let stale = file
-            .and_then(|file| file.hash.as_ref())
-            .zip(draft.base_hash.as_ref())
-            .is_some_and(|(current, base)| current != base);
-        if draft.conflict || stale {
-            let saving = files.key(false).is_some_and(|key| files.saving(key));
-            let overwrite = shows.online && !saving && file.is_some_and(|file| file.writable);
-            rest = rest.child(conflict_notice(draft.conflict, overwrite, !saving, cx));
+        let state = draft.state;
+        if let Some(conflict) = state.conflict(file) {
+            let overwrite = shows.online && !state.saving() && file.is_some_and(|file| file.writable);
+            rest = rest.child(conflict_notice(conflict, overwrite, !state.saving(), cx));
         }
         rest = rest
-            .when_some(draft.error.clone(), |b, error| b.child(notice(error, RED_400)))
-            .when_some(draft.saved_at.filter(|_| !dirty && draft.error.is_none()), |b, at| {
+            .when_some(state.error(), |b, error| b.child(notice(error.to_owned(), RED_400)))
+            .when_some(state.saved_at(), |b, at| {
                 b.child(message(
                     i18n::text_with("files-saved", [("time", clock(at).into())]),
                     EMERALD_400,
@@ -2127,12 +1810,11 @@ fn view_options_of(
         })
 }
 
-/// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
-fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let said = i18n::text(if refused {
-        "files-conflict-refused"
-    } else {
-        "files-conflict"
+/// The file changed since editing started (gasho-web's `ConflictNotice`).
+fn conflict_notice(conflict: Conflict, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let said = i18n::text(match conflict {
+        Conflict::Refused => "files-conflict-refused",
+        Conflict::Changed => "files-conflict",
     });
     div()
         .flex()
@@ -2154,13 +1836,15 @@ fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Ro
                 .gap_2()
                 .child(
                     panel_button("overwrite-panel-file", overwrite)
+                        .debug_selector(|| "overwrite-panel-file".into())
                         .child(i18n::text("files-overwrite"))
                         .when(overwrite, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(SaveMode::Overwrite, cx)))
                         }),
                 )
                 .child(
                     panel_button("reload-conflicting-file", reload)
+                        .debug_selector(|| "reload-conflicting-file".into())
                         .child(i18n::text("files-discard-and-reload"))
                         .when(reload, |b| {
                             b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
@@ -2549,6 +2233,8 @@ pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
         .child((i + 1).to_string())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod draft_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -3089,24 +2775,21 @@ mod tests {
 
                 // The connection lost while it is saved, whether it was is not known: the text written stays.
                 let key = root.dock.read(cx).files.key(false).unwrap().clone();
-                let write = Write::Save {
-                    key: key.clone(),
-                    value: "1\n2\n3\n4".into(),
+                let save = |root: &Root, request_id: &str, cx: &mut Context<Root>| {
+                    root.dock.update(cx, |dock, cx| {
+                        let sent = (dock.files.drafts).save(&key, SaveMode::IfUnchanged, request_id, cx);
+                        assert!(sent.is_some());
+                    });
                 };
-                root.dock
-                    .update(cx, |dock, _| dock.files.writes.insert("lost".into(), write));
+                save(root, "lost", cx);
                 root.panel_file_connection_lost(cx);
                 let draft = root.dock.read(cx).files.draft().unwrap();
-                assert_eq!(draft.error.as_deref(), Some(&*result_lost()));
+                assert_eq!(draft.state.error(), Some(&*result_lost()));
                 assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
 
                 // Saved, the text written is shown.
-                let write = Write::Save {
-                    key,
-                    value: "# 見出し\n".into(),
-                };
-                root.dock
-                    .update(cx, |dock, _| dock.files.writes.insert("save".into(), write));
+                input.update(cx, |input, cx| input.set_text("# 見出し\n", cx));
+                save(root, "save", cx);
                 let result: CommandResult = serde_json::from_value(serde_json::json!({
                     "ok": true, "written": {"hash": "h2", "size": 14, "mtime": 1}
                 }))
@@ -3168,12 +2851,12 @@ mod tests {
 
         root.update(cx, |root, cx| {
             let key = root.dock.read(cx).files.key(false).unwrap().clone();
-            let write = Write::Save {
-                key: key.clone(),
-                value: "a,b\n1,3\n".into(),
-            };
-            root.dock
-                .update(cx, |dock, _| dock.files.writes.insert("save".into(), write));
+            root.dock.update(cx, |dock, cx| {
+                let input = dock.files.draft().expect("the editor is open").input.clone();
+                input.update(cx, |input, cx| input.set_text("a,b\n1,3\n", cx));
+                let sent = (dock.files.drafts).save(&key, SaveMode::IfUnchanged, "save", cx);
+                assert!(sent.is_some());
+            });
             let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
             root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
             root.finish_discard(&key, false, cx);
@@ -3634,17 +3317,20 @@ mod tests {
 
                 root.follow_cleared(cx);
 
-                let key = |path: &str| FileKey {
+                let key_in = |session_id: &str, path: &str| FileKey {
                     machine: "m1".into(),
-                    session_id: "s2".into(),
+                    session_id: session_id.into(),
                     path: path.into(),
                 };
-                let text = |draft: Option<&Draft>| draft.map(|draft| draft.input.read(cx).text().to_owned());
+                let key = |path: &str| key_in("s2", path);
+                let text = |draft: Option<Editing<'_>>| draft.map(|draft| draft.input.read(cx).text().to_owned());
                 assert_eq!(open_path(root), "notes.md");
                 assert!(root.dock.read(cx).files.key(false) == Some(&key("notes.md")));
                 assert_eq!(text(root.dock.read(cx).files.draft()).as_deref(), Some("書きかけ"));
                 assert_eq!(text(root.dock.read(cx).files.drafts.get(&key("other.md"))).as_deref(), Some("別の書きかけ"));
-                assert!(root.dock.read(cx).files.drafts.keys().all(|key| key.session_id == "s2"));
+                for path in ["other.md", "notes.md"] {
+                    assert!(root.dock.read(cx).files.drafts.get(&key_in("s1", path)).is_none());
+                }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -3659,12 +3345,12 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.open_folder("docs".into(), cx);
                 let folder = root.dock.read(cx).files.key(true).expect("the folder").clone();
-                let write = Write::Create {
+                let new = NewFile {
                     folder,
                     path: "docs/memo.md".into(),
                 };
                 root.dock
-                    .update(cx, |dock, _| dock.files.writes.insert("make".into(), write));
+                    .update(cx, |dock, _| dock.files.new_files.insert("make".into(), new));
                 let result: CommandResult = serde_json::from_value(json!({
                     "ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}
                 }))
@@ -3675,8 +3361,13 @@ mod tests {
                 assert!(root.dock.read(cx).files.file.is_none(), "not read yet");
                 let draft = root.dock.read(cx).files.draft().expect("in the editor");
                 assert_eq!(draft.input.read(cx).text(), "");
-                assert_eq!(draft.base_hash.as_deref(), Some("h0"));
-                assert!(!draft.dirty(cx));
+                let read = |hash: &str| -> FileContent {
+                    let file = json!({"path": "docs/memo.md", "size": 0, "mtime": 1, "writable": true, "hash": hash});
+                    serde_json::from_value(file).unwrap()
+                };
+                assert_eq!(draft.state.conflict(Some(&read("h0"))), None, "the version made");
+                assert_eq!(draft.state.conflict(Some(&read("h1"))), Some(Conflict::Changed));
+                assert!(!draft.state.unsaved());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
