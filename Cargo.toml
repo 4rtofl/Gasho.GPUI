@@ -82,6 +82,18 @@ sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
 # The archives of the Viewer (src/ui/file_viewer/archive.rs), at crates/core/Cargo.toml's versions.
 flate2 = { version = "1.1", optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
+# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac.
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac",
+    "adpcm",
+    "alac",
+    "all-meta",
+    "flac",
+    "isomp4",
+    "mp3",
+    "pcm",
+    "wav",
+], optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -95,6 +107,8 @@ wasm-bindgen = "0.2"
 # versions.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
+# To load ALSA's library as Gasho Canary's Viewer plays a sound (src/ui/file_viewer/output/alsa.rs).
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
@@ -103,6 +117,11 @@ objc = "0.2"
 # to Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# What plays those sounds (src/ui/file_viewer/output). On Linux cpal links ALSA's library, which a computer may not have:
+# Gasho Canary loads it itself as it plays one. The web's app has no Viewer.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
 
 # The icon and the version in the Windows exe (build.rs): the version gpui 0.3.0 already links its manifest with.
 [build-dependencies]
@@ -143,6 +162,9 @@ canary = [
     "dep:two-face",
     "dep:encoding_rs",
     "dep:futures",
+    "dep:cpal",
+    "dep:libc",
+    "dep:symphonia",
     "dep:hayro",
     "dep:image",
     "dep:mail-parser",
