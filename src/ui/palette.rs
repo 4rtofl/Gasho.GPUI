@@ -17,6 +17,7 @@ use egpui::{
     SpotlightSearchBar, SpotlightSearchHeading, SpotlightSearchHighlight, SpotlightSearchKeys, SpotlightSearchRow,
     SpotlightSearchSpot,
 };
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
     SharedString, Size, deferred, div, prelude::*, px, rgba,
@@ -29,7 +30,8 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_RAISED, TwShadow, TwText, border, status_dot,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border,
+    status_dot,
 };
 use super::{PaletteEntry, Root};
 
@@ -182,7 +184,7 @@ pub(super) fn highlight(id: &'static str, list: impl IntoElement, radius: f32, c
         .spring(Spring::new(520., 40., 0.6))
         .animated(!motion_reduced(cx))
         .colors(|c| {
-            c.background = SURFACE_RAISED().into();
+            c.background = HIGHLIGHT().into();
             c.border = None;
         })
         .metrics(move |m| m.radius = px(radius))
@@ -219,7 +221,10 @@ pub fn render(
             .justify_center()
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child(format!("「{}」に合うものがありません", input.read(cx).text().trim()))
+            .child(i18n::text_with(
+                "app-palette-none",
+                [("query", input.read(cx).text().trim().into())],
+            ))
             .into_any_element()
     } else {
         // What the list shows, short of its height cap: so many rows are not made to be measured.
@@ -328,10 +333,10 @@ pub fn render(
                 .border_color(border())
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(keycaps(["↑", "↓"]).label("移動"))
-                .child(keycaps(["↵"]).label("実行"))
+                .child(keycaps(["↑", "↓"]).label(i18n::text("app-palette-move")))
+                .child(keycaps(["↵"]).label(i18n::text("app-palette-run")))
                 .child(div().flex_1())
-                .child(keycaps(shortcut_keys(false, "K")).label("開く・閉じる")),
+                .child(keycaps(shortcut_keys(false, "K")).label(i18n::text("app-palette-toggle"))),
         );
     let width = f32::from(viewport.width);
     let overlay = div()
@@ -396,7 +401,7 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
         .colors(|c| {
             c.title = FOREGROUND().into();
             c.title_selected = FOREGROUND().into();
-            c.description = MUTED_FG().into();
+            c.description = MUTED_ON_GRAY().into();
         })
         .metrics(|m| {
             m.padding_x = px(10.);

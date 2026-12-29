@@ -14,6 +14,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, RegisteredRepo};
 use gasho_gpui::worktree::grouping::Grouping;
 use gasho_gpui::worktree::{WorktreeEntry, repo_name, unregister_problem};
@@ -24,20 +25,20 @@ use gpui::{
 };
 
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt};
-use super::super::dialogs::{LOST, Menu, MenuAction, folder_repo_name, menu_actions, offered_repos, secondary};
+use super::super::dialogs::{Menu, MenuAction, folder_repo_name, lost, menu_actions, offered_repos, secondary};
 use super::super::enter;
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{
-    EMERALD_400, FOREGROUND, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300, SUBTLE_FG, SURFACE,
-    SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL,
+    RED_300, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::tooltip;
 use super::super::touch;
-use super::super::{Live, Root, Screen, SidebarState, settings};
+use super::super::{Live, Root, Screen, SidebarState};
 use super::{TITLE_BUTTON, TITLE_GAP, TITLE_RIGHT, section_button};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -56,9 +57,6 @@ const ROW: f32 = 44.;
 const ROW_RADIUS: f32 = 9.;
 /// The names' column.
 const NAME: f32 = 116.;
-
-const ADD: &str = "リポジトリを追加";
-const PLACEHOLDER: &str = "リポジトリを探すか、/ から始まるパスを入れる";
 
 /// A repository of a working server: the server's id, and the folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +132,14 @@ impl AddRepo {
     pub(in crate::ui) fn close(&mut self) {
         self.open = false;
         self.highlight = None;
+    }
+
+    /// `opener` has the keys once the panel closes, not what they were in as it opened: whether the panel is open.
+    pub(in crate::ui) fn opened_from(&mut self, opener: &FocusHandle) -> bool {
+        if self.open {
+            self.opener = Some(opener.clone());
+        }
+        self.open
     }
 
     /// The search box, while the panel is open.
@@ -249,7 +255,7 @@ fn found(name: &str, path: &str, query: &str) -> bool {
 /// the panel opened among them, and, of a search, those registered before. A path typed is the only one listed.
 fn lines(machines: &[MachineInfo], query: &str, add: &AddRepo) -> Vec<Line> {
     if machines.is_empty() {
-        return vec![Line::Note("working server がありません。".into())];
+        return vec![Line::Note(i18n::text("clone-add-no-server").into())];
     }
     match typed_path(query) {
         Some(path) => typed_lines(machines, path, add),
@@ -260,14 +266,14 @@ fn lines(machines: &[MachineInfo], query: &str, add: &AddRepo) -> Vec<Line> {
 /// Why a working server cannot register a repository, for people; none when it can.
 fn register_problem(m: &MachineInfo) -> Option<String> {
     if !m.connected {
-        Some(format!(
-            "{} はオフラインです。つながると、リポジトリを登録できます。",
-            m.name
+        Some(i18n::text_with(
+            "clone-add-server-offline",
+            [("server", m.name.as_str().into())],
         ))
     } else if m.repos.is_none() {
-        Some(format!(
-            "{} の gasho-daemon は古いため、リポジトリを登録できません。gasho-daemon を更新してください。",
-            m.name
+        Some(i18n::text_with(
+            "clone-add-server-old",
+            [("server", m.name.as_str().into())],
         ))
     } else {
         None
@@ -282,7 +288,7 @@ fn typed_lines(machines: &[MachineInfo], path: &str, add: &AddRepo) -> Vec<Line>
             text: if several {
                 m.name.clone()
             } else {
-                "入れたフォルダー".into()
+                i18n::text("clone-add-typed").into()
             },
             offline: false,
         });
@@ -324,7 +330,7 @@ fn listed_lines(machines: &[MachineInfo], query: &str, add: &AddRepo) -> Vec<Lin
                 let Some(why) = &r.error else { continue };
                 if lines.is_empty() {
                     lines.push(Line::Heading {
-                        text: "読めないリポジトリ".into(),
+                        text: i18n::text("clone-add-unreadable").into(),
                         offline: false,
                     });
                 }
@@ -355,7 +361,7 @@ fn listed_lines(machines: &[MachineInfo], query: &str, add: &AddRepo) -> Vec<Lin
             });
         } else if unreadable && !of_server.is_empty() {
             lines.push(Line::Heading {
-                text: "登録するリポジトリ".into(),
+                text: i18n::text("clone-add-offered").into(),
                 offline: false,
             });
         }
@@ -413,9 +419,9 @@ fn server_lines(m: &MachineInfo, query: &str, add: &AddRepo) -> Vec<Line> {
     }
     if query.is_empty() {
         if m.folder_repos.is_none() {
-            lines.push(Line::Note(format!(
-                "{} の gasho-daemon は古いため、リポジトリの候補を出せません。gasho-daemon を更新すると候補が出ます。",
-                m.name
+            lines.push(Line::Note(i18n::text_with(
+                "clone-add-offers-old",
+                [("server", m.name.as_str().into())],
             )));
         }
     } else {
@@ -436,20 +442,20 @@ fn none_listed(machines: &[MachineInfo], query: &str) -> Option<String> {
         // Of several, the headings tell which are offline.
         return match machines {
             [m] => register_problem(m),
-            _ => Some("つながっている working server がありません。".into()),
+            _ => Some(i18n::text("clone-add-none-connected").into()),
         };
     }
-    Some(if !query.is_empty() {
-        "一致するリポジトリがありません。\n/ から始まるパスを入れると、一覧に無いフォルダーも登録できます。".into()
+    let none = if !query.is_empty() {
+        "clone-add-no-match"
     } else if usable
         .iter()
         .all(|m| m.folder_repos.as_ref().is_some_and(Vec::is_empty))
     {
-        "Claude Code が信頼しているフォルダーに、git のリポジトリはありません。\n/ から始まるパスを入れると、ほかのフォルダーを登録できます。".into()
+        "clone-add-none-trusted"
     } else {
-        "見つかったリポジトリは、すべて登録してあります。\n/ から始まるパスを入れると、ほかのフォルダーも登録できます。"
-            .into()
-    })
+        "clone-add-all-registered"
+    };
+    Some(i18n::text(none).into())
 }
 
 /// What the keys go through, in the order it shows.
@@ -497,9 +503,9 @@ fn can_start(live: &Live, repo: &Repo) -> bool {
         && main_worktree(live.machines.list.worktrees(), repo).is_some()
 }
 
-/// 「リポジトリを追加」 beside the worktrees' title, with its panel while it is open. `ordered`: the button that puts the
-/// order back is at its right.
-pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
+/// 「リポジトリを追加」 beside the worktrees' title, with its panel while it is open. `beside`: how many buttons
+/// are at its right.
+pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     let open = state.add_repo.open;
     let at = div().absolute().size_0();
@@ -512,11 +518,11 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Contex
         .relative()
         .flex_none()
         .rounded(px(RADIUS_MD))
-        .when(open, |b| b.bg(SURFACE_RAISED()))
+        .when(open, |b| b.bg(HIGHLIGHT()))
         .child(
             section_button("repo-add", "folder-plus", open, open)
                 .debug_selector(|| "repo-add".into())
-                .when(!open, |b| b.tooltip(tooltip::text(ADD)))
+                .when(!open, |b| b.tooltip(tooltip::text(i18n::text("clone-add"))))
                 // As the filter's: pressed with the panel open, the press is not one outside it.
                 .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.add_repo.pressed = true))
                 .on_mouse_down(
@@ -536,12 +542,12 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, ordered: bool, cx: &Contex
                     act(cx, |this, _, cx| this.open_add_repo(cx)),
                 ),
         )
-        .when(open, |b| b.child(at.child(panel(state, live, ordered, cx))))
+        .when(open, |b| b.child(at.child(panel(state, live, beside, cx))))
         .into_any_element()
 }
 
 /// The panel, at the sidebar's right, or below its button in the drawer.
-fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -> impl IntoElement + use<> {
     let add = &state.add_repo;
     let query = add.query(cx);
     let lines = lines(&live.machines.list, &query, add);
@@ -610,13 +616,13 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
                     .rounded(px(ROW_RADIUS))
                     .cursor_pointer()
                     .text_size(px(13.))
-                    .text_color(MUTED_FG())
-                    .when(active == Some(Pick::Clone), |b| b.bg(SURFACE_RAISED()))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .text_color(MUTED_ON_GRAY())
+                    .when(active == Some(Pick::Clone), |b| b.bg(HIGHLIGHT()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(highlights(Pick::Clone, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.run_add_repo(Pick::Clone, window, cx)))
                     .child(icon("download", 16., MUTED_FG()))
-                    .child("GitHub から clone…"),
+                    .child(i18n::text("clone-add-from-github")),
             ),
         );
     let width = if state.narrow {
@@ -628,7 +634,7 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {
         // Past what the title has at the button's right, up to the sidebar's edge.
-        let beside = if ordered { TITLE_GAP + TITLE_BUTTON } else { 0. };
+        let beside = beside as f32 * (TITLE_GAP + TITLE_BUTTON);
         (Anchor::TopLeft, point(px(beside + TITLE_RIGHT + GAP), px(0.)))
     };
     deferred(
@@ -677,7 +683,9 @@ fn heading(text: String, offline: bool) -> Div {
         .tw_text_xs()
         .text_color(SUBTLE_FG())
         .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(text))
-        .when(offline, |b| b.child(div().flex_none().child("オフライン")))
+        .when(offline, |b| {
+            b.child(div().flex_none().child(i18n::text("common-offline")))
+        })
 }
 
 /// A repository's folder, whose end tells it apart: too long for its room, its start is left out.
@@ -689,7 +697,7 @@ fn folder(path: String) -> Div {
         .text_ellipsis_start()
         .font_family(MONO)
         .tw_text_xs()
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(mono_text(path))
 }
 
@@ -705,7 +713,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .items_center()
             .rounded(px(ROW_RADIUS))
             .when(matches!(active, Some(Pick::Repo(active)) if active == repo), |b| {
-                b.bg(SURFACE_RAISED())
+                b.bg(HIGHLIGHT())
             })
             .on_mouse_move(highlights(Pick::Repo(repo.clone()), cx))
     };
@@ -762,7 +770,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                         ),
                 )
                 .child(
-                    small_button(repo.id("unregister"), "登録を外す", enabled)
+                    small_button(repo.id("unregister"), i18n::text("clone-add-unregister"), enabled)
                         .when(enabled, |b| b.on_click(runs(repo))),
                 )
                 .into_any_element()
@@ -788,7 +796,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                 .gap_3()
                 .px(px(10.))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .tooltip(tooltip::text(repo.path.clone()))
                 .on_click(runs(repo))
                 .child(name_column().child(name))
@@ -817,11 +825,11 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                         .whitespace_nowrap()
                         .pl_1()
                         .tw_text_xs()
-                        .text_color(SUBTLE_FG())
-                        .child("登録しました"),
+                        .text_color(SUBTLE_ON_GRAY())
+                        .child(i18n::text("clone-add-done")),
                 )
                 .child(
-                    small_button(repo.id("start"), "セッションを始める", enabled)
+                    small_button(repo.id("start"), i18n::text("clone-add-start"), enabled)
                         .when(enabled, |b| b.on_click(runs(repo))),
                 )
                 .into_any_element()
@@ -836,7 +844,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .text_color(SUBTLE_FG())
             .child(name_column().child(name.clone()))
             .child(folder(path.clone()).flex_1())
-            .child(div().flex_none().tw_text_xs().child("登録済み"))
+            .child(div().flex_none().tw_text_xs().child(i18n::text("clone-add-registered")))
             .into_any_element(),
         Line::Refused(why) => div()
             .debug_selector(|| "repo-add-refused".into())
@@ -878,7 +886,7 @@ fn found_style() -> HighlightStyle {
     }
 }
 
-fn small_button(id: SharedString, label: &'static str, enabled: bool) -> anim::Hovered<gpui::Stateful<Div>> {
+fn small_button(id: SharedString, label: impl Into<SharedString>, enabled: bool) -> anim::Hovered<gpui::Stateful<Div>> {
     secondary(id, label, enabled).h_8().px_3().tw_text_xs()
 }
 
@@ -890,11 +898,11 @@ pub(in crate::ui) fn none_yet(live: &Live, collapsed: bool, cx: &Context<Root>) 
         return None;
     }
     // Registered and unreadable, it has no row here: the panel tells of it.
-    let text = if machines.iter().any(|m| m.repos.iter().flatten().next().is_some()) {
-        "表示できるリポジトリがありません。"
+    let text = i18n::text(if machines.iter().any(|m| m.repos.iter().flatten().next().is_some()) {
+        "clone-add-none-shown"
     } else {
-        "リポジトリはまだありません。"
-    };
+        "clone-add-none-yet"
+    });
     Some(
         div()
             .debug_selector(|| "repo-none".into())
@@ -931,7 +939,7 @@ pub(in crate::ui) fn none_yet(live: &Live, collapsed: bool, cx: &Context<Root>) 
                     .hover_now(|b| b.border_color(SUBTLE_FG()))
                     .on_click(cx.listener(|this, _, _, cx| this.open_add_repo(cx)))
                     .child(icon("plus", 15., FOREGROUND()))
-                    .child(ADD),
+                    .child(i18n::text("clone-add")),
             )
             .into_any_element(),
     )
@@ -1046,8 +1054,8 @@ pub(in crate::ui) fn worktree_menu_actions(
 }
 
 impl Root {
-    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or gives
-    /// its place to the settings, and the panel opens in it.
+    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or behind
+    /// the settings, and the panel opens in it.
     pub(in crate::ui) fn show_add_repo(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -1055,12 +1063,9 @@ impl Root {
         if live.modal_busy() {
             return;
         }
-        let in_settings = settings::replaces_list(&self.settings_page(live));
         self.close_modal(cx);
         self.close_viewer(cx);
-        if in_settings {
-            self.leave_settings(cx);
-        }
+        self.close_settings(cx);
         if self.sidebar.narrow {
             self.open_drawer(cx);
         } else if self.sidebar.collapsed {
@@ -1071,7 +1076,7 @@ impl Root {
 
     /// Opens the panel, with nothing typed, refused, registered or lit.
     pub(in crate::ui) fn open_add_repo(&mut self, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| TextInput::new(false, "", PLACEHOLDER, cx).search());
+        let field = cx.new(|cx| TextInput::new(false, "", Placeholder::Text("clone-add-search"), cx).search());
         cx.subscribe(&field, |this, _, event, cx| {
             if matches!(event, InputEvent::Edited) {
                 let add = &mut this.sidebar.add_repo;
@@ -1100,8 +1105,7 @@ impl Root {
     }
 
     /// Before each drawing: the keys are the search box's while the panel is open, and go back to what had them once it
-    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened, the
-    /// sidebar's list as the settings take its place.
+    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened.
     pub(in crate::ui) fn sync_add_repo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.focus.clone();
         let add = &mut self.sidebar.add_repo;
@@ -1120,7 +1124,7 @@ impl Root {
             }
         } else if std::mem::take(&mut add.keyed) {
             let opener = add.opener.take();
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == field) {
                     self.dialog_opener = opener;
                 }
@@ -1247,7 +1251,11 @@ impl Root {
             self.sidebar.add_repo.refused = Some(Refused { repo, why });
         } else {
             let name = folder_repo_name(&repo.path);
-            self.notice = Some(format!("{name} の登録：{why}").into());
+            let notice = i18n::text_with(
+                "clone-add-refused",
+                [("name", name.into()), ("why", why.as_str().into())],
+            );
+            self.notice = Some(notice.into());
         }
     }
 
@@ -1276,7 +1284,7 @@ impl Root {
         };
         cx.notify();
         if !result.ok {
-            let why = result.error.clone().unwrap_or_else(|| "登録できませんでした。".into());
+            let why = (result.error.clone()).unwrap_or_else(|| i18n::text("clone-add-failed").into());
             self.refuse_repo(repo, why.into());
             return;
         }
@@ -1295,7 +1303,7 @@ impl Root {
     /// The connection has gone: whether the repository was registered is not known.
     pub(in crate::ui) fn add_repo_lost(&mut self) {
         if let Some(waiting) = self.sidebar.add_repo.waiting.take() {
-            self.refuse_repo(waiting.repo, LOST.into());
+            self.refuse_repo(waiting.repo, lost());
         }
     }
 

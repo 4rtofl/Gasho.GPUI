@@ -2,28 +2,32 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use std::borrow::Cow;
+
 use gasho_gpui::{
     file_text::{base_name, parent_path},
-    state::{ClientToHub, HubToClient, NOT_CONNECTED},
+    i18n,
+    state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
-    hsla, prelude::*, px,
+    AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
+    Window, div, hsla, prelude::*, px,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::icons::icon;
+use super::sidebar::TopBar;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+    BACKGROUND, FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover, shadow,
 };
 use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
-/// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
-const UNREAD: &str = "読み込めませんでした。";
-/// What a panel says when it is read while the app is not connected to the Gasho server (gasho-web's store).
-const UNCONNECTED: &str = NOT_CONNECTED;
+/// The text of a panel when the Gasho server said no more of why it could not read it (gasho-web's store).
+const UNREAD: &str = "common-not-loaded";
+/// The text of a panel when it is read while the app is not connected to the Gasho server (gasho-web's store).
+const UNCONNECTED: &str = "common-not-connected";
 pub(super) const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
@@ -32,8 +36,8 @@ pub(super) const CONVERSATION_MIN: f32 = 140.;
 /// The panel's width when none was given, of the window's.
 const DEFAULT_SHARE: f32 = 0.4;
 /// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
-fn overlay_shadow() -> Vec<BoxShadow> {
-    TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5))
+pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
+    TwShadow::Xl2.colored(shadow(hsla(0., 0., 0., 0.5)))
 }
 
 /// How the panel beside the conversation is laid out.
@@ -46,6 +50,37 @@ pub(super) struct Dock {
 
 fn panel_is_overlay(room: f32) -> bool {
     room < CONVERSATION_WIDTH + MIN_WIDTH
+}
+
+/// `panel`, laid out as `layout`, as low as under the row of the tabs, beside a page that has none: under the window's
+/// buttons ([`super::window_controls`]). What is over it is empty but for a line where the row has its own.
+pub(super) fn lowered(panel: AnyElement, layout: Dock) -> AnyElement {
+    let above = div()
+        .debug_selector(|| "over-panel".into())
+        .flex_none()
+        .w_full()
+        .h(px(super::session_tabs::ROW))
+        .border_b_1()
+        .border_color(border());
+    // Over the page, the page is seen in it, and tells what of it is empty.
+    let above = if layout.overlay {
+        above
+    } else {
+        above.child(super::window_controls::drags(
+            div().absolute().inset_0(),
+            "over-panel-drag",
+        ))
+    };
+    div()
+        .when(layout.overlay, |b| b.absolute().right_0().top_0())
+        .flex_none()
+        .h_full()
+        .w(px(layout.width))
+        .flex()
+        .flex_col()
+        .child(above.relative())
+        .child(div().relative().flex_1().min_h_0().child(panel))
+        .into_any_element()
 }
 
 /// `width` as a panel `most` wide at the most takes it in `room` (the window but the sidebar), as gasho-web's
@@ -63,6 +98,16 @@ pub(super) fn clamp_panel_width(width: f32, room: f32, most: f32) -> f32 {
 /// The panel's width when none was given, as gasho-web's `defaultPanelWidth`: 40% of the window.
 fn default_width(window_width: f32) -> f32 {
     window_width * DEFAULT_SHARE
+}
+
+impl SidePanel {
+    /// The session it shows, of one other than the open session.
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Subtask { session_id } => Some(session_id),
+            _ => None,
+        }
+    }
 }
 
 impl Root {
@@ -112,7 +157,7 @@ impl Root {
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
-                self.detach_terminal();
+                self.detach_terminal(cx);
             }
             #[cfg(feature = "canary")]
             if self.panel == SidePanel::Browser {
@@ -137,7 +182,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
-            self.detach_terminal();
+            self.detach_terminal(cx);
             #[cfg(feature = "canary")]
             if self.panel == SidePanel::Browser {
                 self.browser_left(cx);
@@ -169,6 +214,11 @@ impl Root {
                 cx.notify();
                 return;
             }
+            // Its view is opened as the screen is told of the panel, and asked for by itself.
+            SidePanel::Plugin(_) | SidePanel::Subtask { .. } => {
+                cx.notify();
+                return;
+            }
             SidePanel::Graph { repo } => (
                 ClientToHub::GitGraphGet {
                     machine,
@@ -192,6 +242,7 @@ impl Root {
                     machine,
                     session_id,
                     path: path.clone(),
+                    encoding: trial::file_encoding(self),
                 },
                 &mut self.files.loading,
                 &mut self.files.error,
@@ -208,7 +259,7 @@ impl Root {
                 }
                 live.send(&message).map_err(|e| e.to_string())
             }
-            _ => Err(UNCONNECTED.into()),
+            _ => Err(i18n::text(UNCONNECTED).into()),
         };
         *loading = result.is_ok();
         *error = result.err();
@@ -217,10 +268,10 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.terminal_disconnected();
+        self.terminal_disconnected(cx);
         #[cfg(feature = "canary")]
         self.browser_disconnected(cx);
-        self.cancel_panel_loads(UNCONNECTED);
+        self.cancel_panel_loads(&i18n::text(UNCONNECTED));
         self.panel_file_connection_lost(cx);
     }
 
@@ -259,7 +310,7 @@ impl Root {
                     self.graph.show(graph);
                     self.graph.error = None;
                 } else {
-                    self.graph.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.graph.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             HubToClient::Dir {
@@ -280,7 +331,7 @@ impl Root {
                     self.files.error = None;
                 } else {
                     // What was read before stays, with the error (gasho-web's store).
-                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             HubToClient::Dir {
@@ -305,12 +356,15 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::File { path: current } if *current == path) =>
             {
+                if trial::file_answer_passed_over(self, file.as_ref(), cx) {
+                    return;
+                }
                 self.files.loading = false;
                 if let Some(file) = file {
                     self.files.error = None;
                     self.panel_file_received(file, cx);
                 } else {
-                    self.files.error = Some(error.unwrap_or_else(|| UNREAD.into()));
+                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             _ => return,
@@ -351,7 +405,11 @@ impl Root {
         } else {
             &self.parts.dock_motion
         };
-        let body = match (&self.panel, live.machines.session(machine, session_id)) {
+        let body = match (
+            &self.panel,
+            live.machines
+                .session(machine, self.panel.session().unwrap_or(session_id)),
+        ) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             #[cfg(feature = "canary")]
@@ -359,7 +417,8 @@ impl Root {
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
-                (!machine.connected).then(|| format!("{} はオフラインです。", machine.name)),
+                (!machine.connected)
+                    .then(|| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
                 repo.as_deref(),
                 &self.graph,
                 width,
@@ -371,6 +430,8 @@ impl Root {
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
+            (SidePanel::Subtask { .. }, Some(subtask)) => trial::subtask_panel(self, live, subtask, alone, layer, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -383,7 +444,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .when(!alone, |b| b.child(not_found_heading(panel).beside(cx)))
+                    .when(!alone, |b| b.child(self.not_found_heading(panel, cx).beside(cx)))
                     .child(
                         div()
                             .debug_selector(|| "panel-not-found".into())
@@ -417,17 +478,31 @@ impl Root {
     pub(super) fn keep_panel_width(&mut self) {
         let width = self.panel_width.map(|w| w as u16);
         if let Err(e) = self.save_config(|saved| saved.panel_width = width) {
-            self.notice = Some(format!("パネルの幅を保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("files-panel-width-not-kept", [("error", e.into())]).into());
         }
     }
 
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
         let full = trial::panel_is_full(self);
-        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
-            width: if full { room } else { self.panel_width_in(room) },
-            overlay: full || panel_is_overlay(room),
+        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| {
+            if full {
+                Dock {
+                    width: room,
+                    overlay: true,
+                }
+            } else {
+                self.dock_in(room)
+            }
         })
+    }
+
+    /// How a panel is laid out in `room`, beside what it opened from.
+    pub(super) fn dock_in(&self, room: f32) -> Dock {
+        Dock {
+            width: self.panel_width_in(room),
+            overlay: panel_is_overlay(room),
+        }
     }
 
     /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
@@ -495,13 +570,34 @@ pub(super) struct Heading {
     pub(super) subtitle: Option<SharedString>,
     /// The buttons, which the heading lines up 6px apart (`gap-1.5`).
     pub(super) actions: Vec<AnyElement>,
+    /// What a plugin's view heads its panel with, in the place of them all.
+    pub(super) own: Option<OwnHead>,
+}
+
+/// The heading a plugin's view gives its panel (the trial feature wasm-plugins).
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) struct OwnHead {
+    pub(super) head: AnyElement,
+    /// There is a way back inside the panel: the one out of it is then a ×, not a second arrow beside it.
+    pub(super) back: bool,
 }
 
 impl Heading {
     /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
     /// title over what is said under it, the buttons, and × closing the panel.
     pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
-        const CLOSE: &str = "閉じる（Esc）";
+        // Beside the session, it is under the row of the tabs, or as low ([`lowered`]), where the window has its buttons
+        // at its top right.
+        self.beside_closing(false, cx.listener(|this, _, _, cx| this.close_panel(cx)))
+    }
+
+    /// As [`Self::beside`], × doing `close`. `at_top`: it lies at the window's top right, and ends where the window's
+    /// buttons begin ([`super::window_controls`]).
+    pub(super) fn beside_closing(
+        self,
+        at_top: bool,
+        close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         div()
             .debug_selector(|| "panel-heading".into())
             .flex_none()
@@ -509,28 +605,31 @@ impl Heading {
             .items_start()
             .gap_2()
             .px_4()
-            // At the window's top right, it ends where the window's buttons begin.
-            .when(super::window_controls::shown(), |b| {
+            .when(at_top && super::window_controls::shown(), |b| {
                 b.pr(px(super::window_controls::WIDTH + 16.))
             })
             .py_3()
             .border_b_1()
             .border_color(border())
-            .child(
-                div().min_w_0().flex_1().child(beside_title(self.title)).children(
-                    self.subtitle
-                        .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
-                ),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .children(self.actions),
-                )
+            .map(|b| match self.own {
+                Some(own) => b.child(own.head),
+                None => b
+                    .child(
+                        div().min_w_0().flex_1().child(beside_title(self.title)).children(
+                            self.subtitle
+                                .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
+                        ),
+                    )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .children(self.actions),
+                        )
+                    }),
             })
             .child(
                 div()
@@ -544,13 +643,13 @@ impl Heading {
                     .justify_center()
                     .rounded(px(RADIUS_MD))
                     .cursor_pointer()
-                    .tooltip(tooltip::text(CLOSE))
+                    .tooltip(tooltip::text(i18n::text("common-close-esc")))
                     .hover_group("panel-close")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
                         icon("x", 16., MUTED_FG()).group_hover_now("panel-close", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
             .into_any_element()
     }
@@ -558,9 +657,26 @@ impl Heading {
     /// The heading in the top bar of a narrow window, as gasho-web's `SidePanel` puts it there (`PanelBarContext`):
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
-    fn in_top_bar(self, cx: &Context<Root>) -> AnyElement {
-        const BACK: &str = "セッションに戻る";
-        div()
+    fn in_top_bar(self, cx: &Context<Root>) -> TopBar {
+        self.in_top_bar_back(
+            i18n::text("files-back-to-session"),
+            cx.listener(|this, _, _, cx| this.close_panel(cx)),
+        )
+    }
+
+    /// As [`Self::in_top_bar`], the button back, whose tooltip is `back`, doing `close`.
+    pub(super) fn in_top_bar_back(
+        self,
+        back: Cow<'static, str>,
+        close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> TopBar {
+        let grows = self.own.is_some();
+        let out = if self.own.as_ref().is_some_and(|own| own.back) {
+            "x"
+        } else {
+            "arrow-left"
+        };
+        let heading = div()
             .debug_selector(|| "top-bar-panel".into())
             .flex()
             .flex_1()
@@ -578,50 +694,60 @@ impl Heading {
                     .justify_center()
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
-                    .tooltip(tooltip::text(BACK))
+                    .tooltip(tooltip::text(back))
                     .hover_group("top-bar-back")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
-                        icon("arrow-left", 16., MUTED_FG())
+                        icon(out, 16., MUTED_FG())
                             .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
-            .child(
-                div()
-                    .debug_selector(|| "top-bar-title".into())
-                    .flex_1()
-                    .min_w(px(64.))
+            .map(|b| match self.own {
+                Some(own) => b.child(
+                    super::window_controls::holds(div().id("top-bar-head"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(own.head),
+                ),
+                None => b
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(14.))
-                            .line_height(px(14. * 1.25))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .debug_selector(|| "top-bar-title".into())
+                            .flex_1()
+                            .min_w(px(64.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .line_height(px(14. * 1.25))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.title),
+                            )
+                            .children(self.subtitle.map(|subtitle| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .line_height(px(11. * 1.25))
+                                    .text_color(MUTED_FG())
+                                    .child(subtitle)
+                            })),
                     )
-                    .children(self.subtitle.map(|subtitle| {
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .line_height(px(11. * 1.25))
-                            .text_color(MUTED_FG())
-                            .child(subtitle)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    super::window_controls::holds(div().id("top-bar-actions"))
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .scroll_across()
-                        .whitespace_nowrap()
-                        .children(self.actions),
-                )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            super::window_controls::holds(div().id("top-bar-actions"))
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .scroll_across()
+                                .whitespace_nowrap()
+                                .children(self.actions),
+                        )
+                    }),
             })
-            .into_any_element()
+            .into_any_element();
+        TopBar::Panel { heading, grows }
     }
 }
 
@@ -638,13 +764,16 @@ fn beside_title(title: SharedString) -> gpui::Div {
 
 impl Root {
     /// The heading of the panel that takes the conversation's place, for the top bar.
-    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<TopBar> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
         let layer = &self.parts.root_motion;
-        let heading = match (&self.panel, live.machines.session(machine, session_id)) {
+        let session = live
+            .machines
+            .session(machine, self.panel.session().unwrap_or(session_id));
+        let heading = match (&self.panel, session) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => terminal::heading(self, cx),
             // It has bars of its own.
@@ -659,23 +788,34 @@ impl Root {
                 cx,
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
-            (panel, None) => not_found_heading(panel),
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
+            (SidePanel::Subtask { .. }, Some((machine, session))) => trial::subtask_heading(live, machine, session, cx),
+            (panel, None) => self.not_found_heading(panel, cx),
         };
         Some(heading.in_top_bar(cx))
+    }
+
+    fn not_found_heading(&self, panel: &SidePanel, cx: &App) -> Heading {
+        match panel {
+            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at, cx),
+            _ => not_found_heading(panel),
+        }
     }
 }
 
 /// The heading of the graph or the files of a session not found: their title only (gasho-web's `Missing`).
 fn not_found_heading(panel: &SidePanel) -> Heading {
     let title = match panel {
-        SidePanel::Folder { .. } => files_panel::TITLE.into(),
+        SidePanel::Folder { .. } => i18n::text("files-title").into(),
         SidePanel::File { path } => base_name(path).to_owned().into(),
-        _ => graph_panel::TITLE.into(),
+        SidePanel::Subtask { .. } => i18n::text("conversation-subtasks").into(),
+        _ => i18n::text("graph-title").into(),
     };
     Heading {
         title,
         subtitle: None,
         actions: Vec::new(),
+        own: None,
     }
 }
 
@@ -683,13 +823,10 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
 /// until the Gasho server's first snapshot (`synced`), then why, by the name of its working server, `machine`, where
 /// it is known.
 fn session_not_found(received: bool, machine: Option<&str>) -> String {
-    if received {
-        format!(
-            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
-            machine.unwrap_or("この working server")
-        )
-    } else {
-        "読み込み中…".into()
+    match machine {
+        _ if !received => i18n::text("common-loading").into(),
+        Some(machine) => i18n::text_with("files-session-not-found", [("name", machine.into())]),
+        None => i18n::text("files-session-not-found-unnamed").into(),
     }
 }
 
@@ -754,7 +891,7 @@ mod tests {
         let folder = not_found_heading(&SidePanel::Folder { path: "docs".into() });
         assert_eq!(folder.title.as_ref(), "ファイル");
         let graph = not_found_heading(&SidePanel::Graph { repo: None });
-        assert_eq!(graph.title.as_ref(), graph_panel::TITLE);
+        assert_eq!(graph.title.as_ref(), "ブランチグラフ");
     }
 
     #[test]

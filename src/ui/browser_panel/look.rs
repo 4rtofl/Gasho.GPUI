@@ -5,8 +5,11 @@
 //! How the panel of the IntegratedBrowser looks: the tabs, the bar with the address, and under them the page, or what
 //! is said and offered while there is none.
 
+use std::borrow::Cow;
+
 use gasho_gpui::browser::{History, PageErrorKind, PageWidth, Port, Status, Tab, address};
 use gasho_gpui::file_text::format_bytes;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
 use gpui::{
     AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, relative,
@@ -19,7 +22,7 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
-use super::super::{Root, tooltip, window_controls};
+use super::super::{Root, tooltip, traffic_lights, window_controls};
 use super::{BarMenu, Open, View, bubble, console, page, select, stack};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
@@ -60,37 +63,33 @@ pub(super) fn body(root: &Root) -> Body<'_> {
     let restart = |text: String| {
         Body::Trouble(Trouble {
             icon: "globe",
-            title: "ブラウザーを開けませんでした".into(),
+            title: i18n::text("browser-not-opened").into(),
             text: text.into(),
             act: Act::Restart,
         })
     };
     let open = match &root.browser.view {
-        View::Waiting | View::Opening { .. } => return Body::Said(STARTING.into()),
+        View::Waiting | View::Opening { .. } => return Body::Said(i18n::text(STARTING).into()),
         View::Failed(why) => return restart(why.clone()),
         View::Open(open) => open,
     };
     let Some(state) = &open.state else {
-        return Body::Said(STARTING.into());
+        return Body::Said(i18n::text(STARTING).into());
     };
     match &state.status {
-        Status::Starting => Body::Said(STARTING.into()),
+        Status::Starting => Body::Said(i18n::text(STARTING).into()),
         Status::Missing => Body::Trouble(Trouble {
             icon: "globe",
-            title: "Chromium がありません".into(),
+            title: i18n::text("browser-no-chromium").into(),
             text: match &state.error {
                 Some(error) => error.clone().into(),
-                None => format!(
-                    "ブラウザーを使うには、{} に Chromium を取ってくる必要があります。",
-                    root.browser_machine()
-                )
-                .into(),
+                None => i18n::text_with("browser-needs-chromium", [("server", root.browser_machine().into())]).into(),
             },
             act: Act::Install,
         }),
         Status::Installing => Body::Trouble(Trouble {
             icon: "globe",
-            title: "Chromium を取ってきています".into(),
+            title: i18n::text("browser-fetching-chromium").into(),
             text: state.install.as_ref().map_or_else(SharedString::default, |install| {
                 let received = format_bytes(install.received as u64);
                 match install.total {
@@ -108,13 +107,12 @@ pub(super) fn body(root: &Root) -> Body<'_> {
                 None => Body::Page,
                 Some(error) => Body::Trouble(Trouble {
                     icon: "plug",
-                    title: format!("{} につながりません", address::parts(&tab.url).0).into(),
-                    text: match error.kind {
-                        PageErrorKind::Refused if is_local(&tab.url) => format!(
-                            "{} でこのポートを待ち受けているプログラムがありません。",
-                            root.browser_machine()
-                        )
+                    title: i18n::text_with("browser-unreachable", [("place", address::parts(&tab.url).0.into())])
                         .into(),
+                    text: match error.kind {
+                        PageErrorKind::Refused if is_local(&tab.url) => {
+                            i18n::text_with("browser-port-unused", [("server", root.browser_machine().into())]).into()
+                        }
                         _ => error.text.clone().into(),
                     },
                     act: Act::Again(&open.ports.list),
@@ -138,7 +136,8 @@ fn beside_address(panel: f32, alone: bool) -> f32 {
     6. * 28. + split + 7. * 2. + 4. + edges * 2.
 }
 
-const STARTING: &str = "ブラウザーを開いています…";
+/// The text of a browser that is being opened.
+const STARTING: &str = "browser-starting";
 
 /// Whether the page is the working server's own.
 fn is_local(url: &str) -> bool {
@@ -270,11 +269,7 @@ pub(super) fn tool(
 
 /// The button of the session's header that opens the browser, and closes it (`open`).
 pub(in crate::ui) fn header_button(open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let title = if open {
-        "IntegratedBrowser を閉じる"
-    } else {
-        "IntegratedBrowser を開く"
-    };
+    let title = i18n::text(if open { "browser-close" } else { "browser-open" });
     tool("header-browser", "globe", (28., 14., RADIUS_MD), title, open, true)
         .on_click(cx.listener(|root, _, _, cx| root.toggle_browser(cx)))
 }
@@ -286,7 +281,9 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
     let list: Vec<_> = (state.into_iter().flat_map(|state| &state.tabs))
         .map(|tab| render_tab(tab, shown.as_deref() == Some(tab.id.as_str()), layer, cx))
         .collect();
-    let controls = window_controls::shown();
+    // Beside the conversation, the panel is under the window's buttons on Windows, and right of those of macOS.
+    let controls = alone && window_controls::shown();
+    let lights = alone && traffic_lights::over_window();
     let full = root.browser.full;
     div()
         .debug_selector(|| "browser-tabs".into())
@@ -297,11 +294,12 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
         .items_center()
         .gap_1()
         .px(px(if alone { 8. } else { 16. }))
-        // At the window's top right, they end where the window's buttons begin.
+        // At the window's top, they end where the window's buttons begin, and begin past those of macOS.
         .when(controls, |b| b.pr(px(window_controls::WIDTH + 8.)))
+        .when(lights, |b| b.pl(px(traffic_lights::ROOM)))
         .border_b_1()
         .border_color(border())
-        .when(controls && alone, |b| {
+        .when(controls || lights, |b| {
             b.child(window_controls::drags(div().absolute().inset_0(), "browser-drag"))
         })
         .when(alone, |b| {
@@ -310,7 +308,7 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
                     "browser-back-to-session",
                     "arrow-left",
                     (32., 16., RADIUS_LG),
-                    "セッションに戻る",
+                    i18n::text("files-back-to-session"),
                     false,
                     true,
                 ))
@@ -333,7 +331,7 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
                     "browser-tab-add",
                     "plus",
                     (28., 16., RADIUS_MD),
-                    "新しいタブ",
+                    i18n::text("browser-new-tab"),
                     false,
                     true,
                 ))
@@ -343,9 +341,9 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
         .child(div().flex_1())
         .when(!alone, |b| {
             let (id, name, title) = if full {
-                ("browser-beside", "minimize", "会話の横に戻す")
+                ("browser-beside", "minimize", i18n::text("browser-put-beside"))
             } else {
-                ("browser-full", "maximize", "会話の場所まで広げる")
+                ("browser-full", "maximize", i18n::text("browser-widen"))
             };
             b.child(
                 tool(id, name, (32., 16., RADIUS_LG), title, false, true)
@@ -356,7 +354,7 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
                     "browser-close",
                     "x",
                     (32., 16., RADIUS_LG),
-                    "閉じる（Esc）",
+                    i18n::text("common-close-esc"),
                     false,
                     true,
                 )
@@ -371,7 +369,7 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> imp
     let name: SharedString = if !tab.title.is_empty() {
         tab.title.clone().into()
     } else if empty {
-        "新しいタブ".into()
+        i18n::text("browser-new-tab").into()
     } else {
         address::parts(&tab.url).0.into()
     };
@@ -430,14 +428,17 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Root>) -> imp
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .tooltip(tooltip::text("タブを閉じる"))
+                .tooltip(tooltip::text(i18n::text("browser-close-tab")))
                 .child(icon("x", 12., FOREGROUND()))
                 .on_click(cx.listener(move |root, _, _, cx| {
                     cx.stop_propagation();
                     root.close_browser_tab(close.clone(), cx);
                 }))
                 // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
-                .hover_along(|b, along| b.opacity(0.6 + 0.4 * along).bg(gpui::hsla(0., 0., 1., 0.15 * along))),
+                .hover_along(|b, along| {
+                    b.opacity(0.6 + 0.4 * along)
+                        .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
+                }),
         )
         .when(active, |b| {
             b.child(
@@ -469,12 +470,16 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
     let wide = panel_width(root) >= NARROW;
     // The menu opens where the button says what it is.
     let menu_open = root.browser.menu == Some(BarMenu::More);
-    let more = if menu_open { "" } else { "その他" };
+    let more = if menu_open {
+        SharedString::default()
+    } else {
+        i18n::text("browser-more-actions").into()
+    };
     let history = |action: History| cx.listener(move |root: &mut Root, _, _, _| root.browser_history(action));
     let (name, title, action) = if loading {
-        ("x", "止める", History::Stop)
+        ("x", i18n::text("browser-stop-loading"), History::Stop)
     } else {
-        ("refresh-cw", "再読み込み", History::Reload)
+        ("refresh-cw", i18n::text("common-reload"), History::Reload)
     };
     div()
         .relative()
@@ -487,12 +492,26 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
         .border_b_1()
         .border_color(border())
         .child(
-            tool("browser-back", "arrow-left", button, "戻る", false, can.0)
-                .when(can.0, |b| b.on_click(history(History::Back))),
+            tool(
+                "browser-back",
+                "arrow-left",
+                button,
+                i18n::text("common-back"),
+                false,
+                can.0,
+            )
+            .when(can.0, |b| b.on_click(history(History::Back))),
         )
         .child(
-            tool("browser-forward", "arrow-right", button, "進む", false, can.1)
-                .when(can.1, |b| b.on_click(history(History::Forward))),
+            tool(
+                "browser-forward",
+                "arrow-right",
+                button,
+                i18n::text("browser-go-forward"),
+                false,
+                can.1,
+            )
+            .when(can.1, |b| b.on_click(history(History::Forward))),
         )
         .child(
             tool("browser-reload", name, small, title, false, has_page).when(has_page, |b| b.on_click(history(action))),
@@ -504,7 +523,7 @@ fn bar(root: &Root, alone: bool, cx: &Context<Root>) -> impl IntoElement + use<>
                 "browser-camera",
                 "camera",
                 small,
-                "画面を撮って会話に添付",
+                i18n::text("browser-attach-image"),
                 false,
                 drawn,
             )
@@ -596,7 +615,7 @@ fn address_box(root: &Root, ready: bool, alone: bool, cx: &Context<Root>) -> imp
                         .overflow_hidden()
                         .map(|b| {
                             if url.is_empty() {
-                                b.text_color(SUBTLE_FG()).child("URL か、ポートの番号")
+                                b.text_color(SUBTLE_FG()).child(i18n::text("browser-address-hint"))
                             } else {
                                 b.child(div().flex_none().text_color(FOREGROUND()).child(host))
                                     .child(div().min_w_0().truncate().child(rest))
@@ -625,13 +644,13 @@ fn suggestions(root: &Root, alone: bool, cx: &Context<Root>) -> Option<AnyElemen
                 .py(px(6.))
                 .text_size(px(13.))
                 .text_color(rgb(RED_400))
-                .child(error)
+                .child(i18n::text(error))
                 .into_any_element(),
         );
     }
     let ports = root.browser.open().map_or(&[][..], |open| &open.ports.list);
     if !ports.is_empty() {
-        rows.push(menu_title("待ち受けているポート"));
+        rows.push(menu_title(i18n::text("browser-ports")));
     }
     for port in ports {
         let place = format!("localhost:{}", port.port);
@@ -645,7 +664,7 @@ fn suggestions(root: &Root, alone: bool, cx: &Context<Root>) -> Option<AnyElemen
     }
     let recent = root.recent_pages();
     if !recent.is_empty() {
-        rows.push(menu_title("最近開いたページ"));
+        rows.push(menu_title(i18n::text("browser-recent-pages")));
     }
     for (_, url) in recent {
         let (host, rest) = address::parts(&url);
@@ -675,7 +694,7 @@ fn suggestions(root: &Root, alone: bool, cx: &Context<Root>) -> Option<AnyElemen
     })
 }
 
-fn menu_title(title: &'static str) -> AnyElement {
+fn menu_title(title: Cow<'static, str>) -> AnyElement {
     div()
         .px(px(10.))
         .pt_1()
@@ -722,16 +741,16 @@ pub(super) fn menu_row(id: String, name: &'static str, label: SharedString, enab
 
 /// 「その他」: how wide the page is laid out, and what is done with it.
 fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let mut rows = vec![menu_title("ページの幅")];
+    let mut rows = vec![menu_title(i18n::text("browser-page-width"))];
     for width in PageWidth::ALL {
         let (id, name, label, wide) = match width {
-            PageWidth::Panel => ("panel", "monitor", "パネルの幅", None),
-            PageWidth::Tablet => ("tablet", "monitor", "タブレット", Some("768px")),
-            PageWidth::Phone => ("phone", "smartphone", "スマートフォン", Some("390px")),
+            PageWidth::Panel => ("panel", "monitor", "browser-width-of-panel", None),
+            PageWidth::Tablet => ("tablet", "monitor", "browser-width-of-tablet", Some("768px")),
+            PageWidth::Phone => ("phone", "smartphone", "browser-width-of-phone", Some("390px")),
         };
         let picked = root.browser.width == width;
         rows.push(
-            menu_row(format!("browser-width-{id}"), name, label.into(), true)
+            menu_row(format!("browser-width-{id}"), name, i18n::text(label).into(), true)
                 .when_some(wide.filter(|_| !picked), |b, wide| b.child(note(wide.into())))
                 .when(picked, |b| b.child(icon("check", 16., NEUTRAL_100())))
                 .on_click(cx.listener(move |root, _, _, cx| root.pick_page_width(width, cx)))
@@ -745,7 +764,7 @@ fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElemen
         menu_row(
             "browser-open-outside".into(),
             "external-link",
-            "既定のブラウザーで開く".into(),
+            i18n::text("browser-open-in-default").into(),
             has,
         )
         .when_some(url, |b, url| {
@@ -761,7 +780,7 @@ fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElemen
         menu_row(
             "browser-clear-data".into(),
             "trash-2",
-            "cookie と保存したデータを消す".into(),
+            i18n::text("browser-clear-site-data").into(),
             true,
         )
         .text_color(DESTRUCTIVE())
@@ -821,11 +840,15 @@ fn new_tab(root: &Root, cx: &Context<Root>) -> AnyElement {
         .px_4()
         .py(px(24.))
         .when(!ports.is_empty(), |b| {
-            b.child(heading(format!("{} で待ち受けているポート", root.browser_machine())))
-                .child(list(ports))
+            b.child(heading(i18n::text_with(
+                "browser-ports-of",
+                [("server", root.browser_machine().into())],
+            )))
+            .child(list(ports))
         })
         .when(!recent.is_empty(), |b| {
-            b.child(heading("最近開いたページ".into())).child(list(recent))
+            b.child(heading(i18n::text("browser-recent-pages").into()))
+                .child(list(recent))
         })
         .into_any_element()
 }
@@ -872,25 +895,29 @@ fn render_trouble(trouble: Trouble<'_>, cx: &Context<Root>) -> AnyElement {
     let buttons: Vec<AnyElement> = match trouble.act {
         Act::None => vec![],
         Act::Install => vec![
-            action("browser-install", None, "Chromium を取ってくる".into())
+            action("browser-install", None, i18n::text("browser-fetch-chromium").into())
                 .on_click(cx.listener(|root, _, _, _| root.install_browser()))
                 .into_any_element(),
         ],
         Act::Restart => vec![
-            action("browser-again", Some("refresh-cw"), "もう一度".into())
+            action("browser-again", Some("refresh-cw"), i18n::text("common-retry").into())
                 .on_click(cx.listener(|root, _, _, cx| root.restart_browser(cx)))
                 .into_any_element(),
         ],
         Act::Again(ports) => {
-            let again = action("browser-again", Some("refresh-cw"), "もう一度".into())
+            let again = action("browser-again", Some("refresh-cw"), i18n::text("common-retry").into())
                 .on_click(cx.listener(|root, _, _, _| root.browser_history(History::Reload)))
                 .into_any_element();
             let other = ports.first().map(|port| {
                 let place = format!("localhost:{}", port.port);
                 let url = format!("http://{place}/");
-                action("browser-open-other", None, format!("{place} を開く").into())
-                    .on_click(cx.listener(move |root, _, _, cx| root.browser_go(url.clone(), cx)))
-                    .into_any_element()
+                action(
+                    "browser-open-other",
+                    None,
+                    i18n::text_with("browser-open-place", [("place", place.as_str().into())]).into(),
+                )
+                .on_click(cx.listener(move |root, _, _, cx| root.browser_go(url.clone(), cx)))
+                .into_any_element()
             });
             std::iter::once(again).chain(other).collect()
         }

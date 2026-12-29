@@ -7,7 +7,8 @@
 //! left to right, with the name of each under them. It takes the keys as Radix's slider does (←→↑↓, Home, End, Page Up
 //! and Page Down), a press or a drag on it, and a click on a level's name.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{overlay, rgb};
+use gasho_gpui::i18n;
 use gpui::{
     ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, deferred, div, prelude::*, px,
     relative, rgba,
@@ -111,7 +112,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
     let last = slider.levels.len().saturating_sub(1);
     let along = if last == 0 { 0. } else { shown as f32 / last as f32 };
     let selected = slider.selected();
-    let name = selected.map_or_else(|| "不明".to_owned(), |level| level.name.clone());
+    let name = selected.map_or_else(|| i18n::text("common-unknown").into(), |level| level.name.clone());
     let moved = |i: usize| slider.moved(i).map(|level| level.id.clone());
     let press = |i: usize| {
         let level = moved(i);
@@ -223,7 +224,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                             .h(px(6.))
                             .overflow_hidden()
                             .rounded_full()
-                            .bg(rgba(0xffffff1a))
+                            .bg(overlay(0x1a))
                             .child(
                                 div()
                                     .absolute()

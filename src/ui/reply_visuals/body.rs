@@ -11,31 +11,41 @@ use egpui::{
     TrafficChannel, TrafficPoint, TrafficRange,
 };
 use gasho_gpui::dashboard::civil_from_days;
+use gasho_gpui::i18n::{self, JAPANESE, dates};
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
+use gpui::{AnyElement, App, Empty, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
 use super::data_table;
 use crate::ui::conversation_pick::{Kind, Path};
 use crate::ui::detail::VisualTurn;
-use crate::ui::markdown_view::{Md, take_swipe};
-use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
+use crate::ui::markdown_view::{Md, Reply, take_swipe};
+use crate::ui::theme::{BACKGROUND, Shade, css_shadow, overlay, rgb, with_ring};
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip, touch};
 
-pub(super) const SERIES: [u32; MAX_SERIES] = [
-    0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef, 0xeb6263,
+/// The colors of the series, in this order (gasho-web's `SERIES`, `reply-visuals/env.ts`).
+pub(super) const SERIES: [Shade; MAX_SERIES] = [
+    Shade::new(0x338ced, 0x257de0),
+    Shade::new(0xe76624, 0xf47230),
+    Shade::new(0x00a888, 0x00b894),
+    Shade::new(0xd28e05, 0xf2a600),
+    Shade::new(0xe24d8b, 0xee7fac),
+    Shade::new(0x0aac23, 0x008a17),
+    Shade::new(0x9887ef, 0x6a4ce2),
+    Shade::new(0xeb6263, 0xec4647),
 ];
 
-/// What a chart says when it has nothing to draw.
-const NO_DATA: &str = "データがありません";
+/// The text of a chart that has nothing to draw.
+const NO_DATA: &str = "visuals-no-data";
 
 fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
 }
 
-pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyElement> {
-    let animate = animated(md.visual_turn, anim::motion_reduced(md.cx));
+pub(super) fn draw(key: &str, spec: &Value, md: &Md, reply: &Reply, path: &Path) -> Option<AnyElement> {
+    let reduced = anim::motion_reduced(md.cx);
+    let animate = animated(reply.visual_turn, reduced);
     let id = SharedString::from(format!("{key}-part"));
     let part = match spec["component"].as_str()? {
         "stat-card" => {
@@ -49,7 +59,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 StatGrid {
                     id,
                     cards,
-                    wide: md.wide,
+                    wide: reply.wide,
                 }
                 .into_any_element(),
             );
@@ -57,7 +67,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
         "donut-chart" => {
             let format = Format::read(spec.get("format"))?;
             let data = spec["data"].as_array()?;
-            let numbers = donut_numbers(&data.iter().map(|d| number(&d["value"])).collect::<Vec<_>>());
             let data = data
                 .iter()
                 .enumerate()
@@ -70,8 +79,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 } else {
                     DonutChartVariant::Donut
                 })
-                .center_label(spec["centerLabel"].as_str().unwrap_or("合計").to_owned())
-                .format_value(move |n| format.full(total_or_part(n, &numbers)))
+                .center_label(text_or(spec, "centerLabel", "visuals-total"))
+                .format_value(move |n| format.full(n))
+                .break_value(true)
                 .size(200.)
                 .animated(animate)
                 .into_any_element()
@@ -85,7 +95,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .iter()
                 .map(|d| HeatDay::new(text(d, "date"), number(&d["value"])))
                 .collect();
-            let unit = spec["unit"].as_str().unwrap_or("件").to_owned();
+            let unit = text_or(spec, "unit", "visuals-unit");
             let map = heatmap::calendar(id, data, end, weeks, unit, animate).format(move |n| format.full(n));
             // Before the page hears the scroll.
             let map = map.on_weeks_scroll(|event, _, cx| take_swipe(event, cx));
@@ -123,11 +133,12 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .format_tick(move |n| tick.tick(n))
                 .show_legend(series.len() > 1)
                 .labels(|l| {
-                    l.total = "合計".into();
-                    l.empty = NO_DATA.into();
+                    l.total = i18n::text("visuals-total").into();
+                    l.empty = i18n::text(NO_DATA).into();
                 })
                 .lean_labels(true)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "funnel-chart" => {
@@ -142,17 +153,18 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .stages(stages)
                 .format_value(move |n| format.full(n))
                 .labels(|l| {
-                    l.conversion = "全体の転換率".into();
-                    l.drop_prefix = "一番大きな抜け：".into();
-                    l.value = "数".into();
-                    l.of_top = "最初から".into();
-                    l.next = "次の段階まで".into();
-                    l.empty = NO_DATA.into();
+                    l.conversion = i18n::text("visuals-conversion").into();
+                    l.drop_prefix = i18n::text("visuals-biggest-drop").into();
+                    l.value = i18n::text("visuals-count").into();
+                    l.of_top = i18n::text("visuals-of-first-stage").into();
+                    l.next = i18n::text("visuals-to-next-stage").into();
+                    l.empty = i18n::text(NO_DATA).into();
                 })
                 // Gasho: a stage larger than the one before it says 「+16%」, not 「−-16%」.
                 .signed_changes(true)
                 .chip_background(BACKGROUND())
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "traffic-card" => {
@@ -160,7 +172,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             let channels = spec["channels"].as_array()?;
             let ids: Vec<String> = channels.iter().map(|c| text(c, "id")).collect();
             let ranges = spec["ranges"].as_array()?;
-            let numbers = traffic_numbers(ranges, &ids);
             let ranges = ranges.iter().map(|r| traffic_range(r, &ids)).collect::<Option<_>>()?;
             let (title, unit) = traffic_words(spec);
             TrafficCard::new(id)
@@ -174,14 +185,15 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 )
                 .title(title)
                 .unit(unit)
-                .format(move |n| format.full(total_or_part(n, &numbers)))
+                .format(move |n| format.full(n))
                 .height(200.)
-                .value_size(if md.wide { 40. } else { 36. })
+                .value_size(if reply.wide { 40. } else { 36. })
                 .background(BACKGROUND())
-                .ring(alpha(0xffffff, 0x12))
-                .empty_label("データが足りません")
+                .ring(overlay(0x12))
+                .empty_label(i18n::text("visuals-too-little-data"))
                 .show_legend(channels.len() > 1)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "interactive-area-chart" => {
@@ -194,24 +206,25 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .collect::<Option<_>>()?;
             let chart = InteractiveAreaChart::new(id)
                 .data(data)
-                .title(spec["title"].as_str().unwrap_or("推移").to_owned())
+                .title(text_or(spec, "title", "visuals-trend"))
                 .height(220.)
                 .format(move |n| format.full(n))
                 .format_tick(move |n| tick.tick(n))
                 .format_date(|ms| {
                     let (y, m, d) = day_of(ms);
-                    format!("{y}年{m}月{d}日")
+                    dates::year_month_day(y, m, d)
                 })
                 .format_axis_date(axis_date)
-                .range_prefix("直近 ")
+                .range_prefix(i18n::text("visuals-last-range"))
                 .calendar_ticks(true)
                 .good_when(match spec["goodWhen"].as_str() {
                     Some("down") => AreaGoodWhen::Down,
                     Some("neither") => AreaGoodWhen::Neither,
                     _ => AreaGoodWhen::Up,
                 })
-                .stacked_header(!md.wide)
-                .animated(animate);
+                .stacked_header(!reply.wide)
+                .animated(animate)
+                .reduce_motion(reduced);
             match spec["defaultRange"].as_str() {
                 Some(range) => chart.default_range(range.to_owned()),
                 None => chart,
@@ -232,7 +245,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             };
             Earnings::new(id)
                 .periods(periods)
-                .title(spec["title"].as_str().unwrap_or("収益").to_owned())
+                .title(text_or(spec, "title", "visuals-earnings"))
                 .currency(currency)
                 // A total of 10,000 or more without its fraction digits, as Web writes it.
                 .format_money(move |n, big| {
@@ -242,9 +255,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     }
                     .full(n)
                 })
-                .total_label("合計")
-                .format_share(|share| format!("全体の {share}"))
-                .point_labels(|i| format!("{i} 点目"), "")
+                .total_label(i18n::text("visuals-total"))
+                .format_share(|share| i18n::text_with("visuals-share-of-total", [("share", share.into())]))
+                .point_labels(|i| i18n::text_with("visuals-point", [("number", i18n::plain(i))]), "")
                 .good_when(if spec["goodWhen"] == "down" {
                     GoodWhen::Down
                 } else {
@@ -258,10 +271,11 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                         css_shadow(0., 28., 56., -36., hsla(0., 0., 0., 0.25)),
                     ],
                     1.,
-                    alpha(0xffffff, 0x12),
+                    overlay(0x12),
                 ))
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "candlestick-chart" => {
@@ -294,41 +308,54 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .price_precision(currency_digits(&currency))
                 .currency(currency)
                 .height(280.)
-                .locale(CandlestickLocale::JaJp)
+                .locale(if *i18n::in_use() == JAPANESE {
+                    CandlestickLocale::JaJp
+                } else {
+                    CandlestickLocale::EnUs
+                })
                 .labels(|l| {
-                    l.no_data = "データなし".into();
-                    l.as_of = "{date} 時点".into();
-                    l.as_of_volume = " · 出来高 {volume}".into();
-                    l.waiting = "データを待っています".into();
-                    l.no_readout = "OHLCV のデータがありません".into();
-                    l.open = "始値".into();
-                    l.high = "高値".into();
-                    l.low = "安値".into();
-                    l.close = "終値".into();
-                    l.volume = "出来高".into();
-                    l.loading = "データを読み込んでいます…".into();
-                    l.error = "グラフを描けません".into();
-                    l.empty = NO_DATA.into();
+                    l.no_data = i18n::text("visuals-candles-no-price").into();
+                    // egpui fills the places in as it draws them.
+                    l.as_of = i18n::text_with("visuals-candles-as-of", [("date", "{date}".into())]).into();
+                    l.as_of_volume = i18n::text_with("visuals-candles-volume", [("volume", "{volume}".into())]).into();
+                    l.waiting = i18n::text("visuals-candles-waiting").into();
+                    l.no_readout = i18n::text("visuals-candles-no-readout").into();
+                    l.open = i18n::text("visuals-open").into();
+                    l.high = i18n::text("visuals-high").into();
+                    l.low = i18n::text("visuals-low").into();
+                    l.close = i18n::text("visuals-close").into();
+                    l.volume = i18n::text("visuals-volume").into();
+                    l.loading = i18n::text("visuals-candles-loading").into();
+                    l.error = i18n::text("visuals-candles-error").into();
+                    l.empty = i18n::text(NO_DATA).into();
                     // Web leaves EasyUI's 「Try again」 and the empty chart's sentence in English.
                     l.hints = [
-                        "ホイールで拡大".into(),
-                        "ドラッグで移動".into(),
-                        "ダブルクリックで戻す".into(),
+                        i18n::text("visuals-candles-zoom").into(),
+                        i18n::text("visuals-candles-pan").into(),
+                        i18n::text("visuals-candles-reset").into(),
                     ];
                 })
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 // The theme's, where gasho-web keeps `#0a0a0a`: its canvas cannot read a CSS variable.
-                .background(BACKGROUND());
+                .background(BACKGROUND())
+                .reset_tooltip(tooltip::text(i18n::text("visuals-candles-reset-zoom")));
             let all = frames.iter().any(|(_, bars)| bars.is_none());
             let chart = chart.timeframes(
                 frames
                     .into_iter()
-                    .map(|(label, bars)| CandlestickTimeframe::new(label, bars))
+                    .map(|(label, bars)| match bars {
+                        Some(_) => CandlestickTimeframe::new(label, bars),
+                        None => CandlestickTimeframe::new(i18n::text(ALL_BARS), None),
+                    })
                     .collect(),
             );
-            let chart = if all { chart.default_timeframe(ALL_BARS) } else { chart };
+            let chart = if all {
+                chart.default_timeframe(i18n::text(ALL_BARS))
+            } else {
+                chart
+            };
             // Web's `rounded-[20px] ring-1 ring-[var(--cc-border)]`, over the card's own shadows.
-            let ring = egpui::focus::outline(px(20.), 1., 0., alpha(0xffffff, 0x14).into())
+            let ring = egpui::focus::outline(px(20.), 1., 0., overlay(0x14).into())
                 .debug_selector(|| "candlestick-ring".into());
             div().relative().child(chart).child(ring).into_any_element()
         }
@@ -336,6 +363,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             id,
             spec: spec.clone(),
             animate,
+            reduced,
             texts: data_table::Texts {
                 picks: md.picks.clone(),
                 table: path.inside(format!("{key}-part"), Kind::Block),
@@ -350,8 +378,22 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
     let figure = div()
         .debug_selector(move || format!("figure-{component}"))
         .min_w_0()
-        .child(part);
+        .child(OutlineNone(true))
+        .child(part)
+        .child(OutlineNone(false));
     Some(if tells { touch::stays(figure) } else { figure }.into_any_element())
+}
+
+/// Whether the page's focus outline goes where `outline-none` says in the egpui charts after it in the same box, as in
+/// gasho-web: a chart reads it as it is laid out, and a box lays its children out in order.
+#[derive(IntoElement)]
+struct OutlineNone(bool);
+
+impl RenderOnce for OutlineNone {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        egpui::focus::set_chart_outline_none(self.0, cx);
+        Empty
+    }
 }
 
 /// A category of a bar chart: its name, and the value of each series the check found in it.
@@ -396,8 +438,10 @@ fn traffic_range(r: &Value, ids: &[String]) -> Option<TrafficRange> {
 
 /// A traffic card's title and unit, as Web's `TrafficCard` has them when the block does not.
 fn traffic_words(spec: &Value) -> (String, String) {
-    let or = |field, default: &str| spec[field].as_str().unwrap_or(default).to_owned();
-    (or("title", "流入"), or("unit", "件"))
+    (
+        text_or(spec, "title", "visuals-traffic"),
+        text_or(spec, "unit", "visuals-unit"),
+    )
 }
 
 /// The year, month and day of a moment (UTC milliseconds).
@@ -405,19 +449,20 @@ fn day_of(ms: f64) -> (i64, i64, i64) {
     civil_from_days((ms / 86_400_000.).floor() as i64)
 }
 
-/// A tick under an area chart of `len` points as Web writes it with `Intl.DateTimeFormat("ja-JP")`: the weekday for a
-/// week or so, the month and day, or the month alone for many points.
+/// A tick under an area chart of `len` points as Web writes it with `Intl.DateTimeFormat`: the weekday for a week or
+/// so, the month and day, or the month alone for many points.
 fn axis_date(ms: f64, len: usize, narrow: bool) -> String {
     let (_, m, d) = day_of(ms);
     if len <= 10 {
+        // The first of January 1970 was a Thursday.
         let day = (ms / 86_400_000.).floor() as i64;
-        ["木", "金", "土", "日", "月", "火", "水"][day.rem_euclid(7) as usize].to_owned()
+        dates::weekday((day + 4).rem_euclid(7) as usize)
     } else if narrow {
         format!("{m}/{d}")
     } else if len <= 60 {
-        format!("{m}月{d}日")
+        dates::month_day(m, d)
     } else {
-        format!("{m}月")
+        dates::months().into_iter().nth(m as usize - 1).unwrap_or_default()
     }
 }
 
@@ -451,7 +496,7 @@ fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
     let mut period = EarningsPeriod::new(text(p, "id"), text(p, "label"))
         .trend(p["trend"].as_array()?.iter().map(number).collect())
         .sources(sources)
-        .comparison(p["comparison"].as_str().unwrap_or("前の期間と比べて").to_owned());
+        .comparison(text_or(p, "comparison", "visuals-since-previous-period"));
     if let Some(previous) = p["previous"].as_f64() {
         period = period.previous(previous);
     }
@@ -466,11 +511,11 @@ fn earnings_period(p: &Value) -> Option<EarningsPeriod> {
     Some(period)
 }
 
-/// The range of all of a candlestick chart's bars.
-const ALL_BARS: &str = "全期間";
+/// The text of the range of all of a candlestick chart's bars.
+const ALL_BARS: &str = "visuals-candles-all";
 
 /// A candlestick chart's ranges (Web's `CANDLE_FRAMES`, by bars of trading days): those shorter than its `bars`, and
-/// all of them; none when no range is shorter.
+/// all of them ([`ALL_BARS`]); none when no range is shorter.
 fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     let mut frames: Vec<_> = [("1M", 22), ("3M", 66), ("6M", 132)]
         .into_iter()
@@ -483,57 +528,6 @@ fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     frames
 }
 
-/// The number EGPUI counted up to: it counts in `f32`s, and stops at the nearest to it (123,456,792 for 123,456,789).
-/// The first of `numbers` that `n` is the nearest `f32` to; `n` itself on the way to one.
-fn settled(n: f64, numbers: &[f64]) -> f64 {
-    let stops_at = |number: &f64| f64::from(*number as f32) == n;
-    numbers.iter().copied().find(stops_at).unwrap_or(n)
-}
-
-/// The numbers a number tile counts to: its value, and the points of its trend.
-fn stat_numbers(s: &Value) -> Vec<f64> {
-    let trend = s["trend"].as_array().into_iter().flatten();
-    std::iter::once(&s["value"]).chain(trend).map(number).collect()
-}
-
-/// As [`settled`], in a part whose total alone is counted up to: its other numbers come as they are.
-fn total_or_part(n: f64, numbers: &[f64]) -> f64 {
-    if numbers.contains(&n) { n } else { settled(n, numbers) }
-}
-
-/// The numbers a donut writes: the total of those of `values` its legend leaves on, all of them first, and each of
-/// them. At most [`MAX_SERIES`], so 255 totals.
-fn donut_numbers(values: &[f64]) -> Vec<f64> {
-    let total = |off: usize| -> f64 {
-        let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
-        on.map(|(_, value)| value).sum()
-    };
-    // The last, with none of them on, is not to be had.
-    (0..(1 << values.len()) - 1)
-        .map(total)
-        .chain(values.iter().copied())
-        .collect()
-}
-
-/// The numbers a traffic card writes: the total of each of its `ranges`, and of each of their points, and the value of
-/// each channel (`ids`) there.
-fn traffic_numbers(ranges: &[Value], ids: &[String]) -> Vec<f64> {
-    let points = |range: &Value| -> Vec<Vec<f64>> {
-        let points = range["points"].as_array().into_iter().flatten();
-        points
-            .map(|p| ids.iter().map(|id| number(&p["values"][id])).collect())
-            .collect()
-    };
-    let ranges: Vec<_> = ranges.iter().map(points).collect();
-    let point_total = |point: &Vec<f64>| point.iter().sum::<f64>();
-    let totals = ranges.iter().map(|points| points.iter().map(point_total).sum::<f64>());
-    let parts = ranges
-        .iter()
-        .flatten()
-        .flat_map(|point| point.iter().copied().chain([point_total(point)]));
-    totals.chain(parts).collect()
-}
-
 fn weeks(first: &str, last: &str) -> Option<usize> {
     let midnight = |date: &str| parse_iso(&format!("{date}T00:00:00Z"));
     let span = midnight(last)? - midnight(first)?;
@@ -544,6 +538,13 @@ fn text(item: &Value, field: &str) -> String {
     item[field].as_str().unwrap_or_default().to_owned()
 }
 
+/// The text at `field`, or the one `id` in the language the screens are in where the block has none.
+fn text_or(item: &Value, field: &str, id: &str) -> String {
+    item[field]
+        .as_str()
+        .map_or_else(|| i18n::text(id).into(), str::to_owned)
+}
+
 fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or_default()
 }
@@ -552,7 +553,7 @@ fn trend_labels(s: &Value, count: usize) -> Vec<SharedString> {
     (0..count)
         .map(|i| match s["trendLabels"][i].as_str() {
             Some(label) => label.to_owned().into(),
-            None => format!("{} 番目", i + 1).into(),
+            None => i18n::text_with("visuals-nth", [("number", i18n::plain(i + 1))]).into(),
         })
         .collect()
 }
@@ -574,10 +575,10 @@ struct Stat {
 
 fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
     let format = Format::read(s.get("format").or_else(|| spec.get("format"))).unwrap_or_default();
-    let numbers = stat_numbers(s);
     let mut card = StatCard::new(id.clone(), text(s, "label"), number(&s["value"]))
         .color(rgb(SERIES[0]))
-        .format(move |n| format.full(settled(n, &numbers)))
+        .format(move |n| format.full(n))
+        .break_value(true)
         .animated(animate)
         .good_when(if s["goodWhen"] == "down" {
             GoodWhen::Down
@@ -593,7 +594,7 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
         card = card
             .delta(delta)
             .delta_pill(true)
-            .delta_tooltip(tooltip::text("前の期間と比べて"));
+            .delta_tooltip(tooltip::text(i18n::text("visuals-since-previous-period")));
     }
     // One point makes no line.
     if let Some(trend) = s["trend"].as_array().filter(|trend| trend.len() > 1) {
@@ -601,7 +602,7 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
             .trend(trend.iter().map(number).collect())
             .trend_labels(trend_labels(s, trend.len()));
     } else {
-        card = card.reserve_sparkline(false);
+        card = card.reserve_sparkline(false).tab_stop(false);
     }
     Stat {
         id,
@@ -708,74 +709,6 @@ mod tests {
         assert_eq!(delta(&json!({"value":4,"previous":0})), None);
         assert_eq!(delta(&json!({"value":-6,"previous":-8})), Some(25.));
         assert_eq!(delta(&json!({"value":4,"previous":8,"delta":0})), Some(0.));
-    }
-
-    /// As egpui gives a number it counted up to: the `f32` nearest to it.
-    fn counted(n: f64) -> f64 {
-        f64::from(n as f32)
-    }
-
-    // 4rtofl/Gasho.Epic#1238: gasho-web counts in doubles, and stops at the number written.
-    #[test]
-    fn a_number_tile_stops_at_the_number_its_block_has() {
-        let shown = |stat: Value| {
-            let format = Format::read(stat.get("format")).expect("a format");
-            format.full(settled(counted(number(&stat["value"])), &stat_numbers(&stat)))
-        };
-        assert_eq!(shown(json!({"value": 123_456_789})), "123,456,789");
-        assert_eq!(shown(json!({"value": -123_456_789})), "-123,456,789");
-        assert_eq!(
-            shown(json!({"value": 9_007_199_254_740_991_i64})),
-            "9,007,199,254,740,991"
-        );
-        let usd = json!({"style": "currency", "currency": "USD"});
-        assert_eq!(shown(json!({"value": 1_234_567.89, "format": usd})), "$1,234,567.89");
-        assert_eq!(shown(json!({"value": -1_234_567.89, "format": usd})), "-$1,234,567.89");
-        let percent = json!({"style": "percent"});
-        assert_eq!(shown(json!({"value": 2.35, "format": percent})), "2.4%");
-        assert_eq!(shown(json!({"value": 1.15, "format": percent})), "1.2%");
-
-        // The points of its trend as they are pointed at; the numbers on the way to one stay as they are.
-        let stat = json!({"value": 123_456_789, "trend": [100_000_001, 110_000_001.5]});
-        let numbers = stat_numbers(&stat);
-        assert_eq!(settled(counted(100_000_001.), &numbers), 100_000_001.);
-        assert_eq!(settled(counted(110_000_001.5), &numbers), 110_000_001.5);
-        for on_the_way in [0., 61_728_396., 123_456_784., 123_456_800.] {
-            assert_eq!(settled(on_the_way, &numbers), on_the_way);
-        }
-    }
-
-    #[test]
-    fn a_donut_s_total_is_the_sum_of_the_parts_its_legend_leaves_on() {
-        let values = [123_456_789., 1_234_567.89, 0.1, 40.];
-        let numbers = donut_numbers(&values);
-        // With all of them, without the first, without the second, and without either.
-        for off in 0..4 {
-            let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
-            let total: f64 = on.map(|(_, value)| value).sum();
-            assert_eq!(total_or_part(counted(total), &numbers), total, "without {off:02b}");
-        }
-        // The legend's numbers come as they are.
-        for value in values {
-            assert_eq!(total_or_part(value, &numbers), value);
-        }
-        assert_eq!(total_or_part(0., &numbers).to_string(), "0", "as it starts to count");
-    }
-
-    #[test]
-    fn a_traffic_card_s_total_is_the_sum_of_its_range_s_points() {
-        let ids = ["a".to_owned(), "b".to_owned()];
-        let ranges = [
-            json!({"points": [{"values": {"a": 123_456_789, "b": 1}}, {"values": {"a": 2.5}}]}),
-            json!({"points": [{"values": {"a": 1_000_000_001}}, {"values": {"b": 2}}]}),
-        ];
-        let numbers = traffic_numbers(&ranges, &ids);
-        for total in [123_456_792.5, 1_000_000_003.] {
-            assert_eq!(total_or_part(counted(total), &numbers), total);
-        }
-        for part in [123_456_789., 1., 123_456_790., 2.5, 1_000_000_001., 2.] {
-            assert_eq!(total_or_part(part, &numbers), part, "in the tooltip");
-        }
     }
 
     #[test]

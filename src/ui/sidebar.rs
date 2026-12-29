@@ -5,8 +5,9 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
+use gasho_gpui::i18n;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -21,7 +23,7 @@ use std::time::Duration;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
     HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Stateful,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgba,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -34,8 +36,8 @@ use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
-    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
-    alpha, dot, status_dot,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
+    UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -48,6 +50,8 @@ pub(super) mod items;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 pub(super) mod more;
+#[cfg(feature = "canary")]
+pub(super) mod plugin_list;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod reactions;
@@ -81,10 +85,19 @@ fn row_hover() -> gpui::Rgba {
     NEUTRAL_900()
 }
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
-const SELECTED_BG: u32 = 0xffffff0b;
-const SELECTED_RING: u32 = 0xffffff40;
+const SELECTED_BG: u8 = 0x0b;
+const SELECTED_RING: u8 = 0x40;
 /// `dark:text-amber-400` of a section's notice.
-const SECTION_NOTICE: u32 = 0xffb900;
+const SECTION_NOTICE: Shade = AMBER_400;
+
+/// What dims the page behind the drawer (`bg-neutral-950/40`), as dark in Light, where the step of that name is not.
+fn scrim() -> gpui::Rgba {
+    if is_light() {
+        alpha(0x0a0a0a, 0x66)
+    } else {
+        alpha(NEUTRAL_950(), 0x66)
+    }
+}
 
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
@@ -113,7 +126,8 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()).then(|| "更新".to_owned())
+    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty())
+        .then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -133,9 +147,9 @@ impl List<'_> {
             .map(|c| c.name.as_str())
             .collect();
         if narrowed.is_empty() {
-            "worktree".to_owned()
+            i18n::text("sidebar-worktrees").into()
         } else {
-            format!("worktree · {}", narrowed.join("、"))
+            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
         }
     }
 }
@@ -303,7 +317,7 @@ fn sortable(
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_LG + 1.))
                     .border_1()
-                    .border_color(alpha(0xffffff, 0x1a)),
+                    .border_color(overlay(0x1a)),
             )
         })
         .when(press, |b| {
@@ -380,8 +394,8 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 act(cx, move |this, _, cx| this.open_sidebar_item(by_key.clone(), cx)),
             )
     };
-    let row = |id: String, label: &'static str, name: &'static str, badge: Option<String>| {
-        item_row(look, id, collapsed.then(|| label.into()))
+    let row = |id: String, label: SharedString, name: &'static str, badge: Option<String>| {
+        item_row(look, id, collapsed.then(|| label.clone()))
             .content(lit_icon(name))
             .when(labelled, |b| {
                 b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
@@ -393,7 +407,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let page = |item: &items::Item| {
         let id = format!("nav-{}", item.page);
         keyed(
-            row(id.clone(), item.label, item.icon, item.badge.clone()),
+            row(id.clone(), item.label.clone(), item.icon, item.badge.clone()),
             id,
             item.open.clone(),
         )
@@ -422,7 +436,12 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .children(items.shown.iter().map(page))
         .children(more)
         .child(keyed(
-            row("nav-settings".into(), "設定", "settings", None),
+            row(
+                "nav-settings".into(),
+                i18n::text("sidebar-settings").into(),
+                "settings",
+                None,
+            ),
             "nav-settings".into(),
             Command::Go(Route::Settings),
         ))
@@ -431,16 +450,21 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         .when(state.narrow, |b| {
             let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
             b.child(
-                row("nav-accounts".into(), "アカウント", "circle-user-round", None)
-                    .when(login, |b| {
-                        b.child(
-                            div()
-                                .debug_selector(|| "nav-accounts-login".into())
-                                .flex_none()
-                                .child(count("要ログイン")),
-                        )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
+                row(
+                    "nav-accounts".into(),
+                    i18n::text("sidebar-accounts").into(),
+                    "circle-user-round",
+                    None,
+                )
+                .when(login, |b| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "nav-accounts-login".into())
+                            .flex_none()
+                            .child(count(i18n::text("sidebar-accounts-login"))),
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.pick_page(Route::Accounts, cx))),
             )
         })
         // Folded, the Reactions are a row of their own under the pages (4rtofl/Gasho.Epic#823).
@@ -475,21 +499,14 @@ const TITLE_BUTTON: f32 = 24.;
 /// The worktrees' title with the buttons beside it, and under it the notice of the last row dropped under another
 /// heading that could not be put there. Folded to icons, a line.
 fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(title) = trial::plugin_list_title(root, live, look, cx) {
+        return title;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
     let collapsed = look.collapsed;
-    let heading = if collapsed {
-        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
-        div()
-            .debug_selector(|| "list-title-divider".into())
-            .mx(px(18.))
-            .mt_1()
-            .mb_2()
-            .h(px(1.))
-            .bg(SIDEBAR_BORDER())
-            .into_any_element()
-    } else {
+    let heading = (!collapsed).then(|| {
         let title = list.title();
         let filter = state.filter_open.then_some(filter::Filter {
             choices: list.repos,
@@ -503,25 +520,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             window_height: state.window_height,
             highlight: state.filter_highlight,
         });
-        div()
-            .debug_selector(|| "list-title".into())
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(TITLE_GAP))
-            .pt_4()
-            .pb_1()
-            .pl(px(18.))
-            .pr(px(TITLE_RIGHT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .tw_text_xs()
-                    .text_color(SUBTLE_FG())
-                    .child(title),
-            )
+        title_bar(title.into())
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
@@ -530,12 +529,12 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 &state.stops.stop("repo-filter", cx),
                 cx,
             ))
-            .child(trial::repo_button(root, live, list.ordered, cx))
+            .child(trial::repo_button(root, live, usize::from(list.ordered), cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
                         .debug_selector(|| "order-reset".into())
-                        .tooltip(super::tooltip::text("最後に使った順に戻す"))
+                        .tooltip(super::tooltip::text(i18n::text("sidebar-order-reset")))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_order(cx)))
                         .keyed(
                             &state.stops.stop("order-reset", cx),
@@ -543,36 +542,77 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                         ),
                 )
             })
-            .into_any_element()
-    };
+    });
     // gasho-web's section notice (`sidebar.tsx`), only while the worktrees are grouped.
-    let notice = state
-        .move_error
-        .as_ref()
-        .filter(|_| !collapsed && list.grouping != Grouping::Flat)
-        .map(|(text, _)| {
-            div()
-                .mt(px(2.))
-                .px(px(18.))
-                .pb_1()
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .text_color(rgb(SECTION_NOTICE))
-                .debug_selector(|| "move-error".into())
-                .child(text.clone())
-        });
-    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let refused = (state.move_error.as_ref())
+        .filter(|_| list.grouping != Grouping::Flat)
+        .map(|(text, _)| text.clone());
+    title_frame(heading, trial::plugin_list_notice(root, live), refused)
+}
+
+/// The list's title `title`, beside which its buttons go.
+fn title_bar(title: SharedString) -> Div {
     div()
-        .mx(px(-8.))
+        .debug_selector(|| "list-title".into())
+        .relative()
         .flex()
-        .flex_col()
-        .child(heading)
-        .children(notice)
-        .into_any_element()
+        .items_center()
+        .gap(px(TITLE_GAP))
+        .pt_4()
+        .pb_1()
+        .pl(px(18.))
+        .pr(px(TITLE_RIGHT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tw_text_xs()
+                .text_color(SUBTLE_FG())
+                .child(title),
+        )
+}
+
+/// The list's `heading` with what it notices under it: why another list cannot show (`failed`), and why what was dropped
+/// last could not be put there (`refused`). Folded to icons, there is none: a line.
+fn title_frame(heading: Option<Div>, failed: Option<SharedString>, refused: Option<SharedString>) -> AnyElement {
+    let notice = |id: &'static str, text: SharedString| {
+        div()
+            .mt(px(2.))
+            .px(px(18.))
+            .pb_1()
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .text_color(rgb(SECTION_NOTICE))
+            .debug_selector(move || id.into())
+            .child(text)
+    };
+    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let frame = div().mx(px(-8.)).flex().flex_col();
+    let frame = match heading {
+        Some(heading) => frame
+            .child(heading)
+            .children(failed.map(|text| notice("list-failed", text)))
+            .children(refused.map(|text| notice("move-error", text))),
+        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
+        None => frame.child(
+            div()
+                .debug_selector(|| "list-title-divider".into())
+                .mx(px(18.))
+                .mt_1()
+                .mb_2()
+                .h(px(1.))
+                .bg(SIDEBAR_BORDER()),
+        ),
+    };
+    frame.into_any_element()
 }
 
 /// The worktrees, with the categories' headings among them.
 fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(rows) = trial::plugin_list_rows(root, live, sidebar_look, cx) {
+        return rows;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
@@ -732,6 +772,31 @@ fn logo(collapsed: bool) -> impl IntoElement {
     }
 }
 
+/// The sidebar's header on macOS, `lights` higher: a row for the window's three buttons
+/// ([`super::traffic_lights`]), and the logo's row under it, as high as it is alone, or nothing where the settings take
+/// the sidebar. The window is dragged by both.
+fn header_under_lights(lights: f32, logo_row: Option<bool>) -> Div {
+    div()
+        .flex_1()
+        .h_full()
+        .mx(px(-HEADER_PADDING))
+        .flex()
+        .flex_col()
+        .child(super::traffic_lights::row("traffic-lights-row", lights))
+        .children(logo_row.map(|collapsed| {
+            window_controls::drags(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .px(px(HEADER_PADDING))
+                    .child(logo(collapsed)),
+                "sidebar-drag",
+            )
+        }))
+}
+
 /// What egpui's foot is high with nothing in it: its line, and its padding.
 const FOOT_ROOM: f32 = 17.;
 
@@ -774,7 +839,7 @@ fn accounts_button(
                     hovered.update(cx, |this, cx| {
                         let tip = &mut this.sidebar.tip;
                         if over && collapsed && !open {
-                            tip.show(Some("アカウント".into()), tip.accounts.get());
+                            tip.show(Some(i18n::text("sidebar-accounts").into()), tip.accounts.get());
                         } else {
                             tip.go();
                         }
@@ -806,7 +871,7 @@ fn accounts_button(
                             )
                         }),
                 )
-                .when(!collapsed, |b| b.child("アカウント"))
+                .when(!collapsed, |b| b.child(i18n::text("sidebar-accounts")))
                 .on_click(move |_, _, cx| toggle(cx))
                 .keyed(stop, move |_, cx| by_key(cx)),
         )
@@ -839,7 +904,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        active_id(live, lists.open.as_deref(), super::trial::shows_item_tiles(state))
+        trial::plugin_row_id(root, live)
+            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(state)))
     };
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
@@ -852,6 +918,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     } else {
         Default::default()
     };
+    // On macOS, the row of the window's three buttons, over the logo.
+    let lights = super::traffic_lights::sidebar_row();
+    let over = lights.unwrap_or(0.);
     let sidebar = Sidebar::new("sidebar")
         .collapsed(state.collapsed)
         .mobile_open(state.drawer)
@@ -872,7 +941,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         .metrics(move |m| {
             m.expanded_width = width;
             m.collapsed_width = COLLAPSED;
-            m.header_height = match f32::from(hidden.top) {
+            m.header_height = match f32::from(hidden.top) + over {
                 top if in_settings && top > 0. => top,
                 top => HEADER + top,
             };
@@ -911,9 +980,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.title = SUBTLE_FG().into();
             c.faint = SUBTLE_FG().into();
             c.badge_text = NEUTRAL_300().into();
-            c.scrim = alpha(NEUTRAL_950(), 0x66).into();
-            c.scroll_edge_line = alpha(0xffffff, 0x12).into();
-            c.scroll_edge_shadow = alpha(0x000000, 0x40).into();
+            c.scrim = scrim().into();
+            c.scroll_edge_line = overlay(0x12).into();
+            c.scroll_edge_shadow = shadow(alpha(0x000000, 0x40));
             c.ring = alpha(RING(), 0x80).into();
         })
         .selectors(|s| {
@@ -939,6 +1008,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             }
             accounts_button(entity, look.collapsed, accounts_open, login, at, tip, &foot)
         });
+    if let Some(lights) = lights {
+        return sidebar.header(move |collapsed| header_under_lights(lights, (!in_settings).then_some(collapsed)));
+    }
     match (in_settings, hidden.top > px(0.)) {
         (false, false) => sidebar.header(logo),
         (false, true) => sidebar.header(move |collapsed| div().w_full().pt(hidden.top).child(logo(collapsed))),
@@ -950,14 +1022,19 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
 pub enum TopBar {
     Logo,
-    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    /// The session on the page: its name and its state (none is said while it waits for an answer or is offline), and,
+    /// at the bar's right, the header's toggle.
     Session {
         name: SharedString,
-        state: AnyElement,
+        state: Option<AnyElement>,
         toggle: AnyElement,
     },
-    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
-    Panel(AnyElement),
+    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]). One a plugin
+    /// gives its panel `grows`: it may go on in the next line.
+    Panel {
+        heading: AnyElement,
+        grows: bool,
+    },
 }
 
 /// The bar over the page while the window is narrow, as gasho-web's on a phone (`md:hidden`): the button that opens the
@@ -965,7 +1042,9 @@ pub enum TopBar {
 /// window has the app's titlebar, the window's buttons are at its right, and it drags the window where nothing is
 /// pressed.
 pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let controls = window_controls::shown();
+    // On macOS the window's three buttons are at its left, and it drags the window as on Windows.
+    let lights = super::traffic_lights::over_window();
+    let controls = window_controls::places();
     let trigger =
             // `dark:text-neutral-400 transition-colors dark:hover:bg-neutral-800 dark:hover:text-white`.
             SidebarTrigger::new("sidebar-open")
@@ -974,7 +1053,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                 .rounded(px(RADIUS_LG))
                 .colors(|c| {
                     c.muted = row_text().into();
-                    c.primary = rgb(0xffffff).into();
+                    c.primary = overlay(0xff).into();
                     c.hover_background = SECONDARY().into();
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
@@ -985,17 +1064,20 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .around(div().id("sidebar-opener"))
         .flex_none();
     let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
+    let grows = matches!(shows, TopBar::Panel { grows: true, .. });
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
-        .h(px(TOP_BAR))
+        // Around the button that opens the sidebar, 36px high, and over the line under it, it is as high with one line.
+        .when_else(grows, |b| b.min_h(px(TOP_BAR)).py(px(5.5)), |b| b.h(px(TOP_BAR)))
         .flex_none()
         .flex()
         .items_center()
         .gap_2()
         .px_3()
         // The bar ends where the buttons begin.
-        .when(controls, |b| b.pr(px(window_controls::WIDTH + 12.)))
+        .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 12.)))
+        .when(lights, |b| b.pl(px(super::traffic_lights::ROOM)))
         .border_b_1()
         .border_color(SIDEBAR_BORDER())
         .when(controls, |b| {
@@ -1032,10 +1114,10 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
-            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
-        TopBar::Panel(heading) => (bar.child(heading), None),
+        TopBar::Panel { heading, .. } => (bar.child(heading), None),
     };
     // gasho-web shows the connection in a session's footer, and here only while it is down.
     bar.when(!connected, |b| {
@@ -1046,7 +1128,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                 .flex_none()
                 .tw_text_xs()
                 .text_color(DESTRUCTIVE())
-                .child("再接続中…"),
+                .child(i18n::text("sidebar-reconnecting")),
         )
     })
     .children(toggle.map(|toggle| {
@@ -1067,9 +1149,11 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Automations => Some("automations"),
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
-        Route::Session { .. } | Route::Worktree { .. } => None,
+        Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
+        #[cfg(feature = "canary")]
+        Route::Plugin(place) => super::plugin_view::pages::sidebar_page(place),
     }
 }
 
@@ -1205,11 +1289,11 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
 }
 
 /// What a row's badge says of a session an error stopped.
-const FAILED: &str = "エラー";
+const FAILED: &str = "sidebar-state-failed";
 
 /// [`row_badge`]'s words, on red where they are of an error.
-fn row_count(badge: &'static str) -> AnyElement {
-    if badge == FAILED {
+fn row_count(badge: Cow<'static, str>) -> AnyElement {
+    if badge == i18n::text(FAILED) {
         tinted_count(badge, alpha(RED_500, 0x38), RED_200)
     } else {
         count(badge)
@@ -1303,7 +1387,7 @@ impl SidebarState {
             return;
         };
         let as_one = self.list_scroll.bounds().top() <= px(HEADER);
-        if stop.within.is_some() || as_one && stop.focus != self.stops.get(FOOT, cx) {
+        if !stop.within.is_empty() || as_one && stop.focus != self.stops.get(FOOT, cx) {
             tab_stops::reveal(stop.bounds(), [&self.list_scroll]);
         }
     }
@@ -1417,15 +1501,15 @@ struct RowStyle {
 /// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
 /// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
 /// error stopped one of its sessions (`failed`).
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<&'static str> {
+fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<Cow<'static, str>> {
     if removing {
-        Some("削除中")
+        Some(i18n::text("sidebar-worktree-deleting"))
     } else if !entry.connected {
-        Some("オフライン")
+        Some(i18n::text("common-offline"))
     } else if entry.waits() || hidden_waiting {
-        Some("確認")
+        Some(i18n::text("sidebar-worktree-waiting"))
     } else if failed {
-        Some(FAILED)
+        Some(i18n::text(FAILED))
     } else {
         None
     }
@@ -1478,9 +1562,9 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .left_0()
                     .size_full()
                     .rounded(px(RADIUS_LG))
-                    .bg(rgba(SELECTED_BG))
+                    .bg(overlay(SELECTED_BG))
                     .border_1()
-                    .border_color(rgba(SELECTED_RING)),
+                    .border_color(overlay(SELECTED_RING)),
             )
         })
         .child(slot(status_dot(
@@ -1504,7 +1588,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(description),
                         )
                     }),
@@ -1557,7 +1641,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .cursor_pointer()
                     .hover_group(FOLD)
                     .child(fold_chevron(row.folded))
-                    .tooltip(super::tooltip::text(if row.folded { "開く" } else { "畳む" }))
+                    .tooltip(super::tooltip::text(i18n::text(if row.folded {
+                        "sidebar-worktree-unfold"
+                    } else {
+                        "sidebar-worktree-fold"
+                    })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.sidebar.sort.swallows_click() {
                             this.toggle_fold_worktree(&key, cx);
@@ -1623,7 +1711,7 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use gasho_gpui::config;
-    use gasho_gpui::state::{CommandResult, MachineInfo, NOT_CONNECTED, SessionStatus};
+    use gasho_gpui::state::{CommandResult, MachineInfo, SessionStatus, not_connected};
     use gasho_gpui::worktree::{self, grouping};
     use gasho_gpui::ws;
     use gpui::{Entity, Keystroke, MouseMoveEvent, Point, point};
@@ -2110,10 +2198,10 @@ pub(super) mod tests {
             worktree::worktrees(&[machine]).remove(0)
         };
         let (online, offline) = (entry(true), entry(false));
-        assert_eq!(row_badge(&online, false, false, false), Some("確認"));
-        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン"));
-        assert_eq!(row_badge(&online, false, false, true), Some("削除中"));
-        assert_eq!(row_badge(&offline, false, false, true), Some("削除中"));
+        assert_eq!(row_badge(&online, false, false, false), Some("確認".into()));
+        assert_eq!(row_badge(&offline, false, false, false), Some("オフライン".into()));
+        assert_eq!(row_badge(&online, false, false, true), Some("削除中".into()));
+        assert_eq!(row_badge(&offline, false, false, true), Some("削除中".into()));
         let idle = WorktreeEntry {
             sessions: vec![],
             ..online
@@ -2121,7 +2209,7 @@ pub(super) mod tests {
         assert_eq!(row_badge(&idle, false, false, false), None);
         assert_eq!(
             row_badge(&idle, true, false, false),
-            Some("確認"),
+            Some("確認".into()),
             "one folded under it waits"
         );
     }
@@ -2847,8 +2935,10 @@ pub(super) mod tests {
                 if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
         });
         assert!(open, "m1 has /r1 registered");
-        let folder = cx.debug_bounds("fact-フォルダー").expect("its folder");
-        let server = cx.debug_bounds("fact-working server").expect("its working server");
+        let folder = cx.debug_bounds("fact-common-folder").expect("its folder");
+        let server = cx
+            .debug_bounds("fact-dialogs-working-server")
+            .expect("its working server");
         assert_eq!(folder.left(), server.left());
         assert!(server.top() > folder.top());
     }
@@ -4630,7 +4720,7 @@ pub(super) mod tests {
                 root.open_drawer(cx);
                 root.pick_page(Route::Settings, cx);
                 assert!(!root.sidebar.drawer);
-                assert_eq!(route(root), Route::Settings);
+                assert!(trial::settings_shown(root));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -4655,7 +4745,7 @@ pub(super) mod tests {
                 assert!(root.escape_last(true, cx));
                 assert!(root.sidebar.drawer);
                 let error = root.detail_ref().and_then(|d| d.error.clone()).unwrap_or_default();
-                assert_eq!(error, NOT_CONNECTED);
+                assert_eq!(error, &*not_connected());
 
                 // Once the session stopped, Esc closes the drawer, even from the message box, and the panel stays.
                 let Screen::Connected(live) = &mut root.screen else {
@@ -4805,7 +4895,7 @@ pub(super) mod tests {
             )
             .unwrap(),
         });
-        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー")));
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー".into())));
 
         machines.notifications = vec![
             serde_json::from_value(
@@ -4813,17 +4903,17 @@ pub(super) mod tests {
             )
             .unwrap(),
         ];
-        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー")));
+        assert_eq!(shown(&machines), (StatusDot::Bell, Some("エラー".into())));
 
         // Another that waits for an answer comes first, and one that works keeps its dot.
         machines.notifications.clear();
         machines.list[0].sessions[1].status = SessionStatus::Waiting;
-        assert_eq!(shown(&machines).1, Some("確認"));
+        assert_eq!(shown(&machines).1, Some("確認".into()));
         machines.list[0].sessions[1].status = SessionStatus::Busy;
         let working = StatusDot::Dot {
             color: rgb(AMBER),
             ping: Ping::Pinging,
         };
-        assert_eq!(shown(&machines), (working, Some("エラー")));
+        assert_eq!(shown(&machines), (working, Some("エラー".into())));
     }
 }

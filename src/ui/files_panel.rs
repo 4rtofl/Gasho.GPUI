@@ -2,8 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::Tint;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, Tint, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -19,13 +18,14 @@ use gasho_gpui::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, parent_path, path_steps,
     },
+    i18n,
     image_view::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
+    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, result_lost},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
@@ -53,18 +53,18 @@ use super::{
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
-        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
-        soft,
+        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
+        faint, soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
-/// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
-const MAX_NUMBERED_LINES: usize = 5000;
+#[cfg(feature = "canary")]
+pub(super) mod encoding;
 
-/// The title of a folder's panel, as gasho-web's.
-pub(super) const TITLE: &str = "ファイル";
+/// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
+pub(super) const MAX_NUMBERED_LINES: usize = 5000;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct FileKey {
@@ -128,17 +128,17 @@ enum PreviewImage {
 }
 
 /// The text of the file read as the panel shows it, worked out once as it is read or saved.
-struct Shown {
+pub(super) struct Shown {
     /// Without its BOM, its line breaks as `\n`.
-    text: SharedString,
-    line_count: usize,
+    pub(super) text: SharedString,
+    pub(super) line_count: usize,
     crlf: bool,
     lines: OnceCell<Rc<Lines>>,
     markdown: OnceCell<Vec<Block>>,
 }
 
 impl Shown {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         let editable = EditableText::new(text);
         Self {
             line_count: line_count(text),
@@ -149,7 +149,7 @@ impl Shown {
         }
     }
 
-    fn lines(&self) -> Rc<Lines> {
+    pub(super) fn lines(&self) -> Rc<Lines> {
         self.lines
             .get_or_init(|| {
                 Rc::new(Lines {
@@ -165,25 +165,21 @@ impl Shown {
     }
 
     /// The Markdown of the file's text: `text`, the one this was worked out from, as it was read.
-    fn markdown(&self, text: &str) -> &[Block] {
+    pub(super) fn markdown(&self, text: &str) -> &[Block] {
         self.markdown
             .get_or_init(|| parse(text.strip_prefix('\u{feff}').unwrap_or(text), Html::Skip))
     }
 }
 
-/// Chromium's words for `beforeunload`'s question.
-pub(super) const LEAVE_TITLE: &str = "このサイトを離れますか？";
-pub(super) const LEAVE_DETAIL: &str = "行った変更が保存されない可能性があります。";
-
 /// The lines of a text view, and which of them is the widest in the font they were last drawn in.
-struct Lines {
-    lines: Vec<SharedString>,
+pub(super) struct Lines {
+    pub(super) lines: Vec<SharedString>,
     widest: RefCell<Option<(Font, Pixels, usize)>>,
 }
 
 impl Lines {
     /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
-    fn widest(&self, window: &mut Window) -> usize {
+    pub(super) fn widest(&self, window: &mut Window) -> usize {
         let style = window.text_style();
         let font = style.font();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -226,14 +222,17 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
+    /// What that text is drawn as, beside its Markdown and its picture.
+    pub(super) view: trial::PanelView,
+    pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    wrap: bool,
-    source: bool,
+    pub(super) wrap: bool,
+    pub(super) source: bool,
     image: Option<PreviewImage>,
     image_task: Option<Task<()>>,
     /// The listing of the open image's folder, for the images the arrows go to.
@@ -253,13 +252,28 @@ pub(super) struct Files {
     focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
-    pick: Pick,
+    pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
-    /// The folders over the list or the file, and the rows of the list.
+    #[cfg(feature = "canary")]
+    encodings: encoding::Encodings,
+    /// The folders over the list or the file, the rows of the list, and the parts of what a file is drawn as.
     pub(super) stops: Stops,
+}
+
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`.
+fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
+    *kept = std::mem::take(kept)
+        .into_iter()
+        .map(|(mut key, of_file)| {
+            if key.machine == machine && key.session_id == from {
+                key.session_id = to.to_owned();
+            }
+            (key, of_file)
+        })
+        .collect();
 }
 
 impl Files {
@@ -291,6 +305,13 @@ impl Files {
             .map(|(key, _)| key)
     }
 
+    /// Reads the text now shown for what it is drawn as.
+    fn read_view(&mut self, cx: &mut Context<Root>) {
+        let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
+        let text = self.shown.as_ref().map(|shown| &shown.text);
+        self.view.read(&path, text, &self.stops, &self.scroll, cx);
+    }
+
     fn draft(&self) -> Option<&Draft> {
         self.drafts.get(self.key(false)?)
     }
@@ -309,18 +330,11 @@ impl Files {
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
     }
 
-    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
-    /// `moveFileDrafts`).
+    /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
+    /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        self.drafts = std::mem::take(&mut self.drafts)
-            .into_iter()
-            .map(|(mut key, draft)| {
-                if key.machine == machine && key.session_id == from {
-                    key.session_id = to.to_owned();
-                }
-                (key, draft)
-            })
-            .collect();
+        move_kept(&mut self.drafts, machine, from, to);
+        trial::move_file_encodings(self, machine, from, to);
     }
 
     pub(super) fn forget_drafts(&mut self) {
@@ -402,6 +416,7 @@ impl Root {
     }
 
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        trial::panel_file_asked(self, &path, cx);
         self.open_panel(SidePanel::File { path }, cx);
     }
 
@@ -462,7 +477,12 @@ impl Root {
         self.files.active = active;
         self.files.dir = dir;
         self.files.at = at;
+        self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        // The one before may be of the same path in another session.
+        self.files.view = Default::default();
+        self.files.read_view(cx);
+        self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -474,7 +494,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
@@ -486,6 +505,8 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let path = file.path.clone();
+        let shown = file.text.is_some() || file.image.is_some();
         let image = file.image.clone();
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
@@ -493,9 +514,11 @@ impl Root {
         }
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
+        self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         self.draw_panel_picture(image, cx);
+        trial::panel_file_read(self, &path, shown, cx);
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -519,10 +542,13 @@ impl Root {
             let (format, bytes) = match picture {
                 Picture::Image(source) => {
                     let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
-                        return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
+                        return PreviewImage::Failed(i18n::text_with(
+                            "files-image-format",
+                            [("type", source.mime.as_str().into())],
+                        ));
                     };
                     let Some(bytes) = decode_base64(&source.data) else {
-                        return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
+                        return PreviewImage::Failed(i18n::text("files-image-unreadable").into());
                     };
                     (format, bytes)
                 }
@@ -530,7 +556,10 @@ impl Root {
             };
             match Image::from_bytes(format, bytes).to_image_data(svg) {
                 Ok(image) => PreviewImage::Ready(image),
-                Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
+                Err(error) => PreviewImage::Failed(i18n::text_with(
+                    "files-image-not-decoded",
+                    [("error", error.to_string().into())],
+                )),
             }
         });
         self.files.image_task = Some(cx.spawn(async move |this, cx| {
@@ -707,11 +736,11 @@ impl Root {
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            LEAVE_TITLE,
-            Some(LEAVE_DETAIL),
+            &i18n::text("files-leave-title"),
+            Some(&i18n::text("files-leave-detail")),
             &[
-                PromptButton::Ok("離れる".into()),
-                PromptButton::Cancel("キャンセル".into()),
+                PromptButton::Ok(i18n::text("files-leave").into()),
+                PromptButton::Cancel(i18n::text("common-cancel").into()),
             ],
             cx,
         );
@@ -766,7 +795,7 @@ impl Root {
             saved.panel_flags.files_wrap = wrap;
             saved.panel_flags.files_source = source;
         }) {
-            self.notice = Some(format!("ファイルの表示のしかたを保存できませんでした。{e}").into());
+            self.notice = Some(i18n::text_with("files-view-not-kept", [("error", e.into())]).into());
         }
     }
 
@@ -776,12 +805,12 @@ impl Root {
             match write {
                 Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
                     if let Some(form) = &mut self.files.create {
-                        form.error = Some(RESULT_LOST.into());
+                        form.error = Some(result_lost().into());
                     }
                 }
                 Write::Save { key, .. } => {
                     if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(RESULT_LOST.into());
+                        draft.error = Some(result_lost().into());
                     }
                 }
                 _ => {}
@@ -904,7 +933,7 @@ impl Root {
         cx.notify();
     }
 
-    fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.files.key(false).cloned() else {
             return;
         };
@@ -1000,6 +1029,7 @@ impl Root {
         match self.files.writes.remove(request_id) {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
+                    trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
                     self.open_file(path, cx);
                     // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
                     if let Some(key) = self.files.key(false).cloned() {
@@ -1007,15 +1037,24 @@ impl Root {
                         self.start_draft(key, EditableText::new(""), base_hash, cx);
                     }
                 } else if let Some(form) = &mut self.files.create {
-                    form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
+                    form.error = Some(
+                        result
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| i18n::text("files-not-created").into()),
+                    );
                 }
             }
             Some(Write::Save { key, value }) => {
                 let active = self.files.key(false) == Some(&key);
                 if let Some(draft) = self.files.drafts.get_mut(&key) {
                     draft.conflict = result.conflict;
-                    draft.error = (!result.ok && !result.conflict)
-                        .then(|| result.error.clone().unwrap_or_else(|| "保存できませんでした。".into()));
+                    draft.error = (!result.ok && !result.conflict).then(|| {
+                        result
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| i18n::text("files-not-saved").into())
+                    });
                     draft.saved_at = result.ok.then(now_ms);
                     if result.ok {
                         let text = draft.original.encode(&value);
@@ -1050,6 +1089,9 @@ impl Root {
                     }
                 }
                 if active {
+                    if result.ok {
+                        self.files.read_view(cx);
+                    }
                     if result.ok && result.written.is_none() {
                         self.reload_panel(cx);
                     } else if result.ok && is_svg(&key.path) {
@@ -1073,16 +1115,19 @@ impl Root {
         }
         if self.files.draft().is_some_and(|draft| draft.dirty(cx)) {
             // gasho-web's `window.confirm`, which asks one thing for leaving the editor and another for reading again.
-            let question = if reload {
-                "編集した内容を捨てて、いまのファイルを読み込み直しますか？"
+            let question = i18n::text(if reload {
+                "files-discard-and-reload-question"
             } else {
-                "保存していない変更を捨てて、編集をやめますか？"
-            };
+                "files-discard-question"
+            });
             let answer = window.prompt(
                 PromptLevel::Warning,
-                question,
+                &question,
                 None,
-                &[PromptButton::Ok("OK".into()), PromptButton::Cancel("キャンセル".into())],
+                &[
+                    PromptButton::Ok("OK".into()),
+                    PromptButton::Cancel(i18n::text("common-cancel").into()),
+                ],
                 cx,
             );
             cx.spawn(async move |this, cx| {
@@ -1196,7 +1241,10 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
     let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
     let online = root.files_online();
     let (title, actions) = match &root.panel {
-        SidePanel::Folder { .. } => (TITLE.into(), folder_actions(root, online, layer, cx)),
+        SidePanel::Folder { .. } => (
+            i18n::text("files-title").into(),
+            folder_actions(root, online, layer, cx),
+        ),
         SidePanel::File { path } => (
             base_name(path).to_owned().into(),
             file_actions(&root.files, online, layer, cx),
@@ -1207,6 +1255,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
         title,
         subtitle,
         actions,
+        own: None,
     })
 }
 
@@ -1223,15 +1272,17 @@ pub(super) fn render(
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let name = session.map_or("セッション", |(_, session)| basename(&session.cwd));
+    let unnamed = i18n::text("common-session");
+    let name = session.map_or(&*unnamed, |(_, session)| basename(&session.cwd));
     let shown = Shows {
         online: root.files_online(),
         // As gasho-web, the working server known to be offline says so, by its name.
         offline: session
             .filter(|(machine, _)| !machine.connected)
-            .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
+            .map(|(machine, _)| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
+        encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1295,6 +1346,8 @@ struct Shows {
     now: f64,
     /// A file's row says when it was changed.
     times: bool,
+    /// The working server reads a file in the encoding asked for.
+    encodings: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1302,9 +1355,9 @@ fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) 
     vec![
         panel_button("new-panel-file", can_create)
             .text_color(FOREGROUND())
-            .tooltip(tooltip::text("このフォルダーに新しいファイルを作る"))
+            .tooltip(tooltip::text(i18n::text("files-new-tip")))
             .child(icon("file-plus", 14., FOREGROUND()))
-            .child("新しいファイル")
+            .child(i18n::text("files-new"))
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
             })
@@ -1327,7 +1380,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         return vec![
             panel_button("cancel-panel-edit", !saving)
                 .text_color(FOREGROUND())
-                .child(if dirty { "やめる" } else { "閉じる" })
+                .child(i18n::text(if dirty { "files-stop-editing" } else { "common-close" }))
                 .when(!saving, |b| {
                     b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
                 })
@@ -1344,25 +1397,27 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                     let b = b.border_color(border_hover());
                     if can_save { b.opacity(0.9) } else { b }
                 })
-                .child(if saving { "保存中…" } else { "保存" })
-                .tooltip(tooltip::text("保存する（Ctrl+S・⌘S）"))
+                .child(i18n::text(if saving { "common-saving" } else { "common-save" }))
+                .tooltip(tooltip::text(i18n::text("files-save-tip")))
                 .when(can_save, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
                 })
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
+    let editable = |file: &&FileContent| file.text.is_some() && !trial::file_view_only(files);
+    let edit = files.file.as_ref().filter(editable).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
+            .debug_selector(|| "edit-panel-file".into())
             .text_color(FOREGROUND())
-            .tooltip(tooltip::text(if file.writable {
-                "このファイルを編集する"
+            .tooltip(tooltip::text(i18n::text(if file.writable {
+                "files-edit-tip"
             } else {
-                "このファイルには書き込めません（読み取り専用）"
-            }))
+                "files-edit-read-only"
+            })))
             .child(icon("pencil", 14., FOREGROUND()))
-            .child("編集")
+            .child(i18n::text("files-edit"))
             .when(can_edit, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
             })
@@ -1378,7 +1433,7 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
     let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
         .debug_selector(|| "reload-files-panel".into())
-        .tooltip(tooltip::text("再読み込み"))
+        .tooltip(tooltip::text(i18n::text("common-reload")))
         .child(if loading {
             anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))
                 .over(layer)
@@ -1448,7 +1503,7 @@ fn breadcrumbs(
                             if current {
                                 b
                             } else {
-                                b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+                                b.bg(HIGHLIGHT()).text_color(FOREGROUND())
                             }
                         })
                         .when(!current, |b| {
@@ -1487,51 +1542,53 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         // As gasho-web's, 作る waits for a name.
         let named = !form.input.read(cx).text().trim().is_empty();
         let can_create = shows.online && !busy && named;
-        body = body.child(
-            div()
-                .mb_3()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .p_3()
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(message("新しいファイルの名前（このフォルダーに作ります）", MUTED_FG()))
-                        .child(form.input.clone()),
-                )
-                .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        // `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, as gasho-web's dialogs.
-                        .child(
-                            super::dialogs::secondary("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| {
-                                    this.cancel_panel_creation(cx);
-                                }))
-                            }),
-                        )
-                        .child(
-                            super::dialogs::primary(
-                                "submit-file-create",
-                                if busy { "作っています…" } else { "作る" },
-                                can_create,
+        body =
+            body.child(
+                div()
+                    .mb_3()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p_3()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(message(i18n::text("files-new-name"), MUTED_FG()))
+                            .child(form.input.clone()),
+                    )
+                    .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            // `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, as gasho-web's dialogs.
+                            .child(
+                                super::dialogs::secondary("cancel-file-create", i18n::text("common-cancel"), !busy)
+                                    .when(!busy, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_panel_creation(cx);
+                                        }))
+                                    }),
                             )
-                            .debug_selector(|| "submit-file-create".into())
-                            .when(can_create, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
-                            }),
-                        ),
-                ),
-        );
+                            .child(
+                                super::dialogs::primary(
+                                    "submit-file-create",
+                                    i18n::text(if busy { "files-creating" } else { "files-create" }),
+                                    can_create,
+                                )
+                                .debug_selector(|| "submit-file-create".into())
+                                .when(can_create, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
+                                }),
+                            ),
+                    ),
+            );
     }
 
     let mut list = div()
@@ -1541,7 +1598,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         .children(read_notice(files, shows, files.dir.is_none()));
     if let Some(dir) = &files.dir {
         if dir.entries.is_empty() {
-            list = list.child(notice("このフォルダーは空です。", MUTED_FG()));
+            list = list.child(notice(i18n::text("files-empty-folder"), MUTED_FG()));
         } else {
             let path = path.to_owned();
             let (now, times) = (shows.now, shows.times);
@@ -1574,13 +1631,16 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         }
         if dir.truncated {
             list = list.child(message(
-                format!("名前の順に、最初の {} 件を表示しています。", dir.entries.len()),
+                i18n::text_with("files-truncated", [("count", i18n::plain(dir.entries.len()))]),
                 MUTED_FG(),
             ));
         }
     }
     if let Some(at) = files.at.filter(|_| files.dir.is_some()) {
-        list = list.child(message(format!("{} に読み込み", clock(at)), MUTED_FG()));
+        list = list.child(message(
+            i18n::text_with("files-read-at", [("time", clock(at).into())]),
+            MUTED_FG(),
+        ));
     }
     body.child(list).into_any_element()
 }
@@ -1618,12 +1678,12 @@ fn folder_row(
     });
     // What cannot be opened says why.
     let why = if entry.outside {
-        Some("フォルダーの外")
+        Some("files-outside")
     } else if !(folder || file) {
         Some(if entry.link {
-            "リンク切れ"
+            "files-broken-link"
         } else {
-            "開けません"
+            "files-cannot-open"
         })
     } else {
         None
@@ -1664,14 +1724,18 @@ fn folder_row(
                         .child(entry.name.clone()),
                 )
                 .when(dirty, |b| {
-                    b.child(message("未保存", AMBER_400).flex_none().whitespace_nowrap())
+                    b.child(
+                        message(i18n::text("files-unsaved"), AMBER_400)
+                            .flex_none()
+                            .whitespace_nowrap(),
+                    )
                 })
                 .when_some(why, |b, why| {
-                    b.child(message(why, MUTED_FG()).flex_none().whitespace_nowrap())
+                    b.child(message(i18n::text(why), MUTED_FG()).flex_none().whitespace_nowrap())
                 })
                 .when_some(metadata, |b, metadata| {
                     b.child(
-                        message(metadata, MUTED_FG())
+                        message(metadata, MUTED_ON_GRAY())
                             .debug_selector({
                                 let id = format!("file-facts/{next_path}");
                                 move || id
@@ -1683,9 +1747,9 @@ fn folder_row(
                 }),
         )
         .when(entry.outside, |b| {
-            b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
+            b.tooltip(tooltip::text(i18n::text("files-outside-tip")))
         })
-        .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
+        .hover_now(move |b| if open { b.bg(HIGHLIGHT()) } else { b })
         .when(open, |b| {
             let by_key = next_path.clone();
             b.cursor_pointer()
@@ -1760,29 +1824,45 @@ fn render_file(
                             file.mtime,
                             local_time::offset_seconds((file.mtime / 1000.) as i64),
                         )))
-                        .child(format!("更新 {}", relative_time(file.mtime, shows.now))),
+                        .child(i18n::text_with(
+                            "files-changed",
+                            [("time", relative_time(file.mtime, shows.now).into())],
+                        )),
                 )
                 .when_some(lines, |b, lines| {
-                    b.child(div().tabular_nums().child(format!("{lines} 行")))
+                    b.child(
+                        div()
+                            .tabular_nums()
+                            .child(i18n::text_with("files-lines", [("count", i18n::plain(lines))])),
+                    )
                 })
                 .when(crlf, |b| {
                     b.child(
                         div()
                             .id("panel-file-crlf")
-                            .tooltip(tooltip::text(
-                                "改行が CRLF のファイルです。保存するときも CRLF にします。",
-                            ))
+                            .debug_selector(|| "panel-file-crlf".into())
+                            .tooltip(tooltip::text(i18n::text(if trial::file_view_only(files) {
+                                "files-crlf-view-only"
+                            } else {
+                                "files-crlf"
+                            })))
                             .child("CRLF"),
                     )
                 })
-                .when(!file.writable, |b| {
-                    b.child(div().text_color(rgb(AMBER_400)).child("読み取り専用"))
+                .children(trial::file_encoding_in_line(files, shows.encodings, shows.online, cx))
+                .when(!file.writable && !trial::file_view_only(files), |b| {
+                    b.child(div().text_color(rgb(AMBER_400)).child(i18n::text("files-read-only")))
                 })
                 .when(dirty, |b| {
-                    b.child(div().text_color(rgb(AMBER_400)).child("未保存の変更があります"))
+                    b.child(
+                        div()
+                            .text_color(rgb(AMBER_400))
+                            .child(i18n::text("files-unsaved-changes")),
+                    )
                 })
                 .when(lines.is_some(), |b| {
-                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
+                    let drawn = has_views(path) || files.view.is_drawn();
+                    b.child(view_options(files, drawn && draft.is_none(), cx))
                 }),
         );
     }
@@ -1806,11 +1886,14 @@ fn render_file(
         rest = rest
             .when_some(draft.error.clone(), |b, error| b.child(notice(error, RED_400)))
             .when_some(draft.saved_at.filter(|_| !dirty && draft.error.is_none()), |b, at| {
-                b.child(message(format!("保存しました（{}）", clock(at)), EMERALD_400))
+                b.child(message(
+                    i18n::text_with("files-saved", [("time", clock(at).into())]),
+                    EMERALD_400,
+                ))
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
     }
     body.child(rest).into_any_element()
 }
@@ -1826,7 +1909,7 @@ fn read_notice(files: &Files, shows: &Shows, empty: bool) -> Vec<AnyElement> {
         messages.push(notice(error.clone(), RED_400).into_any_element());
     }
     if files.loading && empty {
-        messages.push(notice("読み込み中…", MUTED_FG()).into_any_element());
+        messages.push(notice(i18n::text("common-loading"), MUTED_FG()).into_any_element());
     }
     messages
 }
@@ -1842,8 +1925,35 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 }
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
-fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    view_options_of(files, format_toggle, None, cx)
+}
+
+/// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
+/// they are read on the dark it lays over the window, dark in every theme.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn view_options_on_viewer(
+    files: &Files,
+    format_toggle: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    view_options_of(files, format_toggle, Some(stops), cx)
+}
+
+fn view_options_of(
+    files: &Files,
+    format_toggle: bool,
+    viewer: Option<&Stops>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let wrap = files.wrap;
+    let on_viewer = viewer.is_some();
+    let (lit, muted, ground) = if on_viewer {
+        (rgba(0xfffffffa), rgba(0xffffffa1), rgba(0xffffff1a))
+    } else {
+        (FOREGROUND(), MUTED_FG(), HIGHLIGHT())
+    };
     div()
         .ml_auto()
         .flex()
@@ -1857,11 +1967,11 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .children(
-                        [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(source, label, name)| {
+                    .children([(false, "files-view", "eye"), (true, "files-source", "code")].map(
+                        |(source, label, name)| {
                             let on = files.source == source;
                             let group = SharedString::from(format!("file-source-{source}"));
-                            div()
+                            let way = div()
                                 .id(("file-source", usize::from(source)))
                                 .debug_selector(move || format!("file-source-{}", usize::from(source)))
                                 .flex()
@@ -1870,43 +1980,60 @@ fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl 
                                 .px_2()
                                 .py_1()
                                 .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                .when(on, |b| b.bg(SURFACE_RAISED()))
+                                .text_color(if on { lit } else { muted })
+                                .when(on, |b| b.bg(ground))
                                 .cursor_pointer()
                                 .hover_group(group.clone())
-                                .hover_now(|b| b.text_color(FOREGROUND()))
+                                .hover_now(move |b| b.text_color(lit))
                                 .child(
-                                    icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                        .group_hover_now(group, |icon| icon.text_color(FOREGROUND())),
+                                    icon(name, 14., if on { lit } else { muted })
+                                        .group_hover_now(group, move |icon| icon.text_color(lit)),
                                 )
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
-                        }),
-                    ),
+                                .child(i18n::text(label));
+                            let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
+                            match viewer {
+                                Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
+                                    .button(way, Some(act(cx, move |root, _, cx| press(root, cx))))
+                                    // Their box cuts what is drawn out of it.
+                                    .inset()
+                                    .ring_color(rgba(0xffffff99))
+                                    .into_any_element(),
+                                None => way
+                                    .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
+                                    .into_any_element(),
+                            }
+                        },
+                    )),
             )
         })
-        .child(
-            panel_button("file-wrap", true)
-                .tooltip(tooltip::text("長い行を折り返す"))
-                .text_color(rgb(if wrap { FOREGROUND() } else { MUTED_FG() }))
-                .when(wrap, |b| b.border_color(border_hover()).bg(SURFACE_RAISED()))
-                .child(icon(
-                    "wrap-text",
-                    14.,
-                    rgb(if wrap { FOREGROUND() } else { MUTED_FG() }),
-                ))
-                .child("折り返す")
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
-        )
+        .child({
+            let ink = if wrap { lit } else { muted };
+            let button = panel_button("file-wrap", true)
+                .debug_selector(|| "file-wrap".into())
+                .tooltip(tooltip::said(i18n::text("files-wrap-tip").into(), on_viewer))
+                .text_color(ink)
+                .when(wrap, |b| b.border_color(border_hover()).bg(ground))
+                .child(icon("wrap-text", 14., ink))
+                .child(i18n::text("files-wrap"));
+            match viewer {
+                Some(stops) => (stops.stop("wrap", cx))
+                    .button(button, Some(act(cx, |root, _, cx| root.toggle_file_wrap(cx))))
+                    .button_outline()
+                    .into_any_element(),
+                None => button
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx)))
+                    .into_any_element(),
+            }
+        })
 }
 
 /// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
 fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let said = if refused {
-        "保存しませんでした。このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
+    let said = i18n::text(if refused {
+        "files-conflict-refused"
     } else {
-        "このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
-    };
+        "files-conflict"
+    });
     div()
         .flex()
         .flex_col()
@@ -1927,14 +2054,14 @@ fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Ro
                 .gap_2()
                 .child(
                     panel_button("overwrite-panel-file", overwrite)
-                        .child("上書きして保存")
+                        .child(i18n::text("files-overwrite"))
                         .when(overwrite, |b| {
                             b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
                         }),
                 )
                 .child(
                     panel_button("reload-conflicting-file", reload)
-                        .child("編集を捨てて読み込み直す")
+                        .child(i18n::text("files-discard-and-reload"))
                         .when(reload, |b| {
                             b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
                         }),
@@ -1969,7 +2096,7 @@ fn checkerboard() -> impl IntoElement {
                 for column in (row % 2..columns).step_by(2) {
                     let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
                     let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, rgba(0xffffff0d)));
+                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
                 }
             }
         },
@@ -1980,40 +2107,62 @@ fn checkerboard() -> impl IntoElement {
     .size_full()
 }
 
+/// Why the file at `path` is not shown, over the button of what else opens it, if anything does.
+fn not_shown(
+    why: impl Into<SharedString>,
+    files: &Files,
+    detail: &Detail,
+    path: &str,
+    cx: &Context<Root>,
+) -> AnyElement {
+    let why = notice(why, MUTED_FG());
+    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+    match trial::panel_file_button(detail, path, &stop, cx) {
+        Some(button) => div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(why)
+            .child(div().flex().child(button))
+            .into_any_element(),
+        None => why.into_any_element(),
+    }
+}
+
 fn file_view(
     files: &Files,
     path: &str,
     file: &FileContent,
     detail: &Detail,
+    encodings: bool,
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     if is_previewed_image(path) {
         let notice = if file.too_large {
-            Some(format!(
-                "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
-                format_bytes(file.size)
+            Some(i18n::text_with(
+                "files-image-too-large",
+                [("size", format_bytes(file.size).into())],
             ))
         } else if files.image.is_none() {
-            Some("画像として読めなかったので、表示しません。".into())
+            Some(i18n::text("files-image-not-read").into())
         } else {
             None
         };
         return image_preview(files, path, file.size, notice, stage, cx);
     }
     if file.too_large {
-        return notice(
-            format!(
-                "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
-                format_bytes(file.size)
-            ),
-            MUTED_FG(),
-        )
-        .into_any_element();
+        return not_shown(
+            i18n::text_with("files-too-large", [("size", format_bytes(file.size).into())]),
+            files,
+            detail,
+            path,
+            cx,
+        );
     }
     if let Some(image) = files.picture(path) {
         return match image {
-            PreviewImage::Loading => notice("画像を読み込み中…", MUTED_FG()).into_any_element(),
+            PreviewImage::Loading => notice(i18n::text("files-image-loading"), MUTED_FG()).into_any_element(),
             PreviewImage::Failed(error) => notice(error.clone(), RED_400).into_any_element(),
             PreviewImage::Ready(image) => picture_box()
                 .child(
@@ -2025,15 +2174,23 @@ fn file_view(
                 .into_any_element(),
         };
     }
+    if let Some(why) = trial::file_unshown(files, encodings) {
+        // A zip or a PDF is no text in any encoding, and is what the Viewer opens.
+        return div()
+            .debug_selector(|| "file-unshown".into())
+            .child(not_shown(why, files, detail, path, cx))
+            .into_any_element();
+    }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
-        return notice(
-            "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
-            MUTED_FG(),
-        )
-        .into_any_element();
+        return not_shown(i18n::text("files-not-text"), files, detail, path, cx);
     };
     if shown.text.is_empty() {
-        return notice("空のファイルです。", MUTED_FG()).into_any_element();
+        return notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element();
+    }
+    if !files.source
+        && let Some(view) = files.view.render(stage)
+    {
+        return view;
     }
     if is_markdown(path) && !files.source {
         files.picks.forget_drawn();
@@ -2045,7 +2202,7 @@ fn file_view(
             .border_1()
             .border_color(border())
             .child(if shown.text.trim().is_empty() {
-                notice("空のファイルです。", MUTED_FG()).into_any_element()
+                notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element()
             } else {
                 markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
             })
@@ -2054,23 +2211,34 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    text_view(files, shown, cx)
+    let text = text_view(files, path, shown, cx);
+    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+    match trial::panel_file_button(detail, path, &stop, cx) {
+        Some(button) => div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().flex().child(button))
+            .child(text)
+            .into_any_element(),
+        None => text,
+    }
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).
-const TEXT_SIZE: f32 = 12.5;
-const LINE_HEIGHT: f32 = 20.;
+pub(super) const TEXT_SIZE: f32 = 12.5;
+pub(super) const LINE_HEIGHT: f32 = 20.;
 /// A digit's width in the text's monospace font (`1ch`), about 0.6 of its size.
 const DIGIT_WIDTH: f32 = TEXT_SIZE * 0.6;
 
 /// How wide the line numbers are for `lines` lines (`calc(${digits}ch + 1.5rem)`, their padding in it).
-fn gutter_width(lines: usize) -> f32 {
+pub(super) fn gutter_width(lines: usize) -> f32 {
     lines.max(1).to_string().len() as f32 * DIGIT_WIDTH + 24.
 }
 
 /// The text with its line numbers, which stay in place while long lines scroll sideways (gasho-web's `TextView`); its
 /// text is picked out with the mouse and copied, and its numbers are not copied with it.
-fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
+fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
     let lines = shown.lines();
@@ -2103,13 +2271,14 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    let follow = follow_pick(cx);
+    files.colors.draw(path, &shown.text, cx);
+    let follow = follow_pick(|root| Some((&mut root.files.pick, &root.files.scroll)), cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
-                .child(files.pick.piece(0, shown.text.clone()))
+                .child(files.colors.lines_from(0, files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }
@@ -2134,11 +2303,13 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             .flex()
             .flex_col()
             .children(lines.lines.iter().enumerate().map(|(i, line)| {
-                div()
-                    .flex()
-                    .min_h(px(LINE_HEIGHT))
-                    .child(line_number(i, gutter))
-                    .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
+                div().flex().min_h(px(LINE_HEIGHT)).child(line_number(i, gutter)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_4()
+                        .child(files.colors.lines_from(i, files.pick.piece(i, line.clone()))),
+                )
             }))
             .child(follow)
             .into_any_element();
@@ -2168,15 +2339,20 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// Moves the end of the text's pick as the pointer drags it anywhere in the window, until the button is let go, and
-/// scrolls the panel at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
-fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
+/// Moves the end of a text's pick as the pointer drags it anywhere in the window, until the button is let go, and
+/// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
+/// `picked`: the pick, and what scrolls the text, while it is shown.
+pub(super) fn follow_pick(
+    picked: fn(&mut Root) -> Option<(&mut Pick, &ScrollHandle)>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let root = cx.weak_entity();
     let (moving, letting_go) = (root.clone(), root.clone());
     canvas(
         move |_, window, cx| {
-            let follow = |root: &mut Root, _: &mut Context<Root>| root.files.pick.follow(&root.files.scroll);
-            // The panel is gone with the window: nothing to follow.
+            let follow =
+                |root: &mut Root, _: &mut Context<Root>| picked(root).is_some_and(|(pick, scroll)| pick.follow(scroll));
+            // The text is gone with the window: nothing to follow.
             if root.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
             }
@@ -2188,7 +2364,9 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
                     return;
                 }
                 let moved = moving.update(cx, |root, _| {
-                    let Files { pick, scroll, .. } = &mut root.files;
+                    let Some((pick, scroll)) = picked(root) else {
+                        return false;
+                    };
                     if event.pressed_button != Some(MouseButton::Left) {
                         pick.release();
                     }
@@ -2200,7 +2378,12 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    letting_go.update(cx, |root, _| root.files.pick.release()).ok();
+                    let release = |root: &mut Root, _: &mut Context<Root>| {
+                        if let Some((pick, _)) = picked(root) {
+                            pick.release();
+                        }
+                    };
+                    letting_go.update(cx, release).ok();
                 }
             });
         },
@@ -2209,7 +2392,7 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
 }
 
 /// A box of lines that scroll sideways, and not the wheel's way: the wheel scrolls the panel.
-fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
+pub(super) fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
     let mut lines = div().id(id).min_w_0().scroll_across();
     lines.style().restrict_scroll_to_axis = Some(true);
     lines
@@ -2229,7 +2412,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
                 .min_h(px(LINE_HEIGHT))
                 .when(numbered, |b| b.pr_4())
                 .when(!numbered, |b| b.px_3())
-                .child(pick.piece(i, line))
+                .child(root.files.colors.lines_from(i, pick.piece(i, line)))
                 .into_any_element(),
         )
     })
@@ -2237,14 +2420,14 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
 }
 
 /// The number of the line `i` (from 0), `width` wide with its padding (`pl-3 pr-3 text-muted-foreground/50`).
-fn line_number(i: usize, width: f32) -> gpui::Div {
+pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
     div()
         .flex_none()
         .w(px(width))
         .h(px(LINE_HEIGHT))
         .px_3()
         .text_right()
-        .text_color(alpha(MUTED_FG(), 0x80))
+        .text_color(faint(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
 
@@ -2521,7 +2704,7 @@ fn image_preview(
     };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
-        (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, "画像を読み込み中…".into()),
+        (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, i18n::text("files-image-loading").into()),
         (Some(PreviewImage::Failed(error)), _) => saying(stage, error.clone().into()),
         (Some(PreviewImage::Ready(image)), _) => {
             let root = cx.entity().downgrade();
@@ -2588,11 +2771,11 @@ fn image_preview(
             let enabled = step_image(&paths, index, by).is_some();
             div()
                 .id(SharedString::from(format!("panel-image-step/{by}")))
-                .tooltip(tooltip::text(if by < 0 {
-                    "前の画像（←）"
+                .tooltip(tooltip::text(i18n::text(if by < 0 {
+                    "files-image-previous"
                 } else {
-                    "次の画像（→）"
-                }))
+                    "files-image-next"
+                })))
                 .absolute()
                 .top(relative(0.5))
                 .mt(px(-18.))
@@ -2606,7 +2789,7 @@ fn image_preview(
                 .border_1()
                 .border_color(border())
                 .bg(alpha(BACKGROUND(), 0xcc))
-                .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
+                .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                         this.step_panel_image(by, cx);
@@ -2650,14 +2833,14 @@ fn image_preview(
                             .child(
                                 div()
                                     .id("panel-image-scale")
-                                    .tooltip(tooltip::text("倍率"))
+                                    .tooltip(tooltip::text(i18n::text("files-image-scale")))
                                     .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG()).tabular_nums()),
                             )
                             .child(
                                 panel_button("fit-panel-image", true)
-                                    .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+                                    .tooltip(tooltip::text(i18n::text("files-image-fit-tip")))
                                     .child(icon("maximize", 14., MUTED_FG()))
-                                    .child("全体を表示")
+                                    .child(i18n::text("files-image-fit"))
                                     .on_click(cx.listener(|this, _, _, cx| this.fit_panel_image(cx))),
                             ),
                     )
@@ -2755,7 +2938,7 @@ mod tests {
                 );
                 root.panel_file_connection_lost(cx);
                 let draft = root.files.draft().unwrap();
-                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                assert_eq!(draft.error.as_deref(), Some(&*result_lost()));
                 assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
 
                 // Saved, the text written is shown.
@@ -2800,6 +2983,46 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // Condition 1 of 4rtofl/Gasho.GPUI#731: the text of a table is edited as any other's.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_csv_is_edited_as_its_text_and_is_then_a_table_of_the_text_saved() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("a.csv".into(), cx);
+            root.panel_message(file("a.csv", "a,b\n1,2\n"), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 2").is_some());
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            let draft = root.files.draft().expect("the editor is open");
+            assert_eq!(draft.input.read(cx).text(), "a,b\n1,2\n");
+        });
+        for part in ["panel-file-view", "file-source-0"] {
+            assert!(cx.debug_bounds(part).is_none(), "{part} while edited");
+        }
+
+        root.update(cx, |root, cx| {
+            let key = root.files.key(false).unwrap().clone();
+            root.files.writes.insert(
+                "save".into(),
+                Write::Save {
+                    key: key.clone(),
+                    value: "a,b\n1,3\n".into(),
+                },
+            );
+            let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
+            root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
+            root.finish_discard(&key, false, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 3").is_some());
     }
 
     #[test]
@@ -3101,8 +3324,7 @@ mod tests {
         );
     }
 
-    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1: its card takes the place
-    /// of the message box.
+    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1 over the message box.
     fn asking_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = panel_window(app, true);
         root.update(cx, |root, _| {

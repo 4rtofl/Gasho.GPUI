@@ -10,9 +10,10 @@
 //! and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, alpha, overlay, rgb, shadow};
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
@@ -26,8 +27,8 @@ use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
-    rgba,
+    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, TouchPhase, Window, anchored, deferred, div, point,
+    prelude::*, px, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -50,6 +51,7 @@ use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
+use super::trial::{self, ConversationEnds};
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
@@ -62,8 +64,8 @@ const MOVED: Duration = Duration::from_millis(500);
 /// How far a swipe goes sideways to flip a page (gasho-web's `SWIPE_PX`, a finger's on a phone), more than twice as far
 /// as it goes up or down.
 const SWIPE_PX: f32 = 60.;
-/// The trackpad's scrolls this close one after the other are one swipe: the OS (X11's, Windows', most of Wayland's) does
-/// not tell when the fingers are lifted, and its momentum goes on with the swipe.
+/// The trackpad's scrolls this close one after the other are one swipe unless a new gesture explicitly starts
+/// (`TouchPhase::Started`): X11 and web only send `Moved`, and touch momentum goes on with the swipe after `Ended`.
 const SWIPE_GAP: Duration = Duration::from_millis(200);
 
 /// What the trackpad has scrolled over the page in a swipe: a page flipped, the rest of it flips no more.
@@ -73,6 +75,8 @@ struct Swipe {
     y: f32,
     last: Instant,
     flipped: bool,
+    /// Between `TouchPhase::Started` and `Ended`/`Cancelled`: pausing without lifting fingers stays in the same swipe.
+    active: bool,
 }
 
 /// Where the pages of the open conversation are.
@@ -99,10 +103,11 @@ pub(super) struct Paging {
     list_scroll: ScrollHandle,
     /// When it last moved to the latest page.
     moved_at: Option<Instant>,
-    /// The request whose card was put aside with 指示を書く: the message box shows until another one asks.
-    writing_for: Option<String>,
-    /// The request whose card took the keys as it showed (its first option has had the focus).
+    /// The request whose card took the keys as it showed, or left them to what was being written.
     keyed: Option<String>,
+    /// The request over which the message box had the keys last: they go back to the box, not to the card, once what
+    /// had them meanwhile (a menu of the box) is gone.
+    keys_in_box: Option<String>,
     /// The page of an instruction just sent, until its turn comes ([`Root::sync_sent_page`]).
     sent: Option<SentPage>,
     /// The request whose page was shown last as it came (gasho-web's `shownSent`).
@@ -226,7 +231,7 @@ fn sent_page(pending: &[Pending], turns: &[TranscriptTurn]) -> Option<SentPage> 
             uuid: p.request_id.clone(),
             ts: Some(iso_time(p.at)),
             prompt: if p.text.is_empty() {
-                p.files.join("、")
+                i18n::listed(&p.files)
             } else {
                 p.text.clone()
             },
@@ -315,11 +320,11 @@ fn post_turn(run: &AutomationRun, name: &str, index: u64, offset: i64) -> Transc
         index,
         uuid: format!("{POST_UUID}{}", run.id),
         ts: Some(iso_time(run.at)),
-        prompt: format!("出来事：{}", event_text(&run.event, offset)),
+        prompt: i18n::text_with("turns-post-event", [("event", event_text(&run.event, offset).into())]),
         end_ts: run.finished_at.map(iso_time),
         answer: run.summary.clone(),
         title: Some(TurnTitle {
-            text: format!("{name} が動いた"),
+            text: i18n::text_with("turns-post-ran", [("name", name.into())]),
             state: TitleState::Done,
             by: "haiku".into(),
         }),
@@ -350,25 +355,30 @@ impl Paging {
         self.sent = sent;
     }
 
-    /// 指示を書く on `permission_id`'s card.
-    pub(super) fn put_card_aside(&mut self, permission_id: &str) {
-        self.writing_for = Some(permission_id.to_owned());
-    }
-
     pub(super) fn just_moved(&self) -> bool {
         self.moved_at.is_some_and(|at| at.elapsed() < MOVED)
     }
 
     /// The trackpad went `by` over the page at `now`: the way to flip the pages, once a swipe goes far enough sideways.
-    fn swiped(&mut self, by: Point<Pixels>, now: Instant) -> Option<isize> {
+    fn swiped(&mut self, by: Point<Pixels>, phase: TouchPhase, now: Instant) -> Option<isize> {
+        if phase == TouchPhase::Cancelled {
+            self.swipe = None;
+            return None;
+        }
         let mut swipe = (self.swipe)
-            .filter(|swipe| now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            .filter(|swipe| {
+                phase != TouchPhase::Started && (swipe.active || now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            })
             .unwrap_or(Swipe {
                 x: 0.,
                 y: 0.,
                 last: now,
                 flipped: false,
+                active: false,
             });
+        if phase == TouchPhase::Started {
+            swipe.active = true;
+        }
         swipe.x += f32::from(by.x);
         swipe.y += f32::from(by.y);
         swipe.last = now;
@@ -376,6 +386,9 @@ impl Paging {
             // Moved to the right, as a finger on gasho-web's page: the page before.
             .then_some(if swipe.x > 0. { -1 } else { 1 });
         swipe.flipped |= step.is_some();
+        if phase == TouchPhase::Ended {
+            swipe.active = false;
+        }
         self.swipe = Some(swipe);
         step
     }
@@ -415,7 +428,7 @@ impl PageTurn {
 /// What the message box shows for the pages (gasho-web's `Paging` that `Composer` takes).
 #[derive(Clone, Copy)]
 pub(super) struct ComposerPages<'a> {
-    /// The request whose card takes the place of the message box: the first one, until 指示を書く.
+    /// The first request asked over the message box, whose card takes the keys.
     pub card: Option<&'a PermissionRequestInfo>,
     /// The number of the latest turn's page, while another page than it is shown: put before the cards' headings.
     pub prefix: Option<usize>,
@@ -423,21 +436,19 @@ pub(super) struct ComposerPages<'a> {
     pub next_number: usize,
 }
 
-/// What the message box says in the conversation of a Reaction not decided yet, before it begins (the prototype's).
-const REACTION_PLACEHOLDER: &str = "いつ何をするかを書く";
-
 /// What the message box says on the pages, among `total` pages, of which the latest turn's is the `live_turn`th (a
 /// post may come after it): on the latest page or another, while the latest turn works (or waits) or not. `after_work`:
 /// for an agent that keeps what is sent while it works until the work is done, and sends it then as the next turn
 /// (Codex), the instructions that wait so already ([`queued_next`]).
 fn page_placeholder(total: usize, live_turn: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
+    let to_turn = |id: &str, turn: usize| i18n::text_with(id, [("turn", i18n::plain(turn))]);
     match (working, latest, after_work) {
-        (true, true, Some(_)) => "作業のあとに送る指示".into(),
-        (true, false, Some(queued)) => format!("送ると作業のあとに {} 件目になります", total + queued + 1),
-        (true, true, None) => "割り込んで指示する".into(),
-        (true, false, None) => format!("送ると {live_turn} 件目の作業に届きます"),
-        (false, true, _) => "続けて指示する".into(),
-        (false, false, _) => format!("送ると {} 件目になり、最新へ移ります", total + 1),
+        (true, true, Some(_)) => i18n::text("turns-placeholder-after-work").into(),
+        (true, false, Some(queued)) => to_turn("turns-placeholder-after-work-number", total + queued + 1),
+        (true, true, None) => i18n::text("turns-placeholder-interrupt").into(),
+        (true, false, None) => to_turn("turns-placeholder-interrupt-number", live_turn),
+        (false, true, _) => i18n::text("turns-placeholder-next").into(),
+        (false, false, _) => to_turn("turns-placeholder-next-number", total + 1),
     }
 }
 
@@ -584,10 +595,7 @@ impl Live {
         }
         let cur = detail.paging.current(total);
         Some(ComposerPages {
-            card: session
-                .permission_requests
-                .first()
-                .filter(|r| detail.paging.writing_for.as_deref() != Some(r.id.as_str())),
+            card: session.permission_requests.first(),
             prefix: live_turn.filter(|&i| i != cur).map(|i| i + 1),
             next_number: total + 1,
         })
@@ -599,15 +607,15 @@ impl Live {
         let session = self.open_session().map(|(_, s)| s);
         // Just Chat's box, gasho-web's MessageInput, asks for a message.
         if session.is_some_and(|s| s.profile == Some(SessionProfile::Chat)) {
-            return CHAT_PLACEHOLDER.into();
+            return i18n::text(CHAT_PLACEHOLDER).into();
         }
         let (Some(pages), Some(detail)) = (self.pages(), &self.detail) else {
-            return PROMPT_PLACEHOLDER.into();
+            return i18n::text(PROMPT_PLACEHOLDER).into();
         };
         let total = pages.turns.len();
-        // A Reaction not decided yet, its conversation not begun: what to write in it.
+        // A Reaction not decided yet, its conversation not begun: what to write in it (the prototype's).
         if total == 0 && pages.reaction().is_some_and(|a| a.draft) {
-            return REACTION_PLACEHOLDER.into();
+            return i18n::text("turns-placeholder-reaction").into();
         }
         let latest = total == 0 || detail.paging.current(total) == total - 1;
         // Claude Code and Antigravity take what is sent while they work into that work; Codex keeps it until the work is
@@ -633,7 +641,7 @@ impl Live {
             && self.pages().is_some_and(|pages| !self.latest_works(&pages))
     }
 
-    /// The request whose card takes the place of the message box, and the keys.
+    /// The request whose card, over the pages' message box, takes the keys that no field has.
     pub(super) fn keyed_card(&self) -> Option<&PermissionRequestInfo> {
         self.composer_pages()?.card
     }
@@ -867,21 +875,30 @@ impl Root {
         }
     }
 
-    /// 指示を書く: the card is put aside for the message box, until another request comes.
-    pub(super) fn write_instead(&mut self, permission_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            detail.paging.put_card_aside(permission_id);
-            window.focus(&self.focus(INPUT, cx), cx);
-            cx.notify();
-        }
+    /// Whether nothing is written in the message box, nor being converted by the IME.
+    fn nothing_written(&self, cx: &gpui::App) -> bool {
+        let input = self.inputs[INPUT].read(cx);
+        input.text().is_empty() && !input.is_composing()
     }
 
-    /// Whether `permission_id`'s card takes the keys: it takes the place of the message box.
+    /// Whether the window keeps the keys for the card over the pages' message box, and does not give them to the box:
+    /// while nothing is written there, and the person did not go to write there.
+    pub(super) fn card_takes_keys(&self, cx: &gpui::App) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let (Some(request), Some(detail)) = (live.keyed_card(), &live.detail) else {
+            return false;
+        };
+        detail.paging.keys_in_box.as_deref() != Some(request.id.as_str()) && self.nothing_written(cx)
+    }
+
+    /// Whether `permission_id`'s card takes the keys: it is the first over the pages' message box.
     pub(super) fn card_keyed(&self, permission_id: &str) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.keyed_card().is_some_and(|r| r.id == permission_id))
     }
 
-    /// The card's keys while it takes the place of the message box, as gasho-web's `useCardKeys`: a permission's 1, 2
+    /// The keys of the card over the pages' message box, as gasho-web's `useCardKeys`: a permission's 1, 2
     /// and 3 allow, allow from now on and refuse it, and Esc refuses it (a question: stops without answering; a plan:
     /// stops, unless what to change is being written). Not while a field has the keys. `true` when the key was the
     /// card's.
@@ -929,9 +946,18 @@ impl Root {
             .is_some_and(|d| d.toggled.contains(&format!("revise-{permission_id}")))
     }
 
-    /// A question's card that takes the place of the message box takes the keys as it shows: its first option has the
-    /// focus, for ↑↓ to move among the options and Enter to answer.
+    /// A card over the pages' message box takes the keys as it shows, unless something is being written there, or the
+    /// person types in a plugin's view: a question's first option has the focus, for ↑↓ to move among the options and
+    /// Enter to answer; for the others, the window has them in place of the box. Not behind the dialog of a plugin's
+    /// view: once that closes.
     pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if super::trial::plugin_dialog_open(self) {
+            return;
+        }
+        let empty = self.nothing_written(cx) && self.detail_ref().is_none_or(|detail| detail.attachments.is_empty());
+        let in_box = self.focus(INPUT, cx).is_focused(window);
+        let in_view = super::trial::plugin_views_typed_in(self, window, cx);
+        let own = self.focus.clone();
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -946,7 +972,14 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
+        // Under a file open over the window it is not seen, and takes the keys once that is closed.
+        if trial::viewing_file(detail) {
+            return;
+        }
         if detail.paging.keyed.as_deref() == Some(id.as_str()) {
+            if in_box {
+                detail.paging.keys_in_box = Some(id);
+            }
             return;
         }
         let form = detail.forms.iter().find(|f| f.permission_id == id);
@@ -959,8 +992,13 @@ impl Root {
             .and_then(|q| q.options.first().and_then(|o| o.first()))
             .map(|o| o.handle.clone());
         detail.paging.keyed = Some(id);
+        if !empty || in_view {
+            return;
+        }
         if let Some(first) = first {
             window.focus(&first, cx);
+        } else if in_box {
+            window.focus(&own, cx);
         }
     }
 
@@ -982,7 +1020,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let Some(step) = detail.paging.swiped(by, now) else {
+        let Some(step) = detail.paging.swiped(by, event.touch_phase, now) else {
             return;
         };
         if let Some(to) = detail.paging.current(count).checked_add_signed(step) {
@@ -1020,7 +1058,8 @@ fn asked(detail: &Detail) -> bool {
 /// Why the pages have no page to show (gasho-web's `SessionPages`).
 #[derive(Debug, PartialEq)]
 enum NoPage {
-    /// Not asked for while the working server is offline: it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`detail::offline_over_box`]): it is read once that connects.
     Offline,
     Loading,
     /// Why the latest page, with its turns, could not be read.
@@ -1032,10 +1071,12 @@ enum NoPage {
 impl NoPage {
     fn text(&self) -> SharedString {
         match self {
-            Self::Offline => "working server がオフラインなので、会話を読めません。つながったら読み込みます。".into(),
-            Self::Loading => "読み込み中…".into(),
-            Self::Failed(error) => format!("会話を読み込めませんでした：{error}").into(),
-            Self::Empty => "まだ会話がありません".into(),
+            Self::Offline => "".into(),
+            Self::Loading => i18n::text("common-loading").into(),
+            Self::Failed(error) => {
+                i18n::text_with("conversation-not-loaded", [("error", error.as_str().into())]).into()
+            }
+            Self::Empty => i18n::text("conversation-empty").into(),
         }
     }
 }
@@ -1092,6 +1133,7 @@ pub(super) fn render(
     cards: Option<&CardsOf>,
     wide: bool,
     layer: Option<&Slots>,
+    ends: &ConversationEnds,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1117,6 +1159,7 @@ pub(super) fn render(
         match pages.reaction() {
             // A Reaction's conversation not begun: what to write in it.
             Some(a) if none == NoPage::Empty => reactions::intro(a),
+            _ if none == NoPage::Offline => div().into_any_element(),
             _ => note(none.text())
                 .when(matches!(none, NoPage::Failed(_)), |b| b.text_color(DESTRUCTIVE()))
                 .into_any_element(),
@@ -1125,16 +1168,13 @@ pub(super) fn render(
         let shown = Shown {
             files,
             operations: &live.machines.operations,
-            waiting_since: live
-                .open_session()
-                .and_then(|(_, s)| s.permission_requests.first())
-                .and_then(|r| r.at),
             cards,
             wide,
             layer,
             scale,
             clock,
             under: detail::under_composer(live),
+            ends,
         };
         let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
             (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
@@ -1143,7 +1183,14 @@ pub(super) fn render(
                 let post = reactions::Post {
                     run,
                     machine,
-                    head: format!("{} 件目 · {} が動いた · {at}", cur + 1, a.name),
+                    head: i18n::text_with(
+                        "turns-heading-post",
+                        [
+                            ("turn", i18n::plain(cur + 1)),
+                            ("name", a.name.as_str().into()),
+                            ("time", at.into()),
+                        ],
+                    ),
                     replied: end_time(&turns[cur], clock),
                     offset: clock.offset(),
                 };
@@ -1162,6 +1209,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
+    let end = (latest.then(|| trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1192,12 +1240,19 @@ pub(super) fn render(
                         .w_full()
                         .pt_6()
                         .pb(px(PAGE_END + under))
-                        .child(body),
+                        .child(body)
+                        .children(end),
                 ))
                 .scrollbars()
                 .handle(&paging.scroll)
                 .beside_content(),
         )
+        // After the page, which is laid out by then.
+        .children(super::trial::follow_page_ends(
+            ends,
+            turns.last().filter(|_| latest).map(|turn| turn.uuid.clone()),
+            &paging.scroll,
+        ))
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             let latest = div()
@@ -1211,7 +1266,7 @@ pub(super) fn render(
                 .rounded_full()
                 .border_1()
                 .border_color(border())
-                .bg(SURFACE_RAISED())
+                .bg(HIGHLIGHT())
                 // `shadow-lg`, as gasho-web's: it is over the page.
                 .shadow(TwShadow::Lg.layers())
                 .text_size(px(13.))
@@ -1307,6 +1362,15 @@ fn page_turned(from: f32, delta: f32) -> (f32, f32) {
     (from * (1. - delta), delta)
 }
 
+/// Over what the person sent: the number of its page, and `at`, when it was sent.
+fn person_heading(n: usize, at: Option<String>) -> String {
+    let turn = ("turn", i18n::plain(n));
+    match at {
+        Some(at) => i18n::text_with("turns-heading-at", [turn, ("time", at.into())]),
+        None => i18n::text_with("turns-heading", [turn]),
+    }
+}
+
 /// The page of an instruction just sent, the `n`th (gasho-web's `SentPage`): what was sent, and how far it is.
 fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, clock: &Clock) -> AnyElement {
     div()
@@ -1316,12 +1380,13 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
         .text_size(chat_px(16., scale))
         .line_height(gpui::relative(1.8))
         .text_color(alpha(FOREGROUND(), 0xe6))
-        .child(div().mb_1().text_size(px(13.)).text_color(MUTED_FG()).child(
-            match timestamp(sent.turn.ts.as_deref(), clock) {
-                Some(at) => format!("{n} 件目 · あなた · {at}"),
-                None => format!("{n} 件目 · あなた"),
-            },
-        ))
+        .child(
+            div()
+                .mb_1()
+                .text_size(px(13.))
+                .text_color(MUTED_FG())
+                .child(person_heading(n, timestamp(sent.turn.ts.as_deref(), clock))),
+        )
         .child(
             div()
                 .mb_6()
@@ -1335,7 +1400,7 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
                         div()
                             .text_size(px(13.))
                             .text_color(MUTED_FG())
-                            .child(sent.files.join("、")),
+                            .child(i18n::listed(&sent.files)),
                     )
                 }),
         )
@@ -1358,14 +1423,14 @@ fn sent_page_view(n: usize, sent: &SentPage, layer: Option<&Slots>, scale: f32, 
 
 impl SentPage {
     /// How far it is, under it.
-    fn status(&self) -> &'static str {
-        if self.sending {
-            "送っています…"
+    fn status(&self) -> Cow<'static, str> {
+        i18n::text(if self.sending {
+            "turns-sent-sending"
         } else if is_shell_input(&self.text) {
-            "実行中…"
+            "conversation-pending-running"
         } else {
-            "作業を始めています…"
-        }
+            "turns-sent-starting"
+        })
     }
 }
 
@@ -1374,7 +1439,19 @@ fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
     ts.and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
-fn state_badge(state: TurnState) -> impl IntoElement {
+/// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue, which has 4.5:1 on its own
+/// wash over a row picked too.
+pub(super) fn turn_color(state: TurnState) -> Shade {
+    let light = match state {
+        TurnState::Done => 0x116329,
+        TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0550ae,
+        TurnState::Work | TurnState::Progress | TurnState::Posting => 0x7d4e00,
+        TurnState::None => 0x57606a,
+    };
+    Shade::washing(state.color(), light)
+}
+
+fn state_badge(state: TurnState, label: Cow<'static, str>) -> impl IntoElement {
     div()
         .flex_none()
         .px(px(10.))
@@ -1382,9 +1459,9 @@ fn state_badge(state: TurnState) -> impl IntoElement {
         .rounded_full()
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(state.color()))
-        .bg(rgba((state.color() << 8) | 0x1f))
-        .child(state.label())
+        .text_color(rgb(turn_color(state)))
+        .bg(alpha(turn_color(state), 0x1f))
+        .child(label)
 }
 
 /// The texts of an entry, as its answer.
@@ -1410,7 +1487,6 @@ struct Shown<'a> {
     /// What was done from Gasho, by which the page says what was answered to its permission requests.
     operations: &'a [MachineHookEvent],
     /// When the session's first permission request came, which it waits on the person for.
-    waiting_since: Option<f64>,
     cards: Option<&'a CardsOf>,
     wide: bool,
     layer: Option<&'a Slots>,
@@ -1418,6 +1494,8 @@ struct Shown<'a> {
     clock: &'a Clock,
     /// How far the pages' box goes on under the message box ([`detail::under_composer`]).
     under: f32,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    ends: &'a ConversationEnds,
 }
 
 /// What the session a post is at work in does now (gasho-web's `RunWorking`): the card of its latest page, as the latest
@@ -1465,6 +1543,7 @@ fn post_at_work(
         detail,
         files: shown.files,
         pages: None,
+        ends: None,
     };
     Some(reply_card::render(&card, Vec::new(), &drawn, cx))
 }
@@ -1527,10 +1606,7 @@ fn page_view(
             div()
                 .text_size(px(13.))
                 .text_color(MUTED_FG())
-                .child(match timestamp(turn.ts.as_deref(), clock) {
-                    Some(at) => format!("{} 件目 · あなた · {at}", i + 1),
-                    None => format!("{} 件目 · あなた", i + 1),
-                }),
+                .child(person_heading(i + 1, timestamp(turn.ts.as_deref(), clock))),
         )
         .when_some(asked, |b, asked| {
             let link = div()
@@ -1543,7 +1619,7 @@ fn page_view(
                 .text_color(rgb(SKY_300))
                 .cursor_pointer()
                 .hover_now(|b| b.underline())
-                .child(format!("{} 件目の確認への答え", asked + 1));
+                .child(i18n::text_with("turns-answers-ask", [("turn", i18n::plain(asked + 1))]));
             // Of this page alone: the one it goes to may have its own.
             let stop = detail.stops.stop(format!("page-asked-{i}"), cx);
             let go = act(cx, move |this, _, cx| this.go_page(asked, cx));
@@ -1620,7 +1696,7 @@ fn page_view(
                             .min_w_0()
                             .max_w_full()
                             .text_color(DESTRUCTIVE())
-                            .child(format!("会話を読み込めませんでした：{error}")),
+                            .child(NoPage::Failed(error).text()),
                     )
                     .child(
                         retry_stop
@@ -1638,7 +1714,7 @@ fn page_view(
                                     .text_color(MUTED_FG())
                                     .cursor_pointer()
                                     .hover_now(|b| b.text_color(FOREGROUND()))
-                                    .child("もう一度"),
+                                    .child(i18n::text("common-retry")),
                                 Some(retry),
                             )
                             .button_outline(),
@@ -1653,7 +1729,7 @@ fn page_view(
                         anim::spinner("page-loading", "loader-circle", 16., MUTED_FG()),
                         layer,
                     ))
-                    .child("読み込み中…"),
+                    .child(i18n::text("common-loading")),
             })
             .into_any_element();
     };
@@ -1702,8 +1778,8 @@ fn page_view(
             .text_color(alpha(FOREGROUND(), 0xb3))
             .child(div().tw_text_xs_by(scale).text_color(MUTED_FG()).child(
                 match detail::time_of(&entries[at], clock) {
-                    Some(at) => format!("追加 · {at} に届きました"),
-                    None => "追加".to_owned(),
+                    Some(at) => i18n::text_with("turns-added-at", [("time", at.into())]),
+                    None => i18n::text("turns-added").into(),
                 },
             ))
             .child(user("page-added", at))
@@ -1713,6 +1789,10 @@ fn page_view(
             .children(added)
             .children(answered)
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
+        // With no card of its own to be in, after them.
+        if turn_after(turns, i).is_none() {
+            page = page.children(trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
+        }
     } else {
         page = page
             .child(
@@ -1753,7 +1833,8 @@ fn page_view(
                 scale,
                 clock,
             )),
-            TurnState::Wait => page.child(waiting_view(shown.waiting_since, scale, clock)),
+            // What is asked is over the message box.
+            TurnState::Wait => page,
             _ => {
                 let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
                 page.child(
@@ -1762,7 +1843,7 @@ fn page_view(
                         .items_center()
                         .gap(px(10.))
                         .mb_2()
-                        .when(!state.label().is_empty(), |b| b.child(state_badge(state)))
+                        .children(state.label().map(|label| state_badge(state, label)))
                         .children(
                             end_time(turn, clock).map(|end| div().text_size(px(13.)).text_color(MUTED_FG()).child(end)),
                         ),
@@ -1822,9 +1903,9 @@ fn page_view(
                         .gap(px(6.))
                         .text_size(px(13.))
                         .text_color(MUTED_FG())
-                        .child(format!(
-                            "途中の発言 {} 件とツール {} 回は出していません",
-                            parts.said, parts.tools
+                        .child(i18n::text_with(
+                            "turns-steps-hidden",
+                            [("said", i18n::plain(parts.said)), ("tools", i18n::plain(parts.tools))],
                         ))
                         .child(
                             div()
@@ -1838,11 +1919,11 @@ fn page_view(
                                 .cursor_pointer()
                                 .hover_now(|b| b.underline())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_steps(cx)))
-                                .child(if detail.paging.steps_open {
-                                    "閉じる"
+                                .child(i18n::text(if detail.paging.steps_open {
+                                    "turns-steps-hide"
                                 } else {
-                                    "途中の発言を見る"
-                                }),
+                                    "turns-steps-show"
+                                })),
                         ),
                 )
                 .when(detail.paging.steps_open, |b| {
@@ -1874,7 +1955,7 @@ fn typed_of<'a>(turn: &TranscriptTurn, entries: &[TranscriptEntry], skills: &'a 
 /// When a turn ended, and how many minutes it took (`15:07 · 40 分`).
 fn end_time(turn: &TranscriptTurn, clock: &Clock) -> Option<String> {
     timestamp(turn.end_ts.as_deref(), clock).map(|end| match turns::minutes_of(turn) {
-        Some(minutes) => format!("{end} · {minutes} 分"),
+        Some(minutes) => i18n::text_with("turns-took", [("time", end.into()), ("minutes", i18n::plain(minutes))]),
         None => end,
     })
 }
@@ -1912,12 +1993,10 @@ fn answer_link(
         .text_color(rgb(SKY_200))
         .cursor_pointer()
         .hover_now(|b| b.bg(rgb(SKY_950)))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(format!("この確認への答え: 「{}」（{} 件目）", next.prompt, at + 1)),
-        )
+        .child(div().min_w_0().truncate().child(i18n::text_with(
+            "turns-answered-by",
+            [("prompt", next.prompt.as_str().into()), ("turn", i18n::plain(at + 1))],
+        )))
         .child(icon("chevron-right", 14., rgb(SKY_200)));
     stop.button(link, Some(act(cx, move |this, _, cx| this.go_page(at, cx))))
         .button_outline()
@@ -1966,7 +2045,7 @@ fn page_card(
         prompt: (parts.prompt.map(|at| &entries[at])).filter(|entry| entry.role == TranscriptRole::User),
         latest,
         at_work: live,
-        label: Some(state.label()).filter(|label| !label.is_empty()),
+        label: state.label(),
         timestamp: end_time(turn, shown.clock),
         title: turn.title.as_ref(),
         carried: None,
@@ -2005,10 +2084,10 @@ fn page_card(
         }
     };
     let mark = turn.title.as_ref().is_some_and(|t| t.by == "mark");
-    let body = match state {
-        TurnState::Wait => vec![waiting_view(shown.waiting_since, shown.scale, shown.clock).into_any_element()],
-        _ if !live && !working => answers(parts, entries, first, mark, detail, files, shown.layer, shown.scale, cx),
-        _ => Vec::new(),
+    let body = if live || working {
+        Vec::new()
+    } else {
+        answers(parts, entries, first, mark, detail, files, shown.layer, shown.scale, cx)
     };
     let drawn = reply_card::Drawn {
         cards,
@@ -2023,6 +2102,7 @@ fn page_card(
             scroll: &detail.paging.scroll,
             under: shown.under,
         }),
+        ends: Some(shown.ends),
     };
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
@@ -2091,7 +2171,7 @@ fn answers(
             .child(detail::render_sent(
                 &format!("page-sent-{n}-{b}"),
                 sent,
-                error,
+                error.as_deref(),
                 detail,
                 files,
                 scale,
@@ -2108,7 +2188,7 @@ fn answers(
                         .my_4()
                         .tw_text_xs_by(scale)
                         .text_color(MUTED_FG())
-                        .child("Stop の hook で続けました")
+                        .child(i18n::text("turns-stop-hook"))
                         .into_any_element(),
                 ),
             ]
@@ -2122,7 +2202,7 @@ fn answers(
 }
 
 /// Why the call `id` that sent files failed, when its result among `entries` says it did.
-fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<&'a str> {
+fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<Cow<'a, str>> {
     let id = id?;
     entries.iter().flat_map(|e| e.blocks.iter()).find_map(|b| match b {
         TranscriptBlock::ToolResult {
@@ -2130,13 +2210,17 @@ fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<&'
             content,
             is_error: true,
         } if of == id => Some(if content.is_empty() {
-            "（理由は記録されていません）"
+            i18n::text("conversation-no-reason")
         } else {
-            content.as_str()
+            content.as_str().into()
         }),
         _ => None,
     })
 }
+
+/// The words of a skill's purple box, and its edge while it is lit.
+const SKILL_INK: Shade = Shade::new(0xcdbbff, 0x7008e7);
+const SKILL_LIT: Shade = Shade::new(0x6d5aa8, 0xa684ff);
 
 /// A skill's name in a small purple box; `book` puts a book before it.
 fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
@@ -2150,14 +2234,14 @@ fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
         .py(px(1.))
         .rounded(px(6.))
         .border_1()
-        .border_color(rgb(0x3d3160))
-        .bg(rgb(0x1e1830))
+        .border_color(rgb(Shade::new(0x3d3160, 0xddd6ff)))
+        .bg(rgb(Shade::new(0x1e1830, 0xf5f3ff)))
         .font_family(MONO)
         .text_size(chat_px(12., scale))
         // `leading-5`, a size of the spacing's, which the text's size does not change.
         .line_height(px(20.))
-        .text_color(rgb(0xcdbbff))
-        .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
+        .text_color(rgb(SKILL_INK))
+        .when(book, |b| b.child(icon("book-open", 12., rgb(SKILL_INK))))
         .child(div().min_w_0().truncate().child(mono_text(name.to_owned())))
 }
 
@@ -2210,7 +2294,7 @@ fn skill_trail(uses: &[SkillUse], scale: f32) -> impl IntoElement + use<> {
         .gap(px(6.))
         .tw_text_xs_by(scale)
         .text_color(MUTED_FG())
-        .child(div().mr(px(2.)).child("使ったスキル"))
+        .child(div().mr(px(2.)).child(i18n::text("turns-skills-used")))
         .children(uses.iter().enumerate().flat_map(|(i, u)| {
             [
                 (i > 0).then(|| icon("chevron-right", 12., MUTED_FG()).into_any_element()),
@@ -2245,11 +2329,11 @@ fn used_skills(
                 .gap_x(px(6.))
                 .tw_text_xs_by(scale)
                 .text_color(MUTED_FG())
-                .child(div().mr(px(2.)).child("使ったスキル"))
+                .child(div().mr(px(2.)).child(i18n::text("turns-skills-used")))
                 .children(uses.iter().enumerate().map(|(k, u)| {
                     let tag = skill_tag(&u.skill.name, false, scale).id(("used-skill-tag", k));
                     let tag = if open == Some(k) {
-                        tag.border_color(rgb(0x6d5aa8)).bg(rgb(0x2d2448))
+                        tag.border_color(rgb(SKILL_LIT)).bg(rgb(Shade::new(0x2d2448, 0xede9fe)))
                     } else {
                         tag
                     };
@@ -2262,7 +2346,7 @@ fn used_skills(
                         .items_center()
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))));
+                        .child(tag.hover_now(|b| b.border_color(rgb(SKILL_LIT))));
                     let stop = detail.stops.stop(format!("used-skill-{place}-{k}"), cx);
                     stop.button(
                         button,
@@ -2278,10 +2362,10 @@ fn used_skills(
                 .py(px(10.))
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(0x2f2f36))
-                .bg(rgb(0x141417))
+                .border_color(rgb(Shade::new(0x2f2f36, 0xe5e5e5)))
+                .bg(rgb(Shade::new(0x141417, 0xffffff)))
                 // `shadow-[0_8px_24px_rgba(0,0,0,0.45)]`.
-                .shadow(vec![css_shadow(0., 8., 24., 0., rgba(0x00000073))])
+                .shadow(vec![css_shadow(0., 8., 24., 0., shadow(rgba(0x00000073)))])
                 .child(
                     div()
                         .flex()
@@ -2293,7 +2377,7 @@ fn used_skills(
                                 .font_family(MONO)
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xcdbbff))
+                                .text_color(rgb(SKILL_INK))
                                 .child(mono_text(u.skill.name.clone())),
                         )
                         .child(
@@ -2327,7 +2411,7 @@ fn used_skills(
                         .tw_text_xs_by(scale)
                         .text_color(MUTED_FG())
                         .when(!u.args.is_empty(), |b| {
-                            b.child("渡した引数")
+                            b.child(i18n::text("turns-skill-args"))
                                 .child(
                                     div()
                                         .font_family(MONO)
@@ -2336,7 +2420,7 @@ fn used_skills(
                                 )
                                 .child("·")
                         })
-                        .child(format!("この間のツール {} 回", u.tools)),
+                        .child(i18n::text_with("turns-skill-tools", [("count", i18n::plain(u.tools))])),
                 )
         }))
 }
@@ -2382,12 +2466,18 @@ fn working_view(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(AMBER_400))
                                 .child(if parts.tools > 0 {
-                                    format!("作業中 · ツール {} 回目", parts.tools)
+                                    i18n::text_with("turns-working-tool", [("call", i18n::plain(parts.tools))])
                                 } else {
-                                    "作業中".to_owned()
+                                    i18n::text("turns-state-working").into_owned()
                                 }),
                         )
                         .children(current.map(|current| {
+                            let (before, after) = using(current, clock);
+                            // The row's gap is in the place of the spaces around the tag.
+                            let words = |words: &str| {
+                                let words = words.trim();
+                                (!words.is_empty()).then(|| div().flex_none().child(words.to_owned()))
+                            };
                             div()
                                 .mt(px(6.))
                                 .flex()
@@ -2396,13 +2486,14 @@ fn working_view(
                                 .gap_2()
                                 .tw_text_xs_by(scale)
                                 .text_color(MUTED_FG())
+                                .children(words(&before))
                                 .child(
                                     div()
                                         .min_w_0()
                                         .flex()
                                         .child(skill_tag(&current.skill.name, true, scale)),
                                 )
-                                .child(div().flex_none().child(using(current, clock)))
+                                .children(words(&after))
                         }))
                         .children(tool.map(|tool| {
                             div()
@@ -2423,7 +2514,7 @@ fn working_view(
                 .mt(px(14.))
                 .text_size(px(13.))
                 .text_color(MUTED_FG())
-                .child("終わると、ここに回答が出ます。"),
+                .child(i18n::text("turns-answer-comes")),
         )
 }
 
@@ -2437,67 +2528,31 @@ fn working_tool(parts: &PageParts, entries: &[TranscriptEntry], tags: bool) -> O
     else {
         return None;
     };
-    tags.then(|| turns::skill_line(name, input))
-        .flatten()
+    turns::plan_line(name)
+        .map(Cow::into_owned)
+        .or_else(|| tags.then(|| turns::skill_line(name, input)).flatten())
         .or_else(|| summary.clone())
         .or_else(|| Some(detail::tool_summary(input).into_owned()))
 }
 
-/// After the tag of the skill Claude is at: since when (gasho-web's `CurrentSkill`).
-fn using(current: &SkillUse, clock: &Clock) -> String {
+/// Before and after the tag of the skill Claude is at: that it uses it, and since when (gasho-web's `CurrentSkill`).
+fn using(current: &SkillUse, clock: &Clock) -> (String, String) {
     match timestamp(current.ts.as_deref(), clock) {
-        Some(at) => format!("を使用中 · {at} から"),
-        None => "を使用中".to_owned(),
+        Some(at) => i18n::around("turns-skill-using-since", "skill", [("time", at.into())]),
+        None => i18n::around("turns-skill-using", "skill", []),
     }
 }
 
 /// Who used a skill, and when, in its details.
 fn used_by(u: &SkillUse, clock: &Clock) -> String {
-    let by = match u.by {
-        SkillBy::Person => "あなたが打った",
-        SkillBy::Claude => "Claude が使った",
-    };
+    let by = i18n::text(match u.by {
+        SkillBy::Person => "turns-skill-by-person",
+        SkillBy::Claude => "turns-skill-by-claude",
+    });
     match timestamp(u.ts.as_deref(), clock) {
         Some(at) => format!("{at} · {by}"),
-        None => by.to_owned(),
+        None => by.into(),
     }
-}
-
-/// How long it has waited for the person since `since` (ms since the epoch), at the time `clock` draws: " · 1:05", once
-/// the request's time is known. It is drawn again as the next second comes.
-fn waited(since: Option<f64>, clock: &Clock) -> String {
-    let Some(since) = since else {
-        return String::new();
-    };
-    let secs = ((clock.now - since) / 1000.).floor().max(0.);
-    clock.changes_at(since + (secs + 1.) * 1000.);
-    let secs = secs as u64;
-    format!(" · {}:{:02}", secs / 60, secs % 60)
-}
-
-/// The latest page while Claude waits for the person's answer since `since`, which the message box takes.
-fn waiting_view(since: Option<f64>, scale: f32, clock: &Clock) -> impl IntoElement {
-    div()
-        .px_4()
-        .py(px(14.))
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(alpha(SKY_900, 0x99))
-        .bg(SURFACE())
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(SKY_300))
-                .child(format!("確認を待っています{}", waited(since, clock))),
-        )
-        .child(
-            div()
-                .mt_0p5()
-                .tw_text_sm_by(scale)
-                .text_color(alpha(FOREGROUND(), 0xcc))
-                .child("入力欄で答えてください"),
-        )
 }
 
 /// A turn's tick: a bar of its state's color, for a turn that asks too (a dot is wider than a tick's place among many
@@ -2518,7 +2573,7 @@ fn tick_mark(
             .w(px(w))
             .h(px(h))
             .rounded(px(TICK_RADIUS))
-            .bg(rgb(state.color()))
+            .bg(rgb(turn_color(state)))
     };
     if current {
         return ringed(mark(), w, h, TICK_RADIUS).into_any_element();
@@ -2555,7 +2610,7 @@ fn ringed(mark: Div, w: f32, h: f32, radius: f32) -> Div {
     around(RING)
         .debug_selector(|| "tick-ring".into())
         .m(px(-RING))
-        .bg(rgb(0xededed))
+        .bg(rgb(Shade::new(0xededed, 0x171717)))
         .child(around(RING - 1.).bg(SURFACE()).child(mark))
 }
 
@@ -2646,7 +2701,7 @@ fn preview_prompt(turn: &TranscriptTurn) -> String {
     if is_post(turn) {
         turn.prompt.clone()
     } else {
-        format!("あなた: {}", turn.prompt)
+        i18n::text_with("turns-preview-prompt", [("prompt", turn.prompt.as_str().into())])
     }
 }
 
@@ -2654,10 +2709,13 @@ fn preview_prompt(turn: &TranscriptTurn) -> String {
 fn preview_line(turn: &TranscriptTurn, i: usize, state: TurnState, clock: &Clock) -> String {
     let from = timestamp(turn.ts.as_deref(), clock).unwrap_or_default();
     let to = timestamp(turn.end_ts.as_deref(), clock).unwrap_or_else(|| "…".to_owned());
-    if state.label().is_empty() {
-        format!("{} 件目 · {from} → {to}", i + 1)
-    } else {
-        format!("{} 件目 · {} · {from} → {to}", i + 1, state.label())
+    let times = [("turn", i18n::plain(i + 1)), ("from", from.into()), ("to", to.into())];
+    match state.label() {
+        Some(label) => i18n::text_with(
+            "turns-preview-state",
+            times.into_iter().chain([("state", label.into())]),
+        ),
+        None => i18n::text_with("turns-preview", times),
     }
 }
 
@@ -2713,14 +2771,14 @@ fn controls(
                         .py_3()
                         .rounded(px(RADIUS_XL))
                         .border_1()
-                        .border_color(rgba(0xffffff1a))
+                        .border_color(overlay(0x1a))
                         .bg(NEUTRAL_900())
                         .shadow(TwShadow::Xl.layers())
                         .child(
                             div()
                                 .mb_1()
                                 .tw_text_xs()
-                                .text_color(rgb(state.color()))
+                                .text_color(rgb(turn_color(state)))
                                 .child(preview_line(turn, i, state, clock)),
                         )
                         .child(
@@ -2736,7 +2794,7 @@ fn controls(
                             div()
                                 .tw_text_xs()
                                 .line_height(gpui::relative(1.5))
-                                .text_color(MUTED_FG())
+                                .text_color(MUTED_ON_GRAY())
                                 .line_clamp(2)
                                 .text_ellipsis()
                                 .child(preview_prompt(turn)),
@@ -2765,7 +2823,7 @@ fn controls(
                     .h_full()
                     .flex_1()
                     .min_w(px(1.))
-                    .bg(rgb(state.color()))
+                    .bg(rgb(turn_color(*state)))
                     .opacity(if from + k == cur { 1. } else { 0.35 })
             }))
             .into_any_element()
@@ -2797,7 +2855,7 @@ fn controls(
                     .text_color(MUTED_FG())
                     .cursor_pointer()
                     .hover_now(|b| b.text_color(FOREGROUND()))
-                    .child(format!("前の {from} 件"));
+                    .child(i18n::text_with("turns-earlier", [("count", from.into())]));
                 let open = act(cx, |this, window, cx| this.open_turn_list(window, cx));
                 b.child(
                     detail
@@ -2875,7 +2933,7 @@ fn controls(
         .cursor_pointer()
         // In the text's color (`currentColor`), as it brightens under the pointer.
         .child(icon("list", 16., list_color).group_hover_now("turn-list-toggle", lit))
-        .child("一覧")
+        .child(i18n::text("turns-list"))
         .hover_group("turn-list-toggle")
         .hover_now(lit);
     let toggle_stop = detail.over.stop("turn-list-toggle", cx);
@@ -2896,7 +2954,7 @@ fn controls(
                 .gap(px(2.))
                 .px(px(6.))
                 .border_b_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), detail, cx))
                 .child(row)
                 .child(
@@ -2917,7 +2975,7 @@ fn controls(
                     detail,
                     cx,
                 ))
-                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(rgba(0xffffff1a)))
+                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(overlay(0x1a)))
                 .child(
                     toggle_stop
                         .button(
@@ -3006,7 +3064,7 @@ pub(super) fn turn_sheet(
                             .max_h(most)
                             .rounded_t(px(RADIUS_2XL))
                             .border_t_1()
-                            .border_color(rgba(0xffffff1a))
+                            .border_color(overlay(0x1a))
                             .bg(SURFACE())
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -3027,7 +3085,7 @@ pub(super) fn turn_sheet(
                                     .h_1()
                                     .w(px(40.))
                                     .rounded_full()
-                                    .bg(rgba(0xffffff33)),
+                                    .bg(overlay(0x33)),
                             )
                             .child(list),
                     ),
@@ -3040,7 +3098,7 @@ pub(super) fn turn_sheet(
 fn gap_line(turn: &TranscriptTurn, next: &TranscriptTurn, clock: &Clock) -> String {
     let from = timestamp(turn.end_ts.as_deref().or(turn.ts.as_deref()), clock).unwrap_or_default();
     let to = timestamp(next.ts.as_deref(), clock).unwrap_or_default();
-    format!("— {from} から {to} まで空いています")
+    i18n::text_with("turns-list-gap", [("from", from.into()), ("to", to.into())])
 }
 
 /// The list of the turns, newest first, narrowed by what is typed in its field.
@@ -3058,9 +3116,9 @@ fn turn_list(
     let rows = turns::listed(turns, &typed);
     let cur = paging.current(turns.len());
     let count = if typed.is_empty() {
-        format!("全 {} 件・新しい順", turns.len())
+        i18n::text_with("turns-list-all", [("count", i18n::plain(turns.len()))])
     } else {
-        format!("{} 件", rows.len())
+        i18n::text_with("turns-list-found", [("count", i18n::plain(rows.len()))])
     };
     let empty = rows.is_empty();
     div()
@@ -3069,7 +3127,7 @@ fn turn_list(
         .max_h(px(360.))
         .min_h_0()
         .border_b_1()
-        .border_color(rgba(0xffffff0f))
+        .border_color(overlay(0x0f))
         .child(
             div()
                 .flex()
@@ -3124,8 +3182,8 @@ fn turn_list(
                                     .py(px(6.))
                                     .rounded(px(RADIUS_LG))
                                     .cursor_pointer()
-                                    .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
-                                    .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
+                                    .when(i == cur, |b| b.bg(overlay(0x0f)))
+                                    .hover_now(move |b| if i != cur { b.bg(overlay(0x0a)) } else { b })
                                     .child(
                                         div()
                                             .flex_none()
@@ -3134,7 +3192,7 @@ fn turn_list(
                                             .justify_end()
                                             .font_family(MONO)
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child((i + 1).to_string()),
                                     )
                                     .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
@@ -3165,26 +3223,25 @@ fn turn_list(
                                                 div()
                                                     .truncate()
                                                     .tw_text_xs()
-                                                    .text_color(MUTED_FG())
+                                                    .text_color(MUTED_ON_GRAY())
                                                     .child(turn.prompt.clone()),
                                             ),
                                     )
-                                    .when(state != TurnState::Done && !state.label().is_empty(), |b| {
+                                    .when_some(state.label().filter(|_| state != TurnState::Done), |b, label| {
                                         b.child(
                                             div()
                                                 .flex_none()
                                                 .px_2()
                                                 .rounded_full()
                                                 .tw_text_xs()
-                                                .text_color(rgb(state.color()))
-                                                .bg(rgba((state.color() << 8) | 0x1f))
-                                                .child(state.label()),
+                                                .text_color(rgb(turn_color(state)))
+                                                .bg(alpha(turn_color(state), 0x1f))
+                                                .child(label),
                                         )
                                     })
-                                    .children(
-                                        timestamp(turn.ts.as_deref(), clock)
-                                            .map(|at| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(at)),
-                                    ),
+                                    .children(timestamp(turn.ts.as_deref(), clock).map(|at| {
+                                        div().flex_none().tw_text_xs().text_color(MUTED_ON_GRAY()).child(at)
+                                    })),
                                 Some(pick),
                             )
                             .button_outline(),
@@ -3197,7 +3254,7 @@ fn turn_list(
                             .my_4()
                             .text_size(px(13.))
                             .text_color(MUTED_FG())
-                            .child("当てはまるやりとりはありません"),
+                            .child(i18n::text("turns-list-none")),
                     )
                 })
                 .scrollbars()
@@ -3284,10 +3341,7 @@ mod tests {
     fn the_pages_say_why_they_have_no_page_yet() {
         let mut detail = Detail::new("m1", "s1", false);
         assert_eq!(no_page(&detail, false), NoPage::Offline);
-        assert_eq!(
-            NoPage::Offline.text(),
-            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
-        );
+        assert_eq!(NoPage::Offline.text(), "", "the note over the message box says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
         detail.loading = Some(super::super::Loading::Last);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
@@ -3305,17 +3359,6 @@ mod tests {
         detail.transcript.turns = Some(Vec::new());
         assert_eq!(no_page(&detail, true), NoPage::Empty);
         assert_eq!(NoPage::Empty.text(), "まだ会話がありません");
-    }
-
-    // gasho-web's `WaitingView`: how long it has waited, by the second (`useNow(1_000)`).
-    #[test]
-    fn a_page_waiting_for_the_person_says_how_long_it_has() {
-        let clock = Clock::new(1_797_130_800_000.);
-        assert_eq!(waited(Some(clock.now - 65_400.), &clock), " · 1:05");
-        // Drawn again as the next second comes.
-        assert_eq!(clock.changes.get(), clock.now + 600.);
-        assert_eq!(waited(Some(clock.now + 5_000.), &clock), " · 0:00");
-        assert_eq!(waited(None, &clock), "");
     }
 
     // gasho-web's `WorkingView`: `(skillLines && skillLine(tool)) || (tool.summary ?? toolSummary(tool.input))`.
@@ -3336,6 +3379,10 @@ mod tests {
             )
         };
         let ls = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            call("ExitPlanMode", r##"{"plan":"# 計画"}"##, None),
+            (ls("計画を出した"), ls("計画を出した"))
+        );
         assert_eq!(
             call("Bash", r#"{"command":"ls -la"}"#, None),
             (ls("ls -la"), ls("ls -la"))
@@ -3368,11 +3415,11 @@ mod tests {
             ts: Some(at.into()),
             tools: 0,
         };
-        assert_eq!(using(&used, &clock), format!("を使用中 · {time} から"));
+        assert_eq!(using(&used, &clock).1, format!("を使用中 · {time} から"));
         assert_eq!(used_by(&used, &clock), format!("{time} · Claude が使った"));
         used.ts = None;
         used.by = SkillBy::Person;
-        assert_eq!(using(&used, &clock), "を使用中");
+        assert_eq!(using(&used, &clock).1, "を使用中");
         assert_eq!(used_by(&used, &clock), "あなたが打った");
     }
 
@@ -3665,10 +3712,10 @@ mod layer_tests {
         (root, cx, next)
     }
 
-    // 4rtofl/Gasho.Epic#537: a question's card that takes the message box's place has its first option focused as it
-    // shows; ↓ moves to the next and chooses it, and Enter on it answers.
+    // 4rtofl/Gasho.Epic#537: a question's card over the pages' message box has its first option focused as it shows; ↓
+    // moves to the next and chooses it, and Enter on it answers.
     #[test]
-    fn a_question_s_card_in_the_box_s_place_focuses_its_first_option_and_enter_answers() {
+    fn a_question_s_card_over_the_pages_box_focuses_its_first_option_and_enter_answers() {
         let mut cx = TestAppContext::single();
         let (root, cx, next) = asking(
             &mut cx,
@@ -3708,9 +3755,9 @@ mod layer_tests {
         assert_eq!(wire["answers"], json!([{"picked": [1]}]));
     }
 
-    // 4rtofl/Gasho.Epic#537: a permission's card in the message box's place answers 1 with 許可 and 3 with 拒否.
+    // 4rtofl/Gasho.Epic#537: a permission's card over the pages' message box answers 1 with 許可 and 3 with 拒否.
     #[test]
-    fn a_permission_s_card_in_the_box_s_place_allows_with_1_and_refuses_with_3() {
+    fn a_permission_s_card_over_the_pages_box_allows_with_1_and_refuses_with_3() {
         for (key, decision) in [("1", "allow"), ("3", "deny")] {
             let mut cx = TestAppContext::single();
             let (root, cx, next) = asking(
@@ -3875,9 +3922,20 @@ mod layer_tests {
     }
 
     fn swipe(cx: &mut VisualTestContext, at: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) {
+        swipe_phase(cx, at, delta, TouchPhase::Moved, modifiers);
+    }
+
+    fn swipe_phase(
+        cx: &mut VisualTestContext,
+        at: Point<Pixels>,
+        delta: ScrollDelta,
+        touch_phase: TouchPhase,
+        modifiers: Modifiers,
+    ) {
         cx.simulate_event(ScrollEvent {
             position: at,
             delta,
+            touch_phase,
             modifiers,
             ..Default::default()
         });
@@ -4062,48 +4120,34 @@ mod layer_tests {
         );
     }
 
-    // 4rtofl/Gasho.Epic#1139: gasho-web's `ScheduledMessages` is over the card that takes the box's place too, and the
-    // page stops above it; `ChosenSendAt` is not (`!carded`), and is back with 指示を書く.
+    // 4rtofl/Gasho.Epic#1139: what is kept to send later, and the time picked for what is being written, are over the
+    // frame of what is asked and of the box too, and the page stops above them.
     #[cfg(feature = "canary")]
     #[test]
-    fn the_scheduled_messages_stay_over_the_card_that_takes_the_message_box_s_place() {
+    fn the_scheduled_messages_stay_over_what_is_asked_over_the_message_box() {
         let mut app = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut app,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
         schedule(&root, cx, &["k1"], true);
-        let card = cx.debug_bounds("carded-box").expect("the card");
-        let kept = cx
-            .debug_bounds("scheduled-k1")
-            .expect("the kept message, over the card");
-        assert!(kept.bottom() <= card.top(), "{kept:?} {card:?}");
-        assert!(cx.debug_bounds("schedule-chosen").is_none(), "not the time picked");
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
+        for over in ["scheduled-k1", "schedule-chosen"] {
+            let kept = cx
+                .debug_bounds(over)
+                .unwrap_or_else(|| panic!("{over}, over the frame"));
+            assert!(kept.bottom() <= frame.top(), "{over}: {kept:?} {frame:?}");
+        }
         let column = cx.debug_bounds("composer-column").expect("what is under the page");
         assert_eq!(drawn(&root, cx, "session-page").bottom(), column.top());
 
-        // With nothing kept, the card is the first under the page.
-        schedule(&root, cx, &[], true);
-        let card = cx.debug_bounds("carded-box").expect("the card");
+        // With nothing kept, the frame is the first under the page.
+        schedule(&root, cx, &[], false);
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
         assert_eq!(
             drawn(&root, cx, "session-page").bottom(),
-            card.top() + px(RADIUS_COMPOSER)
+            frame.top() + px(RADIUS_COMPOSER)
         );
-    }
-
-    // `ml-auto min-h-9` in a row `px-1 pt-2`, in the box's `p-2` and its line.
-    #[test]
-    fn the_button_to_write_under_a_card_is_36px_high_at_the_foot_of_the_box() {
-        let mut app = TestAppContext::single();
-        let (_root, cx) = paged_with(
-            &mut app,
-            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
-        );
-        let card = cx.debug_bounds("carded-box").expect("the card");
-        let write = cx.debug_bounds("write-instead").expect("the button");
-        assert_eq!(write.size.height, px(36.));
-        assert_eq!(write.bottom(), card.bottom() - px(8. + 1.));
-        assert_eq!(write.right(), card.right() - px(4. + 8. + 1.));
     }
 
     // A swipe of the trackpad sideways over the page flips it, as a finger does gasho-web's (`SWIPE_PX`): 60px or more
@@ -4147,6 +4191,107 @@ mod layer_tests {
             Modifiers::none(),
         );
         assert_eq!(page_now(&root, cx), 0, "by lines");
+    }
+
+    // 4rtofl/Gasho.Epic#1988: when a platform marks a new gesture with `TouchPhase::Started`, it flips immediately even
+    // while momentum from the previous swipe is still arriving within `SWIPE_GAP` (both in the same direction and the
+    // opposite); pausing mid-gesture without lifting fingers (`Started`..`Ended`) and post-lift momentum (`Moved` after
+    // `Ended`) flip no second page; `Cancelled` and `Started` reset partial gestures.
+    #[test]
+    fn a_new_swipe_started_during_momentum_flips_without_waiting_for_the_gap() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        root.update(cx, |root, cx| {
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.turns = Some(
+                serde_json::from_value(json!([
+                    {"index": 0, "uuid": "e0", "prompt": "最初"},
+                    {"index": 50, "uuid": "e50", "prompt": "次"},
+                    {"index": 105, "uuid": "e105", "prompt": "最新"}
+                ]))
+                .unwrap(),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let page_at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(3))
+        };
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let at = point(page.left() + px(4.), page.center().y);
+        let tick = Duration::from_millis(16);
+
+        assert_eq!(page_at(&root, cx), 2);
+        swipe_phase(cx, at, pixels(30., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 1, "first swipe flips back 2 -> 1");
+
+        // Pausing longer than SWIPE_GAP without lifting fingers stays in the same swipe and does not flip again.
+        cx.executor().advance_clock(SWIPE_GAP + Duration::from_millis(50));
+        swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 1, "pause mid-gesture does not re-flip");
+
+        // Finger lifts and post-fling momentum continues within SWIPE_GAP: no extra flip.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(15., 0.), TouchPhase::Ended, Modifiers::none());
+        for _ in 0..3 {
+            cx.executor().advance_clock(tick);
+            swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        }
+        assert_eq!(page_at(&root, cx), 1, "momentum stays with the first swipe");
+
+        // A new gesture in the SAME direction interrupts momentum (zero-delta Ended, then zero-delta Started) and flips
+        // 1 -> 0 without waiting SWIPE_GAP.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(65., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 0, "same-direction Started flips 1 -> 0 immediately");
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+
+        // Immediately flipping in the opposite direction works without waiting SWIPE_GAP.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-30., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(
+            page_at(&root, cx),
+            1,
+            "opposite-direction Started flips 0 -> 1 immediately"
+        );
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+
+        // Single-event fast Started swipe flips, and its tail does not re-flip.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-65., 0.), TouchPhase::Started, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "single-event Started swipe flips 1 -> 2");
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "tail of the same swipe does not flip again");
+
+        // Cancelled clears an in-progress gesture so subsequent Moved does not accumulate with it.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(40., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Cancelled, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "Cancelled resets partial gesture");
+
+        // Two short separate gestures within SWIPE_GAP do not accumulate across Started.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(40., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Started, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "separate short gestures reset at Started");
     }
 
     // Over a box that scrolls sideways (a code block's), the swipe is the box's, as gasho-web on a desktop, whose pages
@@ -4220,8 +4365,8 @@ mod layer_tests {
         assert_eq!(cur(&root, cx), 1, "in another field");
     }
 
-    // Out of the fields (the window's keys, while Claude's card takes the message box's place), ←→ flip the pages
-    // whatever is attached.
+    // Out of the fields (the window's keys, which Claude's card over the message box takes), ←→ flip the pages whatever
+    // is attached.
     #[test]
     fn out_of_the_fields_the_arrows_flip_the_pages_whatever_is_attached() {
         let mut cx = TestAppContext::single();
@@ -4423,24 +4568,23 @@ mod layer_tests {
         }
     }
 
-    // While Claude asks, its card takes the message box's place (`-mx-2 -mt-2 mb-2`), with the row at its top.
+    // While Claude asks, the row is at the top of the frame of what it asks and of the box.
     #[test]
-    fn the_ticks_are_at_the_top_of_the_card_that_takes_the_message_box_s_place() {
+    fn the_ticks_are_at_the_top_of_what_is_asked_over_the_message_box() {
         let mut cx = TestAppContext::single();
         let (_root, cx) = paged_with(
             &mut cx,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
-        assert!(cx.debug_bounds("message-box").is_none());
-        let card = cx.debug_bounds("carded-box").expect("the card");
+        let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
         let row = cx.debug_bounds("page-controls").expect("the pages' row");
-        assert_eq!(row.origin, card.origin + point(px(1.), px(1.)));
-        assert_eq!(row.size.width, card.size.width - px(2.));
+        assert_eq!(row.origin, frame.origin);
+        assert_eq!(row.size.width, frame.size.width);
     }
 
-    // 4rtofl/Gasho.GPUI#882: in the one bubble over the card, as over the box.
+    // 4rtofl/Gasho.GPUI#882: in the one bubble over what is asked, as over the box.
     #[test]
-    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_over_the_card_too() {
+    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_over_what_is_asked_too() {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut cx,
@@ -4448,9 +4592,9 @@ mod layer_tests {
         );
         fn over(cx: &mut VisualTestContext, name: &'static str) -> bool {
             cx.run_until_parked();
-            let card = cx.debug_bounds("carded-box").expect("the card");
+            let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
             cx.debug_bounds(name)
-                .is_some_and(|mark| mark.bottom() < card.top() && mark.size.height > px(0.))
+                .is_some_and(|mark| mark.bottom() < frame.top() && mark.size.height > px(0.))
         }
         let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Live)| {
             root.update(cx, |root, cx| {
@@ -4462,12 +4606,7 @@ mod layer_tests {
         };
         assert!(!over(cx, "bubble-state") && !over(cx, "bubble-unsent"));
 
-        change(cx, &|live| live.machines.list[0].connected = false);
-        assert!(over(cx, "bubble-state"), "the working server is offline");
-        change(cx, &|live| {
-            live.machines.list[0].connected = true;
-            live.machines.list[0].sessions[0].pending_inputs = 1;
-        });
+        change(cx, &|live| live.machines.list[0].sessions[0].pending_inputs = 1);
         assert!(over(cx, "bubble-state"), "an input waits");
         change(cx, &|live| {
             live.detail.as_mut().unwrap().error = Some("できない理由".into());
@@ -4517,7 +4656,7 @@ mod layer_tests {
             transcript.turns = None;
             transcript.asked_turns = true;
         });
-        assert_eq!(placeholder(&root, cx), PROMPT_PLACEHOLDER);
+        assert_eq!(placeholder(&root, cx), &*i18n::text(PROMPT_PLACEHOLDER));
     }
 
     // gasho-web's `afterWork`: Codex keeps what is sent while it works until the work is done, and sends it then as the
@@ -4619,7 +4758,7 @@ mod layer_tests {
                 sent.map(|sent| sent.status())
             })
         };
-        assert_eq!(status(&root, cx), Some("送っています…"));
+        assert_eq!(status(&root, cx).as_deref(), Some("送っています…"));
         // It is the work going on: what is sent now goes to it.
         assert!(!sends_new_page(&root, cx));
         assert_eq!(
@@ -4643,7 +4782,7 @@ mod layer_tests {
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(status(&root, cx), Some("作業を始めています…"));
+        assert_eq!(status(&root, cx).as_deref(), Some("作業を始めています…"));
         let drawn = root.read_with(cx, |root, _| *root.detail_ref().unwrap().paging.drawn.borrow());
 
         // Its turn came: its page is in the place of the one sent, which does not come in again.

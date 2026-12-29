@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The app replacing itself (src/self_update.rs), done for real on each machine: with an app that opens no window
+//! The app replacing itself (crates/core/src/self_update.rs), done for real on each machine: with an app that opens no window
 //! (tests/self_update/app.rs), releases answered from 127.0.0.1, and versions that do not start. The conditions are
 //! those of 4rtofl/Gasho.GPUI#778.
 

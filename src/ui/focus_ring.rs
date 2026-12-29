@@ -14,12 +14,15 @@
 //!
 //! The window learns which was pressed last from [`watch_input`], on the element its window draws first.
 
+use std::time::Duration;
+
 use gpui::{
     AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
     FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
-    LayoutId, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, point, px,
-    quad, transparent_black,
+    Keystroke, LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, point, px, quad, transparent_black,
 };
+use web_time::Instant;
 
 use super::theme::alpha;
 use super::theme::{RADIUS_SM, RING};
@@ -37,16 +40,124 @@ enum LastInput {
 
 impl Global for LastInput {}
 
+/// How many times the person did something in the window: pressed a key or a button of the pointer, changed what is in
+/// a field (as an IME does, with no key told of), or dropped something. What would open by itself knows by it whether
+/// they went on to something else.
+#[derive(Default)]
+pub(super) struct Acts(pub(super) usize);
+
+impl Global for Acts {}
+
+/// The person did something in the window ([`Acts`]).
+pub(super) fn acted(cx: &mut App) {
+    cx.default_global::<Acts>().0 += 1;
+}
+
+/// Whether a key held down comes again without being said to be (`is_held`), as under X11.
+pub(super) const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+/// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
+/// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
+pub(super) const GONE_AFTER: Duration = Duration::from_millis(30);
+/// Sooner than this after it went down, X11 has no key come again. One let go of and down again by then was pressed
+/// twice, though the window is told of both at once, as after a frame that took long to draw.
+const REPEATS_FROM: Duration = Duration::from_millis(150);
+
+/// The key pressed last in the window, until it is let go of, a button of the pointer is pressed or the keys go to
+/// another window, and whether the window was last told of it as it was only kept down.
+#[derive(Default)]
+struct Down {
+    key: Option<Keystroke>,
+    /// When it was pressed.
+    since: Option<Instant>,
+    /// When it was said to be let go of, which it is unless it goes down again at once ([`GONE_AFTER`]).
+    going: Option<Instant>,
+    kept: bool,
+    /// No button of the pointer was pressed after it, wherever in the window that was.
+    last: bool,
+}
+
+impl Global for Down {}
+
+/// Whether the key the window is being told of was pressed before, and is only kept down.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn kept_down(cx: &App) -> bool {
+    cx.try_global::<Down>().is_some_and(|down| down.kept)
+}
+
+/// The keys go to another window, which is told of the one down here as it is let go of.
+pub(super) fn keys_gone(cx: &mut App) {
+    cx.default_global::<Down>().key = None;
+}
+
+/// Whether a key was pressed in the window after any button of the pointer. [`by_keyboard`] does not tell: a layer that
+/// occludes the window may leave the rings as they were before a press in it ([`watch_pointer`]).
+pub(super) fn key_pressed_last(cx: &App) -> bool {
+    cx.try_global::<Down>().is_some_and(|down| down.last)
+}
+
+/// A button of the pointer is pressed, wherever in the window that is. The rings are left to [`watch_pointer`].
+pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
+    let down = cx.default_global::<Down>();
+    down.key = None;
+    down.last = false;
+    // The second press of a double click is still of what the first was.
+    if event.click_count < 2 {
+        acted(cx);
+    }
+}
+
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
-/// first, which all it holds is in.
+/// first, which all it holds is in. It does not hear the mouse over what keeps it from what is under it (`occlude`).
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
-    root.capture_any_mouse_down(|_, _, cx| {
+    watch_pointer(root)
+        .capture_key_down(|event, _, cx| {
+            cx.set_global(LastInput::Keyboard);
+            let (key, with_command) = (&event.keystroke, event.keystroke.modifiers.platform);
+            let now = cx.background_executor().now();
+            let down = cx.default_global::<Down>();
+            let passed = |since: Instant| now.saturating_duration_since(since);
+            let repeats = down.since.is_some_and(|since| passed(since) >= REPEATS_FROM);
+            let gone = (down.going.take()).is_some_and(|going| !repeats || passed(going) >= GONE_AFTER);
+            // `is_held` is never set on X11, nor of Esc on macOS, which sets it of a key pressed with ⌘.
+            down.kept = event.is_held || (!with_command && !gone && down.key.as_ref() == Some(key));
+            down.key = Some(key.clone());
+            down.last = true;
+            if !down.kept {
+                down.since = Some(now);
+                acted(cx);
+            }
+        })
+        .capture_key_up(|event, _, cx| {
+            let now = cx.background_executor().now();
+            // Wayland's are said to be held down.
+            let repeats_unsaid = REPEATS_UNSAID && cx.compositor_name() != "Wayland";
+            let down = cx.default_global::<Down>();
+            if down.key.as_ref().is_some_and(|key| key.key == event.keystroke.key) {
+                if repeats_unsaid {
+                    down.going = Some(now);
+                } else {
+                    down.key = None;
+                }
+            }
+        })
+        // macOS tells of no key let go of while ⌘ is down.
+        .on_modifiers_changed(|event, _, cx| {
+            if event.modifiers.platform {
+                cx.default_global::<Down>().key = None;
+            }
+        })
+        // egpui's components keep this for themselves, to draw their outlines.
+        .capture_key_down(egpui::focus::note_key_down)
+}
+
+/// `layer`, keeping what the pointer presses in it, as [`watch_input`] does: a layer that occludes what is under it keeps
+/// the presses in it from the element the window draws first.
+pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
+    layer.capture_any_mouse_down(|event, _, cx| {
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
+        button_pressed(event, cx);
     })
-    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
-    // egpui's components keep this for themselves, to draw their outlines.
-    .capture_key_down(egpui::focus::note_key_down)
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
@@ -377,7 +488,7 @@ pub(super) mod drawn {
         CORNERS.set(Some(corners));
     }
 
-    pub(super) fn last_corners() -> Option<Corners<Pixels>> {
+    pub(in crate::ui) fn last_corners() -> Option<Corners<Pixels>> {
         CORNERS.get()
     }
 
@@ -400,6 +511,7 @@ pub(super) mod drawn {
 
 #[cfg(test)]
 mod tests {
+    use gpui::prelude::FluentBuilder;
     use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, div, point, size};
 
     use super::*;
@@ -529,6 +641,8 @@ mod tests {
     struct Button {
         focus: FocusHandle,
         radius: Pixels,
+        /// Nothing under it is pressed with it, as under a dialog or a menu.
+        over: bool,
     }
 
     impl Render for Button {
@@ -540,17 +654,28 @@ mod tests {
                     .size_20()
                     .rounded(self.radius)
                     .track_focus(&self.focus)
-                    .focus_ring(Some(&self.focus)),
+                    .focus_ring(Some(&self.focus))
+                    .when(self.over, |button| watch_pointer(button).occlude()),
             )
         }
     }
 
     #[test]
     fn the_ring_shows_where_the_keyboard_brought_the_focus_and_not_a_click() {
+        rings_by_the_keyboard_alone(false);
+    }
+
+    #[test]
+    fn a_click_in_what_is_over_the_rest_is_one_too() {
+        rings_by_the_keyboard_alone(true);
+    }
+
+    fn rings_by_the_keyboard_alone(over: bool) {
         let mut app = TestAppContext::single();
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(10.),
+            over,
         });
         let rings = |cx: &mut gpui::VisualTestContext| {
             let before = drawn::times();
@@ -583,6 +708,7 @@ mod tests {
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(9999.),
+            over: false,
         });
         cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
         // Heard only with the focus in the window.

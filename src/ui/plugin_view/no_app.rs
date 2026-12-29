@@ -4,14 +4,18 @@
 
 //! No app parts on the web, which has no wasmtime: a view goes to the next of its parts, and none is ever asked here.
 
+use gasho_gpui::i18n;
+use gasho_gpui::plugin_host::Now;
 use gasho_gpui::plugin_views::ViewOpen;
 use gasho_gpui::state::HubToClient;
-use gpui::Context;
+use gpui::{App, Context, Entity};
 use serde_json::Value;
 
 use super::super::Root;
+use super::view::PluginView;
 
-const NOT_HERE: &str = "この画面では、プラグインの app の部分を動かせません。";
+/// Why no app part runs, by its id.
+const NOT_HERE: &str = "plugins-part-not-here";
 
 #[derive(Default)]
 pub(super) struct Apps;
@@ -29,8 +33,12 @@ impl Apps {
 }
 
 impl Root {
-    pub(super) fn app_parts_changed(&mut self) -> Vec<String> {
+    pub(super) fn app_parts_changed(&mut self, _: &mut Context<Self>) -> Vec<String> {
         Vec::new()
+    }
+
+    pub(super) fn app_part_ended(&self, _: &Entity<PluginView>, _: &App) -> bool {
+        false
     }
 
     pub(super) fn render_app_part(
@@ -39,9 +47,10 @@ impl Root {
         _instance: &str,
         _n: u64,
         _open: &ViewOpen,
+        _told: Option<(Now, Vec<String>)>,
         _: &mut Context<Self>,
     ) -> Result<(), String> {
-        Err(NOT_HERE.into())
+        Err(i18n::text(NOT_HERE).into())
     }
 
     pub(super) fn app_part_event(
@@ -52,6 +61,6 @@ impl Root {
         _event: Value,
         cx: &mut Context<Self>,
     ) {
-        self.plugin_event_said(instance, n, Err(NOT_HERE.into()), cx);
+        self.plugin_event_said(instance, n, Err(i18n::text(NOT_HERE).into()), cx);
     }
 }

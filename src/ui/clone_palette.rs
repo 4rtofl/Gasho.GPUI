@@ -14,9 +14,10 @@
 //! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
 //! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -27,10 +28,11 @@ use gasho_gpui::cloneable::{CloneableRepos, matching_repos};
 use gasho_gpui::folders::{
     PickedRepo, PlaceWhy, child_path, daemon_at_least, folder_name_problem, place_choices, typed_repo,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
 };
 
@@ -38,22 +40,33 @@ use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Slots, Timin
 use super::dialogs::{BACKDROP, Dialog, MODAL_PRIORITY};
 use super::enter;
 use super::icons::icon;
-use super::input::TextInput;
+use super::input::{Placeholder, TextInput};
 use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
-    SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
+    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG,
+    RED_300, RED_400, SUBTLE_FG, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border, is_light,
 };
 use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
-pub(super) const ACCENT: u32 = EMERALD_400;
-/// The steps under the list.
-pub(super) const STEPS: [&str; 4] = ["リポジトリ", "置き場所", "名前", "clone"];
-const TYPE_TO_CLONE: &str = "owner/name か URL を入れると、そのまま clone できます。";
+pub(super) const ACCENT: Shade = EMERALD_400;
+
+/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`). Light's
+/// neutral-600 has too little contrast for words: they are neutral-500 there.
+pub(super) fn dimmed() -> Rgba {
+    if is_light() { SUBTLE_FG() } else { NEUTRAL_600() }
+}
+
+/// The steps under the list, by the ids of their names.
+pub(super) const STEPS: [&str; 4] = [
+    "clone-step-repo",
+    "clone-step-place",
+    "clone-step-name",
+    "clone-step-clone",
+];
 /// While the repositories are read: the widths of the two lines of each of the four rows of the skeleton.
 pub(super) const SKELETON_WIDTHS: [[f32; 2]; 4] = [[0.46, 0.72], [0.38, 0.60], [0.52, 0.66], [0.34, 0.54]];
 
@@ -181,24 +194,24 @@ impl Step {
     }
 
     /// What the box says while it is empty.
-    pub(super) fn placeholder(&self) -> &'static str {
-        match self {
-            Self::Repo => "clone するリポジトリ（owner/name か URL）",
-            Self::Place { .. } => "置くフォルダーを探すか、/ から始まるパスを入れる",
-            _ => "フォルダーの名前",
-        }
+    pub(super) fn placeholder(&self) -> Placeholder {
+        Placeholder::Text(match self {
+            Self::Repo => "clone-search-repo",
+            Self::Place { .. } => "clone-search-place",
+            _ => "clone-search-name",
+        })
     }
 
     /// What the box says once the clone has started.
-    pub(super) fn status(&self) -> &str {
+    pub(super) fn status(&self) -> Cow<'_, str> {
         match self {
-            Self::Running { registering: false, .. } => "clone しています",
-            Self::Running { registering: true, .. } => "登録しています",
-            Self::Done { .. } => "終わりました",
-            Self::Failed { .. } => "clone できませんでした",
-            Self::Unregistered { .. } => "登録できませんでした",
-            Self::Lost { unfinished, .. } => &unfinished.title,
-            _ => "",
+            Self::Running { registering: false, .. } => i18n::text("clone-status-cloning"),
+            Self::Running { registering: true, .. } => i18n::text("clone-status-registering"),
+            Self::Done { .. } => i18n::text("clone-status-done"),
+            Self::Failed { .. } => i18n::text("clone-failed"),
+            Self::Unregistered { .. } => i18n::text("clone-status-not-registered"),
+            Self::Lost { unfinished, .. } => unfinished.title.as_str().into(),
+            _ => "".into(),
         }
     }
 }
@@ -267,43 +280,33 @@ impl ClonePalette {
 /// What is said when the answer of the clone (or with `registering`, the registration) of `path` cannot come: the
 /// connection to gasho-hub was lost, or with `daemon_gone`, the working server's.
 fn unfinished(path: &str, registering: bool, daemon_gone: bool) -> Unfinished {
-    let between = if daemon_gone {
-        " working server と Gasho サーバーの"
-    } else {
-        " Gasho サーバーとの"
+    let (title, reason, hint) = match (registering, daemon_gone) {
+        (true, false) => (
+            "clone-lost-registering",
+            "clone-lost-registering-hub",
+            "clone-lost-registering-hint",
+        ),
+        (true, true) => (
+            "clone-lost-registering",
+            "clone-lost-registering-server",
+            "clone-lost-registering-server-hint",
+        ),
+        (false, false) => (
+            "clone-lost-cloning",
+            "clone-lost-cloning-hub",
+            "clone-lost-cloning-hint",
+        ),
+        (false, true) => (
+            "clone-lost-cloning",
+            "clone-lost-cloning-server",
+            "clone-lost-cloning-server-hint",
+        ),
     };
-    if registering {
-        Unfinished {
-            title: "clone できましたが、登録できたか分かりません".into(),
-            path: path.into(),
-            reason: format!("登録の途中で{between}接続が切れました。"),
-            hint: format!(
-                "サイドバーの一覧に出ないときは、{}{}",
-                if daemon_gone {
-                    "working server がつながってから、"
-                } else {
-                    ""
-                },
-                trial::REGISTER_HINT
-            ),
-        }
-    } else {
-        Unfinished {
-            title: "clone できたか分かりません".into(),
-            path: path.into(),
-            reason: format!(
-                "clone の途中で{between}接続が切れました。working server では clone が続いていることがあります。"
-            ),
-            hint: format!(
-                "clone が終わると、このフォルダーができます。{}{}",
-                if daemon_gone {
-                    "working server がつながったら、"
-                } else {
-                    ""
-                },
-                trial::REGISTER_HINT
-            ),
-        }
+    Unfinished {
+        title: i18n::text(title).into(),
+        path: path.into(),
+        reason: i18n::text(reason).into(),
+        hint: i18n::text_with(hint, [("register", trial::register_hint().into())]),
     }
 }
 
@@ -313,12 +316,12 @@ pub(super) fn can_clone(m: &MachineInfo) -> bool {
 }
 
 /// Why a working server cannot clone now (`cannotCloneWhy`).
-fn cannot_clone_why(m: &MachineInfo) -> &'static str {
-    if m.connected {
-        "gasho-daemon が 0.10.0 より古い"
+fn cannot_clone_why(m: &MachineInfo) -> Cow<'static, str> {
+    i18n::text(if m.connected {
+        "clone-server-old"
     } else {
-        "オフライン"
-    }
+        "common-offline"
+    })
 }
 
 /// The folders Gasho knows on a working server: those Claude Code trusts, and its registered repositories and their
@@ -334,9 +337,9 @@ fn known(m: &MachineInfo, path: &str) -> bool {
 
 fn place_why(why: PlaceWhy, count: usize) -> String {
     match why {
-        PlaceWhy::Repos => format!("登録したリポジトリが {count} つあるフォルダー"),
-        PlaceWhy::Holder => format!("信頼しているフォルダーが {count} つあるフォルダー"),
-        PlaceWhy::Trusted => "Claude Code が信頼しているフォルダー".into(),
+        PlaceWhy::Repos => i18n::text_with("clone-place-repos", [("count", i18n::plain(count))]),
+        PlaceWhy::Holder => i18n::text_with("clone-place-holder", [("count", i18n::plain(count))]),
+        PlaceWhy::Trusted => i18n::text("clone-place-trusted").into(),
     }
 }
 
@@ -524,14 +527,11 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
         rows.push(boxed(
             "none",
             Tone::Plain,
-            "clone できる working server がありません",
-            vec![(
-                "接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。".into(),
-                false,
-            )],
+            i18n::text("clone-no-server"),
+            vec![(i18n::text("clone-no-server-note").into(), false)],
         ));
         if !machines.is_empty() {
-            rows.push(head("servers", "working server"));
+            rows.push(head("servers", i18n::text("clone-servers")));
         }
         for m in machines {
             rows.push(Row::Item(Box::new(Item {
@@ -554,7 +554,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 repo_item(
                     "typed".into(),
                     typed.clone(),
-                    Some("入れたとおりに clone します".into()),
+                    Some(i18n::text("clone-repo-typed").into()),
                     None,
                 )
             };
@@ -562,9 +562,9 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 rows.extend(typed.as_ref().map(typed_row));
                 rows.push(Row::Head {
                     key: "mine".into(),
-                    label: "GitHub のあなたのリポジトリ".into(),
+                    label: i18n::text("clone-repos-mine").into(),
                     server: false,
-                    right: Some("読み込んでいます".into()),
+                    right: Some(i18n::text("clone-repos-loading").into()),
                     dim: false,
                 });
                 for (i, widths) in SKELETON_WIDTHS.iter().enumerate() {
@@ -578,18 +578,21 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 rows.push(boxed(
                     "listfail",
                     Tone::Plain,
-                    "候補を取れませんでした",
-                    vec![(TYPE_TO_CLONE.into(), false), (error.clone(), true)],
+                    i18n::text("clone-repos-failed"),
+                    vec![
+                        (i18n::text("clone-repos-failed-hint").into(), false),
+                        (error.clone(), true),
+                    ],
                 ));
             } else {
                 let shown = matching_repos(&cloneable.repos, query);
                 rows.push(head(
                     "mine",
-                    if query.trim().is_empty() {
-                        "GitHub のあなたのリポジトリ"
+                    i18n::text(if query.trim().is_empty() {
+                        "clone-repos-mine"
                     } else {
-                        "一致するリポジトリ"
-                    },
+                        "clone-repos-matching"
+                    }),
                 ));
                 rows.extend(typed.as_ref().map(typed_row));
                 for r in &shown {
@@ -607,11 +610,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     ));
                 }
                 if typed.is_none() && shown.is_empty() {
-                    rows.push(note(
-                        "nomatch",
-                        format!("一致するリポジトリがありません。{TYPE_TO_CLONE}"),
-                        false,
-                    ));
+                    rows.push(note("nomatch", i18n::text("clone-repos-no-match"), false));
                 }
             }
         }
@@ -625,7 +624,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             if typed.starts_with('/') {
                 let trimmed = typed.trim_end_matches('/');
                 let path = if trimmed.is_empty() { "/" } else { trimmed };
-                rows.push(head("typed", "入れたフォルダー"));
+                rows.push(head("typed", i18n::text("clone-place-typed")));
                 for m in &usable {
                     let picked = place(m, path.to_owned());
                     rows.push(Row::Item(Box::new(Item {
@@ -669,18 +668,21 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 }
             }
             if offered == 0 && !typed.starts_with('/') {
-                rows.push(note(
-                    "noplace",
-                    "一致するフォルダーがありません。/ から始まるパスを入れると、そのフォルダーに clone できます。",
-                    false,
-                ));
+                rows.push(note("noplace", i18n::text("clone-place-no-match"), false));
             }
             for m in machines.iter().filter(|m| !can_clone(m)) {
                 rows.push(Row::Head {
                     key: format!("off:{}", m.id),
                     label: m.name.clone(),
                     server: true,
-                    right: Some(format!("{}のため、いまは clone できません", cannot_clone_why(m))),
+                    right: Some(
+                        i18n::text(if m.connected {
+                            "clone-place-server-old"
+                        } else {
+                            "clone-place-server-offline"
+                        })
+                        .into(),
+                    ),
                     dim: true,
                 });
             }
@@ -690,16 +692,19 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             let target = child_path(&place.path, name);
             let m = machines.iter().find(|m| m.id == place.machine);
             let problem = match m {
-                Some(m) if can_clone(m) => folder_name_problem(name).map(str::to_owned).or_else(|| {
-                    known(m, &target).then(|| "このフォルダーはもうあります。別の名前にしてください。".to_owned())
-                }),
-                _ => Some(format!(
-                    "{} では、いま clone できません（{}）。置き場所を選び直してください。",
-                    place.machine_name,
-                    m.map_or("オフライン", cannot_clone_why)
+                Some(m) if can_clone(m) => folder_name_problem(name)
+                    .or_else(|| known(m, &target).then(|| i18n::text("clone-name-taken")))
+                    .map(String::from),
+                _ => Some(i18n::text_with(
+                    if m.is_some_and(|m| m.connected) {
+                        "clone-name-server-old"
+                    } else {
+                        "clone-name-server-offline"
+                    },
+                    [("server", place.machine_name.as_str().into())],
                 )),
             };
-            rows.push(head("at", "clone する場所"));
+            rows.push(head("at", i18n::text("clone-name-at")));
             let pre = if place.path == "/" {
                 "/".to_owned()
             } else {
@@ -713,7 +718,13 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 accent: problem.is_none(),
                 mono: true,
                 pre: Some(pre),
-                sub: Some(format!("{} を {} に clone します", repo.label, place.machine_name)),
+                sub: Some(i18n::text_with(
+                    "clone-name-does",
+                    [
+                        ("repo", repo.label.as_str().into()),
+                        ("server", place.machine_name.as_str().into()),
+                    ],
+                )),
                 action: start,
                 ..Item::new("target", icon, if name.is_empty() { "…" } else { name })
             })));
@@ -754,21 +765,17 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             rows.push(Row::Stage {
                 key: "register".into(),
                 state: s2,
-                label: "サイドバーに出るように登録".into(),
+                label: i18n::text("clone-stage-register").into(),
                 mono: false,
                 since: None,
             });
             if matches!(step, Step::Running { .. }) {
-                rows.push(note(
-                    "wait",
-                    "大きいリポジトリでは最長 10 分かかります。終わるまで、この画面は閉じられません。",
-                    false,
-                ));
+                rows.push(note("wait", i18n::text("clone-stage-wait"), false));
             }
             let close = || {
                 Row::Item(Box::new(Item {
                     action: Some(Action::Close),
-                    ..Item::new("close", Icon::X, "閉じる")
+                    ..Item::new("close", Icon::X, i18n::text("common-close"))
                 }))
             };
             match step {
@@ -778,7 +785,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(Row::Item(Box::new(Item {
                         accent: true,
                         action: Some(start),
-                        ..Item::new("start", Icon::Go, "ここでセッションを始める")
+                        ..Item::new("start", Icon::Go, i18n::text("clone-done-start"))
                     })));
                     rows.push(close());
                 }
@@ -786,13 +793,13 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(boxed(
                         "failed",
                         Tone::Red,
-                        "clone できませんでした",
+                        i18n::text("clone-failed"),
                         vec![(error.clone(), true)],
                     ));
                     let again = Action::Again(repo.clone());
                     rows.push(Row::Item(Box::new(Item {
                         action: Some(again),
-                        ..Item::new("again", Icon::Repo, "リポジトリを選び直す")
+                        ..Item::new("again", Icon::Repo, i18n::text("clone-failed-again"))
                     })));
                     rows.push(close());
                 }
@@ -800,14 +807,14 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(boxed(
                         "unregistered",
                         Tone::Amber,
-                        "clone できましたが、登録できませんでした",
+                        i18n::text("clone-not-registered"),
                         vec![(path.clone(), true), (error.clone(), false)],
                     ));
                     let register = Action::Register(repo.clone(), place.clone(), path.clone());
                     rows.push(Row::Item(Box::new(Item {
                         accent: true,
                         action: Some(register),
-                        ..Item::new("register", Icon::Go, "もう一度登録する")
+                        ..Item::new("register", Icon::Go, i18n::text("clone-not-registered-again"))
                     })));
                     rows.push(close());
                 }
@@ -1129,7 +1136,7 @@ impl Root {
             },
             other => other,
         };
-        let live = self.live_mut().ok_or_else(|| NOT_CONNECTED.to_owned())?;
+        let live = self.live_mut().ok_or_else(|| not_connected().into_owned())?;
         live.send(&command).map(|()| request_id).map_err(|e| e.to_string())
     }
 
@@ -1165,7 +1172,7 @@ impl Root {
         let read = if result.ok {
             Ok(result.cloneable.clone().unwrap_or_default())
         } else {
-            Err(result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()))
+            Err((result.error.clone()).unwrap_or_else(|| i18n::text("common-not-loaded").into()))
         };
         if live.cloneable.answered(request_id, read, Instant::now()) {
             cx.notify();
@@ -1206,7 +1213,7 @@ impl Root {
                     error: result
                         .error
                         .clone()
-                        .unwrap_or_else(|| "clone できませんでした。".into()),
+                        .unwrap_or_else(|| i18n::text("clone-failed-unknown").into()),
                 },
                 Some(cloned) => match self.register_cloned(repo, place, cloned) {
                     // As gasho-web's: the folder it goes to, while it is registered.
@@ -1238,7 +1245,7 @@ impl Root {
                 repo,
                 place,
                 path,
-                error: result.error.clone().unwrap_or_else(|| "原因が分かりません。".into()),
+                error: (result.error.clone()).unwrap_or_else(|| i18n::text("clone-not-registered-unknown").into()),
             }
         };
         if let Some(d) = self.clone_palette_mut() {
@@ -1366,10 +1373,7 @@ pub(super) fn render(
         .py(px(10.))
         .child(icon("search", 18., MUTED_FG()));
     if let Some(repo) = &repo_chip {
-        let back = in_input.then(|| {
-            let repo = repo.clone();
-            ("リポジトリを選び直す", Action::Again(repo))
-        });
+        let back = in_input.then(|| Action::Again(repo.clone()));
         top = top.child(chip(
             "clone-palette-chip-repo",
             repo.label.clone(),
@@ -1381,7 +1385,7 @@ pub(super) fn render(
     }
     if let (Some(place), Some(repo)) = (&place_chip, &repo_chip) {
         let name = place.path.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
-        let back = in_input.then(|| ("置き場所を選び直す", Action::PickRepo(repo.clone())));
+        let back = in_input.then(|| Action::PickRepo(repo.clone()));
         top = top.child(chip(
             "clone-palette-chip-place",
             format!("…/{name}"),
@@ -1410,7 +1414,7 @@ pub(super) fn render(
                 .flex_1()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(d.step.status().to_owned()),
+                .child(d.step.status().into_owned()),
         )
     };
 
@@ -1482,10 +1486,10 @@ pub(super) fn render(
                             b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
                         .when(!now, |b| {
-                            b.text_color(rgb(if done { MUTED_FG() } else { NEUTRAL_600() }))
+                            b.text_color(rgb(if done { MUTED_ON_GRAY() } else { dimmed() }))
                         })
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
-                        .child(*label),
+                        .child(i18n::text(label)),
                 )
         }));
 
@@ -1554,7 +1558,7 @@ fn chip(
     id: &'static str,
     label: String,
     title: String,
-    back: Option<(&'static str, Action)>,
+    back: Option<Action>,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1573,13 +1577,13 @@ fn chip(
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .font_family(MONO)
         .tw_text_xs()
         .when(has_back, |b| b.pl(px(10.)).pr_1())
         .when(!has_back, |b| b.px(px(10.)))
         .child(div().min_w_0().truncate().child(label))
-        .when_some(back, |b, (_label, action)| {
+        .when_some(back, |b, action| {
             let by_key = action.clone();
             b.child(
                 div()
@@ -1626,7 +1630,7 @@ fn row_icon(icon_name: &'static str, accent: bool, on: bool, key: &str) -> impl 
     let (color, ground) = match (accent, on) {
         (true, false) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x1a)),
         (true, true) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x33)),
-        (false, false) => (MUTED_FG(), SURFACE_RAISED()),
+        (false, false) => (MUTED_FG(), HIGHLIGHT()),
         (false, true) => (MUTED_FG(), SURFACE_HOVER()),
     };
     let ground: gpui::Hsla = ground.into();
@@ -1673,13 +1677,13 @@ fn render_row(
             let key = key.clone();
             let dim = *dim;
             let mut heading = SpotlightSearchHeading::new(label.clone())
-                .colors(move |c| c.text = rgb(if dim { NEUTRAL_600() } else { MUTED_FG() }).into())
+                .colors(move |c| c.text = rgb(if dim { dimmed() } else { MUTED_FG() }).into())
                 .metrics(|m| {
                     m.padding_x = px(12.);
                     m.weight = FontWeight::NORMAL;
                 });
             if *server {
-                heading = heading.leading(icon("server", 13., rgb(if dim { NEUTRAL_600() } else { MUTED_FG() })));
+                heading = heading.leading(icon("server", 13., rgb(if dim { dimmed() } else { MUTED_FG() })));
             }
             if let Some(right) = right {
                 heading = heading.trailing(div().text_color(MUTED_FG()).child(right.clone()));
@@ -1706,7 +1710,7 @@ fn render_row(
             // A long path loses the folders it is in first: the folder's own name stays.
             let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
                 .when_some(pre.clone(), |b, pre| {
-                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
+                    b.child(div().min_w_0().truncate().text_color(MUTED_ON_GRAY()).child(pre))
                 })
                 .child(
                     div()
@@ -1723,7 +1727,7 @@ fn render_row(
                 .colors(|c| {
                     c.title = FOREGROUND().into();
                     c.title_selected = FOREGROUND().into();
-                    c.description = MUTED_FG().into();
+                    c.description = MUTED_ON_GRAY().into();
                 })
                 .metrics(|m| {
                     m.padding_x = px(12.);
@@ -1746,7 +1750,7 @@ fn render_row(
                 );
             }
             if let Some(right) = right {
-                line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
+                line = line.trailing(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(right.clone()));
             }
             if let Some(action) = action.clone() {
                 let root = cx.entity().downgrade();
@@ -1840,7 +1844,7 @@ fn render_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(RADIUS_LG))
-                        .bg(SURFACE_RAISED())
+                        .bg(HIGHLIGHT())
                         .child(mark),
                 )
                 .child(text_13(div().flex_1().min_w_0().truncate(), *mono).child(label.clone()))
@@ -1879,7 +1883,7 @@ fn render_row(
             let (edge, ground, text) = match tone {
                 Tone::Red => (alpha(rgb(RED_400), 0x4d), alpha(rgb(RED_400), 0x1a), rgb(RED_300)),
                 Tone::Amber => (alpha(rgb(AMBER), 0x4d), alpha(rgb(AMBER), 0x1a), rgb(AMBER_300)),
-                Tone::Plain => (border(), SURFACE_RAISED(), FOREGROUND()),
+                Tone::Plain => (border(), HIGHLIGHT(), FOREGROUND()),
             };
             let plain = *tone == Tone::Plain;
             let key = key.clone();
@@ -1903,7 +1907,7 @@ fn render_row(
                     div()
                         .tw_text_xs()
                         .when(*mono, |b| b.font_family(MONO))
-                        .when(!*mono || plain, |b| b.text_color(MUTED_FG()))
+                        .when(!*mono || plain, |b| b.text_color(MUTED_ON_GRAY()))
                         .child(line.clone())
                 }))
                 .into_any_element()

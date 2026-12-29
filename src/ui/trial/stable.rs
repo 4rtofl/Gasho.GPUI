@@ -4,26 +4,36 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
+use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
-    StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
+use super::super::anim::Hovered;
 use super::super::conversation_pick::TextPicks;
-use super::super::dialogs::Menu;
+use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::files_panel::Files;
+use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
+use super::super::launcher::Drawn;
+use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidePanel, SidebarState, dock_panel, sidebar, tooltip};
+use super::super::{
+    Detail, Launcher, Live, Root, Route, Screen, SidePanel, SidebarState, dock_panel, sidebar, tooltip,
+};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -31,7 +41,7 @@ pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
 }
 
 /// No message is kept to send later (scheduled-messages): nothing over the box.
-pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail, _carded: bool) -> bool {
+pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
     false
 }
 
@@ -39,7 +49,6 @@ pub(in crate::ui) fn scheduled_messages(
     _: &MachineInfo,
     _: &SessionInfo,
     _: &Detail,
-    _carded: bool,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
@@ -72,15 +81,16 @@ pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<
 }
 
 /// Where the clone's screen says a repository it could not register can be.
-pub(in crate::ui) const REGISTER_HINT: &str =
-    "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
+pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
+    i18n::text("app-register-folder-in-menu")
+}
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
-        .tooltip(tooltip::text("リポジトリを clone"))
+        .tooltip(tooltip::text(i18n::text("sidebar-clone")))
         .on_click(cx.listener(|this, _, window, cx| {
             this.close_drawer(cx);
             this.open_clone(window, cx);
@@ -107,6 +117,10 @@ pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
 }
 
 pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
+
+pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarState, _: &FocusHandle) -> bool {
+    false
+}
 
 pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
     None
@@ -141,6 +155,84 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
 }
 
+/// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
+pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+    None
+}
+
+/// …wherever it is…
+pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
+    false
+}
+
+/// …an image of a reply neither…
+pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+    None
+}
+
+/// …nor is one waited for…
+pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_encodings_told(_: &mut Root, _: &mut Context<Root>) {}
+
+/// …so every answer is shown…
+pub(in crate::ui) fn file_answer_passed_over(_: &mut Root, _: Option<&FileContent>, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// …or picked…
+pub(in crate::ui) fn move_file_encodings(_: &mut Files, _machine: &str, _from: &str, _to: &str) {}
+
+pub(in crate::ui) fn forget_file_encoding(_: &mut Files, _machine: &str, _session_id: &str, _path: &str) {}
+
+/// …so any text shown is UTF-8…
+pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
+    false
+}
+
+/// …what is not is not shown, for the reason every file has…
+pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<Cow<'static, str>> {
+    None
+}
+
+/// …no field takes the keys…
+pub(in crate::ui) fn file_encoding_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+/// …and the file's line has nothing of it.
+pub(in crate::ui) fn file_encoding_in_line(
+    _: &Files,
+    _offered: bool,
+    _online: bool,
+    _: &Context<Root>,
+) -> Vec<AnyElement> {
+    Vec::new()
+}
+
+/// The file the files panel shows is in one color (no code-highlight)…
+#[derive(Default)]
+pub(in crate::ui) struct FileColors;
+
+impl FileColors {
+    pub(in crate::ui) fn draw(&self, _path: &str, _: &SharedString, _: &Context<Root>) {}
+
+    pub(in crate::ui) fn lines_from(&self, _first: usize, drawn: PickText) -> PickText {
+        drawn
+    }
+
+    pub(in crate::ui) fn pause(&self) {}
+}
+
+/// …as is a code block.
+pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
+    mono_text(text)
+}
+
+pub(in crate::ui) fn share_code_colors(_: &FileColors, _: &mut Detail) {}
+
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
 /// picked…
 pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
@@ -152,12 +244,19 @@ pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<
     super::super::theme::of_plugins(plugins)
 }
 
+/// Every theme is drawn as a dark one, a light theme plugin too.
+pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
+    false
+}
+
 /// 設定 › 表示 has no themes to pick from.
 pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "";
+pub(in crate::ui) fn theme_words() -> String {
+    String::new()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
 pub(in crate::ui) fn plugin_status(
@@ -167,6 +266,24 @@ pub(in crate::ui) fn plugin_status(
 ) -> Vec<(String, Tone)> {
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: there are no views of the plugins (no wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description").into()
+}
+
+/// 設定 › 表示 has no languages to pick from (no display-language).
+pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
 }
 
 /// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…
@@ -269,4 +386,113 @@ pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Cont
 /// Each message the person sent is as it is written.
 pub(in crate::ui) fn comments_sent(_key: &str, _text: &str, _: &TextPicks, _scale: f32) -> Option<AnyElement> {
     None
+}
+
+/// The launch form offers no orchestration, whatever the working server takes (no orchestration)…
+pub(in crate::ui) fn launch_options(_: &Live, _: &Launcher, _: &MachineInfo, _: &Drawn) -> Option<Div> {
+    None
+}
+
+/// …which Tab does not come to…
+pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo) -> Vec<(Stop, bool)> {
+    Vec::new()
+}
+
+/// …and its launch asks for none.
+pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
+    None
+}
+
+/// The menu of a 「＋」 has only its agents and accounts (no orchestration).
+pub(in crate::ui) fn launch_menu_action(_: &MachineInfo, _key: &str) -> Option<MenuAction> {
+    None
+}
+
+pub(in crate::ui) fn launch_menu_item(_: &MachineInfo, _lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    None
+}
+
+/// The settings have no 「オーケストレーション」 (no orchestration), whatever gasho-hub keeps of it: no cards, no fields
+/// and nothing dragged in them.
+pub(in crate::ui) fn orchestration_summary(_: &Live) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn orchestration_cards(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn orchestration_fields(_: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn release_candidate(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
+
+/// No session asks who goes on for it, nor says which model its work went on from (no orchestration).
+pub(in crate::ui) fn asks_handoff(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn handoff_card(
+    _: &MachineInfo,
+    _: &SessionInfo,
+    _: &Detail,
+    _tall: Pixels,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool, _tall: Pixels) -> Option<AnyElement> {
+    None
+}
+
+/// The settings are a screen (no settings-modal), its sections in cards…
+pub(in crate::ui) const SETTINGS_MODAL: bool = false;
+
+/// …which is gone to as the others are…
+pub(in crate::ui) fn go_over(_: &mut Root, _: &Route, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings)
+}
+
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow
+}
+
+/// …and never over them.
+pub(in crate::ui) fn settings_modal_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn sync_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn escape_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// Nor is there a category of all the agents' defaults: each has its own.
+pub(in crate::ui) fn default_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn model_picker_key(_: &mut Root, _key: &str, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }

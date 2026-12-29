@@ -106,7 +106,7 @@ impl TextInput {
     fn edited_held(&mut self, cx: &mut Context<Self>) {
         self.layout = None;
         self.visual_line = None;
-        cx.emit(InputEvent::Edited);
+        self.edited(cx);
         self.changed(cx);
     }
 }

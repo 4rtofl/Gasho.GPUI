@@ -6,17 +6,18 @@
 //! remove and set), and the plugins of GashoPlugins' catalog by genre (to search and add). What a plugin's web part and
 //! daemon part do is not run here: this app only manages them (4rtofl/Gasho.GPUI#53).
 
-use crate::ui::theme::SURFACE;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{SURFACE, rgb};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
     self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected, result_lost};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -27,7 +28,7 @@ use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::devices::{note, row};
 use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::select::{OnPick, SelectOption, select};
 use super::settings::Settings;
 use super::tab_stops::Stops;
@@ -60,13 +61,13 @@ impl Op {
         }
     }
 
-    pub(super) fn failure(self) -> &'static str {
-        match self {
-            Self::Enable | Self::Setting => "変えられませんでした。",
-            Self::Put => "入れられませんでした。",
-            Self::Update => "更新できませんでした。",
-            Self::Remove => "外せませんでした。",
-        }
+    pub(super) fn failure(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Enable | Self::Setting => "common-not-changed",
+            Self::Put => "plugins-not-installed-now",
+            Self::Update => "plugins-not-updated",
+            Self::Remove => "plugins-not-removed",
+        })
     }
 }
 
@@ -122,7 +123,7 @@ pub(super) struct Plugins {
 impl Plugins {
     pub(super) fn new(cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", "名前・できることで探す", cx)
+            TextInput::new(false, "", Placeholder::Text("plugins-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -161,17 +162,17 @@ impl Plugins {
     pub(super) fn connection_lost(&mut self) {
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
+            let finished = self.finish(&request_id, false, Some(result_lost().into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, RESULT_LOST.into());
+                self.errors.insert(plugin, result_lost().into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
                 self.setting_errors
-                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
+                    .insert((plugin.clone(), asked.key), result_lost().into());
             }
         }
         self.leave();
@@ -221,7 +222,7 @@ impl Plugins {
             .as_mut()
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
         if !ok && !in_all {
-            let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
+            let error = why.unwrap_or_else(|| pending.op.failure().into());
             self.fail(&plugin, pending.op, error.into());
         } else if let Some(asked) = self.setting_sent.remove(&plugin)
             && let Some(typed) = asked.typed
@@ -292,15 +293,15 @@ impl Root {
             return None;
         };
         if live.send(&build(request_id.clone())).is_err() {
-            return Some(Err(NOT_CONNECTED.into()));
+            return Some(Err(not_connected().into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
         let timeout = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                const NO_ANSWER: &str = "応答がありませんでした。";
-                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
+                let no_answer = i18n::text("common-no-reply").into();
+                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(no_answer)) {
                     this.plugin_free(&plugin, op, cx);
                 }
             })
@@ -509,7 +510,7 @@ impl Root {
             self.plugins.setting_sent.insert(plugin.to_owned(), asked);
             // Not `plugin_command`: why the plugin was not removed stays on its card.
             if let Some(Err(e)) = self.send_plugin_command(plugin, Op::Setting, build, cx) {
-                let error = format!("{}{e}", Op::Setting.failure());
+                let error = plugin::failed_why(&Op::Setting.failure(), &e.to_string());
                 self.plugins.fail(plugin, Op::Setting, error.into());
             }
         }
@@ -774,8 +775,18 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
 /// What 「すべて更新」 says: how many it can update, or which one it is updating.
 pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool) {
     match (plugins.all.as_ref()).and_then(|all| all.progress().or_else(|| all.waiting())) {
-        Some((index, total, target)) => (format!("更新しています（{index}/{total}）：{}", target.name), true),
-        None => (format!("すべて更新（{count}）"), false),
+        Some((index, total, target)) => {
+            let args = [
+                ("index", i18n::plain(index)),
+                ("total", i18n::plain(total)),
+                ("name", target.name.as_str().into()),
+            ];
+            (i18n::text_with("plugins-updating-all", args), true)
+        }
+        None => (
+            i18n::text_with("plugins-update-all", [("count", i18n::plain(count))]),
+            false,
+        ),
     }
 }
 
@@ -800,36 +811,39 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
             div()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("Gasho サーバーに入っているプラグインです。"),
+                .child(i18n::text("plugins-on-server")),
         );
     };
     catalog.error.as_ref().map(|error| {
-        div()
-            .tw_text_xs()
-            .text_color(rgb(RED_400))
-            .child(format!("一覧を読めませんでした：{error}"))
+        div().tw_text_xs().text_color(rgb(RED_400)).child(i18n::text_with(
+            "plugins-catalog-failed",
+            [("why", error.as_str().into())],
+        ))
     })
 }
 
-/// Whether the screen tells that `info`'s web part is not run here: it has one, it is not built into this app, and this
-/// app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
+/// Whether the screen tells that what `info` adds to the screens does not run here: it has a web part, or views of plugin
+/// API 2 that this app does not draw ([`gasho_gpui::trial::misses_plugin_views`]), it is not built into this app, and
+/// this app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
-    info.manifest.web.is_some()
+    (info.manifest.web.is_some() || gasho_gpui::trial::misses_plugin_views(info))
         && !super::builtin_plugins::is_builtin(&info.id)
         && !gasho_gpui::trial::draws_plugin_views(info)
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
-pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, gpui::Rgba, Rgba) {
-    let muted = MUTED_FG();
-    match state {
-        Some(PluginDaemonState::Running) => (Some("動いている"), rgb(EMERALD_400), rgb(EMERALD_400)),
-        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), rgb(AMBER_400), rgb(AMBER_400)),
-        Some(PluginDaemonState::Failed) => (Some("失敗"), rgb(RED_400), rgb(RED_400)),
-        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
-        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-    }
+pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<Cow<'static, str>>, gpui::Rgba, Rgba) {
+    let words = state
+        .filter(|s| *s != PluginDaemonState::Unknown)
+        .map(PluginDaemonState::label);
+    let (color, dot) = match state {
+        Some(PluginDaemonState::Running) => (rgb(EMERALD_400), rgb(EMERALD_400)),
+        Some(PluginDaemonState::Old) => (rgb(AMBER_400), rgb(AMBER_400)),
+        Some(PluginDaemonState::Failed) => (rgb(RED_400), rgb(RED_400)),
+        Some(PluginDaemonState::Stopped | PluginDaemonState::Off) => (MUTED_FG(), MUTED_FG()),
+        Some(PluginDaemonState::Offline | PluginDaemonState::Unknown) | None => (MUTED_FG(), alpha(MUTED_FG(), 0x80)),
+    };
+    (words, color, dot)
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
@@ -1021,7 +1035,7 @@ fn setting_row(
                     div()
                         .text_size(px(11.))
                         .text_color(MUTED_FG())
-                        .child("すべての端末で共通の設定"),
+                        .child(i18n::text("plugins-setting-shared")),
                 )
                 .children(
                     (plugins.setting_errors.get(&(info.id.clone(), key.to_owned())))
@@ -1042,7 +1056,7 @@ mod tests {
 
     use super::super::dialogs::PluginConfirm;
     use super::super::sidebar::heading::tests::connect_to;
-    use super::super::tests::root_for_test;
+    use super::super::{tests::root_for_test, trial};
     use super::*;
 
     fn result(json: Value) -> CommandResult {
@@ -1110,8 +1124,8 @@ mod tests {
                 waiting(root, "b", "r2", Op::Remove, cx);
                 root.plugins.connection_lost();
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
-                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
+                assert_eq!(root.plugins.errors["a"], &*result_lost());
+                assert_eq!(root.plugins.errors["b"], &*result_lost());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1124,7 +1138,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
                 assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["github"], NOT_CONNECTED);
+                assert_eq!(root.plugins.errors["github"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1159,6 +1173,67 @@ mod tests {
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    /// 4rtofl/Gasho.GPUI#852 (10): where this app draws no view of a plugin's (Gasho), a plugin of components alone that
+    /// adds one to a screen says that this does not run here. In Gasho Canary it does not.
+    #[test]
+    fn a_plugin_of_components_alone_says_that_its_views_are_not_drawn_here() {
+        let unused = |id: &str, manifest: Value| {
+            let info = json!({"id": id, "enabled": true, "manifest": manifest});
+            web_unused(&serde_json::from_value(info).unwrap())
+        };
+        let views = |contributes: Value| {
+            json!({"name": "P", "version": "2.0.0", "api": "2.1",
+                "wasm": {"api": "2.1", "daemon": "daemon.wasm", "contributes": contributes}})
+        };
+        let draws = cfg!(feature = "canary");
+        for place in ["sessionPanel", "homeTile", "sessionList"] {
+            let adds = views(json!({place: [{"id": "v", "label": "画面"}]}));
+            assert_eq!(unused("p", adds), !draws, "{place}");
+        }
+        assert!(!unused("p", views(json!({}))) && !unused("p", views(json!({"sessionPanel": []}))));
+        assert!(!unused("theme", json!({"name": "T", "version": "1.0.0", "api": "1.0"})));
+        let web = json!({"name": "W", "version": "1.0.0", "api": "1.0", "web": "web.js"});
+        assert!(unused("w", web.clone()));
+        // One this app has built in shows its own screen.
+        let panel = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
+        assert!(!unused("gpui-terminal-test", views(panel)) && !unused("gpui-terminal-test", web));
+    }
+
+    /// 4rtofl/Gasho.GPUI#852 (10): a plugin with a web part says that its views are in Gasho in a browser; one of
+    /// components alone, which no other Gasho draws, that they are in Gasho Canary. One that adds nothing to the screens,
+    /// and one built into this app, say neither.
+    #[test]
+    fn a_plugin_says_where_its_views_not_drawn_here_are() {
+        let said = |id: &str, manifest: Value| -> Vec<String> {
+            let info = json!({"id": id, "enabled": true, "manifest": manifest});
+            let infos: Vec<PluginInfo> = vec![serde_json::from_value(info).unwrap()];
+            let entries = plugin::plugin_entries(&infos, None, &HashSet::new());
+            let status = plugin::status_of(&entries[0], &[], false, None, web_unused(&infos[0]));
+            status.into_iter().map(|(text, _)| text).collect()
+        };
+        let browser = "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+        let canary = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
+        let views = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
+        let of = |web: Option<&str>, contributes: &Value| {
+            json!({"name": "P", "version": "2.0.0", "api": "2.2", "web": web,
+                "wasm": {"api": "2.2", "daemon": "daemon.wasm", "contributes": contributes}})
+        };
+        let old = json!({"name": "P", "version": "1.0.0", "api": "1.0", "web": "web.js"});
+        assert_eq!(said("p", old), [browser]);
+        // Gasho Canary draws the views of components, whatever else the plugin has.
+        if cfg!(feature = "canary") {
+            assert!(said("p", of(Some("web.js"), &views)).is_empty());
+            assert!(said("p", of(None, &views)).is_empty());
+        } else {
+            assert_eq!(said("p", of(Some("web.js"), &views)), [browser]);
+            assert_eq!(said("p", of(None, &views)), [canary]);
+        }
+        assert!(said("p", of(None, &json!({}))).is_empty());
+        for id in ["just-chat", "gpui-terminal-test"] {
+            assert!(said(id, of(None, &views)).is_empty(), "{id}");
+        }
     }
 
     #[test]
@@ -1323,7 +1398,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
+                assert_eq!(root.plugins.setting_errors[&key(lost)], &*result_lost(), "{lost}");
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1361,7 +1436,7 @@ mod tests {
             assert_eq!(sent().expect("the change")["key"], "limit");
             root.plugins.connection_lost();
             assert!(!hidden(root));
-            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
+            assert_eq!(why(root).as_deref(), Some(&*result_lost()));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1409,7 +1484,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("not connected");
                 };
-                assert_eq!(live.route, Route::Settings);
+                assert!(live.dialog.is_none() && trial::settings_shown(root));
                 assert!(root.plugins.open.contains("github"));
                 let mut keys: Vec<&str> = root.plugins.fields.keys().map(|(_, key)| key.as_str()).collect();
                 keys.sort();
@@ -1692,7 +1767,7 @@ mod tests {
             root.plugins.connection_lost();
             assert!(root.plugins.pending.is_empty());
             assert!(!root.plugins.updating_all());
-            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+            assert_eq!(root.plugins.errors["a"], &*result_lost());
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
@@ -1735,7 +1810,7 @@ mod tests {
                 root.update_plugin("b", cx);
                 assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert_eq!(root.plugins.errors["b"], NOT_CONNECTED);
+                assert_eq!(root.plugins.errors["b"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
