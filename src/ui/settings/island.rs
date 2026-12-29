@@ -46,7 +46,7 @@ pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
     );
     headed(
         KEY.to_owned(),
-        (Some("panel-top-open"), name.into()),
+        (Some("panel-top"), name.into()),
         Some(i18n::text("settings-island-header-description").into()),
         Some(switch),
         notes(error(page.island.error.as_ref())),
