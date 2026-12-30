@@ -22,7 +22,7 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 画面に依らない試験は、`crates/core/tests/suite/` に足し、`mod` の行を `main.rs` に書きます（書き忘れると、その試験は走りません。CI の `scripts` が落ちて知らせます）。1 つのバイナリにまとまり、gpui はリンクしません。環境変数を書き換える試験だけは、`crates/core/tests/app_part.rs` のように、別のバイナリにします。根の `tests/` に置くのは、できたアプリを動かす試験（`self_update.rs`・`file_viewer.rs`）、リポジトリのすべてのソースを読む試験（`no_beta.rs`）だけです。偽の gasho-hub は `crates/test-support`（crate `gasho-gpui-test-support`）にあり、画面の試験からも使います。`dev-dependencies` だけに書き、アプリには入れません。
 
-画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）があり、`src/ui/mod.rs` が元の名前のまま再輸出します。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きなど）は `src/ui/theme/`・`src/ui/anim/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
+画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gasho-hub とやりとりする JSON の型は、その下の層の `crates/protocol/`（crate `gasho-gpui-protocol`）に置き、core が元の名前のまま再輸出します。型とその読み書きだけを持ち、画面に出す文・業務の判定・通信は core に残します。core・画面の crate・gpui は使いません（使うと CI の `scripts` と `ael` が落ちます）。試験は core の `crates/core/tests/suite/` に置きます。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`、打った Markdown の見え方 `md_looks`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）と、文字の入力欄（`input`）、Markdown の表示と文字の選択（`markdown_view`・`rich_text`・`text_picks`）、キーで回る部品とその枠（`tab_stops`・`focus_ring`）、スクロールバー（`scrollbar`）、説明の吹き出し（`tooltip`）、指で使う端末でのふるまい（`touch`）があり、`src/ui/mod.rs` から元の名前のまま使えます。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きと文、読んだ Markdown を表示の値に変えるところ、指で使う端末の見分けなど）は `src/ui/theme/`・`src/ui/anim/`・`src/ui/reading.rs`・`src/ui/markdown_view/`・`src/ui/touch/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡し、protocol には core の `Cargo.toml` が渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` か `crates/core/src/lib.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
@@ -99,7 +99,7 @@ node scripts/web.ts
 
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
-- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives`・`gasho-gpui-ui-kit` を見ます。時計は `web_time` のものを使います
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives`・`gasho-gpui-protocol`・`gasho-gpui-ui-kit` を見ます。時計は `web_time` のものを使います
 - `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すことと、ブラウザーの言語と選んだ言語で画面が出ること（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
@@ -131,7 +131,7 @@ CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれか�
 - どれかの言語に訳が無い文、どこからも使っていない文
 - 日本語の文を変えたあと、訳を直していない文
 - 差し込み（`{ $name }`）の名前が、日本語と合わない訳
-- `src/`・`crates/core/src/`・`crates/primitives/src/` に直接書いた日本語。コメント・試験・`eprintln!` の文と、`not_shown!`（`crates/core/src/i18n.rs`）の中は調べません。`not_shown!` に入れるのは、利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけです
+- `src/`・`crates/core/src/`・`crates/primitives/src/`・`crates/protocol/src/`・`crates/ui-kit/src/` に直接書いた日本語。コメント・試験・`eprintln!` の文と、`not_shown!`（`crates/core/src/i18n.rs`）の中は調べません。`not_shown!` に入れるのは、利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけです
 
 手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
 

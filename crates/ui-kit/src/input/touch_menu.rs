@@ -7,9 +7,8 @@
 
 use gpui::AnyElement;
 
-use super::super::touch;
-use super::super::touch::menu::{Act, Item, Opened};
 use super::*;
+use crate::touch::menu::{Act, Item, Opened};
 
 impl TextInput {
     /// `field`, the field as drawn, opening its menu as it is pressed long, on a device used by touch.

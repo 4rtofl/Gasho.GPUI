@@ -20,7 +20,7 @@ pub mod seen;
 pub mod sound;
 pub mod ticks;
 
-use crate::markdown::{Inline, js_space};
+use crate::markdown::js_space;
 
 /// The ticket of a line that has it alone, the spaces around it aside: 6 letters and digits.
 pub fn ticket_of(line: &str) -> Option<&str> {
@@ -28,40 +28,51 @@ pub fn ticket_of(line: &str) -> Option<&str> {
     (ticket.len() == 6 && ticket.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(ticket)
 }
 
+/// What a span of a paragraph is to [`cut`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written<'a> {
+    Break,
+    Text(&'a str),
+    /// Code, a link and the others, which no ticket has in it.
+    Other,
+}
+
 /// A paragraph cut at its tickets.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Cut {
+pub enum Cut<'a, S> {
     /// The lines between them, as they were.
-    Lines(Vec<Inline>),
+    Lines(&'a [S]),
     Card(String),
 }
 
-/// `spans` cut at the lines that are the ticket of a card there `is`: none where no line is, and the paragraph is drawn
-/// as any other. A ticket of no card is a line as the others.
-pub fn cut(spans: &[Inline], is: impl Fn(&str) -> bool) -> Option<Vec<Cut>> {
+/// `spans`, each `written` so, cut at the lines that are the ticket of a card there `is`: none where no line is, and the
+/// paragraph is drawn as any other. A ticket of no card is a line as the others.
+pub fn cut<S>(spans: &[S], written: impl Fn(&S) -> Written<'_>, is: impl Fn(&str) -> bool) -> Option<Vec<Cut<'_, S>>> {
     let mut cuts = Vec::new();
-    let mut lines: Vec<Inline> = Vec::new();
+    // Those since the last card, from the first with something in it on.
+    let mut lines = 0..0;
     let mut found = false;
-    for line in spans.split(|span| *span == Inline::Break) {
-        let words = line.iter().try_fold(String::new(), |words, span| match span {
-            Inline::Text(text) => Some(words + text),
+    let mut start = 0;
+    for line in spans.split(|span| written(span) == Written::Break) {
+        let end = start + line.len();
+        let words = line.iter().try_fold(String::new(), |words, span| match written(span) {
+            Written::Text(text) => Some(words + text),
             _ => None,
         });
         if let Some(ticket) = words.as_deref().and_then(ticket_of).filter(|ticket| is(ticket)) {
             found = true;
             if !lines.is_empty() {
-                cuts.push(Cut::Lines(std::mem::take(&mut lines)));
+                cuts.push(Cut::Lines(&spans[lines]));
             }
+            lines = 0..0;
             cuts.push(Cut::Card(ticket.to_owned()));
         } else {
-            if !lines.is_empty() {
-                lines.push(Inline::Break);
-            }
-            lines.extend_from_slice(line);
+            lines = if lines.is_empty() { start..end } else { lines.start..end };
         }
+        start = end + 1;
     }
     if !lines.is_empty() {
-        cuts.push(Cut::Lines(lines));
+        cuts.push(Cut::Lines(&spans[lines]));
     }
     found.then_some(cuts)
 }

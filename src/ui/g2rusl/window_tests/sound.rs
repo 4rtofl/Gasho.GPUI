@@ -509,7 +509,7 @@ fn a_sound_stops_as_its_page_is_left() {
     }
     fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Transcript)) {
         root.update(cx, |root, cx| {
-            change(&mut root.detail_mut().expect("open").transcript);
+            change(&mut root.detail_mut().expect("open").transcript_mut());
             cx.notify();
         });
         settle(root, cx);
@@ -692,7 +692,7 @@ fn a_sound_of_a_card_in_the_panel_goes_on_until_the_panel_shows_another_or_is_cl
                 ]
             }]))
             .expect("a machine");
-            let transcript = &mut live.detail.as_mut().expect("open").transcript;
+            let mut transcript = live.detail.as_mut().expect("open").transcript_mut();
             transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
         });
         let _next = hub(&root, cx, &["transcript.get"]);

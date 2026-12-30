@@ -53,7 +53,9 @@ impl Root {
             // Before a view is open for the new ID.
             trial::plugin_session_changed(self, &from.0, &from.1, &to.1, cx);
             let shown = open.as_ref() == Some(&from)
-                && self.detail_ref().is_some_and(|d| d.transcript.is_for(&from.0, &from.1));
+                && self
+                    .detail_ref()
+                    .is_some_and(|d| d.transcript().is_for(&from.0, &from.1));
             // gasho-web's `movedTo`: the page goes on with the panel it showed beside it, but a terminal, which was the
             // old session's.
             let panel = shown
@@ -179,7 +181,7 @@ mod tests {
                     unreachable!()
                 };
                 assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2"));
-                assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s2"));
+                assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s2"));
                 let input = root.message_box(cx).read(cx);
                 assert_eq!(input.text(), "書きかけの指示");
                 assert_eq!(input.selected_range(), 6..6);

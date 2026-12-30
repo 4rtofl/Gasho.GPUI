@@ -6,11 +6,10 @@
 
 use std::sync::Arc;
 
-use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
 use gpui::{TestAppContext, TestDispatcher, VisualTestContext};
 
 use super::*;
-use crate::ui::detail::layer_tests::Written;
+use crate::written::Written;
 
 const WIDTH: Pixels = px(400.);
 
@@ -25,9 +24,9 @@ fn prompt<'a>(
     text: &str,
     cursor: usize,
 ) -> (Entity<TextInput>, &'a mut VisualTestContext) {
-    use_language_on_this_thread(&ARABIC);
+    reading::read_from_right(true);
     let (field, cx) = app.add_window_view(|window, cx| {
-        reading::turn(window);
+        window.set_layout_direction(LayoutDirection::RightToLeft);
         let mut field = TextInput::new(true, "", "", cx).prompt();
         field.set_markdown(true, cx);
         field
@@ -186,7 +185,7 @@ fn a_code_block_in_an_arabic_message_goes_from_left_to_right() {
 // A field of code starts at the left whatever is in it, but for what an empty one says of itself.
 #[test]
 fn a_field_of_code_goes_from_left_to_right() {
-    use_language_on_this_thread(&ARABIC);
+    reading::read_from_right(true);
     let app = app();
     app.update(|cx| {
         let stays = |field: TextInput| field.stays_left_to_right();

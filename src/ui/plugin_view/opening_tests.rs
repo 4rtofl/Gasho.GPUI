@@ -1026,8 +1026,9 @@ fn nothing_behind_a_dialog_takes_the_keys(app: &mut TestAppContext) {
             "input": "{}", "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}]))
         .unwrap();
         // On the pages of its turns, the question is over the message box.
-        let transcript = &mut root.detail_mut().unwrap().transcript;
+        let mut transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.turns = serde_json::from_value(json!([{"index": 0, "uuid": "u1", "prompt": "こんにちは"}])).unwrap();
+        drop(transcript);
         root.sync_forms(cx);
         cx.notify();
     });

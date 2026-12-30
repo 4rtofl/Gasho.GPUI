@@ -229,11 +229,11 @@ fn is_open(on: &On, cx: &App) -> bool {
     if root.viewing() {
         return false;
     }
-    let is_in = |detail: &&Detail| detail.transcript.is_for(&on.key.machine, &on.key.session);
+    let is_in = |detail: &&Detail| detail.transcript().is_for(&on.key.machine, &on.key.session);
     let Some(detail) = root.details().find(is_in) else {
         return false;
     };
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let entries = &transcript.entries;
     let is_beside = !(live.detail.iter()).any(|open| ptr::eq(open, detail));
     // In a narrow window, the panel is in the place of the conversation open.

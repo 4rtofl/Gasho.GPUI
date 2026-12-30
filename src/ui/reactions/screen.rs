@@ -755,7 +755,10 @@ pub(in crate::ui) fn transcript(
     wide: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+    let detail_key = (
+        detail.transcript().machine.clone(),
+        detail.transcript().session_id.clone(),
+    );
     let transcript = detail::TranscriptLook {
         popover: root.popover,
         chat_text_size: root.chat_text_size,

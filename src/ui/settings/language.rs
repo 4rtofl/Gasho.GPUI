@@ -527,7 +527,7 @@ impl Root {
         put_in(self.language.language_of(picked));
         fonts::set_in(i18n::in_use().tag);
         set_egpui_theme(cx);
-        reading::turn(window);
+        reading::turn(window, cx);
         // Made in the language before: the sample of a conversation.
         self.change_settings(cx, |settings| settings.sample = OnceCell::new());
         self.language.error = self
