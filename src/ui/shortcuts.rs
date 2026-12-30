@@ -7,9 +7,10 @@
 //! Ctrl+Tab and Ctrl+Shift+Tab go over the open worktree's tabs, ⌘1–⌘8 to one of them and ⌘9 to the last, ⌘N opens the
 //! launch form and ⌘, the settings (Ctrl on Windows and Linux).
 
-use gpui::{Action, Context, Entity, InteractiveElement, Keystroke, Window};
+use gpui::{Action, Context, Entity, InteractiveElement, KeyBinding, Window};
 
-use super::{LaunchPlacement, Root, Route, Screen, key_actions, secondary_modifier};
+use super::key_bindings::{KeyBindings, Stage};
+use super::{APPLE, LaunchPlacement, Root, Route, Screen, key_actions};
 
 /// Which of the open worktree's tabs a key goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,27 +57,28 @@ pub(super) enum Shortcut {
     Settings,
 }
 
-impl Shortcut {
-    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
-        let m = keystroke.modifiers;
-        if keystroke.key == "tab" {
-            // Ctrl on macOS too, as its browsers': ⌘Tab is the system's.
-            return (m.control && !m.alt && !m.platform && !m.function)
-                .then_some(Self::Tab(TabKey::Step { back: m.shift }));
-        }
-        if !secondary_modifier(m) || m.number_of_modifiers() != 1 {
-            return None;
-        }
-        match keystroke.key.as_str() {
-            "n" => Some(Self::NewSession),
-            "," => Some(Self::Settings),
-            "9" => Some(Self::Tab(TabKey::Last)),
-            key => match key.parse::<usize>() {
-                Ok(n @ 1..=8) => Some(Self::Tab(TabKey::At(n - 1))),
-                _ => None,
-            },
-        }
+/// The keys of the feature.
+pub(super) fn key_bindings() -> Vec<KeyBinding> {
+    // Ctrl on macOS too, as its browsers': ⌘Tab is the system's.
+    let step = |key, back| KeyBinding::new(key, Shortcut::Tab(TabKey::Step { back }), Some("Tabs"));
+    let mut bindings = vec![step("ctrl-tab", false), step("ctrl-shift-tab", true)];
+    for (ctrl, cmd, shortcut) in [
+        ("ctrl-1", "cmd-1", Shortcut::Tab(TabKey::At(0))),
+        ("ctrl-2", "cmd-2", Shortcut::Tab(TabKey::At(1))),
+        ("ctrl-3", "cmd-3", Shortcut::Tab(TabKey::At(2))),
+        ("ctrl-4", "cmd-4", Shortcut::Tab(TabKey::At(3))),
+        ("ctrl-5", "cmd-5", Shortcut::Tab(TabKey::At(4))),
+        ("ctrl-6", "cmd-6", Shortcut::Tab(TabKey::At(5))),
+        ("ctrl-7", "cmd-7", Shortcut::Tab(TabKey::At(6))),
+        ("ctrl-8", "cmd-8", Shortcut::Tab(TabKey::At(7))),
+        ("ctrl-9", "cmd-9", Shortcut::Tab(TabKey::Last)),
+        ("ctrl-n", "cmd-n", Shortcut::NewSession),
+        ("ctrl-,", "cmd-,", Shortcut::Settings),
+    ] {
+        bindings.push(KeyBinding::new(ctrl, shortcut, Some("Tabs && !apple")));
+        bindings.push(KeyBinding::new(cmd, shortcut, Some("Tabs && apple")));
     }
+    bindings
 }
 
 /// `shell`, around the whole window, takes the keys of the feature before the field with the focus, whose Ctrl+Tab would
@@ -86,11 +88,11 @@ pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, wi
     shell
         .on_action(window.listener_for(root, Root::take_shortcut))
         .capture_key_down(move |event, window, cx| {
-            let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
+            let Some(shortcut) = KeyBindings::of(cx).action(Stage::Tabs, &event.keystroke, APPLE, false) else {
                 return;
             };
             if event.keystroke.modifiers.platform || !to.read(cx).terminal_focused(window, cx) {
-                key_actions::dispatch(&to, &shortcut, window, cx);
+                key_actions::dispatch(&to, &*shortcut, window, cx);
             }
         })
 }
@@ -124,12 +126,19 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    use gpui::Keystroke;
+
     use super::*;
 
     #[test]
     fn the_keys_of_a_browser_go_over_the_tabs_and_open_the_launch_form_and_the_settings() {
         // `Keystroke::parse` takes a `&'static str`, and some of these keys are made with `format!`.
-        let key = |key: &str| Shortcut::of_key(&Keystroke::parse(key.to_owned().leak()).unwrap());
+        let keys = KeyBindings::default();
+        let key = |key: &str| {
+            let keystroke = Keystroke::parse(key.to_owned().leak()).unwrap();
+            let action = keys.action(Stage::Tabs, &keystroke, APPLE, false)?;
+            action.as_any().downcast_ref::<Shortcut>().copied()
+        };
         let held = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         assert_eq!(key("ctrl-tab"), Some(Shortcut::Tab(TabKey::Step { back: false })));
         assert_eq!(key("ctrl-shift-tab"), Some(Shortcut::Tab(TabKey::Step { back: true })));

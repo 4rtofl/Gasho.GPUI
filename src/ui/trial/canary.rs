@@ -17,8 +17,8 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
@@ -127,6 +127,11 @@ pub(in crate::ui) fn tab_bubble(
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     Some(question_bubble::in_tab(&live.question_bubbles, page, machine, session_id, cx).into_any_element())
+}
+
+/// The bindings of the keys [`take_keys`] takes.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    shortcuts::key_bindings()
 }
 
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,

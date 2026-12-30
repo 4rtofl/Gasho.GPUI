@@ -56,6 +56,7 @@ mod info_tip_tests;
 mod input;
 mod just_chat;
 mod key_actions;
+mod key_bindings;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 mod launcher;
@@ -228,8 +229,8 @@ use gasho_gpui::ws;
 #[cfg(all(test, target_os = "linux"))]
 use gasho_gpui_test_support as test_hub;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
-    Task, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, ScrollHandle, SharedString, Task,
+    Window, div, prelude::*, px,
 };
 use web_time::Instant;
 
@@ -446,55 +447,8 @@ impl SidebarState {
     }
 }
 
-/// The step of ↑ (-1) or ↓ (1).
-fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
-    match keystroke.key.as_str() {
-        "up" => Some(-1),
-        "down" => Some(1),
-        _ => None,
-    }
-}
-
-/// ⌘ on a Mac, Ctrl elsewhere: the keys of tab-shortcuts are taken with it (Gasho Canary's).
-#[cfg(feature = "canary")]
-fn secondary_modifier(m: gpui::Modifiers) -> bool {
-    if APPLE { m.platform } else { m.control }
-}
-
 /// Whether the keys are a Mac's (gasho-web's `appleBrowser`).
 const APPLE: bool = cfg!(target_os = "macos");
-
-/// The key the screen's shortcuts of gasho-web's `shortcutOf` (the palette, the sidebar, the next worktree, the
-/// removal) are taken with: ⌘ on a Mac (`apple`), and Ctrl too but not in a box that text is written in (`typing`),
-/// where Ctrl with a letter moves the cursor; Ctrl elsewhere.
-fn shortcut_modifier(m: gpui::Modifiers, apple: bool, typing: bool) -> bool {
-    if apple {
-        m.platform || (m.control && !typing)
-    } else {
-        m.control
-    }
-}
-
-/// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
-fn worktree_key(keystroke: &Keystroke, apple: bool, typing: bool) -> Option<isize> {
-    let m = keystroke.modifiers;
-    (shortcut_modifier(m, apple, typing) && m.alt && !m.shift)
-        .then(|| arrow_step(keystroke))
-        .flatten()
-}
-
-/// Alt+↑/↓ alone: the row or heading of the sidebar pressed last moves up (-1) or down (1), as gasho-web's.
-fn sort_key(keystroke: &Keystroke) -> Option<isize> {
-    let m = keystroke.modifiers;
-    (m.alt && !m.control && !m.platform && !m.shift && !m.function)
-        .then(|| arrow_step(keystroke))
-        .flatten()
-}
-
-fn remove_session_key(keystroke: &Keystroke, apple: bool, typing: bool) -> bool {
-    let m = keystroke.modifiers;
-    keystroke.key == "w" && shortcut_modifier(m, apple, typing) && m.alt && m.number_of_modifiers() == 2
-}
 
 /// What a row of the command palette does.
 #[derive(Debug, Clone, PartialEq)]
@@ -8894,7 +8848,17 @@ pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> b
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{Keystroke, palette, remove_session_key, shortcut_modifier, worktree_key};
+    use gpui::Keystroke;
+
+    use super::key_actions::{RemoveSession, StepWorktree, TogglePalette};
+    use super::key_bindings::{KeyBindings, Stage};
+    use super::palette;
+
+    fn is(key: &'static str, apple: bool, typing: bool, action: &dyn gpui::Action) -> bool {
+        KeyBindings::default()
+            .action(Stage::Window, &Keystroke::parse(key).unwrap(), apple, typing)
+            .is_some_and(|told| told.partial_eq(action))
+    }
 
     #[test]
     fn remove_shortcut_requires_alt_and_the_platform_modifier() {
@@ -8910,12 +8874,7 @@ mod shortcut_tests {
                 ("cmd-alt-q", false),
                 ("ctrl-alt-q", false),
             ] {
-                let keystroke = Keystroke::parse(key).unwrap();
-                assert_eq!(
-                    remove_session_key(&keystroke, apple, false),
-                    matches,
-                    "{key}, apple: {apple}"
-                );
+                assert_eq!(is(key, apple, false, &RemoveSession), matches, "{key}, apple: {apple}");
             }
         }
     }
@@ -8924,7 +8883,6 @@ mod shortcut_tests {
     // letter moves the cursor; elsewhere Ctrl alone.
     #[test]
     fn a_mac_takes_ctrl_for_the_shortcuts_outside_a_box_text_is_written_in() {
-        let modifiers = |key: &'static str| Keystroke::parse(key).unwrap().modifiers;
         for (key, apple, typing, takes) in [
             ("cmd-k", true, false, true),
             ("cmd-k", true, true, true),
@@ -8935,17 +8893,16 @@ mod shortcut_tests {
             ("cmd-k", false, false, false),
         ] {
             assert_eq!(
-                shortcut_modifier(modifiers(key), apple, typing),
+                is(key, apple, typing, &TogglePalette),
                 takes,
                 "{key}, apple: {apple}, typing: {typing}"
             );
         }
-        let keystroke = |key: &'static str| Keystroke::parse(key).unwrap();
-        assert_eq!(worktree_key(&keystroke("ctrl-alt-up"), true, false), Some(-1));
-        assert_eq!(worktree_key(&keystroke("ctrl-alt-down"), true, true), None);
-        assert_eq!(worktree_key(&keystroke("cmd-alt-down"), true, true), Some(1));
-        assert!(remove_session_key(&keystroke("ctrl-alt-w"), true, false));
-        assert!(!remove_session_key(&keystroke("ctrl-alt-w"), true, true));
+        assert!(is("ctrl-alt-up", true, false, &StepWorktree(-1)));
+        assert!(!is("ctrl-alt-down", true, true, &StepWorktree(1)));
+        assert!(is("cmd-alt-down", true, true, &StepWorktree(1)));
+        assert!(is("ctrl-alt-w", true, false, &RemoveSession));
+        assert!(!is("ctrl-alt-w", true, true, &RemoveSession));
     }
 
     // gasho-web's `shortcutKeys`: each key a chip of its own.
@@ -10084,7 +10041,7 @@ mod tests {
 
     fn question_key(key: &'static str) -> KeyDownEvent {
         KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
             is_held: false,
             prefer_character_input: false,
         }

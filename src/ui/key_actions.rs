@@ -5,17 +5,16 @@
 //! The keys of the window as gpui's actions (4rtofl/Gasho.Epic#1890): a key that nothing with the focus took becomes one
 //! of the actions here, whose handler gives it to the first of what is open or focused that takes it.
 //!
-//! The keys are not bound in gpui's keymap, which acts on a bound key before any element hears of it: a list, a field or
-//! the terminal with the focus takes its keys before the window, and the focus rings and the plugins' views hear every
-//! key. [`take_keys`] and [`take_copy`] dispatch the actions where the window has always taken its keys instead.
+//! The shortcuts are bound in a keymap of our own ([`KeyBindings`]), not in gpui's, which acts on a bound key before any
+//! element hears of it: a list, a field or the terminal with the focus takes its keys before the window, and the focus
+//! rings and the plugins' views hear every key. [`take_keys`] and [`take_copy`] look the keys up and dispatch the actions
+//! where the window has always taken its keys instead.
 
 use gpui::{Action, App, ClipboardItem, Context, Entity, InteractiveElement, KeyDownEvent, Keystroke, Window, actions};
 
+use super::key_bindings::{KeyBindings, Stage};
 use super::trail::Way;
-use super::{
-    APPLE, INPUT, Popover, Root, Screen, SidePanel, info_tip, input, reading, remove_session_key, rich_text,
-    shortcut_modifier, sort_key, trial, worktree_key,
-};
+use super::{APPLE, INPUT, Popover, Root, Screen, SidePanel, info_tip, input, reading, rich_text, trial};
 
 actions!(
     gasho,
@@ -38,17 +37,17 @@ actions!(
 /// Goes back or forward over the places the screen went through.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = gasho, no_json)]
-struct Travel(Way);
+pub(super) struct Travel(pub(super) Way);
 
 /// Opens the worktree over (-1) or under (1) the open one.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = gasho, no_json)]
-struct StepWorktree(isize);
+pub(super) struct StepWorktree(pub(super) isize);
 
 /// Moves the row or heading of the sidebar pressed last up (-1) or down (1).
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = gasho, no_json)]
-struct StepSorted(isize);
+pub(super) struct StepSorted(pub(super) isize);
 
 /// Esc: closes the topmost of what is open, or stops the work.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -69,34 +68,6 @@ struct Navigate(Keystroke);
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = gasho, no_json)]
 struct Choose(Keystroke);
-
-/// The action of the shortcut `keystroke`, whatever has the focus but the terminal. `apple` and `typing`: see
-/// [`shortcut_modifier`].
-fn shortcut(keystroke: &Keystroke, apple: bool, typing: bool) -> Option<Box<dyn Action>> {
-    if let Some(way) = Way::of_key(keystroke) {
-        return Some(Box::new(Travel(way)));
-    }
-    if let Some(step) = worktree_key(keystroke, apple, typing) {
-        return Some(Box::new(StepWorktree(step)));
-    }
-    if let Some(step) = sort_key(keystroke) {
-        return Some(Box::new(StepSorted(step)));
-    }
-    if remove_session_key(keystroke, apple, typing) {
-        return Some(Box::new(RemoveSession));
-    }
-    let m = keystroke.modifiers;
-    if !shortcut_modifier(m, apple, typing) || m.alt || m.shift {
-        return None;
-    }
-    match keystroke.key.as_str() {
-        "b" => Some(Box::new(ToggleSidebar)),
-        "k" => Some(Box::new(TogglePalette)),
-        "s" => Some(Box::new(SaveFile)),
-        "v" => Some(Box::new(PasteImages)),
-        _ => None,
-    }
-}
 
 /// The action of `keystroke` by what is open or has the focus.
 fn control(keystroke: &Keystroke) -> Box<dyn Action> {
@@ -122,9 +93,9 @@ pub(super) fn take_copy<E: InteractiveElement>(shell: E, root: &Entity<Root>, wi
     shell
         .on_action(window.listener_for(root, Root::copy_picked))
         .capture_key_down(move |event, window, cx| {
-            let m = event.keystroke.modifiers;
-            if event.keystroke.key == "c" && m.secondary(cx) && !m.alt && !m.shift {
-                dispatch(&to, &CopyPicked, window, cx);
+            let apple = cx.platform_info().is_mac();
+            if let Some(action) = KeyBindings::of(cx).action(Stage::Copy, &event.keystroke, apple, false) {
+                dispatch(&to, &*action, window, cx);
             }
         })
 }
@@ -178,7 +149,7 @@ impl Root {
             return None;
         }
         let typing = APPLE && self.field_in_focus(window, cx).is_some();
-        let Some(action) = shortcut(keystroke, APPLE, typing) else {
+        let Some(action) = KeyBindings::of(cx).action(Stage::Window, keystroke, APPLE, typing) else {
             return Some(control(keystroke));
         };
         // The file open over the window takes its keys before the window's, but not before the way back.
@@ -540,7 +511,9 @@ mod tests {
     use super::*;
 
     fn named(key: &'static str, apple: bool, typing: bool) -> Option<&'static str> {
-        shortcut(&Keystroke::parse(key).unwrap(), apple, typing).map(|action| action.name())
+        KeyBindings::default()
+            .action(Stage::Window, &Keystroke::parse(key).unwrap(), apple, typing)
+            .map(|action| action.name())
     }
 
     // By the platform's modifier, but Ctrl with a letter in a Mac's field, which moves the cursor there.
