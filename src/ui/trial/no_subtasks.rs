@@ -62,7 +62,7 @@ pub(in crate::ui) fn subtask_talk(_: &Subtasks) -> Option<(String, String)> {
     None
 }
 
-pub(in crate::ui) fn subtasks_lost(_: &mut Subtasks) {}
+pub(in crate::ui) fn subtasks_lost(_: &mut Live) {}
 
 pub(in crate::ui) fn reload_subtask(_: &mut Live) {}
 

@@ -124,7 +124,7 @@ impl Left {
 impl Live {
     /// The session of `opened` opens again: its card goes on from where it was left.
     pub(in crate::ui) fn take_back_handoff(&mut self, opened: &mut Detail) {
-        let of = &opened.transcript;
+        let of = opened.transcript();
         let at =
             (self.handoffs_left.iter()).position(|left| left.machine == of.machine && left.session_id == of.session_id);
         if let Some(at) = at {
@@ -512,7 +512,7 @@ impl Root {
             return;
         }
         card.step = Step::Answered;
-        let machine = detail.transcript.machine.clone();
+        let machine = detail.transcript().machine.clone();
         if let Some(session_id) = &result.session_id {
             self.open_session(&machine, session_id, cx);
         }

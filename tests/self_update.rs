@@ -7,7 +7,7 @@
 //! those of 4rtofl/Gasho.GPUI#778.
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Cursor, Write};
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -167,6 +167,18 @@ impl Installed {
             .iter()
             .filter_map(|run| fs::read_to_string(self.place.work().join(run).join("replace.log")).ok());
         logs.collect()
+    }
+
+    /// Waits until nothing has the lock on `file` any more. A program another test starts has the files of this process
+    /// open until it runs, and a lock is held for as long as its file is open anywhere.
+    fn let_go(&self, file: &str) {
+        eventually("the lock is let go of", || {
+            match File::options().write(true).open(self.place.work().join(file)) {
+                // Unlocked, not only closed, for the same reason.
+                Ok(file) => file.try_lock().is_ok() && file.unlock().is_ok(),
+                Err(e) => e.kind() == ErrorKind::NotFound,
+            }
+        });
     }
 
     /// The process that replaces the app is done.
@@ -340,7 +352,17 @@ fn new_version() -> Version {
     Version::parse(NEW).unwrap()
 }
 
+/// [`prepare_now`], once the update before has let go of its locks.
 fn prepare_with(server: &Server, archive: &Archive, installed: &Installed, limits: Limits) -> Result<Ready, Error> {
+    installed.let_go("lock");
+    installed.let_go("applying");
+    let ready = prepare_now(server, archive, installed, limits)?;
+    // Taken for a moment, and the process that replaces the app takes it next.
+    installed.let_go("applying");
+    Ok(ready)
+}
+
+fn prepare_now(server: &Server, archive: &Archive, installed: &Installed, limits: Limits) -> Result<Ready, Error> {
     self_update::prepare(
         &server.feed(),
         &installed.place,
@@ -670,12 +692,12 @@ fn one_update_runs_at_a_time_whatever_asks_for_one() {
     let asked = server.asked().len();
     // While the app has it ready, and while the process that replaces the app waits for it to end.
     assert_eq!(
-        prepare_with(&server, &archive, &installed, limits()).unwrap_err(),
+        prepare_now(&server, &archive, &installed, limits()).unwrap_err(),
         Error::Busy
     );
     let leaving = first.hand_over().unwrap();
     assert_eq!(
-        prepare_with(&server, &archive, &installed, limits()).unwrap_err(),
+        prepare_now(&server, &archive, &installed, limits()).unwrap_err(),
         Error::Busy
     );
     assert_eq!(server.asked().len(), asked, "nothing more is downloaded");
@@ -701,7 +723,7 @@ fn gasho_installer_and_an_update_keep_off_each_other() {
     let waiting = ready(&installed, "good", limits());
     assert_eq!(waiting.hand_over().unwrap_err(), Error::Busy);
     installed.is_untouched();
-    drop(lock);
+    lock.unlock().unwrap();
 
     fs::create_dir(installed.folder().join("licenses")).unwrap();
     update(ready(&installed, "good", limits()));

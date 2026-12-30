@@ -394,7 +394,11 @@ fn a_new_reaction_asks_its_working_server_then_its_name_then_its_emoji(app: &mut
 fn at_the_post(root: &Entity<Root>, cx: &mut VisualTestContext, model: &str, cvp: Value) {
     root.update(cx, |root, cx| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns = Some(vec![turn(0, T - HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR)]);
         live.reaction_records
             .told("m1", run("p1", T, Some("CI を直しました。")));
         let sessions = &mut live.machines.list[0].sessions;

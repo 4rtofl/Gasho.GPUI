@@ -757,7 +757,7 @@ pub fn render_tabs(
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
-    let open_id = detail.map_or("", |detail| detail.transcript.session_id.as_str());
+    let open_id = detail.map_or("", |detail| detail.transcript().session_id.as_str());
     let hidden = super::trial::hides_session_tabs(live);
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
@@ -1822,8 +1822,8 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     let open = live.open_session();
     let now = now_ms();
     let HeaderUiState { name, place, meta } = HeaderUiState::new(&HeaderInput {
-        machine_id: &detail.transcript.machine,
-        session_id: &detail.transcript.session_id,
+        machine_id: &detail.transcript().machine,
+        session_id: &detail.transcript().session_id,
         open,
         now,
         offset: local_time::offset_seconds((now / 1000.) as i64),

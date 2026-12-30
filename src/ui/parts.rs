@@ -1530,7 +1530,9 @@ mod tests {
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
-                root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
+                root.detail_mut()
+                    .unwrap()
+                    .set_not_read(super::super::Page::Latest, "見つかりません");
             }));
             // The message box grew: the conversation makes room for it under its end.
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
@@ -1568,7 +1570,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
             // Its conversation read, the pages wait no more.
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
-                let transcript = &mut root.detail_mut().unwrap().transcript;
+                let mut transcript = root.detail_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.asked_turns = true;
             }));
@@ -2611,7 +2613,11 @@ mod tests {
         let (root, cx) = window(&mut app, 1400., |root| {
             let live = live(root);
             // The inputs sent show over the message box with the pages of the conversation.
-            live.detail.as_mut().expect("the session is open").transcript.turns = Some(vec![
+            live.detail
+                .as_mut()
+                .expect("the session is open")
+                .transcript_mut()
+                .turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             live.machines.list = vec![
@@ -2889,7 +2895,7 @@ mod tests {
                 unreachable!()
             };
             let detail = live.detail.as_mut().unwrap();
-            detail.transcript.turns = Some(vec![
+            detail.transcript_mut().turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             detail.paging.list_open = true;
