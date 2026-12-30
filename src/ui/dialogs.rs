@@ -61,6 +61,8 @@ mod confirm_tests;
 mod confirming;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod modal_tests;
 #[cfg(feature = "canary")]
 mod plugin_button;
 mod plugin_confirm;

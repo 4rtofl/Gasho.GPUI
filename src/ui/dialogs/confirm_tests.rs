@@ -209,7 +209,7 @@ fn lose_the_connection(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// How dark each backdrop over the window is, of 0 to 1: one for each dialog and palette.
-fn backdrops(cx: &mut VisualTestContext) -> Vec<f32> {
+pub(super) fn backdrops(cx: &mut VisualTestContext) -> Vec<f32> {
     let (width, scale, quads) = cx.update(|window, _| {
         let width = window.viewport_size().width;
         (width, window.scale_factor(), window.painted_quads())

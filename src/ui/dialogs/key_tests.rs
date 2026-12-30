@@ -113,7 +113,7 @@ fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(
 }
 
 /// The field or the control of the dialog that has the focus.
-fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
+pub(super) fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     cx.update(|window, cx| {
         let root = root.read(cx);
         let field = (0..root.inputs.len())

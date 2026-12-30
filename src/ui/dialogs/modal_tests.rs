@@ -1,0 +1,812 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The dialogs that do not ask to confirm, and the launch form as a dialog, as they are used in the window
+//! (4rtofl/Gasho.GPUI#1131): where Tab goes, what Esc and a press beside them do, and where the focus goes. Nothing
+//! here tells what draws them.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{Entity, EntityInputHandler as _, FocusHandle, Modifiers, TestAppContext, VisualTestContext, point, size};
+use serde_json::json;
+
+use super::super::devices::DeviceDialog;
+use super::super::devices::register::{RegisterDialog, RegisterTab};
+use super::super::input::InputEvent;
+use super::super::parts::window_for_test;
+use super::super::test_hub::ws_hub;
+use super::super::tests::{connect_for_test, root_for_test};
+use super::super::{INPUT, LAUNCH_FIELDS, LAUNCH_NAME, LaunchPlacement, REACTION_NAME, SESSION_NAME};
+use super::*;
+use gasho_gpui::launch::{Launch, LaunchFlow};
+
+type Opens = fn(&mut Root, &mut Window, &mut Context<Root>);
+
+struct Kind {
+    /// Its panel's selector is `<id>-dialog`.
+    id: &'static str,
+    /// What Tab goes through, from what has the focus as it opens.
+    goes: fn() -> Vec<Stop>,
+    /// The same while it waits for its answer.
+    waits: fn() -> Vec<Stop>,
+    open: Opens,
+}
+
+const KINDS: &[Kind] = &[
+    Kind {
+        id: "repos",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::RepoField("m1".into()),
+                Stop::Control(Tip),
+                Stop::Control(Close),
+                Stop::Control(Unregister("m1".into(), "/repo".into())),
+                Stop::Search("m1".into()),
+            ]
+        },
+        waits: || {
+            use Control::*;
+            vec![Stop::Control(Tip), Stop::Search("m1".into())]
+        },
+        open: |root, window, cx| root.open_repos(window, cx),
+    },
+    Kind {
+        id: "account-add",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::AccountAdd(AddField::Name),
+                Stop::AccountAdd(AddField::Url),
+                Stop::AccountAdd(AddField::Model),
+                Stop::AccountAdd(AddField::Tokens),
+                Stop::AccountAdd(AddField::Key),
+                Stop::Control(AccountKeyShown),
+                Stop::Control(Cancel),
+                Stop::Control(Close),
+            ]
+        },
+        waits: || {
+            use Control::*;
+            vec![
+                Stop::AccountAdd(AddField::Name),
+                Stop::AccountAdd(AddField::Url),
+                Stop::AccountAdd(AddField::Model),
+                Stop::AccountAdd(AddField::Tokens),
+                Stop::AccountAdd(AddField::Key),
+                Stop::Control(AccountKeyShown),
+            ]
+        },
+        open: |root, window, cx| root.open_account_add("m1", Provider::Api, window, cx),
+    },
+    Kind {
+        id: "worktree-name",
+        goes: || {
+            use Control::*;
+            vec![Stop::Field(WORKTREE_NAME), Stop::Control(Cancel)]
+        },
+        waits: || vec![Stop::Field(WORKTREE_NAME)],
+        open: |root, window, cx| root.open_worktree_name(&wt(), window, cx),
+    },
+    Kind {
+        id: "worktree-names",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::Field(NAMES_SEARCH),
+                Stop::Field(NAMES_REPLACE),
+                Stop::Control(Cancel),
+            ]
+        },
+        waits: || vec![Stop::Field(NAMES_SEARCH), Stop::Field(NAMES_REPLACE)],
+        open: |root, _, cx| {
+            root.open_worktree_names(vec![wt()], cx);
+        },
+    },
+    Kind {
+        id: "device-rename",
+        goes: || {
+            use Control::*;
+            vec![Stop::DeviceName, Stop::Control(Cancel)]
+        },
+        waits: Vec::new,
+        open: |root, _, cx| {
+            let device = serde_json::from_value(json!({"id": "d9", "name": "電話", "kind": "browser", "createdAt": 0}))
+                .expect("a device");
+            let name = root.devices.read(cx).name.clone();
+            name.update(cx, |input, cx| input.set_text("電話", cx));
+            root.open_dialog(Dialog::DeviceRename(DeviceDialog::new(&device), name), cx);
+        },
+    },
+    Kind {
+        id: "device-register",
+        goes: || {
+            use Control::*;
+            vec![Stop::Control(Close), Stop::Control(Issue)]
+        },
+        waits: Vec::new,
+        open: |root, _, cx| {
+            let dialog = RegisterDialog {
+                tab: RegisterTab::Machine,
+                code: None,
+                error: Some("だめ".into()),
+                copied_at: None,
+            };
+            root.open_dialog(Dialog::DeviceRegister(dialog), cx);
+        },
+    },
+    Kind {
+        id: "session-fork",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::Field(FORK_NAME),
+                Stop::Control(LaunchAccount),
+                Stop::Control(Cancel),
+                Stop::Control(Confirm),
+            ]
+        },
+        waits: Vec::new,
+        open: |root, window, cx| root.ask_fork("m1", "s1", window, cx),
+    },
+    Kind {
+        id: "session-rename",
+        goes: || {
+            use Control::*;
+            vec![Stop::Field(SESSION_NAME), Stop::Control(Cancel), Stop::Control(Tip)]
+        },
+        waits: || {
+            use Control::*;
+            vec![Stop::Control(Tip)]
+        },
+        open: |root, window, cx| root.ask_rename("m1", "s1", window, cx),
+    },
+    Kind {
+        id: "screen-grant",
+        // Gasho shows no Senju to pick, only the levels, and has none to grant.
+        goes: || {
+            use Control::*;
+            let controls = if cfg!(feature = "canary") {
+                vec![Choices(0), Choices(1), Cancel, Confirm]
+            } else {
+                vec![Choices(1), Cancel]
+            };
+            controls.into_iter().map(Stop::Control).collect()
+        },
+        waits: || {
+            vec![Stop::Control(Control::Choices(usize::from(cfg!(not(
+                feature = "canary"
+            )))))]
+        },
+        open: |root, window, cx| root.open_screen_grant("m1", "s1", window, cx),
+    },
+    Kind {
+        id: "reaction",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::Field(REACTION_NAME),
+                Stop::Control(Choices(0)),
+                Stop::Control(Cancel),
+                Stop::Control(Close),
+            ]
+        },
+        waits: || vec![Stop::Field(REACTION_NAME)],
+        open: |root, window, cx| root.open_reaction_dialog(None, window, cx),
+    },
+    #[cfg(feature = "canary")]
+    Kind {
+        id: "schedule-dialog",
+        goes: || {
+            use Control::*;
+            // The days left of December.
+            let days = (20804..=20818).map(ScheduleDay);
+            let controls = [Close, ScheduleMonth(true)].into_iter().chain(days);
+            (controls.chain([ScheduleTime, Cancel, Confirm]))
+                .map(Stop::Control)
+                .collect()
+        },
+        waits: Vec::new,
+        open: |root, _, cx| {
+            // 2026-12-17 in Japan: sent at 10:00, asked at 9:07.
+            let pick = SchedulePick::new("m1", None, 1_797_469_200_000, 1_797_466_020_000, |_| 9 * 3600);
+            root.open_dialog(Dialog::Schedule(pick), cx);
+        },
+    },
+    #[cfg(feature = "canary")]
+    Kind {
+        id: "switch-account",
+        goes: || {
+            use Control::*;
+            vec![Stop::Control(Choices(0)), Stop::Control(Cancel), Stop::Control(Confirm)]
+        },
+        waits: || {
+            use Control::*;
+            vec![Stop::Control(Choices(0))]
+        },
+        open: |root, window, cx| root.ask_switch_account(window, cx),
+    },
+    Kind {
+        id: "launcher",
+        goes: || {
+            use Control::*;
+            vec![
+                Stop::Field(LAUNCH_NAME),
+                Stop::Control(LaunchAccount),
+                Stop::Control(Tip),
+                Stop::Control(LaunchFolder),
+                Stop::Control(ToolFolder),
+                Stop::Control(ToolClone),
+                Stop::Control(Launch),
+                Stop::Control(Close),
+                Stop::Control(LaunchMachine),
+            ]
+        },
+        waits: || {
+            use Control::*;
+            vec![Stop::Field(LAUNCH_NAME), Stop::Control(Tip)]
+        },
+        open: |root, _, cx| root.new_session(LaunchPlacement::Modal, cx),
+    },
+];
+
+fn wt() -> String {
+    gasho_gpui::worktree::key("m1", "/repo-wt")
+}
+
+/// The session s1 open with the focus in its message box, on a working server that can do what the dialogs are for.
+fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (url, _) = ws_hub(&[]);
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        let live = root.live_mut().expect("the tests' window is connected");
+        live.machines.list = serde_json::from_value(json!([{
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canLaunch": true,
+            "canFork": true, "canReactions": true, "automations": [], "canManageAccounts": true, "canAddApiAccount": true,
+            "canSwitchAccount": true, "canPickAccount": true, "folders": ["/repo"],
+            "accounts": {"claude": {"accounts": [
+                {"id": "home", "status": "available", "email": "home@example.com", "default": true},
+                {"id": "work", "status": "available", "email": "work@example.com", "default": false}
+            ]}},
+            "repos": [{"path": "/repo", "worktrees": [{"path": "/repo-wt", "branch": "feat"}]}],
+            "folderRepos": [{"path": "/other", "worktreeCount": 1}],
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "name": "一つ目"}]
+        }]))
+        .expect("a machine");
+        live.machines.senju = serde_json::from_value(json!([
+            {"id": "d1", "name": "DELL-PC", "connected": true, "screens": [], "policy": "ask"}
+        ]))
+        .expect("the Senjus");
+        root
+    });
+    root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    settle(&root, cx);
+    let message = message_box(&root, cx);
+    cx.update(|window, cx| window.focus(&message, cx));
+    settle(&root, cx);
+    (root, cx)
+}
+
+fn message_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> FocusHandle {
+    root.read_with(cx, |root, cx| root.focus(INPUT, cx))
+}
+
+fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+}
+
+/// Drawn until what comes in has come in.
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    draw(root, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    draw(root, cx);
+    draw(root, cx);
+}
+
+fn open(root: &Entity<Root>, cx: &mut VisualTestContext, kind: &Kind) {
+    cx.update(|window, cx| root.update(cx, |root, cx| (kind.open)(root, window, cx)));
+    settle(root, cx);
+}
+
+fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.read_with(cx, |root, cx| root.dialog_open(cx))
+}
+
+fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
+    cx.simulate_keystrokes(keys);
+    settle(root, cx);
+}
+
+/// What of the dialog has the focus.
+fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
+    key_tests::at(root, cx).or_else(|| {
+        cx.update(|window, cx| {
+            let root = root.read(cx);
+            let focus = &root.dialog_focus;
+            let field = (focus.repo_fields.iter())
+                .find(|(_, field)| field.read(cx).focus_handle(cx).is_focused(window))
+                .map(|(machine, _)| Stop::RepoField(machine.clone()));
+            let search = || {
+                (focus.lists.iter())
+                    .find(|(_, list)| list.combobox.read(cx).focus_handle(cx).is_focused(window))
+                    .map(|(machine, _)| Stop::Search(machine.clone()))
+            };
+            let name = root.devices.read(cx).name.read(cx).focus_handle(cx).is_focused(window);
+            let launch = || {
+                (LAUNCH_FIELDS.into_iter())
+                    .find(|&i| root.focus(i, cx).is_focused(window))
+                    .map(Stop::Field)
+            };
+            field
+                .or_else(search)
+                .or(name.then_some(Stop::DeviceName))
+                .or_else(launch)
+        })
+    })
+}
+
+/// Tab (Shift+Tab, `back`), told by the field that has the focus where the tests' window does not hear it.
+fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Option<Stop> {
+    let was = at(root, cx);
+    press(root, cx, if back { "shift-tab" } else { "tab" });
+    if at(root, cx) == was {
+        let event = InputEvent::Tab { back };
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| match was {
+                Some(Stop::Field(field)) => root.input_event(field, &event, window, cx),
+                Some(Stop::AccountAdd(field)) => root.account_add_event(field, &event, window, cx),
+                Some(Stop::DeviceName) => root.device_name_event(&event, window, cx),
+                _ => {}
+            })
+        });
+        settle(root, cx);
+    }
+    at(root, cx)
+}
+
+/// The dialog open waits for an answer, that never comes.
+fn waits(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let asked = || Some("r1".to_owned());
+        if let Some(dialog) = &mut root.overlay.as_mut(cx).dialog {
+            match dialog {
+                Dialog::Repos(d) => d.busy.push(RepoRequest {
+                    request_id: "r1".into(),
+                    machine: "m1".into(),
+                    path: "/other".into(),
+                    action: RepoAction::Register { typed: true },
+                }),
+                Dialog::AccountAdd(d, _) => d.wait_for_test(),
+                Dialog::WorktreeName(d) => d.busy = asked(),
+                Dialog::WorktreeNames(d) => d.busy.push(("r1".into(), wt())),
+                Dialog::DeviceRename(d, _) => d.busy = true,
+                Dialog::SessionFork(d) => d.busy = asked(),
+                Dialog::SessionRename(d) => d.busy = asked(),
+                Dialog::ScreenGrant(d) => d.busy = asked(),
+                Dialog::Reaction(d) => d.busy = asked(),
+                #[cfg(feature = "canary")]
+                Dialog::Schedule(d) => d.busy = asked(),
+                #[cfg(feature = "canary")]
+                Dialog::SwitchAccount(d) => d.busy = asked(),
+                _ => {}
+            }
+        }
+        root.change_launcher(cx, |launcher| {
+            launcher.flow = LaunchFlow::Sending {
+                launch: Launch::at("m1", "/repo"),
+                request_id: "r1".into(),
+                trusted: false,
+            };
+        });
+        cx.notify();
+    });
+    settle(root, cx);
+}
+
+/// What it waits for has failed.
+fn fails(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        if let Some(dialog) = &mut root.overlay.as_mut(cx).dialog {
+            match dialog {
+                Dialog::DeviceRename(d, _) => d.busy = false,
+                dialog => dialog.connection_lost(),
+            }
+        }
+        root.change_launcher(cx, |launcher| launcher.flow = LaunchFlow::Idle);
+        cx.notify();
+    });
+    settle(root, cx);
+}
+
+fn beside(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.simulate_click(point(px(30.), px(990.)), Modifiers::none());
+    settle(root, cx);
+}
+
+fn on_message(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    let message = message_box(root, cx);
+    cx.update(|window, _| message.is_focused(window))
+}
+
+fn palette_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.read_with(cx, |root, cx| root.palette_open(cx))
+}
+
+/// Its socket goes, which the tests' app would wait for otherwise.
+fn leave(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| {
+        if let Screen::Connected(live) = &mut root.screen {
+            live.ws = None;
+        }
+    });
+}
+
+/// `check` of each kind, in a window of its own.
+fn each(check: impl Fn(&Kind, &Entity<Root>, &mut VisualTestContext)) {
+    for kind in KINDS {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        check(kind, &root, cx);
+        leave(&root, cx);
+    }
+}
+
+fn panel(kind: &Kind, cx: &mut VisualTestContext) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(format!("{}-dialog", kind.id).into_boxed_str()))
+}
+
+// 完了の条件 1.
+#[test]
+fn tab_goes_round_each_in_its_order() {
+    each(|kind, root, cx| {
+        open(root, cx, kind);
+        assert!(is_open(root, cx), "{}", kind.id);
+        let goes = (kind.goes)();
+        if kind.id == "schedule-dialog" {
+            // Of no field and no list of choices, it opens on none of its controls.
+            assert_eq!(at(root, cx), None);
+            assert_eq!(tab(root, cx, false).as_ref(), goes.first());
+        }
+        for (i, stop) in goes.iter().enumerate() {
+            assert_eq!(at(root, cx).as_ref(), Some(stop), "{}: {i}", kind.id);
+            tab(root, cx, false);
+        }
+        assert_eq!(at(root, cx).as_ref(), goes.first(), "{}: round its end", kind.id);
+        for stop in goes.iter().rev() {
+            assert_eq!(tab(root, cx, true).as_ref(), Some(stop), "{}: back", kind.id);
+        }
+    });
+}
+
+#[test]
+fn esc_and_a_press_beside_each_close_it_and_the_focus_goes_back() {
+    each(|kind, root, cx| {
+        open(root, cx, kind);
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}: Esc", kind.id);
+        assert!(on_message(root, cx), "{}: Esc", kind.id);
+
+        // From its last control too.
+        open(root, cx, kind);
+        tab(root, cx, true);
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}: Esc from its last", kind.id);
+        assert!(on_message(root, cx), "{}: Esc from its last", kind.id);
+
+        open(root, cx, kind);
+        let first = at(root, cx);
+        let bounds = panel(kind, cx).expect("it is drawn");
+        cx.simulate_click(bounds.origin + point(px(6.), px(6.)), Modifiers::none());
+        settle(root, cx);
+        assert!(is_open(root, cx), "{}: pressed in it", kind.id);
+        assert_eq!(at(root, cx), first, "{}: pressed in it", kind.id);
+        beside(root, cx);
+        assert!(!is_open(root, cx), "{}: beside", kind.id);
+        assert!(on_message(root, cx), "{}: beside", kind.id);
+    });
+}
+
+// While it waits, what was sent is not to be changed: Tab passes over it, and where nothing is left the focus is on
+// none of it. Once it has failed, the field sent has it again.
+#[test]
+fn each_stays_while_it_waits_and_has_the_focus_again_once_it_failed() {
+    each(|kind, root, cx| {
+        if kind.id == "device-register" {
+            // It waits for nothing.
+            return;
+        }
+        let (goes, left) = ((kind.goes)(), (kind.waits)());
+        open(root, cx, kind);
+        let first = at(root, cx);
+        waits(root, cx);
+        let kept = first.clone().filter(|first| left.contains(first));
+        assert_eq!(at(root, cx), kept, "{}", kind.id);
+        press(root, cx, "escape");
+        beside(root, cx);
+        assert!(is_open(root, cx), "{}", kind.id);
+        assert_eq!(at(root, cx), kept, "{}", kind.id);
+
+        fails(root, cx);
+        // The field of a folder to register has it no more: Tab goes to the first.
+        let back = first.filter(|_| kind.id != "repos");
+        assert_eq!(at(root, cx), back, "{}: failed", kind.id);
+        waits(root, cx);
+        if left.is_empty() {
+            assert_eq!(tab(root, cx, false), None, "{}", kind.id);
+        } else {
+            let from = goes.iter().filter(|stop| left.contains(stop));
+            let order: Vec<_> = from.cloned().collect();
+            let mut gone = vec![];
+            for _ in 0..=order.len() {
+                gone.push(tab(root, cx, false).expect("it goes on"));
+            }
+            assert_eq!(gone.last(), gone.first(), "{}: round", kind.id);
+            gone.pop();
+            assert!(order.iter().all(|stop| gone.contains(stop)), "{}: {gone:?}", kind.id);
+        }
+        fails(root, cx);
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}: failed", kind.id);
+        assert!(on_message(root, cx), "{}: failed", kind.id);
+    });
+}
+
+// 完了の条件 2.
+#[test]
+fn esc_closes_the_palette_over_each_before_it() {
+    each(|kind, root, cx| {
+        open(root, cx, kind);
+        let first = at(root, cx);
+        cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
+        settle(root, cx);
+        assert!(palette_open(root, cx), "{}", kind.id);
+        assert_eq!(confirm_tests::backdrops(cx).len(), 2, "{}", kind.id);
+
+        press(root, cx, "escape");
+        assert!(!palette_open(root, cx), "{}", kind.id);
+        assert!(is_open(root, cx), "{}: the palette alone", kind.id);
+        assert_eq!(at(root, cx), first, "{}", kind.id);
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}", kind.id);
+        assert!(on_message(root, cx), "{}", kind.id);
+    });
+}
+
+// The launch form too, which is none of the dialogs [`OverlayHost`] keeps.
+#[test]
+fn each_takes_the_place_of_the_one_open() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for first in KINDS {
+        for then in KINDS {
+            if std::ptr::eq(first, then) {
+                continue;
+            }
+            let of = format!("{} after {}", then.id, first.id);
+            open(&root, cx, first);
+            assert!(panel(first, cx).is_some(), "{of}");
+            cx.update(|window, cx| root.update(cx, |root, cx| (then.open)(root, window, cx)));
+            for _ in 0..3 {
+                draw(&root, cx);
+                assert!(confirm_tests::backdrops(cx).len() <= 1, "{of}");
+            }
+            settle(&root, cx);
+            assert_eq!(confirm_tests::backdrops(cx).len(), 1, "{of}");
+            assert!(panel(then, cx).is_some(), "{of}");
+            press(&root, cx, "escape");
+            assert!(!is_open(&root, cx), "{of}");
+            assert!(on_message(&root, cx), "{of}");
+        }
+    }
+    leave(&root, cx);
+}
+
+#[test]
+fn the_bubble_of_an_i_closes_before_its_dialog() {
+    each(|kind, root, cx| {
+        let (mark, bubble) = match kind.id {
+            "repos" => ("info-tip-repos", "info-tip-bubble-repos"),
+            "session-rename" => ("info-tip-session-rename", "info-tip-bubble-session-rename"),
+            "launcher" => ("info-tip-launch-folder", "info-tip-bubble-launch-folder"),
+            _ => return,
+        };
+        open(root, cx, kind);
+        let mark = cx.debug_bounds(mark).expect("its 「i」 is drawn").center();
+        for by_key in [true, false] {
+            cx.simulate_click(mark, Modifiers::none());
+            settle(root, cx);
+            assert!(cx.debug_bounds(bubble).is_some(), "{}", kind.id);
+            if by_key {
+                press(root, cx, "escape");
+            } else {
+                beside(root, cx);
+            }
+            assert!(cx.debug_bounds(bubble).is_none(), "{}", kind.id);
+            assert!(is_open(root, cx), "{}: the bubble alone", kind.id);
+            assert_eq!(at(root, cx), Some(Stop::Control(Control::Tip)), "{}", kind.id);
+        }
+        beside(root, cx);
+        assert!(!is_open(root, cx), "{}", kind.id);
+    });
+}
+
+// The list of a field, opened in the dialog, has Esc and the presses beside it first.
+#[test]
+fn a_list_open_in_a_dialog_closes_before_it() {
+    each(|kind, root, cx| {
+        let (control, list) = match kind.id {
+            "session-fork" => (Control::LaunchAccount, "session-fork-account-list"),
+            "launcher" => (Control::LaunchAccount, "launch-account-list"),
+            _ => return,
+        };
+        open(root, cx, kind);
+        while at(root, cx) != Some(Stop::Control(control.clone())) {
+            tab(root, cx, false);
+        }
+        press(root, cx, "enter");
+        assert!(cx.debug_bounds(list).is_some(), "{}", kind.id);
+        press(root, cx, "escape");
+        assert!(cx.debug_bounds(list).is_none(), "{}", kind.id);
+        assert!(is_open(root, cx), "{}: the list alone", kind.id);
+        assert_eq!(at(root, cx), Some(Stop::Control(control.clone())), "{}", kind.id);
+
+        // Tab closes it and goes on.
+        press(root, cx, "enter");
+        assert!(cx.debug_bounds(list).is_some(), "{}", kind.id);
+        let goes = (kind.goes)();
+        let after = goes.iter().position(|stop| *stop == Stop::Control(control.clone()));
+        press(root, cx, "tab");
+        assert!(cx.debug_bounds(list).is_none(), "{}: Tab", kind.id);
+        assert_eq!(at(root, cx).as_ref(), after.map(|i| &goes[i + 1]), "{}: Tab", kind.id);
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}", kind.id);
+    });
+}
+
+/// The field that has the focus.
+fn field_in_focus(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Entity<TextInput>> {
+    let stop = at(root, cx)?;
+    root.read_with(cx, |root, cx| match stop {
+        Stop::Field(field) => Some(root.field(field, cx).clone()),
+        Stop::RepoField(machine) => root.dialog_focus.repo_fields.get(&machine).cloned(),
+        Stop::DeviceName => Some(root.devices.read(cx).name.clone()),
+        Stop::AccountAdd(field) => Some(root.accounts.read(cx).add[field].clone()),
+        Stop::Search(_) | Stop::Control(_) => None,
+    })
+}
+
+/// The IME converts へんかん in `field`, empty before.
+fn converts(root: &Entity<Root>, cx: &mut VisualTestContext, field: &Entity<TextInput>) {
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.set_text("", cx);
+            field.replace_and_mark_text_in_range(None, "へんかん", None, window, cx);
+        })
+    });
+    settle(root, cx);
+}
+
+// Enter and Esc are the IME's while it converts: nothing is sent, and neither the dialog nor the focus goes.
+#[test]
+fn enter_and_esc_are_the_ime_s_while_a_field_of_each_converts() {
+    each(|kind, root, cx| {
+        open(root, cx, kind);
+        let first = at(root, cx);
+        let Some(field) = field_in_focus(root, cx) else {
+            return;
+        };
+        let sent = Rc::new(Cell::new(0));
+        let _heard = cx.update(|_, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&field, move |_, event, _| {
+                if matches!(event, InputEvent::Submit) {
+                    sent.set(sent.get() + 1);
+                }
+            })
+        });
+        converts(root, cx, &field);
+        for key in ["enter", "escape"] {
+            press(root, cx, key);
+            assert!(is_open(root, cx), "{}: {key}", kind.id);
+            assert_eq!(at(root, cx), first, "{}: {key}", kind.id);
+            assert_eq!(sent.get(), 0, "{}: {key}", kind.id);
+            assert!(
+                field.read_with(cx, |field, _| field.is_composing()),
+                "{}: {key}",
+                kind.id
+            );
+        }
+        cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
+        press(root, cx, "escape");
+        assert!(!is_open(root, cx), "{}: once it is done", kind.id);
+        assert!(on_message(root, cx), "{}", kind.id);
+    });
+}
+
+// Decided for 4rtofl/Gasho.GPUI#1131: Tab, where the IME leaves it to the window, left the field before.
+#[test]
+fn tab_is_the_ime_s_while_a_field_of_each_converts() {
+    each(|kind, root, cx| {
+        open(root, cx, kind);
+        let first = at(root, cx);
+        let Some(field) = field_in_focus(root, cx) else {
+            return;
+        };
+        converts(root, cx, &field);
+        for back in [false, true] {
+            assert_eq!(tab(root, cx, back), first, "{}", kind.id);
+            let (text, composing) = field.read_with(cx, |field, _| (field.text().to_owned(), field.is_composing()));
+            assert_eq!((text.as_str(), composing), ("へんかん", true), "{}", kind.id);
+        }
+        cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
+        settle(root, cx);
+        assert_ne!(tab(root, cx, false), first, "{}: once it is done", kind.id);
+        assert_eq!(
+            field.read_with(cx, |field, _| field.text().to_owned()),
+            "へんかん",
+            "{}",
+            kind.id
+        );
+    });
+}
+
+// The search of the repositories offered is egpui's.
+#[test]
+fn esc_in_the_search_of_the_repositories_offered_closes_the_dialog_unless_the_ime_converts() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let repos = &KINDS[0];
+    let on_search = |cx: &mut VisualTestContext| {
+        open(&root, cx, repos);
+        while !matches!(at(&root, cx), Some(Stop::Search(_))) {
+            tab(&root, cx, false);
+        }
+        root.read_with(cx, |root, cx| {
+            root.dialog_focus.searches(cx).next().expect("the search").clone()
+        })
+    };
+    let search = on_search(cx);
+    cx.update(|window, cx| {
+        search.update(cx, |search, cx| {
+            search.replace_and_mark_text_in_range(None, "おt", None, window, cx);
+        })
+    });
+    settle(&root, cx);
+    press(&root, cx, "escape");
+    assert!(is_open(&root, cx), "the IME's");
+    assert!(matches!(at(&root, cx), Some(Stop::Search(_))));
+    cx.update(|window, cx| search.update(cx, |search, cx| search.unmark_text(window, cx)));
+    settle(&root, cx);
+    press(&root, cx, "escape");
+    assert!(!is_open(&root, cx), "with what is written in it");
+    assert!(on_message(&root, cx));
+    leave(&root, cx);
+}
+
+// In a window lower than the dialog, Tab brings the control it comes to into view (decided for 4rtofl/Gasho.GPUI#1131:
+// most dialogs did not before).
+#[test]
+fn tab_brings_each_control_into_view_in_a_low_window() {
+    each(|kind, root, cx| {
+        cx.simulate_resize(size(px(1200.), px(200.)));
+        open(root, cx, kind);
+        for _ in (kind.goes)() {
+            tab(root, cx, false);
+            let Some(Stop::Control(control)) = at(root, cx) else {
+                continue;
+            };
+            let drawn = root.read_with(cx, |root, _| root.dialog_focus.controls[&control].layout.bounds());
+            assert!(
+                drawn.top() >= px(16.) && drawn.bottom() <= px(200. - 16.),
+                "{}: {control:?} is at {drawn:?}",
+                kind.id
+            );
+        }
+    });
+}
