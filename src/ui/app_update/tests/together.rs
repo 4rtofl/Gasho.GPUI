@@ -59,6 +59,7 @@ fn this_app_waits_for_the_rest_and_asks_before_it_opens_again_over_something_wri
     // 「更新する」 sends the Gasho server its command and downloads this app, neither waiting for the other.
     click(&root, cx, "device-update-run");
     assert_eq!(next()["type"], "hub.update");
+    downloaded(&root, cx);
     step(&root, cx);
     // Ready, this app waits for the Gasho server: it is not opened again.
     assert_eq!(state(&root, cx), "waiting");
@@ -103,6 +104,7 @@ fn this_app_s_own_update_goes_under_the_panel_and_what_went_wrong_stays_in_its_c
     found(&root, cx, offer(None));
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     step(&root, cx);
     assert_eq!(state(&root, cx), "failed");
     let (phase, rows) = lock(&root, cx).expect("the panel is over the window");
@@ -127,6 +129,7 @@ fn this_app_s_own_update_goes_under_the_panel_and_what_went_wrong_stays_in_its_c
     assert_eq!(buttons(cx), ["app-retry"]);
     assert!(drawn(cx, "app-note-0"));
     click(&root, cx, "app-retry");
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
@@ -176,6 +179,7 @@ fn a_newer_version_found_while_all_are_asked_about_is_left_for_the_next_look() {
 
     click(&root, cx, "device-update-run");
     assert_eq!(next()["type"], "hub.update");
+    downloaded(&root, cx);
     step(&root, cx);
     let asked = asked.lock().unwrap().clone();
     assert!(asked.iter().any(|path| path.contains(NEW)), "{asked:?}");
