@@ -813,3 +813,26 @@ fn tab_brings_each_control_into_view_in_a_low_window() {
         }
     });
 }
+
+// Opened over a button of the conversation, the launch form leaves it the focus: Tab comes into the form all the same.
+#[test]
+fn tab_comes_into_the_launch_form_from_a_button_under_it() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    for (keys, comes_to) in [("tab", 0), ("shift-tab", (launcher.goes)().len() - 1)] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        tab(&root, cx, true);
+        let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
+        assert!(!on_message(&root, cx));
+        open(&root, cx, launcher);
+        assert!(cx.update(|window, _| under.is_focused(window)));
+        press(&root, cx, keys);
+        let stops = root
+            .read_with(cx, |root, cx| root.dialog_stops(cx))
+            .expect("the form is open");
+        assert_eq!(at(&root, cx).as_ref(), Some(&stops[comes_to].0), "{keys}");
+        press(&root, cx, "escape");
+        assert!(!is_open(&root, cx));
+        leave(&root, cx);
+    }
+}
