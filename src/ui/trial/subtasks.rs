@@ -26,6 +26,7 @@ use super::super::{Answer, Detail, Live, MediaState, Root, SidePanel};
 mod list;
 mod panel;
 
+pub(in crate::ui) use super::super::session_tabs::subtask_tab::with_subtask_tab;
 pub(in crate::ui) use list::{
     Delegated, delegated, render_subtasks_over_box, subtask_list, subtasks_at_work, subtasks_over_box, with_delegated,
 };

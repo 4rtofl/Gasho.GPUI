@@ -12,6 +12,11 @@ pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
     true
 }
 
+/// …and none goes right after another's.
+pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo) -> Option<&'a SessionInfo> {
+    None
+}
+
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 
