@@ -515,6 +515,43 @@ fn esc_and_a_press_beside_each_close_it_and_the_focus_goes_back() {
     });
 }
 
+// Not the launch form, which leaves the focus under it ([`tab_comes_into_the_launch_form_from_a_button_under_it`]).
+#[test]
+fn each_opened_over_a_button_takes_the_focus_and_gives_it_back() {
+    each(|kind, root, cx| {
+        if kind.id == "launcher" {
+            return;
+        }
+        tab(root, cx, true);
+        let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
+        assert!(!on_message(root, cx));
+        for keys in [&["escape"][..], &["tab", "escape"], &["beside"]] {
+            let of = format!("{}, {keys:?}", kind.id);
+            open(root, cx, kind);
+            let host = root
+                .read_with(cx, |root, cx| root.shown_host(cx).cloned())
+                .expect("it is open");
+            assert!(
+                cx.update(|window, cx| host.read(cx).has_focus(window, cx) || at_rest(root, window, cx)),
+                "{of}"
+            );
+            for key in keys {
+                match *key {
+                    "beside" => beside(root, cx),
+                    key => press(root, cx, key),
+                }
+            }
+            assert!(!is_open(root, cx), "{of}");
+            assert!(cx.update(|window, _| under.is_focused(window)), "{of}");
+        }
+    });
+}
+
+/// Whether the dialog open has the focus with none of its controls having it.
+fn at_rest(root: &Entity<Root>, window: &Window, cx: &App) -> bool {
+    (root.read(cx).dialog_rest(cx)).is_some_and(|rest| rest.is_focused(window))
+}
+
 // While it waits, what was sent is not to be changed: Tab passes over it, and where nothing is left the focus is on
 // none of it. Once it has failed, the field sent has it again.
 #[test]
@@ -833,6 +870,7 @@ fn tab_comes_into_the_launch_form_from_a_button_under_it() {
         assert_eq!(at(&root, cx).as_ref(), Some(&stops[comes_to].0), "{keys}");
         press(&root, cx, "escape");
         assert!(!is_open(&root, cx));
+        assert!(cx.update(|window, _| under.is_focused(window)), "{keys}: back to it");
         leave(&root, cx);
     }
 }
