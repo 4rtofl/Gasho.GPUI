@@ -5,12 +5,12 @@
 //! No subtasks beside their orchestrator, in Gasho: the sessions it handed work to are sessions as any other.
 
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
-use gpui::{AnyElement, App, Context, Empty, IntoElement, Window};
+use gpui::{AnyElement, App, Context, Div, Empty, IntoElement, Stateful, Window, prelude::*};
 
-use super::super::anim::Slots;
+use super::super::anim::{Hovered, Slots};
 use super::super::dock_panel::Heading;
 use super::super::reply_card::{Drawn, Turn};
-use super::super::{Detail, Live, Root};
+use super::super::{Detail, Live, Root, session_tabs};
 
 /// Nothing is kept of them.
 #[derive(Default)]
@@ -92,6 +92,15 @@ pub(in crate::ui) fn subtask_panel(
     _: &Context<Root>,
 ) -> AnyElement {
     Empty.into_any_element()
+}
+
+/// Each tab is an item of its row by itself, `is_lifted` while it is dragged.
+pub(in crate::ui) fn with_subtask_tab(
+    tab: Hovered<Stateful<Div>>,
+    _subtask: Option<Hovered<Stateful<Div>>>,
+    is_lifted: bool,
+) -> AnyElement {
+    tab.when(is_lifted, session_tabs::lifted).into_any_element()
 }
 
 /// The conversation tells nothing of them, nor does the message box.

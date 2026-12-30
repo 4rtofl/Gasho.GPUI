@@ -58,14 +58,16 @@ fn folder(session: &SessionInfo) -> &str {
     session.worktree.as_ref().map_or(&session.cwd, |w| &w.path)
 }
 
-/// Whether the tabs of a worktree have `session`: not a subtask beside its orchestrator, whose conversation shows it. One
-/// pinned, or whose orchestrator is gone, has its tab.
+/// The orchestrator the subtask `session` is beside, in the same worktree: none of one pinned, or whose orchestrator is
+/// gone.
+pub fn orchestrator_beside<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a SessionInfo> {
+    let launched_by = (session.launched_by.as_ref()).filter(|_| session.subtask.is_some() && !session.pinned)?;
+    (machine.sessions.iter()).find(|s| s.session_id == launched_by.session_id && folder(s) == folder(session))
+}
+
+/// Whether the tabs of a worktree have `session`: not a subtask beside its orchestrator, whose conversation shows it.
 pub fn in_tabs(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    let Some(orchestrator) = session.launched_by.as_ref().filter(|_| session.subtask.is_some()) else {
-        return true;
-    };
-    session.pinned
-        || !(machine.sessions.iter()).any(|s| s.session_id == orchestrator.session_id && folder(s) == folder(session))
+    orchestrator_beside(machine, session).is_none()
 }
 
 /// The subtasks on `machine`, but those another took over: the ones that ask first, then in the order they started.
