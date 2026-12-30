@@ -19,7 +19,8 @@ use super::super::clone_palette::Step;
 use super::super::dialogs::{Dialog, Repos};
 use super::super::input::TextInput;
 use super::super::parts::{drawn, window_for_test};
-use super::super::tests::root_for_test;
+use super::super::test_hub::ws_hub;
+use super::super::tests::{connect_for_test, root_for_test};
 use super::super::{
     CLONE_QUERY, FORK_NAME, INPUT, Live, NAMES_REPLACE, NAMES_SEARCH, PALETTE, REACTION_NAME, Root, Route,
     SESSION_NAME, Screen, WORKTREE_NAME, anim,
@@ -353,7 +354,7 @@ fn the_pointer_over_a_dialog_and_ticking_its_box_draw_only_it(app: &mut TestAppC
         })
     };
     assert_eq!(ticked(cx), Some(true));
-    let dialog = at(cx, "worktree-remove-dialog");
+    let dialog = at(cx, "modal-panel");
     let tick = at(cx, "delete-branch-box").center();
     rest_at(cx, dialog.origin + point(px(8.), px(8.)));
     assert_eq!(drawn_by(&root, cx, |cx| move_to(cx, tick)), (0, 0), "over its box");
@@ -667,20 +668,17 @@ fn what_is_under_a_palette_or_a_dialog_gets_neither_the_keys_nor_the_mouse(app: 
     assert!(!home(cx), "with none open, back goes back");
 }
 
-/// Removing wt-0, waiting for its answer.
-fn waiting(root: &mut Root, cx: &mut Context<Root>) {
-    root.open_worktree_remove(&wt(0), cx);
-    if let Some(Dialog::WorktreeRemove(d)) = &mut root.overlay.as_mut(cx).dialog {
-        d.busy = Some("r1".into());
-    }
-    cx.notify();
-}
-
 // The connection lost, a dialog stays and says that what it waited for is not known; the palette stays too.
 #[gpui::test]
 fn a_dialog_and_the_palette_outlive_a_lost_connection(app: &mut TestAppContext) {
+    let (url, next) = ws_hub(&["repo.unregister"]);
     let (root, cx) = window(app);
-    act(&root, cx, |root, _, cx| waiting(root, cx));
+    act(&root, cx, |root, _, cx| {
+        connect_for_test(root, &url, cx);
+        root.open_repo_unregister("m1", "/repo", "repo", cx);
+    });
+    cx.simulate_keystrokes("tab enter");
+    next();
     cx.simulate_keystrokes("escape");
     assert!(dialog(&root, cx, Dialog::busy) == Some(true), "it waits for its answer");
     open_palette(&root, cx);
@@ -690,11 +688,9 @@ fn a_dialog_and_the_palette_outlive_a_lost_connection(app: &mut TestAppContext) 
     });
     cx.run_until_parked();
     assert_eq!(palette(&root, cx), Some(0));
-    let told = dialog(&root, cx, |dialog| match dialog {
-        Dialog::WorktreeRemove(d) => (d.busy.clone(), d.error.clone()),
-        _ => panic!("another dialog"),
-    });
-    assert_eq!(told, Some((None, Some(result_lost().into()))));
+    assert_eq!(dialog(&root, cx, Dialog::busy), Some(false));
+    let told = root.read_with(cx, |root, cx| root.confirming_error(cx));
+    assert_eq!(told, Some(result_lost().into()));
 }
 
 // Signed out, nothing of them is left for who signs in next: neither open nor typed.
@@ -731,6 +727,6 @@ fn a_dialog_opened_closes_the_palette_and_the_dialog_before_it(app: &mut TestApp
         root.open_dialog(Dialog::Repos(Repos::default()), cx);
     });
     assert_eq!(palette(&root, cx), None);
-    assert!(cx.debug_bounds("worktree-remove-dialog").is_none());
+    assert!(cx.debug_bounds("modal-panel").is_none());
     assert_eq!(dialog(&root, cx, |d| matches!(d, Dialog::Repos(_))), Some(true));
 }

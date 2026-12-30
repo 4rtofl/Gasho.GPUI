@@ -402,6 +402,10 @@ impl Root {
 
     /// Moves the focus among the controls of the topmost of what is open, or of the screen: whether it did.
     fn focus_moved(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The dialog's own ([`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost)), which the key goes on to.
+        if self.confirming(cx) && !self.palette_open(cx) {
+            return false;
+        }
         let m = keystroke.modifiers;
         let back = m.shift;
         let alone = !m.control && !m.alt && !m.platform && !m.function;

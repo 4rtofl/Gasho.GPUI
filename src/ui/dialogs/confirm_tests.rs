@@ -72,8 +72,7 @@ const ASKS: &[Asks] = &[
             root.open_dialog(
                 Dialog::DeviceUpdate(UpdateDialog {
                     ask: UpdateAsk::One(target),
-                    request: None,
-                    error: None,
+                    busy: None,
                 }),
                 cx,
             );
@@ -554,7 +553,7 @@ fn nothing_is_drawn_again_while_each_stays_as_it_is() {
         let (root, cx, next) = window(&mut app, ALL);
         let overlay = root.read_with(cx, |root, _| root.overlay.entity_id());
         let times = || (drawn::times(root.entity_id()), drawn::times(overlay));
-        let mut stays = |what: &str, cx: &mut VisualTestContext| {
+        let stays = |what: &str, cx: &mut VisualTestContext| {
             let before = times();
             cx.run_until_parked();
             assert_eq!(times(), before, "{what}: {}", asks.title);
@@ -616,7 +615,7 @@ fn tab_brings_the_button_of_a_dialog_taller_than_the_window_into_view() {
     open(&root, cx, open_remove);
     // Whether the red button, painted in parts for its round corners, is whole in the window.
     let in_view = |cx: &mut VisualTestContext| {
-        let red = theme::to_hex(rgb(DANGER));
+        let red = theme::to_hex(rgb(RED_600));
         let quads = cx.update(|window, _| window.painted_quads());
         let parts = quads
             .iter()
@@ -679,6 +678,25 @@ fn leave(root: &Entity<Root>, cx: &mut VisualTestContext) {
     let client = root.update(cx, |root, _| root.live_mut().and_then(|live| live.ws.take()));
     if let Some((client, _)) = client {
         client.stop();
+    }
+}
+
+// Tab goes to nothing while the answer is awaited: all of it is disabled. It is then as before.
+#[test]
+fn tab_passes_over_all_of_each_while_it_waits() {
+    for asks in ASKS {
+        let (_, mut app) = app();
+        let (root, cx, next) = window(&mut app, ALL);
+        let stops = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.confirming_stops(cx));
+        open(&root, cx, asks.open);
+        let free = stops(cx);
+        assert!(free.len() >= 2 && free.iter().all(|(_, usable)| *usable), "{free:?}");
+        press(&root, cx, "tab enter");
+        let request = next();
+        assert!(stops(cx).iter().all(|(_, usable)| !usable), "{}", asks.title);
+        answers(&root, cx, &request, json!({"ok": false, "error": "だめでした"}));
+        assert_eq!(stops(cx), free, "{}", asks.title);
+        leave(&root, cx);
     }
 }
 

@@ -24,7 +24,7 @@ use web_time::Instant;
 
 use super::super::anim::HoverColorsExt;
 use super::super::devices::cards::CardItem;
-use super::super::devices::{UpdateAsk, note, row};
+use super::super::devices::{UpdateAsk, listed, note, row};
 use super::super::dialogs::{Dialog, MenuAction, pressable_button, primary, secondary};
 use super::super::icons::icon;
 use super::super::parts::UPDATE_LOCK_PRIORITY;
@@ -217,7 +217,7 @@ pub(in crate::ui) fn run_update_together(root: &mut Root, cx: &mut Context<Root>
     let Some(Dialog::DeviceUpdate(d)) = live.dialog(cx) else {
         return false;
     };
-    if d.busy() {
+    if d.busy.is_some() {
         return false;
     }
     let targets = match &d.ask {
@@ -541,13 +541,28 @@ pub(in crate::ui) fn update_lock_line(back: bool) -> Option<String> {
     (!back).then(|| i18n::text("together-ask-lock").into_owned())
 }
 
-/// The words of 「更新する」.
-fn run_label() -> SharedString {
-    i18n::text("together-ask-run").into_owned().into()
+/// What the dialog asks before several are updated at once, or a Senju alone, and its button.
+pub(in crate::ui) fn together_text(ask: &TogetherAsk) -> (String, SharedString) {
+    let count = ask.targets.len();
+    let to = together::highest_to(&ask.targets);
+    let title = match ask.targets.as_slice() {
+        [target] => i18n::text_with(
+            "together-ask-senju",
+            [
+                ("name", target.name.as_str().into()),
+                ("version", target.to.as_str().into()),
+            ],
+        ),
+        targets if targets.iter().all(|target| target.to == to) => {
+            i18n::text_with("together-ask-all-to", [("count", count.into()), ("version", to.into())])
+        }
+        _ => i18n::text_with("together-ask-all", [("count", count.into())]),
+    };
+    (title, i18n::text("together-ask-run").into_owned().into())
 }
 
-/// What the dialog asks before several are updated at once, or a Senju alone: its title, its body, and its button.
-pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<Root>) -> (String, Div, SharedString) {
+/// What the dialog says under its title.
+pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, cx: &Context<Root>) -> Div {
     let lines = |lines: Vec<String>| {
         div()
             .flex()
@@ -561,27 +576,12 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
     };
     if let [target] = ask.targets.as_slice() {
         let to = target.to.as_str();
-        let title = i18n::text_with(
-            "together-ask-senju",
-            [("name", target.name.as_str().into()), ("version", to.into())],
-        );
-        let body = lines(vec![
+        return lines(vec![
             i18n::text_with("together-ask-senju-does", [("version", to.into())]),
             i18n::text("together-ask-senju-meanwhile").into_owned(),
             i18n::text("together-ask-lock").into_owned(),
-        ])
-        .mt_2()
-        .tw_text_sm()
-        .text_color(MUTED_FG());
-        return (title, body, run_label());
+        ]);
     }
-    let count = ask.targets.len();
-    let to = together::highest_to(&ask.targets);
-    let title = if ask.targets.iter().all(|target| target.to == to) {
-        i18n::text_with("together-ask-all-to", [("count", count.into()), ("version", to.into())])
-    } else {
-        i18n::text_with("together-ask-all", [("count", count.into())])
-    };
     let list = div()
         .flex()
         .flex_col()
@@ -658,16 +658,7 @@ pub(in crate::ui) fn together_ask(live: &Live, ask: &TogetherAsk, cx: &Context<R
     if ask.targets.iter().any(|target| target.kind == Kind::App) {
         says.push(i18n::text("together-ask-app-last").into_owned());
     }
-    let body = div()
-        .mt(px(14.))
-        .flex()
-        .flex_col()
-        .gap(px(14.))
-        .text_size(px(13.))
-        .text_color(MUTED_FG())
-        .child(list)
-        .child(lines(says));
-    (title, body, run_label())
+    listed().child(list).child(lines(says))
 }
 
 /// The versions a target goes from and to: 「1.133.1 → 1.134.0」.

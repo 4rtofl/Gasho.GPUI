@@ -293,14 +293,11 @@ impl Root {
                 self.show_register();
             }
             Taken::Next(step) => {
-                if let Err(e) = result {
-                    let told = in_dialog
-                        .then(|| self.change_device_dialog(cx, |dialog| dialog.refused(e.to_string().into())))
-                        .flatten();
-                    if told.is_none() {
-                        let error = ("error", e.to_string().into());
-                        self.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
-                    }
+                if let Err(e) = result
+                    && !(in_dialog && self.device_refused(e.to_string().into(), cx))
+                {
+                    let error = ("error", e.to_string().into());
+                    self.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
                 }
                 self.take_step(step, cx);
             }

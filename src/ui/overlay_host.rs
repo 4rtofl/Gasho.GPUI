@@ -13,7 +13,7 @@ use std::ops::Index;
 use gasho_gpui::selectable_list::{SelectableList, Start};
 use gpui::{AnyElement, App, Context, Empty, Entity, ListState, Render, WeakEntity, Window, div, prelude::*};
 
-use super::dialogs::{self, Dialog};
+use super::dialogs::{self, Confirming, Dialog};
 use super::input::{Placeholder, TextInput};
 use super::{
     CLONE_QUERY, FORK_NAME, Live, NAMES_REPLACE, NAMES_SEARCH, PALETTE, REACTION_NAME, Root, SESSION_NAME, Screen,
@@ -60,6 +60,10 @@ pub(super) struct OverlayHost {
     root: WeakEntity<Root>,
     /// The dialog open over the screen, the clone palette among them.
     pub(super) dialog: Option<Dialog>,
+    /// How many dialogs were opened: which of them `dialog` is.
+    pub(super) opened: usize,
+    /// What draws `dialog` where it asks to confirm, once one has.
+    pub(super) confirming: Option<Confirming>,
     /// The rows of the open command palette, by what is searched for.
     pub(super) palette: Option<SelectableList<String>>,
     pub(super) palette_scroll: ListState,
@@ -73,6 +77,8 @@ impl OverlayHost {
         Self {
             root,
             dialog: None,
+            opened: 0,
+            confirming: None,
             palette: None,
             palette_scroll: palette::scroll(),
             palette_follow: false,
@@ -140,6 +146,9 @@ impl OverlayHost {
             )),
             // [`super::parts::Shell`] draws it over the screen ([`super::parts::Parts::plugin_detail`]).
             Some(Dialog::PluginDetail(_)) | None => None,
+            Some(dialog) if dialog.confirms() => {
+                (self.confirming.as_ref()).map(|confirming| confirming.host.clone().into_any_element())
+            }
             Some(dialog) => Some(dialogs::render(
                 live,
                 &connected.server,
@@ -209,7 +218,9 @@ impl Live {
     }
 
     pub(super) fn show_dialog(&self, dialog: Dialog, cx: &mut App) {
-        self.overlay.as_mut(cx).dialog = Some(dialog);
+        let mut overlay = self.overlay.as_mut(cx);
+        overlay.opened += 1;
+        overlay.dialog = Some(dialog);
     }
 
     /// Closes the dialog, whatever it waits for ([`Root::close_modal`] leaves one that waits).

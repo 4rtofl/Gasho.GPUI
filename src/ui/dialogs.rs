@@ -27,15 +27,16 @@ use gasho_gpui::state::{
 };
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
+use gasho_gpui_ui_kit::confirm::Confirmed;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
-    MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Window,
+    MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Task, Window,
     anchored, deferred, div, prelude::*, px, rgba,
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
-use super::devices::{self, DeviceDialog};
+use super::devices::{self, DeviceDialog, DeviceRevoke};
 use super::enter;
 use super::focus_ring::{self, FocusRingExt, Ringed};
 use super::fonts::mono_text;
@@ -46,6 +47,7 @@ use super::overlay_host::OverlayFields;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
+use super::tab_stops;
 use super::theme::*;
 use super::{
     CLONE_QUERY, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root, Route,
@@ -56,6 +58,7 @@ pub(super) mod account_add;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod confirm_tests;
+mod confirming;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(feature = "canary")]
@@ -79,6 +82,9 @@ use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 pub(super) use account_add::{AddField, AddFields};
 use bulk_remove::BulkRemove;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use confirming::told;
+pub(super) use confirming::{Answer, Asked, Confirming, refused};
 #[cfg(feature = "canary")]
 pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
@@ -93,11 +99,6 @@ pub use session_remove::{Removal, RemovalAnswer, SessionRemove};
 pub use session_rename::SessionRename;
 #[cfg(feature = "canary")]
 pub use switch_account::SwitchAccount;
-
-/// red-600, the ground of the button that removes, and red-500, its ground under the pointer: in Light a deeper one, for
-/// its white words to be read as well.
-const DANGER: u32 = RED_600;
-const DANGER_HOVER: Shade = Shade::new(0xfb2c36, 0xc10007);
 
 pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
     if !machine.connected {
@@ -138,7 +139,7 @@ pub enum Dialog {
     EndOutside(EndOutside),
     /// With the field its new name is typed in, the 端末 screen's own.
     DeviceRename(DeviceDialog, Entity<TextInput>),
-    DeviceRevoke(DeviceDialog),
+    DeviceRevoke(DeviceRevoke),
     DeviceUpdate(devices::UpdateDialog),
     /// Registering a browser or a working server, from a 「＋」 of the 端末 screen.
     DeviceRegister(devices::register::RegisterDialog),
@@ -292,8 +293,9 @@ pub struct WorktreeRemove {
     /// Whether one of them is working (or waiting for an answer).
     pub working: bool,
     pub delete_branch: bool,
-    pub busy: Option<String>,
-    pub error: Option<SharedString>,
+    pub busy: Option<Asked>,
+    /// Why it was left as it was removed in the background, once it is asked again.
+    pub left: Option<SharedString>,
     /// What kept it from being removed: the next removal is with `force`.
     pub changes: Option<WorktreeChanges>,
 }
@@ -345,14 +347,14 @@ pub struct EndOutside {
     pub worktree_path: String,
     pub worktree_key: String,
     pub sessions: Vec<OutsideRow>,
-    pub busy: Option<String>,
+    /// The batch on its way, and who waits for the last.
+    pub busy: Option<Asked>,
     /// Remaining session IDs queued for follow-up `session.end` batches when there are more than `MAX_END_SESSIONS`.
     pub pending: Vec<String>,
     /// Session IDs already ended in earlier batches of the current confirmation run.
     pub ended_so_far: Vec<String>,
     /// Warnings collected across batches of the current confirmation run.
     pub warnings: Vec<String>,
-    pub error: Option<SharedString>,
 }
 
 fn build_outside_rows(machine: &MachineInfo, worktree_path: &str, now: f64) -> Vec<OutsideRow> {
@@ -399,8 +401,9 @@ impl Dialog {
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
-            Self::DeviceRename(d, _) | Self::DeviceRevoke(d) => d.busy,
-            Self::DeviceUpdate(d) => d.busy(),
+            Self::DeviceRename(d, _) => d.busy,
+            Self::DeviceRevoke(d) => d.busy.is_some(),
+            Self::DeviceUpdate(d) => d.busy.is_some(),
             Self::DeviceRegister(_) => false,
             Self::RepoUnregister(d) => d.busy.is_some(),
             Self::SessionRemove(d) => d.busy.is_some(),
@@ -437,27 +440,17 @@ impl Dialog {
                     d.error = Some(lost());
                 }
             }
-            Self::WorktreeRemove(d) => {
-                if d.busy.take().is_some() {
-                    d.error = Some(lost());
-                }
-            }
+            Self::WorktreeRemove(d) => Asked::lose(&mut d.busy),
             Self::BulkRemove(d) => d.connection_lost(),
             Self::EndOutside(d) => {
-                if d.busy.take().is_some() {
-                    d.pending.clear();
-                    d.error = Some(lost());
-                }
+                d.pending.clear();
+                Asked::lose(&mut d.busy);
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
             Self::DeviceRename(..) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
-            Self::DeviceUpdate(d) => {
-                if d.request.take().is_some() {
-                    d.error = Some(lost());
-                }
-            }
-            Self::RepoUnregister(d) => d.connection_lost(),
-            Self::SessionRemove(d) => d.connection_lost(),
+            Self::DeviceUpdate(d) => Asked::lose(&mut d.busy),
+            Self::RepoUnregister(d) => Asked::lose(&mut d.busy),
+            Self::SessionRemove(d) => Asked::lose(&mut d.busy),
             Self::SessionFork(d) => d.connection_lost(),
             Self::AccountAdd(d, _) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
@@ -515,10 +508,7 @@ pub enum Control {
     Register(String),
     /// 「やめる」.
     Cancel,
-    /// 「…ローカルのブランチも消す」 of a dialog removing worktrees.
-    DeleteBranch,
-    /// The button doing what a dialog asks to confirm (gasho-web's `AlertDialog`): 「削除する」, 「登録を外す」…, or
-    /// what a name dialog does: 「変更する」.
+    /// The button doing what a dialog is for: 「変更する」…
     Confirm,
     /// 「名前を消す」 of the dialog naming a worktree.
     Clear,
@@ -572,8 +562,7 @@ pub enum Stop {
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
 pub struct DialogFocus {
     pub(super) controls: HashMap<Control, ScrollFocus>,
-    /// A dialog has opened that one of its controls is to get the focus of as it is drawn: the first of its choices,
-    /// or the cancel of one asking to confirm.
+    /// A dialog has opened that one of its controls is to get the focus of as it is drawn: the first of its choices.
     opened: bool,
     /// The launch form has opened as a dialog, and its first field is to get the focus as it is drawn (gasho-web's
     /// `onOpenAutoFocus`).
@@ -793,28 +782,10 @@ impl Dialog {
         None
     }
 
-    /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
-    fn confirms(&self) -> bool {
-        #[cfg(feature = "canary")]
-        if matches!(self, Self::PluginButton(_)) {
-            return true;
-        }
-        matches!(
-            self,
-            Self::WorktreeRemove(_)
-                | Self::BulkRemove(_)
-                | Self::EndOutside(_)
-                | Self::DeviceRevoke(_)
-                | Self::DeviceUpdate(_)
-                | Self::RepoUnregister(_)
-                | Self::SessionRemove(_)
-                | Self::Plugin(_)
-        )
-    }
-
     /// What Tab goes through in the dialog, in the order they show, each with whether it can be used now: one that
-    /// cannot is passed over, as a disabled button of gasho-web is. `None` for the clone palette, and for a plugin's
-    /// detail, which [`Root::tab_held`] goes round.
+    /// cannot is passed over, as a disabled button of gasho-web is. `None` for the clone palette, for a plugin's
+    /// detail, which [`Root::tab_held`] goes round, and for those that ask to confirm, whose
+    /// [`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost) does.
     pub(super) fn stops(
         &self,
         live: &Live,
@@ -851,34 +822,7 @@ impl Dialog {
                     }
                 }
             }
-            Self::WorktreeRemove(d) => {
-                let free = d.busy.is_none();
-                if d.branch.is_some() {
-                    stops.push(control(Control::DeleteBranch, free));
-                }
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free));
-            }
-            Self::BulkRemove(d) => bulk_remove::stops(d, &mut stops),
-            Self::EndOutside(d) => {
-                let free = d.busy.is_none();
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free && !d.sessions.is_empty()));
-            }
-            Self::DeviceRevoke(d) => {
-                stops.push(control(Control::Cancel, !d.busy));
-                stops.push(control(Control::Confirm, !d.busy));
-            }
-            Self::DeviceUpdate(d) => {
-                stops.push(control(Control::Cancel, !d.busy()));
-                stops.push(control(Control::Confirm, !d.busy()));
-            }
             Self::DeviceRegister(d) => stops.extend(d.stops(now_ms()).into_iter().map(|c| control(c, true))),
-            Self::RepoUnregister(d) => {
-                let free = d.busy.is_none();
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free));
-            }
             Self::SessionFork(d) if d.notice.is_some() => stops.push(control(Control::Confirm, true)),
             Self::SessionFork(d) => {
                 let free = d.busy.is_none();
@@ -891,11 +835,6 @@ impl Dialog {
                     Control::Confirm,
                     session_fork::ready(d, inputs[FORK_NAME].read(cx)),
                 ));
-            }
-            Self::SessionRemove(d) => {
-                let free = d.busy.is_none();
-                stops.push(control(Control::Cancel, free));
-                stops.push(control(Control::Confirm, free));
             }
             // The name dialogs (gasho-web's `Dialog`): the field, then the buttons in the order they show.
             Self::WorktreeName(d) => {
@@ -967,15 +906,6 @@ impl Dialog {
                 stops.push(control(Control::ScheduleTime, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, d.ready()));
-            }
-            Self::Plugin(_) => {
-                stops.push(control(Control::Cancel, true));
-                stops.push(control(Control::Confirm, true));
-            }
-            #[cfg(feature = "canary")]
-            Self::PluginButton(_) => {
-                stops.push(control(Control::Cancel, true));
-                stops.push(control(Control::Confirm, true));
             }
             Self::ScreenGrant(d) => stops.extend(d.stops(live).into_iter().map(|(c, usable)| control(c, usable))),
             #[cfg(feature = "canary")]
@@ -1229,7 +1159,7 @@ fn pressable<E: StatefulInteractiveElement + Styled + IntoElement>(
     press_on(el, focus, enabled, cx, press).when(focus.is_some(), |b| b.focus(|b| b.border_color(rgb(FOCUS_RING))))
 }
 
-/// One of the dialog's buttons (`secondary`, `primary`, `danger`), pressed as [`pressable`] is; its focus shows as
+/// One of the dialog's buttons (`secondary`, `primary`), pressed as [`pressable`] is; its focus shows as
 /// gasho-web's `BUTTON` shows it, by the ring around it while the keyboard brought it there.
 pub(super) fn pressable_button<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
     el: E,
@@ -1253,22 +1183,19 @@ fn checkbox(
     id: &'static str,
     checked: bool,
     enabled: bool,
-    focus: Option<&ScrollFocus>,
+    stop: &tab_stops::Stop,
     label: impl IntoElement,
     cx: &Context<Root>,
     toggle: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let toggle = Rc::new(toggle);
     let by_key = toggle.clone();
-    div()
-        .id(id)
+    stop.drawn(div().id(id))
+        .track_focus(&stop.focus)
         .mt_3()
         .flex()
         .items_center()
         .gap_2()
-        .when_some(focus, |b, focus| {
-            b.track_focus(&focus.handle).track_scroll(&focus.layout)
-        })
         .when(enabled, |b| {
             b.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
@@ -1291,7 +1218,7 @@ fn checkbox(
                 .border_1()
                 .border_color(border_hover())
                 .when(checked, |b| b.bg(FOREGROUND()).child(icon("check", 12., BACKGROUND())))
-                .focus_ring(focus.map(|focus| &focus.handle))
+                .focus_ring(Some(&stop.focus))
                 .browser_outline(),
         )
         .child(label)
@@ -1418,29 +1345,6 @@ pub(super) fn primary(
     button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
 }
 
-pub(super) fn danger(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    div()
-        .id(id)
-        .h(px(36.))
-        .px(px(14.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS_LG))
-        .text_color(rgb(0xffffff))
-        .tw_text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .child(label.into())
-        .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(rgb(DANGER), if enabled { rgb(DANGER_HOVER) } else { rgb(DANGER) }))
-}
-
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
     error.map(|e| div().tw_text_sm().text_color(DESTRUCTIVE()).child(e))
 }
@@ -1486,27 +1390,10 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::WorktreeRemove(d) => modal(
-            "worktree-remove",
-            448.,
-            render_worktree_remove(d, focus, layer, cx),
-            None,
-            cx,
-        ),
-        Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, focus, cx), None, cx),
-        Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, focus, layer, cx), None, cx),
         Dialog::DeviceRename(d, name) => modal(
             "device-rename",
             448.,
             devices::render_rename(d, name, focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::DeviceRevoke(d) => modal("device-revoke", 448., devices::render_revoke(d, focus, cx), None, cx),
-        Dialog::DeviceUpdate(d) => modal(
-            "device-update",
-            448.,
-            devices::render_update(live, d, focus, cx),
             None,
             cx,
         ),
@@ -1517,7 +1404,6 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::RepoUnregister(d) => modal("repo-unregister", 448., repo_unregister::render(d, focus, cx), None, cx),
         Dialog::ScreenGrant(d) => modal(
             "screen-grant",
             448.,
@@ -1535,24 +1421,19 @@ pub fn render(
         ),
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
-        Dialog::Plugin(d) => modal(
-            "plugin-confirm",
-            448.,
-            plugin_confirm::render(live, d, focus, cx),
-            None,
-            cx,
-        ),
+        // Drawn by the `ModalHost` of [`confirming`].
+        Dialog::WorktreeRemove(_)
+        | Dialog::BulkRemove(_)
+        | Dialog::EndOutside(_)
+        | Dialog::DeviceRevoke(_)
+        | Dialog::DeviceUpdate(_)
+        | Dialog::RepoUnregister(_)
+        | Dialog::SessionRemove(_)
+        | Dialog::Plugin(_) => gpui::Empty.into_any_element(),
         #[cfg(feature = "canary")]
-        Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
+        Dialog::PluginButton(_) => gpui::Empty.into_any_element(),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
         Dialog::PluginDetail(_) => div().into_any_element(),
-        Dialog::SessionRemove(d) => modal(
-            "session-remove",
-            448.,
-            session_remove::render(live, d, focus, cx),
-            None,
-            cx,
-        ),
         Dialog::SessionRename(d) => modal(
             "session-rename",
             448.,
@@ -2143,9 +2024,15 @@ fn delete_branch_label(branch: &str) -> Inlines {
     }
 }
 
-fn render_worktree_remove(
+/// The sentences of a dialog that asks to confirm, over what else its body has.
+fn says() -> gpui::Div {
+    div().flex().flex_col().gap(px(6.)).text_color(MUTED_FG())
+}
+
+/// What the dialog that removes a worktree says under its title.
+fn worktree_remove_body(
     d: &WorktreeRemove,
-    focus: &DialogFocus,
+    branch: &tab_stops::Stop,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> impl IntoElement {
@@ -2154,21 +2041,9 @@ fn render_worktree_remove(
     div()
         .flex()
         .flex_col()
+        .text_color(FOREGROUND())
         .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text("dialogs-worktree-remove-title")),
-        )
-        .child(
-            div()
-                .mt_2()
-                .flex()
-                .debug_selector(|| "confirm-says".into())
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
+            says()
                 .child(removal_text(n, d.other_agent, d.working))
                 .when(n > 0, |b| {
                     b.child(i18n::text_with(
@@ -2238,75 +2113,31 @@ fn render_worktree_remove(
                     .scrollbars(),
             )
         })
-        .when_some(d.branch.clone(), |b, branch| {
+        .when_some(d.branch.clone(), |b, name| {
             b.child(checkbox(
                 "delete-branch",
                 d.delete_branch,
                 !busy,
-                focus.get(&Control::DeleteBranch),
+                branch,
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(rich_text("delete-branch-label", Rc::new(delete_branch_label(&branch)))),
+                    .child(rich_text("delete-branch-label", Rc::new(delete_branch_label(&name)))),
                 cx,
                 Root::toggle_delete_branch,
             ))
         })
-        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("worktree-remove-cancel", i18n::text("common-cancel"), !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    danger(
-                        "worktree-remove-run",
-                        i18n::text(if busy {
-                            "common-deleting"
-                        } else if d.changes.is_some() {
-                            "dialogs-worktree-remove-forced"
-                        } else {
-                            "common-delete-now"
-                        }),
-                        !busy,
-                    ),
-                    focus.get(&Control::Confirm),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.remove_worktree(cx),
-                )),
-        )
 }
 
-fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &Context<Root>) -> impl IntoElement {
-    let busy = d.busy.is_some();
+/// What the dialog that ends the sessions started outside Gasho says under its title.
+fn end_outside_body(d: &EndOutside, layer: &Slots) -> impl IntoElement + use<> {
     let working = d.sessions.iter().any(|s| s.working);
-    let can_end = !busy && !d.sessions.is_empty();
     div()
         .flex()
         .flex_col()
+        .text_color(FOREGROUND())
         .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text("dialogs-end-outside-title")),
-        )
-        .child(
-            div()
-                .mt_2()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
+            says()
                 .child(i18n::text(if working {
                     "dialogs-end-outside-working"
                 } else {
@@ -2366,36 +2197,6 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                         })
                 }))
                 .scrollbars(),
-        )
-        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("end-outside-cancel", i18n::text("common-cancel"), !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    danger(
-                        "end-outside-run",
-                        i18n::text(if busy {
-                            "dialogs-end-outside-running"
-                        } else {
-                            "dialogs-end-outside-run"
-                        }),
-                        can_end,
-                    ),
-                    focus.get(&Control::Confirm),
-                    can_end,
-                    cx,
-                    |this, _, cx| this.confirm_end_outside(cx),
-                )),
         )
 }
 
@@ -3431,8 +3232,7 @@ impl Root {
         }
         self.dialog_opener = None;
         // The registration's first is its ✕, as Radix's `Dialog` gives the focus to its first control.
-        self.dialog_focus.opened =
-            dialog.confirms() || dialog.opens_on_choices() || matches!(dialog, Dialog::DeviceRegister(_));
+        self.dialog_focus.opened = dialog.opens_on_choices() || matches!(dialog, Dialog::DeviceRegister(_));
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3583,9 +3383,8 @@ impl Root {
         }
     }
 
-    /// As gasho-web's `AlertDialog` opens, the focus goes to its cancel, and as a dialog of radio buttons does, to the
-    /// one picked (as a script's `focus()`: the ring shows only where a key was pressed last), and back to what had it
-    /// once it closes (`lib/focus-back.ts`).
+    /// As a dialog of radio buttons opens, the focus goes to the one picked (as a script's `focus()`: the ring shows only
+    /// where a key was pressed last), and back to what had it once it closes (`lib/focus-back.ts`).
     pub(super) fn focus_opened_dialog(&mut self, window: &mut Window, cx: &mut App) {
         for (flag, control) in [
             (
@@ -4134,7 +3933,7 @@ impl Root {
                 working,
                 delete_branch: true,
                 busy: None,
-                error: None,
+                left: None,
                 changes: None,
             }),
             cx,
@@ -4168,16 +3967,16 @@ impl Root {
 
     /// Removes the worktree; once it was kept for its changes, with `force`, dropping them. With the trial feature
     /// worktree-remove-background, the dialog closes at once and it is removed in the background.
-    fn remove_worktree(&mut self, cx: &mut Context<Self>) {
+    fn remove_worktree(&mut self, cx: &mut Context<Self>) -> Confirmed {
         let background = self.removes_in_background();
         let Some(live) = self.live_mut() else {
-            return;
+            return Confirmed::NotStarted;
         };
         let Some(Dialog::WorktreeRemove(d)) = live.dialog(cx) else {
-            return;
+            return Confirmed::NotStarted;
         };
         if d.busy.is_some() {
-            return;
+            return Confirmed::NotStarted;
         }
         let (machine, path) = (d.machine.clone(), d.path.clone());
         let branch = d.branch.clone().filter(|_| d.delete_branch);
@@ -4201,19 +4000,11 @@ impl Root {
             };
             self.close_modal(cx);
             self.remove_in_turn(vec![what], delete_branch, cx);
-            return;
+            return Confirmed::NotStarted;
         }
         let sent = self.send_worktree_remove(machine, path, branch, force);
-        if let Some(Dialog::WorktreeRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
-            match sent {
-                Ok(request_id) => {
-                    d.busy = Some(request_id);
-                    d.error = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
         cx.notify();
+        self.awaits(sent, cx)
     }
 
     /// Opens the confirmation dialog listing sessions started outside Gasho in `worktree_path`.
@@ -4243,7 +4034,6 @@ impl Root {
                 pending: Vec::new(),
                 ended_so_far: Vec::new(),
                 warnings: Vec::new(),
-                error: None,
             }
         };
         self.open_dialog(Dialog::EndOutside(dialog), cx);
@@ -4310,14 +4100,14 @@ impl Root {
         self.replacing(cx, |this, cx| this.go(route, cx));
     }
 
-    pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) -> Confirmed {
         let now = now_ms();
         let (machine_id, worktree_path, confirmed) = {
             let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
-                return;
+                return Confirmed::NotStarted;
             };
             if d.busy.is_some() || d.sessions.is_empty() {
-                return;
+                return Confirmed::NotStarted;
             }
             let confirmed: Vec<(String, Option<u32>, bool)> = d
                 .sessions
@@ -4328,7 +4118,7 @@ impl Root {
         };
         let refreshed = {
             let Some(live) = self.live_mut() else {
-                return;
+                return Confirmed::NotStarted;
             };
             match live.machines.list.iter().find(|m| m.id == machine_id) {
                 None => Err("dialogs-end-outside-no-server"),
@@ -4338,13 +4128,7 @@ impl Root {
             }
         };
         match refreshed {
-            Err(problem) => {
-                if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
-                    d.error = Some(i18n::text(problem).into());
-                }
-                cx.notify();
-                return;
-            }
+            Err(problem) => return refused(i18n::text(problem)),
             Ok(fresh) => {
                 let same = fresh.len() == confirmed.len()
                     && fresh
@@ -4364,27 +4148,26 @@ impl Root {
                             }
                             Some(Dialog::EndOutside(d)) => {
                                 d.sessions = fresh;
-                                d.error = Some(i18n::text("dialogs-end-outside-none-left").into());
                                 None
                             }
                             _ => None,
                         });
-                    if let Some((worktree_key, notice)) = prior {
-                        if let Some(live) = self.live_mut() {
-                            live.drop_dialog(cx);
-                        }
-                        self.outside_notices.insert(worktree_key, notice.into());
-                    }
                     cx.notify();
-                    return;
+                    let Some((worktree_key, notice)) = prior else {
+                        return refused(i18n::text("dialogs-end-outside-none-left"));
+                    };
+                    if let Some(live) = self.live_mut() {
+                        live.drop_dialog(cx);
+                    }
+                    self.outside_notices.insert(worktree_key, notice.into());
+                    return Confirmed::NotStarted;
                 }
                 if !same {
                     if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
                         d.sessions = fresh;
-                        d.error = Some(i18n::text("dialogs-end-outside-changed").into());
                     }
                     cx.notify();
-                    return;
+                    return refused(i18n::text("dialogs-end-outside-changed"));
                 }
             }
         }
@@ -4396,19 +4179,10 @@ impl Root {
             session_ids,
         });
         if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
-            match sent {
-                Ok(request_id) => {
-                    d.busy = Some(request_id);
-                    d.pending = pending;
-                    d.error = None;
-                }
-                Err(e) => {
-                    d.pending.clear();
-                    d.error = Some(e);
-                }
-            }
+            d.pending = if sent.is_ok() { pending } else { Vec::new() };
         }
         cx.notify();
+        self.awaits(sent, cx)
     }
 
     /// A session tab's menu: the session opens, and its header renames or forks it; the dialog asks whether to remove
@@ -4544,18 +4318,18 @@ impl Root {
         let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
             return;
         };
-        if d.busy.take_if(|r| r == request_id).is_none() {
+        let Some(asked) = Asked::take(&mut d.busy, request_id) else {
             return;
-        }
+        };
         if !result.ok {
             d.sessions.retain(|(id, ..)| !result.ended.contains(id));
-            match result.changes {
+            asked.answer.failed(match result.changes {
                 Some(changes) => {
-                    d.error = Some(changes_error(&changes).into());
                     d.changes = Some(changes);
+                    changes_error(&changes).into()
                 }
-                None => d.error = Some(failed(&i18n::text("dialogs-not-deleted"), result)),
-            }
+                None => failed(&i18n::text("dialogs-not-deleted"), result),
+            });
             drop(overlay);
             cx.notify();
             return;
@@ -4563,6 +4337,7 @@ impl Root {
         let (machine, path) = (d.machine.clone(), d.path.clone());
         let mut ended: Vec<String> = d.sessions.iter().map(|(id, ..)| id.clone()).collect();
         ended.extend(result.ended.iter().cloned());
+        asked.answer.done();
         overlay.dialog = None;
         drop(overlay);
         let shows = self
@@ -4584,9 +4359,9 @@ impl Root {
         let Some(Dialog::EndOutside(d)) = &mut overlay.dialog else {
             return;
         };
-        if d.busy.take_if(|r| r == request_id).is_none() {
+        let Some(asked) = Asked::take(&mut d.busy, request_id) else {
             return;
-        }
+        };
         if !result.ended.is_empty() {
             d.ended_so_far.extend(result.ended.iter().cloned());
             d.sessions.retain(|s| !result.ended.contains(&s.session_id));
@@ -4595,7 +4370,9 @@ impl Root {
         let worktree_key = d.worktree_key.clone();
         if !result.ok {
             d.pending.clear();
-            d.error = Some(failed(&i18n::text("dialogs-end-outside-failed"), result));
+            asked
+                .answer
+                .failed(failed(&i18n::text("dialogs-end-outside-failed"), result));
             drop(overlay);
             self.forget_ended(&machine, &result.ended);
             self.leave_ended_session(&machine, &worktree_path, &worktree_key, &result.ended, &[], cx);
@@ -4609,6 +4386,7 @@ impl Root {
             let ended_all = std::mem::take(&mut d.ended_so_far);
             let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
             let notice = outside::end_notice(ended_all.len(), warning.as_deref());
+            asked.answer.done();
             overlay.dialog = None;
             drop(overlay);
             self.forget_ended(&machine, &ended_all);
@@ -4636,10 +4414,15 @@ impl Root {
         });
         if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
-                Ok(request_id) => d.busy = Some(request_id),
+                Ok(request_id) => {
+                    d.busy = Some(Asked {
+                        request_id,
+                        answer: asked.answer,
+                    })
+                }
                 Err(e) => {
                     d.pending.clear();
-                    d.error = Some(e);
+                    asked.answer.failed(e);
                 }
             }
         }
@@ -4845,7 +4628,7 @@ mod root_tests {
 
     use gpui::Entity;
 
-    use super::super::devices::DeviceDialog;
+    use super::super::devices::DeviceRevoke;
     use super::super::tests::root_for_test;
     use super::super::{INPUT, Root, Screen};
     use super::{Control, Dialog, EndOutside, Repos, Stop, WorktreeRemove};
@@ -5323,7 +5106,7 @@ mod root_tests {
             let mut app = gpui::TestAppContext::single();
             let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
-                let Dialog::WorktreeRemove(mut d) = worktree_remove(Some("feat"), false) else {
+                let Dialog::WorktreeRemove(mut d) = worktree_remove(Some("feat")) else {
                     unreachable!()
                 };
                 d.sessions = (0..count)
@@ -5354,7 +5137,7 @@ mod root_tests {
         }
     }
 
-    fn worktree_remove(branch: Option<&str>, busy: bool) -> Dialog {
+    fn worktree_remove(branch: Option<&str>) -> Dialog {
         Dialog::WorktreeRemove(WorktreeRemove {
             machine: "m1".into(),
             machine_name: "box".into(),
@@ -5364,91 +5147,50 @@ mod root_tests {
             other_agent: false,
             working: false,
             delete_branch: true,
-            busy: busy.then(|| "r1".to_owned()),
-            error: None,
+            busy: None,
+            left: None,
             changes: None,
         })
     }
 
     // gasho-web's `AlertDialog`s: Tab goes round what can take the focus in the order it shows, the checkbox before
-    // the buttons, passing over what is disabled while an answer is awaited.
-    #[test]
-    fn tab_goes_through_a_confirming_dialog_its_checkbox_then_its_buttons() {
-        gpui_platform::headless().run(|cx| {
-            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, cx| {
-                let mut stops = |dialog: Dialog| {
-                    let Screen::Connected(live) = &mut root.screen else {
-                        panic!("expected connected screen");
-                    };
-                    live.show_dialog(dialog, cx);
-                    root.dialog_stops(cx).expect("a confirming dialog has stops")
-                };
-                let (branch, cancel, confirm) = (Control::DeleteBranch, Control::Cancel, Control::Confirm);
-                assert_eq!(
-                    stops(worktree_remove(Some("feat"), false)),
-                    [
-                        control(branch.clone(), true),
-                        control(cancel.clone(), true),
-                        control(confirm.clone(), true)
-                    ]
-                );
-                assert_eq!(
-                    stops(worktree_remove(None, false)),
-                    [control(cancel.clone(), true), control(confirm.clone(), true)]
-                );
-                assert_eq!(
-                    stops(worktree_remove(Some("feat"), true)),
-                    [
-                        control(branch, false),
-                        control(cancel.clone(), false),
-                        control(confirm.clone(), false)
-                    ]
-                );
-                let revoke = |busy| {
-                    Dialog::DeviceRevoke(DeviceDialog {
-                        id: "d1".into(),
-                        name: "phone".into(),
-                        kind: "browser".into(),
-                        current: false,
-                        busy,
-                        error: None,
-                    })
-                };
-                assert_eq!(
-                    stops(revoke(false)),
-                    [control(cancel.clone(), true), control(confirm.clone(), true)]
-                );
-                assert_eq!(
-                    stops(revoke(true)),
-                    [control(cancel.clone(), false), control(confirm.clone(), false)]
-                );
-                // Nothing left to end: 「終了する」 is passed over.
-                let end = |busy: Option<&str>| {
-                    Dialog::EndOutside(EndOutside {
-                        machine: "m1".into(),
-                        machine_name: "box".into(),
-                        worktree_path: "/wt".into(),
-                        worktree_key: "m1:/wt".into(),
-                        sessions: vec![],
-                        busy: busy.map(Into::into),
-                        pending: vec![],
-                        ended_so_far: vec![],
-                        warnings: vec![],
-                        error: None,
-                    })
-                };
-                assert_eq!(
-                    stops(end(None)),
-                    [control(cancel.clone(), true), control(confirm.clone(), false)]
-                );
-                assert_eq!(
-                    stops(end(Some("r1"))),
-                    [control(cancel, false), control(confirm, false)]
-                );
-            });
-            quit(cx);
+    // the buttons, passing over what is disabled. While an answer is awaited, all is (`confirm_tests`).
+    #[gpui::test]
+    fn tab_goes_through_a_confirming_dialog_its_checkbox_then_its_buttons(app: &mut gpui::TestAppContext) {
+        let (root, cx) = confirming_window(app);
+        let mut stops = |dialog: Dialog| {
+            root.update(cx, |root, cx| root.open_dialog(dialog, cx));
+            cx.run_until_parked();
+            root.read_with(cx, |root, cx| root.confirming_stops(cx))
+        };
+        let (branch, cancel, confirm) = (("body", true), ("cancel", true), ("confirm", true));
+        assert_eq!(stops(worktree_remove(Some("feat"))), [branch, cancel, confirm]);
+        assert_eq!(stops(worktree_remove(None)), [cancel, confirm]);
+        assert_eq!(stops(revoke()), [cancel, confirm]);
+        // Nothing left to end: 「終了する」 is passed over.
+        let end = Dialog::EndOutside(EndOutside {
+            machine: "m1".into(),
+            machine_name: "box".into(),
+            worktree_path: "/wt".into(),
+            worktree_key: "m1:/wt".into(),
+            sessions: vec![],
+            busy: None,
+            pending: vec![],
+            ended_so_far: vec![],
+            warnings: vec![],
         });
+        assert_eq!(stops(end), [cancel, ("confirm", false)]);
+    }
+
+    fn revoke() -> Dialog {
+        Dialog::DeviceRevoke(DeviceRevoke::new(&gasho_gpui::hub::DeviceInfo {
+            id: "d1".into(),
+            kind: "browser".into(),
+            name: "phone".into(),
+            created_at: 1.,
+            last_seen_at: None,
+            current: false,
+        }))
     }
 
     // The window of the tests, on a session open, and a worktree of the repository with a branch and two sessions
@@ -5482,15 +5224,8 @@ mod root_tests {
         (root, cx)
     }
 
-    fn focused(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Option<Control> {
-        let focused = cx.update(|window, cx| window.focused(cx));
-        root.read_with(cx, |root, _| {
-            root.dialog_focus
-                .controls
-                .iter()
-                .find(|(_, focus)| Some(&focus.handle) == focused.as_ref())
-                .map(|(control, _)| control.clone())
-        })
+    fn focused(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Option<&'static str> {
+        cx.update(|window, cx| root.read(cx).confirming_at(window, cx))
     }
 
     /// The rings drawn as the window is drawn again, and the color of the last and whether it was a checkbox's.
@@ -5524,7 +5259,7 @@ mod root_tests {
         let key = gasho_gpui::worktree::key("m1", "/repo-wt");
         root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
         cx.run_until_parked();
-        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(focused(&root, cx), Some("cancel"));
         assert_eq!(
             root.read_with(cx, |root, _| root.dialog_opener.clone()),
             Some(input.clone())
@@ -5533,19 +5268,15 @@ mod root_tests {
 
         let ring = Some(gpui::Hsla::from(super::super::theme::alpha(0x737373, 0x80)));
         cx.simulate_keystrokes("tab");
-        assert_eq!(focused(&root, cx), Some(Control::Confirm));
+        assert_eq!(focused(&root, cx), Some("confirm"));
         assert_eq!(rings(&root, cx), (1, ring, false), "by the keyboard");
         cx.simulate_keystrokes("tab");
-        assert_eq!(
-            focused(&root, cx),
-            Some(Control::DeleteBranch),
-            "round to the checkbox first in it"
-        );
+        assert_eq!(focused(&root, cx), Some("body"), "round to the checkbox first in it");
         assert_eq!(rings(&root, cx), (1, ring, true), "Chromium's ring round the checkbox");
         cx.simulate_keystrokes("tab");
-        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(focused(&root, cx), Some("cancel"));
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(focused(&root, cx), Some(Control::DeleteBranch));
+        assert_eq!(focused(&root, cx), Some("body"));
 
         let ticked = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
             root.read_with(cx, |root, cx| match &root.screen {
@@ -5582,24 +5313,20 @@ mod root_tests {
         let key = gasho_gpui::worktree::key("m1", "/repo-wt");
         root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
         cx.run_until_parked();
-        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(focused(&root, cx), Some("cancel"));
         assert_eq!(rings(&root, cx).0, 1, "opened by a key");
         cx.simulate_keystrokes("tab");
-        assert_eq!(focused(&root, cx), Some(Control::Confirm));
+        assert_eq!(focused(&root, cx), Some("confirm"));
         assert_eq!(rings(&root, cx).0, 1, "Tab brought the focus there");
 
         let checkbox = cx.debug_bounds("delete-branch-box").expect("the checkbox").center();
         cx.simulate_click(checkbox, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(
-            focused(&root, cx),
-            Some(Control::DeleteBranch),
-            "a click gives it the focus"
-        );
+        assert_eq!(focused(&root, cx), Some("body"), "a click gives it the focus");
         assert_eq!(rings(&root, cx).0, 0, "pressed by the pointer");
 
         cx.simulate_keystrokes("tab");
-        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(focused(&root, cx), Some("cancel"));
         assert_eq!(rings(&root, cx).0, 1, "Tab again");
     }
 
@@ -5618,7 +5345,7 @@ mod root_tests {
                 root.update(cx, |_, cx| cx.notify());
                 cx.run_until_parked();
             }
-            let thumbs = thumbs_on("worktree-remove").expect("the dialog has a scrollbar");
+            let thumbs = thumbs_on("modal-worktree-remove-panel").expect("the dialog has a scrollbar");
             let [thumb] = thumbs[..] else {
                 panic!("one thumb, not {thumbs:?}")
             };
@@ -5695,47 +5422,31 @@ mod root_tests {
         };
         assert_eq!(
             open(&root, cx, &|root, cx| root.ask_end_outside("m1", "/repo-wt", cx)),
-            Some(Control::Cancel)
+            Some("cancel")
         );
         assert_eq!(
             open(&root, cx, &|root, cx| root
                 .open_repo_unregister("m1", "/repo", "repo", cx)),
-            Some(Control::Cancel)
+            Some("cancel")
         );
         let key = gasho_gpui::worktree::key("m1", "/repo-wt");
         assert_eq!(
             open(&root, cx, &|root, cx| root
                 .open_bulk_remove(std::slice::from_ref(&key), cx)),
-            Some(Control::Cancel)
+            Some("cancel")
         );
-        let stops = root.update(cx, |root, cx| {
-            root.open_bulk_remove(std::slice::from_ref(&key), cx);
-            let stops = root.dialog_stops(cx);
-            root.close_modal(cx);
-            stops
-        });
+        root.update(cx, |root, cx| root.open_bulk_remove(std::slice::from_ref(&key), cx));
+        cx.run_until_parked();
         assert_eq!(
-            stops.expect("a confirming dialog has stops"),
-            [
-                control(Control::DeleteBranch, true),
-                control(Control::Cancel, true),
-                control(Control::Confirm, true)
-            ]
+            root.read_with(cx, |root, cx| root.confirming_stops(cx)),
+            [("body", true), ("cancel", true), ("confirm", true)]
         );
-        let revoke = |root: &mut Root, cx: &mut gpui::Context<Root>| {
-            root.open_dialog(
-                Dialog::DeviceRevoke(DeviceDialog {
-                    id: "d1".into(),
-                    name: "phone".into(),
-                    kind: "browser".into(),
-                    current: false,
-                    busy: false,
-                    error: None,
-                }),
-                cx,
-            )
-        };
-        assert_eq!(open(&root, cx, &revoke), Some(Control::Cancel));
+        root.update(cx, |root, cx| root.close_modal(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            open(&root, cx, &|root, cx| root.open_dialog(revoke(), cx)),
+            Some("cancel")
+        );
     }
 
     #[test]
