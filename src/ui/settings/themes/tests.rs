@@ -26,6 +26,7 @@ const GASHO: &str = "gasho";
 const LIGHT: &str = "light";
 const AYU: &str = "ayu-dark";
 const VSCODE: &str = "vscode-dark-2026";
+const TOKYO_NIGHT: &str = "tokyo-night";
 const DISCORD: &str = "discord";
 
 /// The theme plugin `id` as gasho-hub tells it.
@@ -88,6 +89,19 @@ fn assert_drawn_in_light(cx: &mut VisualTestContext) {
     assert_eq!(rgb(AMBER_400), rgb(0x973c00));
     assert_eq!(overlay(0x1a), gpui::rgba(0x0000001a));
     assert_eq!(egpui_appearance(cx), egpui::Appearance::Light);
+}
+
+/// Asserts that the window is drawn in Tokyo Night's colors, and stays a dark theme.
+fn assert_drawn_in_tokyo_night(cx: &mut VisualTestContext) {
+    assert_eq!(BACKGROUND(), rgb(0x1a1b26));
+    assert_eq!(theme::color(Var::Foreground), rgb(0xa9b1d6));
+    assert_eq!(theme::color(Var::Primary), rgb(0x7aa2f7));
+    assert_eq!(theme::color(Var::PrimaryForeground), rgb(0x1a1b26));
+    assert!(!theme::set(&BuiltinTheme::TokyoNight.values()));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
 }
 
 /// Discord's colors: Ash / Dark palette, 0xRRGGBBAA.
@@ -165,16 +179,23 @@ fn the_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
     let (_, _, cx) = display(app, &[]);
     assert_eq!(
         BuiltinTheme::ALL.map(BuiltinTheme::name),
-        ["Gasho（標準）", "ライト", "ayu Dark", "VS Code Dark 2026", "Discord"]
+        [
+            "Gasho（標準）",
+            "ライト",
+            "ayu Dark",
+            "VS Code Dark 2026",
+            "Tokyo Night",
+            "Discord"
+        ]
     );
-    let [gasho, light, ayu, vscode, discord] =
-        [GASHO, LIGHT, AYU, VSCODE, DISCORD].map(|id| at(cx, &format!("theme-{id}")));
+    let [gasho, light, ayu, vscode, tokyo, discord] =
+        [GASHO, LIGHT, AYU, VSCODE, TOKYO_NIGHT, DISCORD].map(|id| at(cx, &format!("theme-{id}")));
     assert!(
         gasho.right() < light.left() && light.right() < ayu.left(),
         "side by side"
     );
     assert!(
-        gasho.bottom() < vscode.top() && vscode.right() < discord.left(),
+        gasho.bottom() < vscode.top() && vscode.right() < tokyo.left() && tokyo.right() < discord.left(),
         "as many to a row as it has room for"
     );
     assert_eq!(marked(cx), [GASHO]);
@@ -238,6 +259,20 @@ fn light_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &
 }
 
 #[gpui::test]
+fn tokyo_night_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_eq!(marked(cx), [TOKYO_NIGHT]);
+    assert_drawn_in_tokyo_night(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::TokyoNight));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_tokyo_night(cx);
+}
+
+#[gpui::test]
 fn discord_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
     let (root, path, cx) = display(app, &[]);
     press(&root, cx, DISCORD);
@@ -271,6 +306,10 @@ fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppCont
         assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a), "{id}");
         assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark, "{id}");
     }
+    press(&root, cx, LIGHT);
+    assert_drawn_in_light(cx);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_drawn_in_tokyo_night(cx);
 }
 
 #[gpui::test]

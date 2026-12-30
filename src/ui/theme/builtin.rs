@@ -4,7 +4,8 @@
 
 //! The themes picked from in 設定 › 表示 (the trial feature theme-setting, 4rtofl/Gasho.Epic#1255, Gasho Canary's alone):
 //! Gasho's own colors, Light (4rtofl/Gasho.Epic#1256), those of the theme plugins ayu-dark and vscode-dark-2026 of
-//! Gasho.Plugins (which need not be installed), and Discord (4rtofl/Gasho.Epic#2023).
+//! Gasho.Plugins (which need not be installed), Tokyo Night (4rtofl/Gasho.Epic#2022) and Discord
+//! (4rtofl/Gasho.Epic#2023).
 
 use std::collections::BTreeMap;
 
@@ -15,6 +16,7 @@ use gpui::SharedString;
 mod ayu_dark;
 mod discord;
 mod light;
+mod tokyo_night;
 mod vscode_dark_2026;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,16 +25,18 @@ pub(in crate::ui) enum BuiltinTheme {
     Light,
     AyuDark,
     VscodeDark2026,
+    TokyoNight,
     Discord,
 }
 
 impl BuiltinTheme {
     /// In the order they are offered.
-    pub(in crate::ui) const ALL: [Self; 5] = [
+    pub(in crate::ui) const ALL: [Self; 6] = [
         Self::Gasho,
         Self::Light,
         Self::AyuDark,
         Self::VscodeDark2026,
+        Self::TokyoNight,
         Self::Discord,
     ];
 
@@ -44,6 +48,7 @@ impl BuiltinTheme {
             Self::Light => "light",
             Self::AyuDark => "ayu-dark",
             Self::VscodeDark2026 => "vscode-dark-2026",
+            Self::TokyoNight => "tokyo-night",
             Self::Discord => "discord",
         }
     }
@@ -54,6 +59,7 @@ impl BuiltinTheme {
             Self::Light => i18n::text("settings-theme-light").into(),
             Self::AyuDark => "ayu Dark".into(),
             Self::VscodeDark2026 => "VS Code Dark 2026".into(),
+            Self::TokyoNight => "Tokyo Night".into(),
             Self::Discord => "Discord".into(),
         }
     }
@@ -78,6 +84,7 @@ impl BuiltinTheme {
             Self::Light => light::VALUES,
             Self::AyuDark => ayu_dark::VALUES,
             Self::VscodeDark2026 => vscode_dark_2026::VALUES,
+            Self::TokyoNight => tokyo_night::VALUES,
             Self::Discord => discord::VALUES,
         };
         values

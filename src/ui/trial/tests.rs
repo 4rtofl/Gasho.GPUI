@@ -158,11 +158,13 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
     assert!(!drawn(cx, "settings-card-theme"));
 
-    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
-        "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": "vscode-dark-2026"
-    }))
-    .expect("the settings");
-    assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+    for picked in ["vscode-dark-2026", "tokyo-night"] {
+        let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+            "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": picked
+        }))
+        .expect("the settings");
+        assert_eq!(super::theme_at_start(Some(&saved)), saved.theme, "{picked}");
+    }
 }
 
 /// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
