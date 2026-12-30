@@ -21,10 +21,10 @@ ael.Decision("hub_only_connection") {
 
 ael.Decision("handwritten_protocol_types") {
     title = "protocol の型を手で写す"
-    statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写して crates/core/src/state.rs に手で書く。"
-    description = "4rtofl/Gasho.GPUI#1・#2 で決めた。4rtofl/Gasho.Hub#1 で protocol の crate ができたら、それに替える。"
+    statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写し、crate gasho-gpui-protocol（crates/protocol）に手で書く。core が元の名前のまま再輸出する。"
+    description = "4rtofl/Gasho.GPUI#1・#2 で決めた。置き場を crates/protocol にすることは、4rtofl/Gasho.Epic#2028 で決めた（2026-12-30）。crate を足したのが 4rtofl/Gasho.GPUI#1095 で、core に残る型は #1096・#1097 で移す。リポジトリをまたぐ共有の型の置き場は 4rtofl/Gasho.Epic#2037、共有の型への置き換えは 4rtofl/Gasho.GPUI#2 で扱う。"
     rationale = "使える protocol の crate がまだ無い。Gasho.Daemon の仮の gasho-protocol は gasho-daemon との間の型しかなく、HubToClient・ClientToHub を持たない。"
-    governs = [ref.component("screen_state"), ref.interface("hub_api")]
+    governs = [ref.component("protocol"), ref.component("screen_state"), ref.interface("hub_api")]
     motivated_by = [ref.requirement("work_with_sessions")]
     rejected_alternatives = {
         use_daemon_protocol_crate = "Gasho.Daemon の gasho-protocol には、このアプリが使う HubToClient・ClientToHub が無い。"
@@ -103,6 +103,17 @@ ael.Decision("core_without_gpui") {
     }
 }
 
+ael.Decision("protocol_below_core") {
+    title = "通信の型は core も知らない crate に"
+    statement = "gasho-hub とやりとりする JSON の型と、その読み書きだけを、core・画面の crate・gpui・通信の crate に依らない crate gasho-gpui-protocol（crates/protocol）に置く。業務の判定と画面に出す文は core に残す。"
+    description = "4rtofl/Gasho.Epic#2028 で決め、4rtofl/Gasho.GPUI#1095 で crate を足した。feature canary は core から渡し、食い違うと crates/core/src/lib.rs がコンパイルで落ちる。"
+    rationale = "通信の形と、それを当てて求める状態を分けておけば、共有の型（4rtofl/Gasho.GPUI#2）に替えるときに、替える所が 1 つの crate に収まる。"
+    governs = [ref.component("protocol")]
+    rejected_alternatives = {
+        types_beside_the_state = "state.rs のように、型と、それを当てる状態を同じファイルに置くと、どこまでが通信の約束かが読み取れず、共有の型に替える範囲も決めにくい。"
+    }
+}
+
 ael.Decision("primitives_below_core") {
     title = "画面の部品の土台は core も知らない crate に"
     statement = "動きの曲線（motion）、入力欄の編集（text_edit）、打った Markdown の見え方（md_looks）は、gasho-gpui-core に依らない crate gasho-gpui-primitives（crates/primitives）に置き、根の crate が元の名前のまま再輸出する。"
@@ -128,16 +139,16 @@ ael.Decision("ui_kit_without_core") {
 ael.Decision("crate_names_by_package") {
     title = "crate の名前の回り道"
     statement = "package 名がディレクトリ名と違う crate には、package 名を packages に持つ外の子の component を置き、forbids は親を指す。"
-    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_core（crates/core）・gasho_gpui_primitives（crates/primitives）・gasho_gpui_ui_kit（crates/ui-kit）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
+    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_core（crates/core）・gasho_gpui_protocol（crates/protocol）・gasho_gpui_primitives（crates/primitives）・gasho_gpui_ui_kit（crates/ui-kit）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
     rationale = "子の外の component への依存も、親の子孫への依存として arch/forbidden-dep で落ちる。forbids を親に向けたままにしておけば、AEL が直ったときに子を消すだけで済む。"
-    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("primitives_crate"), ref.component("ui_kit_crate")]
+    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("protocol_crate"), ref.component("primitives_crate"), ref.component("ui_kit_crate")]
     assumes = [ref.assumption("ael_reads_directory_names")]
 }
 
 ael.Assumption("ael_reads_directory_names") {
     title = "AEL がディレクトリ名を引く"
     statement = "AEL v0.3.0 は、Rust のワークスペースの crate の名前を Cargo.toml でなくディレクトリ名から引く。"
-    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・primitives_crate・ui_kit_crate を外す。"
+    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・protocol_crate・primitives_crate・ui_kit_crate を外す。"
     if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
 }
 

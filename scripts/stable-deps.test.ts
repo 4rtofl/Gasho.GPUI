@@ -124,3 +124,27 @@ test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
     assert.ok(tree("normal,dev").some((line) => line.includes("test-support")), "the app's tests have it");
   }
 });
+
+// 4rtofl/Gasho.Epic#2028: gasho-gpui-protocol (crates/protocol) is below gasho-gpui-core, and knows no screen.
+test("gasho-gpui-protocol has nothing of gasho-gpui-core, the screens' crates and GPUI", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    assert.ok(linked(features, "gasho-gpui-core").has("gasho-gpui-protocol"));
+    const protocol = linked(features, "gasho-gpui-protocol", true);
+    for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-ui-kit", "gasho-gpui-test-support", "gpui", "gpui_platform", "egpui"]) {
+      assert.ok(!protocol.has(name), `gasho-gpui-protocol has ${name}`);
+    }
+  }
+});
+
+// What gasho-gpui-protocol has of Gasho Canary's alone is built by its own feature canary, which gasho-gpui-core passes on.
+test("gasho-gpui-protocol is Gasho Canary's in Gasho Canary alone, from gasho-gpui and from gasho-gpui-core", () => {
+  for (const root of ["gasho-gpui", "gasho-gpui-core"]) {
+    const features = (args: string[]) =>
+      execFileSync("cargo", ["tree", "--locked", "-p", root, "-e", "normal", "--prefix", "none", "-f", "{p} [{f}]", ...args], { cwd: ROOT, encoding: "utf8" })
+        .split("\n")
+        .filter((line) => line.startsWith("gasho-gpui-protocol "))
+        .map((line) => /\[(.*)\]/.exec(line)?.[1]);
+    assert.deepEqual(new Set(features([])), new Set([""]), root);
+    assert.deepEqual(new Set(features(["--features", "canary"])), new Set(["canary"]), root);
+  }
+});

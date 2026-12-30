@@ -2564,6 +2564,7 @@ dependencies = [
  "fluent-bundle",
  "futures",
  "futures-lite",
+ "gasho-gpui-protocol",
  "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
@@ -2608,6 +2609,10 @@ dependencies = [
  "markdown",
  "web-time",
 ]
+
+[[package]]
+name = "gasho-gpui-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "gasho-gpui-test-support"

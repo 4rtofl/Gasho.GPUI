@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、画面の部品の土台の crate
+# Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、その下の、通信の型の crate
+# `gasho-gpui-protocol`（crates/protocol）、画面の部品の土台の crate
 # `gasho-gpui-primitives`（crates/primitives）、その 2 つを再輸出し、gpui の要るモジュールを足す
 # ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、画面の見た目の土台の crate `gasho-gpui-ui-kit`（crates/ui-kit）、窓を描くバイナリ（src/main.rs と src/ui/）、
 # 配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
@@ -43,6 +44,7 @@ ael.Component("core") {
     statement = "gasho-hub とのやりとり、画面に出す状態、設定の保存、画面に依らない計算を、gpui を知らない crate として、窓を開かずに試せる形で持つ。"
     description = "Cargo の package `gasho-gpui-core`（crates/core）。モジュールは、子の component が持つ。gpui の禁止は、子に受け継がれる。"
     satisfies = [ref.requirement("work_with_sessions")]
+    uses = [ael.Use(ref.component("protocol_crate")) {purpose = "feature canary が gasho-gpui-protocol と同じかを、組むときに確かめる。"}]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
         ael.Forbid(ref.component("primitives")) {per = [ref.decision("core_without_gpui")]}
@@ -64,6 +66,38 @@ ael.Component("core_crate") {
 
 impl.Bind(ref.component("core_crate")) {
     packages = ["gasho_gpui_core"]
+}
+
+ael.Component("protocol") {
+    title = "通信の型の crate"
+    statement = "gasho-hub とやりとりする JSON の型と、その読み書きを、業務の判定も画面も通信のしかたも知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-protocol`（crates/protocol）。core が元の名前のまま再輸出する（decision.handwritten_protocol_types）。置くのは /ws/client の型で、/api/ の HTTP の答えの型（Health・Me など）は、それを読む crates/core/src/hub.rs（component.hub_client）にある。"
+    consumes = [ref.interface("hub_api")]
+    preserves = [ref.invariant("only_hub_client_speaks_http")]
+    forbids = [
+        ael.Forbid(ref.component("core")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("library")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("primitives")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("ui_kit")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("ui")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("protocol_below_core")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("protocol_below_core")]}
+    ]
+}
+
+impl.Bind(ref.component("protocol")) {
+    owns = [impl.glob("crates/protocol/src/**")]
+}
+
+ael.Component("protocol_crate") {
+    title = "通信の型の crate の名前"
+    statement = "package 名 gasho-gpui-protocol で名指しする import を、ディレクトリ protocol の component に結ぶための外の component。"
+    parent = ref.component("protocol")
+    external = True
+}
+
+impl.Bind(ref.component("protocol_crate")) {
+    packages = ["gasho_gpui_protocol"]
 }
 
 ael.Component("primitives") {
@@ -606,5 +640,6 @@ ael.Interface("hub_api") {
     title = "gasho-hub の API"
     mechanism = "wire"
     statement = "gasho-hub の /api/ の HTTP と /ws/client の WebSocket で、端末の登録とセッションの一覧・会話・操作をやりとりする。"
+    description = "手で写した型は、crate gasho-gpui-protocol（component.protocol）に置く（decision.handwritten_protocol_types）。"
     compatibility = "/api/health の protocol が hub::PROTOCOLS（今は 1）の範囲にある gasho-hub を使う。型は gasho-web の packages/protocol を手で写す。"
 }
