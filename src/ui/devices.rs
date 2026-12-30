@@ -1342,7 +1342,16 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, page(root, cx), AppUpdate::default(), 800., 800., &over, cx);
+                    let _ = render(
+                        live,
+                        page(root, cx),
+                        &root.together,
+                        AppUpdate::default(),
+                        800.,
+                        800.,
+                        &over,
+                        cx,
+                    );
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1389,7 +1398,16 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, page(root, cx), AppUpdate::default(), 800., 800., &over, cx);
+                    let _ = render(
+                        live,
+                        page(root, cx),
+                        &root.together,
+                        AppUpdate::default(),
+                        800.,
+                        800.,
+                        &over,
+                        cx,
+                    );
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1671,6 +1689,7 @@ mod dialog_tests {
                     let _ = render(
                         live,
                         page(root, cx),
+                        &root.together,
                         AppUpdate::default(),
                         800.,
                         800.,

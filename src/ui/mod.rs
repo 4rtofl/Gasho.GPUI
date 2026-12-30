@@ -9622,6 +9622,7 @@ mod tests {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
+            together: trial::Together::default(),
             plugins: {
                 let root = cx.weak_entity();
                 cx.new(|cx| plugins::PluginsView::new(root, cx))
