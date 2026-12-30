@@ -55,6 +55,8 @@ use super::{
 pub(super) mod account_add;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
+mod confirm_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(feature = "canary")]
 mod plugin_button;

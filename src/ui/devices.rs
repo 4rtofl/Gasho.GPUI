@@ -474,7 +474,7 @@ impl Root {
         true
     }
 
-    fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
+    pub(super) fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
