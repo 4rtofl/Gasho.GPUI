@@ -452,8 +452,8 @@ impl Root {
         Some(Remote {
             server: connected.server.clone(),
             device: connected.device.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
             path: path.to_owned(),
         })
     }
@@ -714,7 +714,10 @@ impl Root {
             return;
         }
         let (path, name, stop) = (viewer.path.clone(), viewer.name.clone(), viewer.stop.clone());
-        let (machine, session_id) = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let (machine, session_id) = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         let save: SaveTo = match &viewer.inner {
             Some(file) => Box::new(file.saving()),
             None => {
@@ -750,7 +753,7 @@ impl Root {
                     local::open(file, cx);
                 }
                 if let Some(detail) =
-                    (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    (this.detail_mut()).filter(|detail| detail.transcript().is_for(&machine, &session_id))
                 {
                     let outcome: Outcome = match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
@@ -895,7 +898,7 @@ impl Root {
             this.update(cx, |this, cx| {
                 // The next session may have a file at the same place in its folder.
                 let known = (this.detail_ref())
-                    .filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    .filter(|detail| detail.transcript().is_for(&machine, &session_id))
                     .and_then(|detail| detail.file_viewing.panel.as_ref());
                 let Some(&PanelFile {
                     at: PanelFileAt::Checking { opens },

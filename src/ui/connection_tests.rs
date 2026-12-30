@@ -37,12 +37,12 @@ fn not_registered() -> Reply {
     Reply::json(401, r#"{"error":"this browser is not registered"}"#)
 }
 
-fn busy() -> Reply {
+pub(super) fn busy() -> Reply {
     Reply::json(500, r#"{"error":"busy"}"#)
 }
 
 /// A Gasho server that knows the device saved, and registers another one.
-fn hub(request: &Request) -> Reply {
+pub(super) fn hub(request: &Request) -> Reply {
     match request.path.as_str() {
         "/api/pair" => Reply::json(201, r#"{"deviceId":"dev2","name":"desk"}"#)
             .header("set-cookie", "gasho_device=dev2.tok2; Path=/"),
@@ -99,7 +99,7 @@ fn write_url(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
 }
 
 /// Whether the screen is the one to register at, and no one is signed in.
-fn to_register(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn to_register(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     signed_in(root, cx).is_none() && root.read_with(cx, |root, _| matches!(root.screen, Screen::Pair))
 }
 
@@ -107,7 +107,7 @@ fn to_retry(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     signed_in(root, cx).is_none() && root.read_with(cx, |root, _| matches!(root.screen, Screen::Retry))
 }
 
-fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.read_with(
         cx,
         |root, _| matches!(&root.screen, Screen::Connected(live) if matches!(live.link, Link::Online)),
@@ -130,7 +130,7 @@ fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestConte
 }
 
 /// 「登録する」 pressed on the registration screen, with a code and a name for the server at `url`.
-fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
+pub(super) fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.set_value(URL, url, cx);
@@ -145,7 +145,7 @@ fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
 }
 
 /// The app started and connected to a hub that answers as `handler`: the connection it opened, and the next ones.
-fn connected(
+pub(super) fn connected(
     app: &mut TestAppContext,
     handler: impl Fn(&Request) -> Reply + Send + 'static,
 ) -> (
@@ -162,7 +162,7 @@ fn connected(
     (root, cx, dir, socket, sockets)
 }
 
-fn saved(dir: &Path) -> config::Config {
+pub(super) fn saved(dir: &Path) -> config::Config {
     config::load(&dir.join("gpui.json"))
         .unwrap()
         .expect("a config is saved")

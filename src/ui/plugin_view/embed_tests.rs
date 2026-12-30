@@ -557,7 +557,7 @@ fn a_view_s_conversation_is_apart_from_the_open_session_s() {
     let (root, cx, sent) = embedding(&mut app);
     let read = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.read_with(cx, |root, cx| {
-            let transcript = &root.detail_ref().unwrap().transcript;
+            let transcript = root.detail_ref().unwrap().transcript();
             (
                 transcript.entries.len(),
                 root.message_box(cx).read(cx).text().to_owned(),

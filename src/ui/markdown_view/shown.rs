@@ -758,8 +758,10 @@ mod window_tests {
                 said("a", TranscriptRole::Assistant, REPLY),
                 said("s", TranscriptRole::System, "\nそのまま *出す*\n"),
             ];
-            detail.transcript.apply_page("m1", "s1", entries, 0, 3, None, false);
-            detail.transcript.loaded = true;
+            detail
+                .transcript_mut()
+                .apply_page("m1", "s1", entries, 0, 3, None, false);
+            detail.transcript_mut().loaded = true;
             cx.notify();
         });
         cx.run_until_parked();

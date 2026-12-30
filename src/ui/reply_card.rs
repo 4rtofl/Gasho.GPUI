@@ -985,7 +985,7 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
 impl Detail {
     /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
     fn reply_text(&self, numbers: &[u64]) -> String {
-        let transcript = &self.transcript;
+        let transcript = self.transcript();
         let entries = numbers
             .iter()
             .filter_map(|n| n.checked_sub(transcript.start))
@@ -1058,8 +1058,11 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
-        let session = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        let session = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
+        let after = detail.transcript().start + detail.transcript().entries.len() as u64;
         // On the pages, it begins a turn, shown at once as the newest page (gasho-web's `onRegenerate(text, true)`).
         let page = live.shown_turns().is_some();
         if detail
@@ -1195,7 +1198,7 @@ impl Root {
     fn change_card(&mut self, session: &(String, String), card: &str, change: impl FnOnce(&mut CardState)) {
         if let Some(detail) = self
             .detail_mut()
-            .filter(|detail| detail.transcript.is_for(&session.0, &session.1))
+            .filter(|detail| detail.transcript().is_for(&session.0, &session.1))
         {
             detail.reply_cards.change(card, change);
         }
@@ -1469,7 +1472,7 @@ mod window_tests {
             "id": "m1", "name": "box", "connected": true, "sessions": [session]
         }]))
         .expect("a machine");
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("the entries");
         transcript.revision += 1;

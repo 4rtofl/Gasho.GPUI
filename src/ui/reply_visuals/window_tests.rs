@@ -40,7 +40,7 @@ fn figure<'a>(app: &'a mut TestAppContext, width: f32, block: &Value) -> (Entity
             "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
         }]))
         .unwrap();
-        let transcript = &mut live.detail.as_mut().unwrap().transcript;
+        let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!([
             {"uuid": "e0", "role": "user", "blocks": []},
@@ -53,6 +53,7 @@ fn figure<'a>(app: &'a mut TestAppContext, width: f32, block: &Value) -> (Entity
             {"index": 1, "uuid": "e1", "prompt": "最新"}
         ]))
         .unwrap();
+        drop(transcript);
         root
     });
     cx.simulate_resize(size(px(width), px(900.)));

@@ -58,7 +58,7 @@ impl Root {
                     Ok(files) => files,
                     Err(e) => {
                         if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
+                            && detail.transcript().is_for(&machine, &session_id)
                         {
                             detail.error =
                                 Some(i18n::text_with("app-attach-pick-failed", [("error", e.into())]).into());
@@ -101,7 +101,7 @@ impl Root {
             let shared = web_host::share_file(&url, &[("cookie", cookie.as_str())], &file.suggested).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
-                    && detail.transcript.is_for(&file.machine, &file.session_id)
+                    && detail.transcript().is_for(&file.machine, &file.session_id)
                     && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == file.op_id)
                 {
                     detail.saving_file = None;
