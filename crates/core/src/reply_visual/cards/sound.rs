@@ -280,6 +280,7 @@ impl Synth {
 
     fn next(&mut self, rate: f64, out: &mut [f32]) {
         self.turn();
+        let is_silent = self.now.is_none() && self.before.is_none();
         if let Some(now) = &mut self.now {
             now.fill(rate, out);
         }
@@ -297,7 +298,7 @@ impl Synth {
                 self.before = None;
             }
         }
-        if self.now.is_none() && self.before.is_none() {
+        if is_silent {
             self.silent += seconds;
         }
     }

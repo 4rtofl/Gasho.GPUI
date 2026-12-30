@@ -19,7 +19,7 @@ use gasho_gpui::turns::turn_range;
 use gpui::{App, WeakEntity};
 
 use super::card::{self, Card, Key};
-use crate::ui::sound_output::{AHEAD, Output, Source, Unplayed, lock};
+use crate::ui::sound_output::{Output, Source, Unplayed, lock};
 use crate::ui::{Root, Screen};
 
 /// How often it is looked at whether the sound ended, and whether its page is still shown.
@@ -31,6 +31,8 @@ const RATE: u32 = 48_000;
 #[derive(Default)]
 struct Heard {
     synth: Synth,
+    /// How long before it is heard the last of what the device was given is, in seconds.
+    ahead: f64,
     /// Why the device plays no more.
     failed: Option<Unplayed>,
 }
@@ -40,8 +42,9 @@ impl Source for Heard {
         RATE
     }
 
-    fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32) {
+    fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
         self.synth.fill(out, channels, rate);
+        self.ahead = (held + out.len() / channels.max(1)) as f64 / f64::from(rate.max(1));
     }
 
     fn fail(&mut self, why: Unplayed) {
@@ -105,7 +108,10 @@ pub(super) fn playing(key: &Key) -> Option<Arc<str>> {
 
 /// Where the sound of the card `key` is, in seconds, while one of it is played.
 pub(super) fn at(key: &Key) -> Option<f64> {
-    on(key, |player, _| lock(&player.heard).synth.at(AHEAD))
+    on(key, |player, _| {
+        let heard = lock(&player.heard);
+        heard.synth.at(heard.ahead)
+    })
 }
 
 /// Plays the sounds of `card` as its values are now: the one of `asked`, just turned on by hand, from its start, and the
@@ -245,7 +251,7 @@ fn look(heard: &Arc<Mutex<Heard>>, cx: &mut App) -> bool {
     let Some(on) = on else { return false };
     let (failed, ended, silent) = {
         let mut heard = lock(heard);
-        let (ended, silent) = (heard.synth.has_ended(AHEAD), heard.synth.is_silent(AHEAD));
+        let (ended, silent) = (heard.synth.has_ended(heard.ahead), heard.synth.is_silent(heard.ahead));
         (heard.failed.take(), ended, silent)
     };
     if let Some(on) = &on {

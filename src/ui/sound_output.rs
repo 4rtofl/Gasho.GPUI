@@ -20,9 +20,6 @@ use system::play;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-/// How long before it is heard a sound is asked for at most, in seconds: what the device holds of it.
-pub(super) const AHEAD: f64 = if cfg!(target_os = "linux") { 0.1 } else { 0.03 };
-
 /// Why a sound is not played: by its kind, as the language changes while the app runs.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
@@ -43,9 +40,10 @@ pub(super) trait Source: Send {
     /// The frames a second it is made of: a device that can have as many does.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn rate(&self) -> u32;
-    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next.
+    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
+    /// frames it was given and has yet to play. A device that is let go plays no more of what it holds.
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32);
+    fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize);
     /// It is played no more, for `why`.
     fn fail(&mut self, why: Unplayed);
 }
