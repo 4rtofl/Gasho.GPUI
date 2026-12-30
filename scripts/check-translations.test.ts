@@ -193,13 +193,19 @@ not_shown! {
     const WORDS: [&str; 2] = ["費用", "時間"];
 }
 const COLON: char = not_shown!('：');
+mod written_here {
+    #[cfg(test)]
+    mod tests;
+}
+#[cfg(test)]
+mod after;
 `,
   );
-  for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
+  for (const file of ["src/new/tests.rs", "src/new/written_here/tests.rs", "src/new/after.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:27");
+  only(project.problems(), "src/new.rs:33");
 });
 
 test("a text no screen asks for fails", () => {

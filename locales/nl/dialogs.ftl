@@ -199,8 +199,6 @@ dialogs-menu-unpin = Tabblad losmaken
 dialogs-menu-account-add = Toevoegen aan { $server }
 dialogs-menu-account-add-old = Beschikbaar na update van gasho-daemon
 dialogs-menu-account-default = Als standaard voor { $provider }
-dialogs-menu-account-cvp = CVP ingeschakeld
-dialogs-menu-account-cvp-note = “CVP” tonen bij de modelnaam van sessies met Opus, Sonnet en Mythos
 dialogs-menu-account-remove = Verwijderen…
 dialogs-menu-account-logout = Uitloggen…
 

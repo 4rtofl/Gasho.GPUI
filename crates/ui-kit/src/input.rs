@@ -5,13 +5,10 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
-use crate::ui::theme::{HIGHLIGHT, overlay, rgb, well};
-use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gasho_gpui::i18n;
-use gasho_gpui::md_looks::{self, LineStyle, Look};
-use gasho_gpui::text_edit::TextBuffer;
+use gasho_gpui_primitives::md_looks::{self, LineStyle, Look};
+use gasho_gpui_primitives::text_edit::TextBuffer;
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
@@ -21,18 +18,19 @@ use gpui::{
     div, fill, point, prelude::*, px, relative, size,
 };
 
-use super::fonts::cjk_in_sans;
-use super::md_input::{self, DisplayLine};
-use super::reading;
-use super::theme::NEUTRAL_500;
-use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG,
-    SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, with_ring,
+use crate::fonts::cjk_in_sans;
+use crate::md_input::{self, DisplayLine};
+use crate::theme::{
+    BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_500, RADIUS_LG, RADIUS_MD, RADIUS_XL,
+    RING, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, overlay, rgb, well,
+    with_ring,
 };
+use crate::touch::{self, ScrollsAcross as _, ScrollsDown as _};
+use crate::{focus_ring, reading, texts};
 
 mod touch_menu;
 
-pub(super) fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
+pub fn clipboard_images(item: ClipboardItem) -> Vec<Image> {
     item.into_entries()
         .filter_map(|entry| match entry {
             ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image),
@@ -64,7 +62,7 @@ fn clipboard_lines(item: &ClipboardItem) -> Vec<String> {
 
 /// Whether a paste into the message box attaches the clipboard's images: not when it has text as well (gasho-web's
 /// `pastedFiles`), as a spreadsheet puts a picture of the cells copied beside their text.
-pub(super) fn pastes_images(item: &ClipboardItem) -> bool {
+pub fn pastes_images(item: &ClipboardItem) -> bool {
     let image = item
         .entries()
         .iter()
@@ -75,7 +73,7 @@ pub(super) fn pastes_images(item: &ClipboardItem) -> bool {
 /// The files a paste into the message box attaches, copied in a file manager, where the platform gives them: none
 /// when the clipboard has text besides their names, one a line (gasho-web's `pastedFiles`). gpui on Linux gives no
 /// files from the clipboard.
-pub(super) fn pasted_paths(item: &ClipboardItem) -> Vec<std::path::PathBuf> {
+pub fn pasted_paths(item: &ClipboardItem) -> Vec<std::path::PathBuf> {
     let paths: Vec<std::path::PathBuf> = item
         .entries()
         .iter()
@@ -142,6 +140,21 @@ pub enum Nav {
 struct Killed(String);
 
 impl gpui::Global for Killed {}
+
+/// Whether a key is one the fields leave to the window: the app's, which knows what its keys do.
+struct LeftToWindow(fn(&Keystroke, &mut App) -> bool);
+
+impl gpui::Global for LeftToWindow {}
+
+/// Has the fields leave to the window the keys `left` says are its own, from now on.
+pub fn leave_to_window(left: fn(&Keystroke, &mut App) -> bool, cx: &mut App) {
+    cx.set_global(LeftToWindow(left));
+}
+
+fn left_to_window(keystroke: &Keystroke, cx: &mut App) -> bool {
+    let left = cx.try_global::<LeftToWindow>().map(|told| told.0);
+    left.is_some_and(|left| left(keystroke, cx))
+}
 
 /// The arrow macOS's Ctrl+N or Ctrl+P stands for, with Shift kept (NSTextView's `moveDown:` and `moveUp:`).
 fn arrow_of(keystroke: &Keystroke) -> Option<Keystroke> {
@@ -218,12 +231,11 @@ pub struct TextInput {
     prompt: bool,
     /// A file editor, with the chosen line wrapping.
     editor_wrap: Option<bool>,
-    /// The room there is for the message, on a device used by touch ([`super::touch::prompt`]).
+    /// The room there is for the message, on a device used by touch ([`Self::set_room`]).
     room: Option<Pixels>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
     /// The Enter pressed last was with ⌘ or Ctrl.
-    #[cfg(feature = "canary")]
     entered_with_modifier: bool,
     /// How high a field of lines grows with its text, in the place of the 160 px it does.
     max_height: Option<Pixels>,
@@ -251,10 +263,10 @@ pub struct TextInput {
     /// as NSTextView's.
     kill_appends: bool,
     /// Touched since it took the focus or another screen opened: until then, a device used by touch keeps its keyboard
-    /// down ([`super::touch`]).
+    /// down ([`touch`]).
     touched: bool,
     /// Where a long press opened its menu ([`touch_menu`]).
-    touch_menu: Option<super::touch::menu::Opened>,
+    touch_menu: Option<touch::menu::Opened>,
 }
 
 /// A shaped logical line inside [`Layout`]: painted by GPUI in production, or a faithful GPUI wrap-boundary model in
@@ -1039,7 +1051,7 @@ impl Placeholder {
     fn words(&self) -> SharedString {
         match self {
             Self::Words(words) => words.clone(),
-            Self::Text(id) => i18n::text(id).into(),
+            Self::Text(id) => texts::text(id),
         }
     }
 }
@@ -1078,7 +1090,6 @@ impl TextInput {
             editor_wrap: None,
             room: None,
             send_with_modifier: false,
-            #[cfg(feature = "canary")]
             entered_with_modifier: false,
             max_height: None,
             enter_sends: false,
@@ -1097,8 +1108,8 @@ impl TextInput {
     }
 
     /// Where it was last drawn: the box of a field of several lines, the text of one of one line.
-    #[cfg(all(test, target_os = "linux", feature = "canary"))]
-    pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bounds(&self) -> Option<Bounds<Pixels>> {
         if self.buffer.is_multiline() {
             return Some(self.scroll.bounds());
         }
@@ -1107,8 +1118,8 @@ impl TextInput {
     }
 
     /// Whether a device used by touch has its keyboard up for the field.
-    pub(super) fn typed_in(&self, window: &Window) -> bool {
-        super::touch::on() && self.touched && self.focus.is_focused(window)
+    pub fn typed_in(&self, window: &Window) -> bool {
+        touch::on() && self.touched && self.focus.is_focused(window)
     }
 
     /// Where it is typed in, drawn at `bounds`: in all of it, but on the cursor's line of a file's editor, which is as
@@ -1124,7 +1135,7 @@ impl TextInput {
     }
 
     /// Whether a device used by touch has its keyboard up for the field while it has the focus.
-    pub(super) fn set_touched(&mut self, touched: bool) {
+    pub fn set_touched(&mut self, touched: bool) {
         self.touched = touched;
     }
 
@@ -1154,30 +1165,25 @@ impl TextInput {
 
     /// Whether Enter breaks the line in a field of lines, and Ctrl+Enter (⌘+Enter) sends; or Enter sends, and
     /// Shift+Enter breaks the line.
-    #[cfg(feature = "canary")]
     pub fn set_send_with_modifier(&mut self, on: bool) {
         self.send_with_modifier = on;
     }
 
     /// Whether the Enter that sent last ([`InputEvent::Submit`]) was with ⌘ or Ctrl.
-    #[cfg(feature = "canary")]
     pub fn sent_with_modifier(&self) -> bool {
         self.entered_with_modifier
     }
 
-    #[cfg(feature = "canary")]
     pub fn set_max_height(&mut self, max: Pixels) {
         self.max_height = Some(max);
     }
 
     /// Typing and pasting make it no longer than `max` UTF-16 units from now on.
-    #[cfg(feature = "canary")]
     pub fn set_max_len(&mut self, max: Option<usize>) {
         self.buffer.set_max_len(max);
     }
 
     /// [`Self::set_read_only`], and Tab passes it over.
-    #[cfg(feature = "canary")]
     pub fn set_disabled(&mut self, on: bool) {
         if self.read_only != on {
             self.read_only = on;
@@ -1244,14 +1250,14 @@ impl TextInput {
         }
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(in crate::ui) fn placeholder(&self) -> SharedString {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn placeholder(&self) -> SharedString {
         self.placeholder.words()
     }
 
     /// Where its text was last painted, in what font and at what size.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(in crate::ui) fn painted(&self) -> Option<(Point<Pixels>, &gpui::Font, Pixels)> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted(&self) -> Option<(Point<Pixels>, &gpui::Font, Pixels)> {
         self.last_paint.as_ref().map(|p| (p.origin, &p.font, p.font_size))
     }
 
@@ -1404,13 +1410,11 @@ impl TextInput {
     }
 
     /// Where what the IME is converting starts, as a byte offset in [`Self::text`].
-    #[cfg(feature = "canary")]
     pub fn composing_from(&self) -> Option<usize> {
         self.buffer.marked_range().map(|range| range.start)
     }
 
     /// Where the cursor is, as a byte offset in [`Self::text`].
-    #[cfg(feature = "canary")]
     pub fn cursor(&self) -> usize {
         self.buffer.cursor()
     }
@@ -1680,9 +1684,8 @@ impl TextInput {
         let secondary = if mac {
             modifiers.platform
         } else {
-            modifiers.control || (super::touch::on() && modifiers.platform)
+            modifiers.control || (touch::on() && modifiers.platform)
         };
-        #[cfg(feature = "canary")]
         if keystroke.key == "enter" {
             self.entered_with_modifier = secondary;
         }
@@ -1737,7 +1740,7 @@ impl TextInput {
         let mut keep_visual_line = false;
         match keystroke.key.as_str() {
             // The window's back and forward: a browser's field leaves them to it.
-            _ if super::key_bindings::KeyBindings::of(cx).way(keystroke).is_some() => return,
+            _ if left_to_window(keystroke, cx) => return,
             _ if emacs && self.buffer.is_composing() => return,
             "a" if emacs => self.buffer.move_to_paragraph_start(shift),
             "e" if emacs => self.buffer.move_to_paragraph_end(shift),
@@ -2113,12 +2116,12 @@ impl TextInput {
         self.changed(cx);
     }
 
-    pub(super) fn room(&self) -> Option<Pixels> {
+    pub fn room(&self) -> Option<Pixels> {
         self.room
     }
 
     /// There is `room` for the message now: less than there was, the cursor's line is kept in view.
-    pub(super) fn set_room(&mut self, room: Pixels, cx: &mut Context<Self>) {
+    pub fn set_room(&mut self, room: Pixels, cx: &mut Context<Self>) {
         self.follow_cursor |= self.room.is_none_or(|was| room < was);
         self.room = Some(room);
         cx.notify();
@@ -2126,7 +2129,7 @@ impl TextInput {
 
     /// The person changed what is in the field.
     fn edited(&self, cx: &mut Context<Self>) {
-        super::focus_ring::acted(cx);
+        focus_ring::acted(cx);
         cx.emit(InputEvent::Edited);
     }
 
@@ -2179,13 +2182,13 @@ impl TextInput {
 
     /// The button pressed on it, or on the frame it is drawn in: it has the keys, and what is written nearest there is
     /// where the person types.
-    pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
         self.touched = true;
         window.focus(&self.focus, cx);
-        super::touch::ask_keyboard(window);
+        touch::ask_keyboard(window);
         self.ensure_layout(window);
         self.selecting = true;
         self.selecting_from = None;
@@ -2223,7 +2226,7 @@ impl TextInput {
     }
 
     /// Whether the mouse, pressed in the field, is selecting its text.
-    pub(super) fn selecting(&self) -> bool {
+    pub fn selecting(&self) -> bool {
         self.selecting
     }
 
@@ -2281,7 +2284,7 @@ impl TextInput {
             };
             let mut runs = vec![run(placeholder.len(), color)];
             if self.palette_box {
-                runs[0].font.family = super::fonts::sans().into();
+                runs[0].font.family = crate::fonts::sans().into();
             }
             let runs = cjk_in_sans(&placeholder, runs);
             return (placeholder, runs, true);
@@ -2462,7 +2465,7 @@ impl EntityInputHandler for TextInput {
     }
 
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        self.touched || !super::touch::on()
+        self.touched || !touch::on()
     }
 }
 
@@ -2600,7 +2603,7 @@ impl Render for TextInput {
         }
         let input = cx.entity();
         let focus = self.focus.clone();
-        super::touch::typed(
+        touch::typed(
             field,
             move |window, _| focus.is_focused(window),
             move |bounds, cx| input.read(cx).typed_at(bounds),
@@ -3009,6 +3012,19 @@ mod tests {
     }
 
     #[test]
+    fn a_key_the_app_says_is_the_window_s_does_nothing_in_a_field() {
+        with_editor(|editor, cx| {
+            let start = editor.buffer.cursor();
+            leave_to_window(|keystroke, _| keystroke.key == "end", cx);
+            editor.key_down(&key("end"), cx);
+            assert_eq!(editor.buffer.cursor(), start);
+            leave_to_window(|_, _| false, cx);
+            editor.key_down(&key("end"), cx);
+            assert_ne!(editor.buffer.cursor(), start);
+        });
+    }
+
+    #[test]
     fn question_submit_waits_for_a_fresh_shortcut_after_ime_commit() {
         gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "", "", cx).question());
@@ -3063,6 +3079,9 @@ mod tests {
     // one shaped before it, whose text and selection were the same.
     #[test]
     fn a_placeholder_set_again_is_shaped_again() {
+        thread_local! {
+            static IN_ENGLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
         gpui_platform::headless().run(|cx| {
             let field = cx.new(|cx| TextInput::new(true, "", "続けて指示する", cx).prompt());
             field.update(cx, |field, cx| {
@@ -3087,11 +3106,18 @@ mod tests {
                 assert_eq!(shape(field).as_deref(), Some("割り込んで指示する"));
                 assert_eq!(field.placeholder(), "割り込んで指示する");
                 // One of the app's own texts is in the language used as it is painted (4rtofl/Gasho.Epic#1290).
+                texts::find_with(|_| {
+                    if IN_ENGLISH.get() {
+                        "Search languages"
+                    } else {
+                        "言語を探す"
+                    }
+                    .into()
+                });
                 field.set_placeholder(Placeholder::Text("language-search"), cx);
                 assert_eq!(shape(field).as_deref(), Some("言語を探す"));
-                i18n::use_language_on_this_thread(&i18n::ENGLISH);
+                IN_ENGLISH.set(true);
                 assert_eq!(shape(field).as_deref(), Some("Search languages"));
-                i18n::use_language_on_this_thread(&i18n::JAPANESE);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -3182,7 +3208,7 @@ mod tests {
                     );
                     (shaped.into_inner(), lines)
                 };
-                let room = super::super::rich_text::CODE_ROOM;
+                let room = md_input::CODE_ROOM;
                 field.focused = false;
                 let (shaped, lines) = shape(field);
                 assert_eq!(

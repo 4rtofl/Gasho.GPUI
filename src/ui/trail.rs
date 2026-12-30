@@ -137,7 +137,7 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+    use gasho_gpui_ui_kit::reading;
     use gpui::Keystroke;
 
     use super::super::key_bindings::KeyBindings;
@@ -176,7 +176,7 @@ mod tests {
         }
         // As the arrows of the buttons point there; the brackets are where they were on the keyboard
         // (4rtofl/Gasho.Epic#1310).
-        use_language_on_this_thread(&ARABIC);
+        reading::read_from_right(true);
         let back = if cfg!(target_os = "macos") {
             "cmd-["
         } else {

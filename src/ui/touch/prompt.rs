@@ -34,7 +34,7 @@ thread_local! {
 
 /// Where what is seen of the conversation ends, as it was last drawn: at the way to the latest, or, with no room for
 /// that, at the top of the message box and what is over it.
-pub(super) fn top() -> Pixels {
+fn top() -> Pixels {
     if FILLS.get() { TOP.get() } else { TOP.get() - SAID }
 }
 
@@ -50,7 +50,7 @@ pub(in crate::ui) fn share(most: Option<f32>) -> Option<Pixels> {
     if !super::on() {
         return most;
     }
-    let share = super::SEEN.get() * 0.25 / LISTS.get().max(1) as f32;
+    let share = super::seen_height() * 0.25 / LISTS.get().max(1) as f32;
     Some(most.map_or(share, |most| most.min(share)))
 }
 
@@ -76,7 +76,9 @@ pub(in crate::ui) fn column() -> Option<AnyElement> {
         let measured = |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
             TOP.set(bounds.top());
             let fills = bounds.top() - AREA.get().top() < SAID;
-            if FILLS.replace(fills) != fills {
+            let changed = FILLS.replace(fills) != fills;
+            super::conversation_ends(top());
+            if changed {
                 // Those were drawn before it.
                 cx.defer(|cx| cx.refresh_windows());
             }

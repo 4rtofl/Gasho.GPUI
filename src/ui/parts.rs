@@ -53,6 +53,10 @@ use super::{
     session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
+/// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
+/// over the dialogs and the menus, which other views than [`Root`] draw, and under the window's own buttons.
+pub(super) const UPDATE_LOCK_PRIORITY: usize = palette::PRIORITY;
+
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
 #[derive(Default)]
 pub(super) struct Versioned<T> {
@@ -179,6 +183,11 @@ pub(super) struct Parts {
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
     pub(super) palette_motion: Slots,
+    /// The parts that go on moving of the panel Gasho Canary lays over the window while all are updated at once
+    /// (update-together). [`Root`] draws the panel deferred over the dialogs, the menus and the palette
+    /// ([`UPDATE_LOCK_PRIORITY`]): its layer is deferred as it is, and drawn after it.
+    over_update_lock: Entity<Layer>,
+    pub(super) update_lock_motion: Slots,
     /// Where the conversation goes with the message box over its end ([`ComposerView`]), which lays out
     /// [`Self::conversation_spot`] in it.
     composer_spot: Spot,
@@ -248,6 +257,7 @@ impl Parts {
         let modal_motion = Slots::default();
         let launch_motion = Slots::default();
         let palette_motion = Slots::default();
+        let update_lock_motion = Slots::default();
         let composer_motion = Slots::default();
         let beneath_composer_motion = Slots::default();
         let turn_sheet_motion = Slots::default();
@@ -273,6 +283,8 @@ impl Parts {
             launch_motion,
             over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
             palette_motion,
+            over_update_lock: cx.new(|_| Layer::new(update_lock_motion.clone())),
+            update_lock_motion,
             composer_spot: Spot::default(),
             over_composer: cx.new(|_| Layer::new(composer_motion.clone())),
             composer_motion,
@@ -387,6 +399,7 @@ impl Parts {
         self.sidebar_spot.forget();
         self.tabs_spot.forget();
         self.root_motion.clear();
+        self.update_lock_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -711,12 +724,12 @@ impl Shell {
     /// The window's view, opened after the update `back`, if one did not go through.
     pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.new(|cx| Root::new(back, window, cx));
-        Self::over(root, window)
+        Self::over(root, window, cx)
     }
 
     /// The view of `window` over `root`, from the side that the language in use is read from.
-    fn over(root: Entity<Root>, window: &mut Window) -> Self {
-        reading::turn(window);
+    fn over(root: Entity<Root>, window: &mut Window, cx: &mut App) -> Self {
+        reading::turn(window, cx);
         Self { root, typed: None }
     }
 }
@@ -733,6 +746,7 @@ impl Render for Shell {
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .map(|shell| super::trial::lock_keys(shell, &self.root, window))
             .map(|shell| super::trial::watch_keys(shell, &self.root, window))
             .map(|shell| super::key_actions::take_copy(shell, &self.root, window))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
@@ -896,6 +910,9 @@ impl Shell {
             })
             .when(root.launch_dialog().is_some(), |b| {
                 b.child(deferred(parts.over_launch.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            })
+            .when(super::trial::update_lock_shown(root), |b| {
+                b.child(deferred(parts.over_update_lock.clone()).with_priority(UPDATE_LOCK_PRIORITY))
             })
             .when(lights.is_some(), |b| {
                 // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
@@ -1305,7 +1322,10 @@ pub(super) fn window_for_test(
         app.executor().allow_parking();
         app.executor().forbid_parking();
     }
-    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
+    let (shell, cx) = app.add_window_view(|window, cx| {
+        let root = cx.new(root);
+        Shell::over(root, window, cx)
+    });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {

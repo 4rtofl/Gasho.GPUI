@@ -13,6 +13,8 @@ mod canary;
 pub mod orchestration;
 #[cfg(not(feature = "canary"))]
 mod stable;
+#[cfg(feature = "canary")]
+pub mod update_together;
 
 #[cfg(feature = "canary")]
 pub use canary::*;

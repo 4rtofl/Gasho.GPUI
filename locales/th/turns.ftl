@@ -106,7 +106,6 @@ turns-reply-not-regenerated = สร้างคำตอบใหม่ไม�
 turns-reply-not-sent = ส่งพรอมต์ไม่ได้
 turns-reply-maybe-sent = พรอมต์อาจยังไม่ได้ส่ง ถ้าไม่มีในบทสนทนา ให้ลองอีกครั้ง
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = เปิดใช้ CVP ในการตั้งค่าบัญชี
 turns-cvp-on = เปิดใช้ CVP อยู่
 
 ## What the agent does while it works

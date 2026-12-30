@@ -2601,7 +2601,6 @@ dependencies = [
  "js-sys",
  "libc",
  "mail-parser",
- "markdown",
  "objc",
  "raw-window-handle",
  "re_rav1d",
@@ -2679,6 +2678,7 @@ dependencies = [
  "egpui",
  "gpui",
  "icu_segmenter",
+ "markdown",
  "web-time",
 ]
 
@@ -2697,6 +2697,8 @@ dependencies = [
  "egpui",
  "gasho-gpui-primitives",
  "gpui",
+ "gpui_platform",
+ "markdown",
  "serde_json",
  "ttf-parser",
  "web-time",

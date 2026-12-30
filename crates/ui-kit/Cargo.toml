@@ -7,15 +7,17 @@ name = "gasho-gpui-ui-kit"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "What every screen of Gasho's native app looks like and moves with: its theme, fonts, icons and moving parts"
+description = "What every screen of Gasho's native app looks like and moves with: its theme, fonts, icons and moving parts, and its text field"
 license = "MPL-2.0"
 
 # Not gasho-gpui-core: what needs it stays in gasho-gpui (4rtofl/Gasho.Epic#1876).
 [dependencies]
 # EasyUI's hover colors, transitions and morphing icons (src/anim), themed in Gasho's colors (src/theme.rs).
-egpui = "0.3.9"
+egpui = "0.3.10"
 gasho-gpui-primitives = { path = "../primitives" }
 gpui = "0.3.0"
+# The tree of the text in the message box, kept while it does not change (src/input.rs), at gasho-gpui-primitives' version.
+markdown = "1.0.0"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
 web-time = "1.1"
 
@@ -26,9 +28,13 @@ canary = []
 test-support = ["egpui/test-support"]
 
 [dev-dependencies]
-egpui = { version = "0.3.9", features = ["test-support"] }
+egpui = { version = "0.3.10", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The dark themes the colors are tested in, as their plugins' manifests.
 serde_json = "1"
 # The tests look for the app's symbols in the fonts of the web's app (src/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
+
+# The fields' tests, on Linux alone, run with no window: the root's version and features.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }

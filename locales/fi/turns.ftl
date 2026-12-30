@@ -124,7 +124,6 @@ turns-reply-not-regenerated = Vastausta ei voitu luoda uudelleen: { $error }
 turns-reply-not-sent = Kehotteen lähetys ei onnistunut.
 turns-reply-maybe-sent = Kehotetta ei ehkä lähetetty. Jos sitä ei näy keskustelussa, yritä uudelleen.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP on päällä tilin asetuksissa
 turns-cvp-on = CVP on päällä
 
 ## What the agent does while it works
