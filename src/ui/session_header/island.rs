@@ -487,6 +487,10 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
         return Empty.into_any_element();
     };
     let room = root.island_room(cx);
+    // A panel made as wide as it goes covers the whole conversation: the island would lie over the panel.
+    if room <= 0. {
+        return Empty.into_any_element();
+    }
     let over = &root.island.moving;
     let holds = root.island_holds(cx).unwrap_or(Holds::All);
     let (kept, under_more): (Vec<_>, Vec<_>) =
