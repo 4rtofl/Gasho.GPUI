@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The IntegratedBrowser: the browser of a session, which runs on its working server, in the panel beside the
+### conversation.
+
+## The button of the session's header
+
+browser-open = 開啟 IntegratedBrowser
+browser-close = 關閉 IntegratedBrowser
+
+## The tabs and the bar (src/ui/browser_panel/look.rs)
+
+browser-new-tab = 新分頁
+browser-close-tab = 關閉分頁
+browser-widen = 展開到對話區域
+browser-put-beside = 放回對話旁邊
+browser-go-forward = 下一頁
+browser-stop-loading = 停止
+browser-more-actions = 更多
+browser-address-hint = 網址或連接埠號碼
+
+## The menu
+
+browser-page-width = 頁面寬度
+browser-width-of-panel = 面板寬度
+browser-width-of-tablet = 平板電腦
+browser-width-of-phone = 手機
+browser-open-in-default = 在預設瀏覽器中開啟
+browser-clear-site-data = 清除 Cookie 和已儲存的資料
+
+## The pages offered
+
+browser-ports = 使用中的連接埠
+browser-ports-of = { $server } 上使用中的連接埠
+browser-recent-pages = 最近開啟的頁面
+
+## Why there is no page
+
+browser-starting = 正在開啟瀏覽器…
+browser-not-opened = 無法開啟瀏覽器
+browser-no-chromium = 尚未安裝 Chromium
+browser-needs-chromium = 若要使用瀏覽器，必須將 Chromium 下載到 { $server }。
+browser-fetch-chromium = 下載 Chromium
+browser-fetching-chromium = 正在下載 Chromium
+browser-unreachable = 無法連線到 { $place }
+browser-port-unused = { $server } 上沒有程式在監聽這個連接埠。
+browser-open-place = 開啟 { $place }
+browser-reconnecting = 正在重新連線到 Gasho 伺服器…
+browser-server-unknown = 沒有這台工作伺服器的資訊。
+browser-old-daemon = 這台工作伺服器的 gasho-daemon 版本太舊，無法開啟瀏覽器。請更新 gasho-daemon。
+browser-session-gone = 這個工作階段不在工作伺服器上。
+
+## Errors
+
+browser-only-web = 只能開啟 http 和 https 網址。
+browser-address-unreadable = 無法辨識這個網址。
+browser-address-too-long = 這個網址太長。
+browser-not-copied = 無法複製。{ $error }
+browser-copied-in-part = 選取的文字較長，因此只複製了前 100,000 個字元。
+browser-paste-too-long = 要貼上的文字太長（上限為 64 KB）。
+
+## The list of a page's <select> (src/ui/browser_panel/select.rs)
+
+browser-options-cut = 只顯示前 { $count } 個選項
+
+## Clearing the data (src/ui/dialogs/browser_data.rs)
+
+browser-data-title = 要清除 Cookie 和已儲存的資料嗎？
+browser-data-note = 在「{ $session }」的瀏覽器中開啟的網站將會登出。
+browser-data-clear-now = 清除
+browser-data-clearing = 清除中…
+browser-data-not-open = 瀏覽器未開啟。
