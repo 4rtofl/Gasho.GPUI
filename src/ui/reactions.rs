@@ -136,8 +136,8 @@ impl Group {
     pub(super) fn title(self) -> Cow<'static, str> {
         i18n::text(match self {
             Self::Draft => "reactions-group-draft",
-            Self::Enabled => "reactions-enabled",
-            Self::Paused => "reactions-paused",
+            Self::Enabled => "reactions-group-enabled",
+            Self::Paused => "reactions-group-paused",
         })
     }
 }

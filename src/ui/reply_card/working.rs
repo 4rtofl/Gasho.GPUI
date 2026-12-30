@@ -142,24 +142,18 @@ pub(super) fn render(
                     .min_w_0()
                     .flex_col()
                     .gap(px(2.))
-                    .child({
-                        let now = i18n::text("turns-now");
-                        let line = div()
+                    .child(
+                        // `tracking-wide`: gpui spaces no letters, so each character has its space after it.
+                        div()
                             .flex()
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(MUTED_ON_GRAY());
-                        if i18n::reads_right_to_left() {
-                            // Arabic joins its letters, which it could not one by one.
-                            line.child(now)
-                        } else {
-                            // `tracking-wide`: gpui spaces no letters, so each character has its space after it.
-                            line.children(
-                                now.chars()
-                                    .map(|c| div().mr(px(0.025 * 11.)).child(SharedString::from(c.to_string()))),
-                            )
-                        }
-                    })
+                            .text_color(MUTED_ON_GRAY())
+                            .children(
+                                (apart(&i18n::text("turns-now")).into_iter())
+                                    .map(|letter| div().mr(px(0.025 * 11.)).child(SharedString::from(letter))),
+                            ),
+                    )
                     .child(words),
             )
     });
@@ -188,6 +182,16 @@ pub(super) fn render(
         .children(body)
         .children(drawn.end_of(turn, cx))
         .into_any_element()
+}
+
+/// The characters of `text`, to be spaced apart: all of it as one in Hebrew, Arabic and the scripts of India and
+/// Thailand, whose letters are drawn from right to left, joined, or over one another.
+fn apart(text: &str) -> Vec<String> {
+    if text.contains(|c: char| matches!(c, '\u{590}'..='\u{6ff}' | '\u{900}'..='\u{e7f}')) {
+        vec![text.to_owned()]
+    } else {
+        text.chars().map(String::from).collect()
+    }
 }
 
 /// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says: one under way

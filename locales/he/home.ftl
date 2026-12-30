@@ -43,6 +43,7 @@ home-hour-range = בשעות { $from }–{ $to }
 
 ## The sessions
 
+home-names-none = אין
 home-sessions = סשנים
 home-sessions-none = עדיין אין סשנים שהותחלו מ-Gasho.
 home-sessions-loading = ממתין לרשימה…
@@ -73,6 +74,7 @@ home-notifications-none = אין התראות חדשות
 
 home-breakdown = פילוח הטוקנים (24 השעות האחרונות)
 home-breakdown-none = לא נעשה שימוש בטוקנים ב-24 השעות האחרונות.
+home-cost = { "\u200F" }{ "\u2066" }${ $cost }{ "\u2069" }
 home-tokens-input = קלט
 home-tokens-output = פלט
 home-tokens-cache-write = כתיבה למטמון

@@ -28,7 +28,8 @@ pub fn date_time(at: f64, offset: i64) -> String {
     let (day, of_day) = day_and_second(at, offset);
     let (year, month, day) = civil_from_days(day);
     format!(
-        "{year}/{month}/{day} {}:{:02}:{:02}",
+        "{} {}:{:02}:{:02}",
+        crate::i18n::dates::year_month_day_in_figures(year, month, day),
         of_day / 3600,
         of_day / 60 % 60,
         of_day % 60

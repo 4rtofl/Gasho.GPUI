@@ -170,7 +170,8 @@ pub fn by_run<T>(mut items: Vec<(Option<f64>, T)>) -> Vec<T> {
 pub fn month_day_time(at: f64, offset: i64) -> String {
     let (day, _) = day_and_second(at, offset);
     let (_, month, day) = civil_from_days(day);
-    format!("{month}/{day:02} {}", local_time::clock_time(at, offset))
+    let day = crate::i18n::dates::month_day_in_figures(month, &format!("{day:02}"));
+    format!("{day} {}", local_time::clock_time(at, offset))
 }
 
 /// The event that ran an automation.
