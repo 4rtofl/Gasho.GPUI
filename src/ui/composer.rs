@@ -2460,13 +2460,11 @@ fn render_prompt(
     };
     let on = Listeners::of(cx);
     let slash = view.slash.clone().map(|slash| SlashList {
-        active: detail
-            .slash_active
-            .map(|at| at.min(slash.found.len().saturating_sub(1))),
+        active: detail.slash_list.highlighted(),
         slash,
     });
     let emoji = view.emoji.clone().map(|(found, typed)| EmojiList {
-        active: detail.emoji_active.min(found.len().saturating_sub(1)),
+        active: detail.emoji_list.highlighted(),
         found,
         typed,
     });
@@ -2816,7 +2814,7 @@ struct SlashList {
 struct EmojiList {
     found: Vec<emoji::Match>,
     typed: usize,
-    active: usize,
+    active: Option<usize>,
 }
 
 /// Scrolls a "/" or ":" list to its row `row`.
@@ -2938,7 +2936,7 @@ fn render_emoji(list: Option<EmojiList>, scroll: &ScrollHandle, on: &Listeners<R
                 .on_click(on.listener(move |this, _: &ClickEvent, _, cx| this.pick_emoji(picked, cx)))
         })
         .collect();
-    suggestions("emoji-list", scroll, rows, Some(list.active))
+    suggestions("emoji-list", scroll, rows, list.active)
 }
 
 /// What the `row`th row of the ":" list holds: the emoji, and the name it was found by with the part typed underlined.
@@ -3668,7 +3666,7 @@ mod chat_box_tests {
             });
         };
         let chosen = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_active)
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_list.highlighted())
         };
         let text = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())

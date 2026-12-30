@@ -122,6 +122,7 @@ mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod sticky;
+mod suggestions;
 mod tab_stops;
 mod tabs;
 mod terminal;
@@ -279,7 +280,7 @@ use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
 use detail::view::TranscriptView;
 use file_reads::FileReads;
-use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
+use input::{HistoryNav, InputEvent, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
@@ -1233,17 +1234,10 @@ struct Detail {
     /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
     /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
     left_box: bool,
-    /// The row of the "/" list Enter picks.
-    /// The "/" list's row chosen by ↑↓ or the pointer: none until then.
-    slash_active: Option<usize>,
+    slash_list: suggestions::SlashRows,
     slash_scroll: ScrollHandle,
-    /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
-    slash_closed: Option<String>,
-    /// The row of the ":" list Enter picks.
-    emoji_active: usize,
+    emoji_list: suggestions::EmojiRows,
     emoji_scroll: ScrollHandle,
-    /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
-    emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
     /// An image the user sent, open over the whole window.
     attached: Option<attached_image::AttachedViewer>,
@@ -1398,12 +1392,10 @@ impl Detail {
             closed_state: None,
             last_said: RefCell::default(),
             seen_state: None,
-            slash_active: None,
+            slash_list: suggestions::slash_rows(),
             slash_scroll: ScrollHandle::new(),
-            slash_closed: None,
-            emoji_active: 0,
+            emoji_list: suggestions::emoji_rows(),
             emoji_scroll: ScrollHandle::new(),
-            emoji_closed: None,
             viewer: None,
             attached: None,
             stopping: None,
@@ -4248,7 +4240,9 @@ impl Root {
                     detail.attachment_thumbs = sending.thumbs;
                 }
                 // A command put back opens no "/" list, which would be over what the bubble says of it.
-                detail.slash_closed = Some(sending.typed);
+                detail
+                    .slash_list
+                    .close_at(slash::query(&sending.typed).map(str::to_owned));
                 detail.said(result, i18n::text("app-not-sent"));
                 detail.attach_error = None;
             }
@@ -8252,164 +8246,6 @@ impl Root {
         true
     }
 
-    /// What the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query, the
-    /// session takes no input or lists no skills, Esc closed it, or no skill has the name and there is nothing to say
-    /// (gasho-web's `slashShown`, but for the focus, which [`Self::render`] looks at).
-    fn slash_matches(&self, cx: &App) -> Option<detail::SlashView> {
-        let Screen::Connected(live) = &self.screen else {
-            return None;
-        };
-        let (machine, session) = live.open_session()?;
-        // gasho-web's MessageInput, a chat's box, lists no skills after "/"; nor does a box that is `disabled` (the
-        // working server offline).
-        if session.profile == Some(SessionProfile::Chat)
-            || !machine.connected
-            || !machine.can_do(session.agent(), "skills")
-        {
-            return None;
-        }
-        let detail = live.detail.as_ref()?;
-        let text = self.message_box(cx).read(cx).text();
-        let query = slash::query(text)?;
-        if detail.slash_closed.as_deref() == Some(text) {
-            return None;
-        }
-        let skills = detail.skills.as_deref().filter(|_| machine.can_list_skills);
-        let found: Vec<(SkillInfo, usize)> = slash::matches(skills.unwrap_or_default(), query)
-            .into_iter()
-            .map(|m| (m.skill.clone(), m.at))
-            .collect();
-        // gasho-web's `commandsNote`: said while no skill is listed at all.
-        let note: Option<SharedString> = if !machine.can_list_skills {
-            Some(i18n::text("app-skills-outdated").into())
-        } else if skills.is_some_and(|s| !s.is_empty()) {
-            None
-        } else if let Some(error) = &detail.skills_error {
-            Some(i18n::text_with("app-skills-failed", [("error", error.as_str().into())]).into())
-        } else if detail.skills_request.is_some() || skills.is_none() {
-            Some(i18n::text("app-skills-loading").into())
-        } else {
-            None
-        };
-        (!found.is_empty() || note.is_some()).then_some(detail::SlashView {
-            found,
-            typed: query.len(),
-            note,
-        })
-    }
-
-    /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
-    /// while it has rows.
-    fn sync_slash(&mut self, cx: &mut Context<Self>) {
-        let query = slash::query(self.message_box(cx).read(cx).text()).map(str::to_owned);
-        let before = self.composer.read(cx).slash_query.clone();
-        if query != before {
-            // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
-            // `onCommandsOpen`).
-            if before.is_none()
-                && query.is_some()
-                && let Screen::Connected(live) = &mut self.screen
-            {
-                live.read_skills();
-            }
-            self.update_composer(cx, |composer| composer.slash_query = query);
-            if let Some(detail) = self.detail_mut() {
-                detail.slash_active = None;
-                composer::scroll_to_suggestion(&detail.slash_scroll, 0);
-            }
-        }
-        self.sync_emoji(cx);
-        let listing = self.emoji_matches(cx).is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
-        // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
-        let shell = self.shell_input_open(cx);
-        self.message_box(cx).update(cx, |input, cx| {
-            input.set_intercept(listing);
-            input.set_markdown(!shell, cx);
-        });
-    }
-
-    /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
-    /// it, or Esc closed it.
-    fn emoji_matches(&self, cx: &App) -> Option<Vec<emoji::Match>> {
-        let detail = self.detail_ref()?;
-        // `!disabled`: none while the working server is offline.
-        if let Screen::Connected(live) = &self.screen
-            && live.open_session().is_some_and(|(m, _)| !m.connected)
-        {
-            return None;
-        }
-        let composer = self.composer.read(cx);
-        let typed = composer.emoji_typed.as_ref()?;
-        if detail.emoji_closed.as_ref() == Some(typed) {
-            return None;
-        }
-        (!composer.emoji_found.is_empty()).then(|| composer.emoji_found.clone())
-    }
-
-    /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
-    /// the text finds one: a cursor moved into a name, or back to one closed by Esc, would make the next Enter put an
-    /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
-    /// until it is written), and read again once it has.
-    fn sync_emoji(&mut self, cx: &mut Context<Self>) {
-        // A shell command is not prose (gasho-web's `!shellMode`).
-        let shell = self.shell_input_open(cx);
-        let composer = self.composer.read(cx);
-        let input = composer.input.read(cx);
-        let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
-        let found = (!composing && !shell && at.is_empty())
-            .then(|| emoji::query(&text[..at.start]))
-            .flatten();
-        let changed = text != composer.emoji_seen.0 || composer.emoji_seen.1 && !composing;
-        let typed = match found {
-            Some(found) if composer.emoji_typed.as_ref() == Some(&found) => Some(found),
-            found if changed => found,
-            _ => None,
-        };
-        let other = typed != composer.emoji_typed;
-        if changed {
-            let seen = (text.to_owned(), composing);
-            self.update_composer(cx, |composer| composer.emoji_seen = seen);
-        }
-        if other {
-            if let Some(detail) = self.detail_mut() {
-                detail.emoji_active = 0;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, 0);
-                if typed.is_none() {
-                    detail.emoji_closed = None;
-                }
-            }
-            self.update_composer(cx, |composer| {
-                composer.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
-                composer.emoji_typed = typed;
-            });
-        }
-    }
-
-    fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.emoji_matches(cx) else {
-            return;
-        };
-        let typed = self.composer.read(cx).emoji_typed.clone();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        match nav {
-            Nav::Up | Nav::Down => {
-                let step = if nav == Nav::Up { len - 1 } else { 1 };
-                detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, detail.emoji_active);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = detail.emoji_active.min(len - 1);
-                self.pick_emoji(found[at].emoji, cx);
-                return;
-            }
-            Nav::Close => detail.emoji_closed = typed,
-        }
-        self.composer_shows(cx);
-    }
-
     /// Puts `emoji` in place of the ":" and name before the message box's cursor.
     fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
         let input = self.message_box(cx).read(cx);
@@ -8425,65 +8261,6 @@ impl Root {
         // As typed: Ctrl+Z takes the emoji back to its name (gasho-web's `putEmoji`).
         self.message_box(cx)
             .update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
-        self.composer_shows(cx);
-    }
-
-    fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.emoji_active != row
-        {
-            detail.emoji_active = row;
-            self.composer_shows(cx);
-        }
-    }
-
-    /// The keys of the "/" list: Enter with no row chosen sends what was typed ([`Root::slash_nav`]), or does it where it
-    /// is a command the box does itself.
-    fn slash_key(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.detail_ref().is_some_and(|d| d.slash_active.is_some());
-        if nav == Nav::Enter && !chosen && trial::take_command(self, window, cx) {
-            return;
-        }
-        self.slash_nav(nav, cx);
-    }
-
-    /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
-    /// typed while none is, since Claude Code's own commands (/review, /help) are not in the list. Tab puts the chosen
-    /// row, or the first.
-    fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
-            return;
-        };
-        let text = self.message_box(cx).read(cx).text().to_owned();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        let chosen = detail.slash_active.filter(|_| len > 0).map(|at| at.min(len - 1));
-        match nav {
-            Nav::Up | Nav::Down if len > 0 => {
-                let down = nav == Nav::Down;
-                let next = match chosen {
-                    None if down => 0,
-                    None => len - 1,
-                    Some(at) if down => (at + 1) % len,
-                    Some(at) => (at + len - 1) % len,
-                };
-                detail.slash_active = Some(next);
-                composer::scroll_to_suggestion(&detail.slash_scroll, next);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = if nav == Nav::Tab { chosen.or(Some(0)) } else { chosen };
-                match at.and_then(|at| found.get(at)) {
-                    Some((skill, _)) => self.pick_skill(skill, cx),
-                    None if nav == Nav::Enter => self.send_input(cx),
-                    None => {}
-                }
-                return;
-            }
-            Nav::Close => detail.slash_closed = Some(text),
-            Nav::Up | Nav::Down => {}
-        }
         self.composer_shows(cx);
     }
 
@@ -8565,15 +8342,6 @@ impl Root {
     fn clear_outside_notice(&mut self, worktree_key: &str, cx: &mut Context<Self>) {
         self.outside_notices.remove(worktree_key);
         cx.notify();
-    }
-
-    fn hover_slash(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.slash_active != Some(row)
-        {
-            detail.slash_active = Some(row);
-            self.composer_shows(cx);
-        }
     }
 }
 
@@ -8769,6 +8537,7 @@ mod history_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::input::Nav;
     use super::*;
     use gasho_gpui::media_controller::{Media, Outcome};
 
@@ -10114,15 +9883,15 @@ mod tests {
                         ["smile", "smirk", "smiley"],
                         "{before}"
                     );
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 0);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(0));
 
                     // ↑↓ move the row, round the ends; Enter or Tab puts its emoji in place of ":sm".
                     root.emoji_nav(Nav::Down, cx);
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(1));
                     root.emoji_nav(Nav::Up, cx);
                     root.emoji_nav(Nav::Up, cx);
                     let last = root.emoji_matches(cx).unwrap().len() - 1;
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, last);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(last));
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Enter, cx);

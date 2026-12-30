@@ -116,7 +116,11 @@ fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> AttachmentQueue 
 fn chosen(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<usize>, usize, Option<usize>) {
     root.read_with(cx, |root, cx| {
         let detail = root.detail_ref().expect("the session is open");
-        (detail.slash_active, detail.emoji_active, root.lit_list_row(cx))
+        (
+            detail.slash_list.highlighted(),
+            detail.emoji_list.highlighted().unwrap_or_default(),
+            root.lit_list_row(cx),
+        )
     })
 }
 

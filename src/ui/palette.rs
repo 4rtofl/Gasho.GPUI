@@ -18,6 +18,7 @@ use egpui::{
     SpotlightSearchSpot,
 };
 use gasho_gpui::i18n;
+use gasho_gpui::selectable_list::SelectableList;
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
     SharedString, Size, deferred, div, prelude::*, px, rgba,
@@ -188,6 +189,13 @@ pub(super) fn highlight(id: &'static str, list: impl IntoElement, radius: f32, c
             c.border = None;
         })
         .metrics(move |m| m.radius = px(radius))
+}
+
+/// The pointer moved over the row `row` of `list`: whether the highlight went there.
+pub(super) fn point_at<Q: Clone + PartialEq>(list: &mut SelectableList<Q>, row: usize) -> bool {
+    let before = list.highlighted();
+    list.point_at(row);
+    list.highlighted() != before
 }
 
 /// The palette, its rows' moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.
