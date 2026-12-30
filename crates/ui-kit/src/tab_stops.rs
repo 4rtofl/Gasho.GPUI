@@ -34,7 +34,7 @@ pub struct Stop {
 }
 
 impl Stop {
-    fn new(cx: &App) -> Self {
+    pub(crate) fn new(cx: &App) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
