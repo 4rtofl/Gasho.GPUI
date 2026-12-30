@@ -8,7 +8,7 @@
 
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult, Transcript, display_name, result_lost};
-use gasho_gpui::trial::orchestration::handoff::{Handoff, Limit};
+use gasho_gpui::trial::orchestration::handoff::{Handoff, Limit, LimitText as _};
 use gasho_gpui::trial::orchestration::settings::{self as kept, Known, ModelRef};
 use gpui::Stateful;
 
