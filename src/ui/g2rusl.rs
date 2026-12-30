@@ -37,13 +37,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::SpotlightCard;
-use g2rusl::tree::{NodeId, Part, Theme};
+use g2rusl::tree::{NodeId, Part};
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
 use gasho_gpui::reply_visual::cards::{Cut, cut};
 use gasho_gpui::state::{ReplyCard, TranscriptBlock, TranscriptEntry};
-use gpui::{Animation, AnyElement, Context, FontWeight, SharedString, canvas, div, prelude::*, px, relative};
+use gpui::{
+    Animation, AnyElement, Context, FontWeight, LayoutDirection, SharedString, canvas, div, prelude::*, px, relative,
+};
 
 use self::aside::Aside;
 use self::card::{Card, Key};
@@ -52,7 +54,8 @@ use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
 use super::icons::icon;
-use super::markdown_view::{Md, Reply};
+use super::markdown_view::{Md, Reply, spans_read_from};
+use super::reading;
 use super::reply_card::NotSent;
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
@@ -116,8 +119,13 @@ pub(super) fn reply_cards(md: &Md, reply: &Reply, key: &str, spans: &[Inline], p
     )
 }
 
+/// The `lines` beside a card, from the side they are read from, as a paragraph.
 fn line_of(md: &Md, key: &str, lines: &[Inline], path: &Path) -> AnyElement {
-    md.text(key, lines, &path.inside(key.to_owned(), Kind::Paragraph))
+    let drawn = md.text(key, lines, &path.inside(key.to_owned(), Kind::Paragraph));
+    match spans_read_from(lines) {
+        Some(LayoutDirection::LeftToRight) => reading::left_to_right(drawn),
+        _ => drawn,
+    }
 }
 
 fn card_of<'a>(entry: &'a TranscriptEntry, ticket: &str) -> Option<&'a ReplyCard> {
@@ -182,15 +190,10 @@ fn lines(md: &Md, key: &str, words: &str, path: &Path) -> AnyElement {
         .into_any_element()
 }
 
-/// The colors of a card: its theme's, where it names one. What is drawn is, without one, on the ink its text was checked
-/// for (g2rusl's `look`), and what has nothing drawn is as the screen it is on.
-fn palette(tree: &g2rusl::Tree, root: &g2rusl::tree::Card) -> Palette {
-    let draws = |part: &Part| matches!(part, Part::Canvas(_) | Part::Plot(_) | Part::Scene(_) | Part::Sound(_));
-    match root.theme {
-        Some(theme) => Palette::of(theme),
-        None if tree.nodes.iter().any(|node| draws(&node.part)) => Palette::of(Theme::Ink),
-        None => Palette::of_the_screen(),
-    }
+/// The colors of a card: its theme's, which one with something drawn or played alone has (the ink its text was checked
+/// on, where it names none), and the screen's for the others.
+fn palette(root: &g2rusl::tree::Card) -> Palette {
+    root.theme.map_or_else(Palette::of_the_screen, Palette::of)
 }
 
 /// A card in its frame, with what is under it.
@@ -216,7 +219,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         reply,
         key,
         path: &path,
-        colors: palette(&tree, root),
+        colors: palette(root),
         tree: tree.clone(),
         room: Cell::new(sides.1),
         pad: if beside { 0. } else { pad },
