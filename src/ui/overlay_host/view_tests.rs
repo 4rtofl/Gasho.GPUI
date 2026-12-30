@@ -7,7 +7,7 @@
 //! is typed in them. What takes the keys first, where the focus goes back to, and what a lost connection and a sign-out
 //! leave of them are as they were when they were the window's own.
 
-use gasho_gpui::state::result_lost;
+use gasho_gpui::state::{CloneableRepo, MachineInfo, result_lost};
 use gasho_gpui::{worktree, ws};
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Modifiers, Pixels, Point, ScrollDelta,
@@ -15,6 +15,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use super::super::clone_palette::Step;
 use super::super::dialogs::{Dialog, Repos};
 use super::super::input::TextInput;
 use super::super::parts::{drawn, window_for_test};
@@ -409,6 +410,166 @@ fn a_palette_s_and_a_dialog_s_fields_keep_the_focus_and_the_text_as_the_rest_is_
     let name = focus_of(&root, cx, WORKTREE_NAME);
     assert!(focused(cx, &name));
     assert_eq!(value(&root, cx, WORKTREE_NAME), "調べもの");
+}
+
+/// The row of the open palette the highlight lies on, of the first four.
+fn lit(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
+    settle(root, cx);
+    let highlight = cx.debug_bounds("spotlight-search-highlight")?;
+    ["palette-row-0", "palette-row-1", "palette-row-2", "palette-row-3"]
+        .into_iter()
+        .position(|row| {
+            cx.debug_bounds(row)
+                .is_some_and(|row| (row.top(), row.size.height) == (highlight.top(), highlight.size.height))
+        })
+}
+
+/// How many rows the command palette finds.
+fn found(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+    root.read_with(cx, |root, cx| root.palette_rows(cx, |_, rows| rows.len()))
+}
+
+/// The working servers become those `machines` lists, and what they were is given back.
+fn served(root: &Entity<Root>, cx: &mut VisualTestContext, machines: Vec<MachineInfo>) -> Vec<MachineInfo> {
+    let mut before = Vec::new();
+    act(root, cx, |root, _, cx| {
+        let list = &mut live(root).machines.list;
+        before = list.to_vec();
+        *list = machines.into();
+        cx.notify();
+    });
+    before
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1: 端で回り、Tab は行を動かさず、Enter は選んだ行を行い、Esc は閉じる.
+#[gpui::test]
+fn the_arrows_go_round_the_palette_and_enter_runs_the_row_lit(app: &mut TestAppContext) {
+    let (root, cx) = window(app);
+    open_palette(&root, cx);
+    cx.simulate_input("wt-7");
+    // The worktree and its session.
+    assert_eq!((found(&root, cx), lit(&root, cx)), (2, Some(0)));
+    for (key, row) in [("up", 1), ("down", 0), ("down", 1), ("tab", 1)] {
+        cx.simulate_keystrokes(key);
+        assert_eq!((palette(&root, cx), lit(&root, cx)), (Some(row), Some(row)), "{key}");
+    }
+    cx.simulate_keystrokes("escape");
+    assert_eq!(palette(&root, cx), None);
+    open_palette(&root, cx);
+    assert_eq!(
+        (palette(&root, cx), value(&root, cx, PALETTE)),
+        (Some(0), String::new())
+    );
+
+    cx.simulate_input("wt-7");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(palette(&root, cx), None);
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("connected")
+        };
+        assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "w7"));
+    });
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1・5: 同じ検索のまま行が消えて戻っても、選んだ所に戻る. 行が無いあいだに ↑↓ を押すと、最初の行になる.
+#[gpui::test]
+fn the_row_of_the_palette_keeps_its_place_as_the_rows_come_and_go_but_not_past_the_arrows(app: &mut TestAppContext) {
+    for (keys, row) in [("f1", 1), ("down", 0), ("up", 0)] {
+        let (root, cx) = window(app);
+        open_palette(&root, cx);
+        cx.simulate_input("wt-7");
+        cx.simulate_keystrokes("down");
+        assert_eq!(lit(&root, cx), Some(1));
+        let machines = served(&root, cx, Vec::new());
+        assert_eq!(found(&root, cx), 0);
+        // There is nothing to run.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes(keys);
+        assert!(palette(&root, cx).is_some());
+        served(&root, cx, machines);
+        assert_eq!((found(&root, cx), lit(&root, cx)), (2, Some(row)), "{keys}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1: 行が減ると最後の行が選ばれ、Enter と ↑↓ はそこから続く.
+#[gpui::test]
+fn with_fewer_rows_than_the_one_picked_the_palette_picks_its_last(app: &mut TestAppContext) {
+    let (root, cx) = window(app);
+    open_palette(&root, cx);
+    cx.simulate_input("wt-7");
+    cx.simulate_keystrokes("down");
+    let machines = served(&root, cx, Vec::new());
+    let mut fewer = machines.clone();
+    fewer[0].sessions.retain(|s| s.session_id != "w7");
+    served(&root, cx, fewer);
+    assert_eq!((found(&root, cx), lit(&root, cx)), (1, Some(0)));
+    served(&root, cx, machines.clone());
+    assert_eq!(lit(&root, cx), Some(1), "back where it was");
+
+    let mut fewer = machines.clone();
+    fewer[0].sessions.retain(|s| s.session_id != "w7");
+    served(&root, cx, fewer);
+    cx.simulate_keystrokes("down");
+    served(&root, cx, machines);
+    assert_eq!(lit(&root, cx), Some(0), "round from the last of the fewer");
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1.
+#[gpui::test]
+fn the_arrows_go_round_the_clone_palette_and_each_step_starts_at_its_first_row(app: &mut TestAppContext) {
+    let (root, cx) = window(app);
+    act(&root, cx, |root, _, _| {
+        let live = live(root);
+        live.cloneable.sent("m1", "read".into());
+        let repos = ["web", "app"].map(|name| CloneableRepo {
+            owner: "me".into(),
+            name: name.into(),
+            description: None,
+            language: None,
+        });
+        live.cloneable
+            .answered("read", Ok(repos.to_vec()), web_time::Instant::now());
+    });
+    let picked = |cx: &mut VisualTestContext| {
+        dialog(&root, cx, |dialog| match dialog {
+            Dialog::ClonePalette(d) => d.step.clone(),
+            _ => panic!("another dialog"),
+        })
+    };
+    open_clone(&root, cx);
+    for (key, row) in [("up", 1), ("down", 0), ("down", 1)] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(clone_row(&root, cx), Some(row), "{key}");
+    }
+    cx.simulate_keystrokes("enter");
+    settle(&root, cx);
+    assert!(matches!(picked(cx), Some(Step::Place { .. })));
+    // The box is as empty as it was.
+    assert_eq!(clone_row(&root, cx), Some(0), "the next step");
+
+    cx.simulate_keystrokes("up");
+    let last = clone_row(&root, cx).expect("it is open");
+    assert!(last > 1);
+    let machines = served(&root, cx, Vec::new());
+    cx.simulate_keystrokes("down");
+    let mut fewer = machines.clone();
+    fewer[0].folders.truncate(1);
+    fewer[0].repos = None;
+    served(&root, cx, fewer);
+    served(&root, cx, machines);
+    assert_eq!(clone_row(&root, cx), Some(last), "back where it was");
+    // Tab goes to what was picked, and leaves the row.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(clone_row(&root, cx), Some(last));
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("down down enter");
+    settle(&root, cx);
+    assert!(matches!(picked(cx), Some(Step::Name { place, .. }) if place.path == "/home/me/f1"));
+
+    cx.simulate_keystrokes("escape");
+    assert!(dialog(&root, cx, |_| ()).is_none());
 }
 
 // The last opened is on top, and Esc closes one at a time from there; the focus goes back where each took it from.
