@@ -18,6 +18,8 @@ use crate::state::{GashoNotification, Machines, SessionInfo};
 mod windows;
 #[cfg(target_os = "windows")]
 pub use self::windows::{Desktop, register};
+#[cfg(all(unix, not(target_os = "macos")))]
+mod xdg;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -150,7 +152,16 @@ fn session_name(session: &SessionInfo) -> String {
         .unwrap_or_else(|| session.session_id.chars().take(8).collect())
 }
 
-type Clicked = Box<dyn FnOnce() + Send>;
+/// A press of a notification.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Press {
+    /// By which the app's window may come to the front on Wayland (xdg-activation), where Linux's notification service
+    /// tells one.
+    pub activation_token: Option<String>,
+}
+
+/// Called once a notification is clicked.
+pub type Clicked = Box<dyn FnOnce(Press) + Send>;
 
 /// Shows the desktop notifications one after another, on a thread of its own, since the OS call waits for the
 /// notification service. The click of each is waited for on another thread, of which there are `slots::MAX` at most:
@@ -181,29 +192,23 @@ impl Desktop {
                 // By the connection that showed the last one, as dunst and GNOME Shell tell of the click and the
                 // closing to that alone, and in the same slot.
                 #[cfg(all(unix, not(target_os = "macos")))]
-                if let Some((mut handle, slot)) = on_screen.take(&notice.tag) {
-                    handle.summary(&notice.title).body(&notice.body);
-                    // In the language the screens are in now.
-                    handle.actions.clear();
-                    handle.action("default", &i18n::text("app-notification-open"));
-                    if handle.update().is_ok() {
-                        told(Ok(()));
-                        on_screen.wait(notice.tag, handle, slot, clicked);
-                        continue;
-                    }
+                if let Some((mut handle, slot)) = on_screen.take(&notice.tag)
+                    && zbus::block_on(handle.replace(&notice)).is_ok()
+                {
+                    told(Ok(()));
+                    on_screen.wait(notice.tag, handle, slot, clicked);
+                    continue;
                 }
                 let slot = slots.take();
-                let mut notification = notify_rust::Notification::new();
-                notification
+                #[cfg(all(unix, not(target_os = "macos")))]
+                let shown = zbus::block_on(xdg::show(&notice, slot.is_some()));
+                #[cfg(target_os = "macos")]
+                let shown = notify_rust::Notification::new()
                     .appname(crate::edition::NAME)
                     .summary(&notice.title)
-                    .body(&notice.body);
-                // The action a click on its body takes, where the notification service asks for one (XDG's "default").
-                #[cfg(all(unix, not(target_os = "macos")))]
-                if slot.is_some() {
-                    notification.action("default", &i18n::text("app-notification-open"));
-                }
-                let handle = match notification.show() {
+                    .body(&notice.body)
+                    .show();
+                let handle = match shown {
                     Ok(handle) => handle,
                     Err(e) => {
                         told(Err(e.to_string()));
@@ -225,7 +230,7 @@ impl Desktop {
                         let _slot = slot;
                         let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
                             if response.is_default_action() {
-                                clicked();
+                                clicked(Press::default());
                             }
                         });
                         // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
@@ -330,9 +335,8 @@ mod replacing {
     use std::task::{Context, Poll, Wake};
     use std::thread::{JoinHandle, Thread};
 
-    use notify_rust::{NotificationHandle, NotificationResponse};
-
     use super::slots::Slot;
+    use super::xdg::Shown;
     use super::{CLICK_THREAD, Clicked};
 
     /// The one of each tag.
@@ -341,24 +345,24 @@ mod replacing {
 
     struct Waiting {
         /// Gives back what it waited with if it was stopped, and nothing once the notification was clicked or closed.
-        thread: JoinHandle<Option<(NotificationHandle, Slot)>>,
+        thread: JoinHandle<Option<(Shown, Slot)>>,
         stopped: Arc<AtomicBool>,
     }
 
     impl OnScreen {
         /// Waits for the click of the notification of `handle`, on a thread of its own.
-        pub fn wait(&mut self, tag: String, handle: NotificationHandle, slot: Slot, clicked: Clicked) {
+        pub fn wait(&mut self, tag: String, mut handle: Shown, slot: Slot, clicked: Clicked) {
             let stopped = Arc::new(AtomicBool::new(false));
             let thread = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn({
                 let stopped = stopped.clone();
                 move || {
-                    let answered = handle.wait_for_action_async(|response| {
-                        if matches!(response, NotificationResponse::Default) {
-                            clicked();
-                        }
-                    });
-                    let answered = run_until_stopped(answered, &stopped);
-                    answered.is_none().then_some((handle, slot))
+                    let Some(pressed) = run_until_stopped(handle.pressed(), &stopped) else {
+                        return Some((handle, slot));
+                    };
+                    if let Some(press) = pressed {
+                        clicked(press);
+                    }
+                    None
                 }
             });
             // Without a thread it is as one over the slots, which the closure gave back.
@@ -369,12 +373,11 @@ mod replacing {
 
         /// Stops waiting for the click of `tag`'s, for the next one to take its place. None once it was clicked or
         /// closed: the service may give its id to another app's.
-        pub fn take(&mut self, tag: &str) -> Option<(NotificationHandle, Slot)> {
+        pub fn take(&mut self, tag: &str) -> Option<(Shown, Slot)> {
             self.0.retain(|_, waiting| !waiting.thread.is_finished());
             let Waiting { thread, stopped } = self.0.remove(tag)?;
             stopped.store(true, Ordering::Release);
             thread.thread().unpark();
-            // notify-rust panics when its connection is lost: nothing is there to take the place of.
             thread.join().ok().flatten()
         }
     }

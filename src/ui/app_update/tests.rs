@@ -15,12 +15,12 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
-use super::super::dialogs::{AccountAdd, account_add::Added};
+use super::super::dialogs::{AccountAdd, AddField, account_add::Added};
 use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::{API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL, Answer, Live, Pressed, Route};
+use super::super::{Answer, Live, Pressed, Route};
 use super::*;
 
 const NEW: &str = "999.0.0";
@@ -415,6 +415,28 @@ fn a_failed_download_is_told_with_why_and_can_be_tried_again() {
     );
 }
 
+// Chinese has a colon of its own, French a space before it, and Hindi and Bengali another full stop.
+#[cfg(feature = "canary")]
+#[test]
+fn a_failed_download_is_told_with_why_in_every_language() {
+    let told = |why: &str| State::Failed(offer(None), why.into()).card(false).note.unwrap();
+    // What is filled in has marks around it in Arabic and Hebrew.
+    let unmarked = |text: &str| text.replace(['\u{2068}', '\u{2069}'], "");
+    for language in gasho_gpui::trial::LANGUAGES {
+        i18n::use_language_on_this_thread(language);
+        let error = "Peer disconnected: os error 54";
+        let cut = told(&i18n::text_with("app-update-cut", [("error", error.into())]));
+        assert_eq!(cut.detail.as_deref(), Some(error), "{language:?}");
+        let said = unmarked(&cut.text);
+        let said = said.trim_end_matches(['。', '.', '।']);
+        let left = |c: char| c.is_whitespace() || matches!(c, ':' | '：');
+        assert!(!said.ends_with(left), "{language:?}: {said:?}");
+        let busy = i18n::text("app-update-busy");
+        let text = unmarked(&told(&busy).text);
+        assert!(text.ends_with(&*busy), "{language:?}: {text:?}");
+    }
+}
+
 // 完了の条件 8.
 #[test]
 fn the_version_before_says_that_it_is_there_again() {
@@ -559,7 +581,8 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     app.executor().allow_parking();
     let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place.clone()), None));
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
@@ -601,16 +624,17 @@ fn an_update_waits_for_the_person_and_takes_no_comment_on_a_page() {
     app.executor().allow_parking();
     let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place), None));
     let sessions = ["s1", "s2"].map(|id| ("m1".to_owned(), id.to_owned()));
-    root.update(cx, |root, _| {
+    let browser = root.read_with(cx, |root, cx| root.browser(cx));
+    browser.update(cx, |browser, cx| {
         for of in &sessions {
-            root.comment_sent_for_test(of, "r1");
+            browser.comment_sent_for_test(of, "r1");
         }
         // It was refused: it is to be sent again.
-        root.comments_answered(&sessions[0], "r1", false);
+        browser.comments_answered(&sessions[0], "r1", false, cx);
     });
     let left = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            sessions.each_ref().map(|of| root.comments_left_for_test(of))
+        browser.read_with(cx, |browser, _| {
+            sessions.each_ref().map(|of| browser.comments_left_for_test(of))
         })
     };
     found(&root, cx, offer(Some(how)));
@@ -629,7 +653,8 @@ fn what_is_written_and_not_sent_is_seen() {
     let (root, cx) = window(&mut app, Updates::default());
     assert!(!root.read_with(cx, |root, cx| root.something_written(cx)));
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     assert!(root.read_with(cx, |root, cx| root.something_written(cx)));
 }
@@ -779,16 +804,15 @@ fn a_field_of_a_plugin_s_view_nobody_wrote_in_is_not_seen_when_its_value_changes
 fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, Updates::default());
-    let write = |cx: &mut VisualTestContext, field: usize, text: &str| {
-        root.update(cx, |root, cx| root.set_value(field, text, cx));
+    let write = |cx: &mut VisualTestContext, field: AddField, text: &str| {
+        let input = root.read_with(cx, |root, cx| root.accounts.read(cx).add[field].clone());
+        input.update(cx, |input, cx| input.set_text(text, cx));
         redraw(&root, cx);
     };
     let form = |cx: &mut VisualTestContext, change: fn(&mut AccountAdd)| {
-        root.update(cx, |root, _| {
-            match root.live_mut().and_then(|live| live.dialog.as_mut()) {
-                Some(Dialog::AccountAdd(d)) => change(d),
-                _ => panic!("the form is open"),
-            }
+        root.update(cx, |root, cx| match &mut root.overlay.as_mut(cx).dialog {
+            Some(Dialog::AccountAdd(d, _)) => change(d),
+            _ => panic!("the form is open"),
         });
     };
     let open_form = |cx: &mut VisualTestContext| {
@@ -803,16 +827,16 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     };
 
     // Left in a field while no form is open, it is nothing being written.
-    write(cx, API_NAME, "社内");
+    write(cx, AddField::Name, "社内");
     assert!(!written(&root, cx), "no form is open");
     open_form(cx);
     assert!(!written(&root, cx), "it opens empty");
     for (field, text) in [
-        (API_NAME, "社内"),
-        (API_URL, "https://api.example.com"),
-        (API_MODEL, "qwen3"),
-        (API_TOKENS, "200000"),
-        (API_KEY, "k-1"),
+        (AddField::Name, "社内"),
+        (AddField::Url, "https://api.example.com"),
+        (AddField::Model, "qwen3"),
+        (AddField::Tokens, "200000"),
+        (AddField::Key, "k-1"),
     ] {
         write(cx, field, text);
         assert!(written(&root, cx), "{text}");
@@ -821,7 +845,7 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     }
 
     // Added: what the fields still hold is the working server's.
-    write(cx, API_NAME, "社内");
+    write(cx, AddField::Name, "社内");
     assert!(written(&root, cx));
     form(cx, |d| {
         d.added = Some(Added {

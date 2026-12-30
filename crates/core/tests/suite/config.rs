@@ -31,6 +31,7 @@ fn paired() -> Config {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        island_header: false,
         language: None,
         plugin_kept: Default::default(),
         #[cfg(feature = "canary")]
@@ -244,6 +245,27 @@ fn saves_ctrl_enter_send_and_reads_old_configs() {
     config::save(&path, &on).unwrap();
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["ctrlEnterSend"], true);
+    assert_eq!(config::load(&path).unwrap(), Some(on));
+}
+
+// 「ヘッダーを Dynamic Island にする」 (4rtofl/Gasho.GPUI#1071 (2)): off is not written, and a file of before is off; on
+// is, and read again on the next run.
+#[test]
+fn saves_the_island_header_and_reads_old_configs() {
+    let dir = common::temp_dir("island-header");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("islandHeader").is_none());
+    assert!(!config::load(&path).unwrap().unwrap().island_header);
+
+    let on = Config {
+        island_header: true,
+        ..paired()
+    };
+    config::save(&path, &on).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["islandHeader"], true);
     assert_eq!(config::load(&path).unwrap(), Some(on));
 }
 

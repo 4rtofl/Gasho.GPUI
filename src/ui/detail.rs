@@ -12,6 +12,7 @@ use gasho_gpui::emoji;
 use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
@@ -49,16 +50,20 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
-use super::parts::RootLayers;
+use super::media::ImageState;
+use super::parts::{BoxLayers, under_tabs};
+use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
-use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, opens_file};
 use super::{
-    Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs, trial,
+    Detail, Live, Loading, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer, composer, footer,
+    reply_card, session_pages, session_tabs, trial,
 };
+
+pub(super) mod view;
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
@@ -482,7 +487,7 @@ pub struct SlashView {
     pub note: Option<SharedString>,
 }
 
-/// What the screen shows that the open session's state does not hold.
+/// What the header of the session's screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
     /// The row of the tabs is at the window's top right, where the window's buttons are ([`super::window_controls`]): the
@@ -495,6 +500,32 @@ pub struct View<'a> {
     /// header's toggle (gasho-web's `md:hidden` top bar).
     pub narrow: bool,
     pub popover: Option<Popover>,
+    pub outside_banner: Option<OutsideBanner>,
+    /// The layer the parts of the header that go on moving are laid out over.
+    pub(super) layer: &'a Slots,
+    /// The panel beside the session (the header lights what opens it).
+    pub(super) panel: &'a SidePanel,
+    /// The window's height (`100vh`).
+    pub tall: Pixels,
+    /// As [`footer::FooterView::device`].
+    pub device: &'a str,
+    /// The row lit of the list of a group of panels, and how far that list is scrolled ([`BoxView::list_active`]).
+    #[cfg(feature = "canary")]
+    pub(super) list_active: Option<usize>,
+    #[cfg(feature = "canary")]
+    pub(super) list_scroll: &'a ScrollHandle,
+    /// Where the header goes as an island, while it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: Option<&'a super::parts::Spot>,
+    /// The controls of the tabs, which the header's are among.
+    pub(super) stops: &'a Stops,
+}
+
+/// What the message box, and what is over it, show that the open session's state does not hold.
+pub struct BoxView<'a> {
+    /// As [`View::narrow`].
+    pub narrow: bool,
+    pub popover: Option<Popover>,
     /// What the "/" list shows, while it shows.
     pub slash: Option<SlashView>,
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
@@ -502,18 +533,16 @@ pub struct View<'a> {
     pub pending: &'a [Pending],
     /// The inputs of the open session that may not have been sent ([`super::Unsent`]).
     pub unsent: Option<UnsentView>,
-    pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session
     /// screen only).
     pub page_query: Option<Entity<TextInput>>,
-    /// The layers the parts of the tabs and the header that go on moving are laid out over.
-    pub(super) layers: RootLayers<'a>,
-    pub(super) tabs: &'a session_tabs::TabSort,
+    /// The layers the parts that go on moving are laid out over.
+    pub(super) layers: BoxLayers<'a>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub wide: bool,
     /// The window's height (`100vh`).
     pub tall: Pixels,
-    /// The buttons of the message box's toolbar that take the focus.
+    /// The buttons of the toolbar that take the focus.
     pub(super) toolbar: &'a super::toolbar_keys::ToolbarFocus,
     /// The row of the open model list or effort menu that is lit.
     pub(super) list_active: Option<usize>,
@@ -523,8 +552,6 @@ pub struct View<'a> {
     pub(super) plus: Vec<super::plus_menu::PlusItem>,
     /// The focus is within the message box (`focus-within`): its ring is lit.
     pub focus_within: bool,
-    /// The panel beside the session (the header lights what opens it).
-    pub(super) panel: &'a SidePanel,
 }
 
 /// Where the transcript last laid out the work going on, which is drawn over it as a view of its own: its clock does
@@ -532,13 +559,13 @@ pub struct View<'a> {
 pub(super) type WorkingSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// What the transcript shows that the open session's state does not hold.
-pub struct TranscriptView<'a> {
+pub struct TranscriptLook<'a> {
     pub popover: Option<Popover>,
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub working: Option<(&'a Working, WorkingSlot)>,
-    /// As [`View::page_query`].
-    pub page_query: Option<Entity<TextInput>>,
+    /// It shows a turn at a time where it has its turns.
+    pub pages: bool,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
     /// As [`Files::window_height`].
@@ -551,9 +578,11 @@ pub struct TranscriptView<'a> {
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
     /// A panel lies over the transcript, which has nothing over the panel.
-    pub(super) covered: bool,
+    pub(super) under_panel: bool,
     /// What the plugins put at the end of the latest reply's card and of the conversation.
     pub(super) ends: super::trial::ConversationEnds,
+    /// How much of its top is under the header, in px: what it holds starts under that.
+    pub(super) covered: f32,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -584,13 +613,14 @@ pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
-/// `transcript`: [`render_transcript_area`], or the view that draws it.
+/// `tabs`: where the tabs go ([`session_tabs::view::SessionTabsView`]). `conversation`: where the conversation and the
+/// message box go ([`super::composer::view::ComposerView`]).
 pub fn render(
     live: &Live,
     detail: &Detail,
-    inputs: &[Entity<TextInput>],
     mut view: View<'_>,
-    transcript: AnyElement,
+    tabs: AnyElement,
+    conversation: AnyElement,
     footer_room: footer::Room,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -601,37 +631,27 @@ pub fn render(
         .when_some(view.outside_banner.clone(), |b, banner| {
             b.child(session_tabs::render_outside_banner(banner, view.controls_room, cx))
         })
-        .child(session_tabs::render_tabs(
-            live,
-            Some(detail),
-            view.tabs,
-            (!view.narrow).then_some(view.header_open),
-            view.popover,
-            view.layers,
-            view.controls_room,
-            view.narrow,
-            cx,
-        ));
+        .child(tabs);
     let under = |b: Div| {
         b.when(view.header_open, |b| {
-            b.child(session_tabs::render_header(live, detail, &view, cx))
+            b.child(under_tabs(super::trial::session_header(
+                live,
+                detail,
+                &view,
+                footer_room.width,
+                cx,
+            )))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
-        .child(render_conversation(
-            live,
-            detail,
-            inputs[INPUT].clone(),
-            &view,
-            transcript,
-            cx,
-        ))
+        .child(conversation)
         .when_some(open, |b, (machine, session)| {
             let footer = footer::FooterView {
                 popover: view.popover,
                 phone: view.narrow,
                 room: footer_room,
+                device: view.device,
             };
-            b.child(footer::render(live, machine, session, &footer, cx))
+            b.child(under_tabs(footer::render(live, machine, session, &footer, cx)))
         })
     };
     match panel {
@@ -648,12 +668,13 @@ pub fn render(
     }
 }
 
-/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them.
+/// The transcript, with the message box over its end; the pages, over it, as gasho-web puts them. `transcript`:
+/// [`render_transcript_area`], or where the view that draws it goes.
 pub(super) fn render_conversation(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     transcript: AnyElement,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -883,7 +904,7 @@ fn behind_composer() -> impl IntoElement {
 pub(super) fn render_transcript_area(
     live: &Live,
     detail: &Detail,
-    view: &TranscriptView<'_>,
+    view: &TranscriptLook<'_>,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -898,11 +919,22 @@ pub(super) fn render_transcript_area(
         ..Files::of_session(live, session)
     };
     let scale = chat_scale(view.chat_text_size);
-    match view.page_query.as_ref().and_then(|_| live.pages()) {
+    match live.pages().filter(|_| view.pages) {
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
+                live,
+                detail,
+                &pages,
+                files,
+                cards,
+                view.wide,
+                view.layer,
+                &view.ends,
+                view.covered,
+                scale,
+                clock,
+                cx,
             )
             .into_any_element()
         }
@@ -1137,7 +1169,7 @@ fn anchor_after_prepend(
 
 fn render_transcript(
     detail: &Detail,
-    view: &TranscriptView<'_>,
+    view: &TranscriptLook<'_>,
     files: Files,
     offline: Option<&str>,
     scale: f32,
@@ -1269,7 +1301,7 @@ fn render_transcript(
         .gap_4()
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
-        .child(column(div().pt_4().child(top)))
+        .child(column(div().pt(px(16. + view.covered)).child(top)))
         .children(grouped.rows.iter().enumerate().map(|(index, row)| {
             let row = column(match (row, &view.cards) {
                 (
@@ -1417,12 +1449,13 @@ fn render_transcript(
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .child(rows)
-        .when(!view.covered, |b| {
+        .when(!view.under_panel, |b| {
             b.child(render_sent_prompts(
                 grouped.sent.clone(),
                 clock,
                 detail,
                 view.popover == Some(Popover::SentPrompts),
+                view.covered,
                 scale,
                 cx,
             ))
@@ -1508,6 +1541,7 @@ fn render_sent_prompts(
     clock: &Clock,
     detail: &Detail,
     open: bool,
+    covered: f32,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1641,7 +1675,7 @@ fn render_sent_prompts(
                 window,
                 cx,
             );
-            let pill_top = bounds.top() + px(6.);
+            let pill_top = bounds.top() + px(covered + 6.);
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
@@ -2531,14 +2565,14 @@ enum AttachmentShown {
 /// An image as a small picture while the conversation shows them and the working server is connected:
 /// read, or being read or about to be. Its chip again while the server is away or when it could not be read or shown,
 /// as gasho-web's `AttachmentChip` falls back to it; the chip still opens what was read.
-fn attachment_shown(name: &str, entry: Option<&MediaEntry>, files: Files) -> AttachmentShown {
+fn attachment_shown(name: &str, entry: Option<&ImageState>, files: Files) -> AttachmentShown {
     if !files.thumbnails || !files.online || !is_attached_image(name) {
         return AttachmentShown::Chip;
     }
     match entry {
-        Some(MediaEntry::Loaded(image)) => AttachmentShown::Picture(image.clone()),
-        None | Some(MediaEntry::Loading(_)) => AttachmentShown::Reading,
-        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => AttachmentShown::Chip,
+        Some(Media::Done(Outcome::Loaded(image))) => AttachmentShown::Picture(image.clone()),
+        None | Some(Media::Reading(_)) => AttachmentShown::Reading,
+        Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => AttachmentShown::Chip,
     }
 }
 
@@ -2769,7 +2803,7 @@ fn shell_card(
             .bg(bubble_ground())
             .tw_text_sm_by(scale)
             .when_some(command, |b, command| {
-                b.child(
+                b.child(reading::left_to_right(
                     div()
                         .flex()
                         .items_start()
@@ -2787,7 +2821,7 @@ fn shell_card(
                                 .child("!"),
                         )
                         .child(div().flex_1().min_w_0().child(command)),
-                )
+                ))
             })
             .when_some(output, |b, (stdout, stderr)| {
                 let scroll = picks.scroll_of(key.to_owned());
@@ -3970,7 +4004,7 @@ fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -
 fn sent_picture(
     (id, stop): (&str, &Stop),
     path: &str,
-    entry: Option<&MediaEntry>,
+    entry: Option<&ImageState>,
     cell: bool,
     narrow: bool,
     open: Option<(Vec<String>, usize)>,
@@ -3983,8 +4017,8 @@ fn sent_picture(
         .w_full()
         .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(overlay(0x08)));
     match entry {
-        None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
-        Some(MediaEntry::Loaded(image)) => {
+        None | Some(Media::Reading(_)) => slot.into_any_element(),
+        Some(Media::Done(Outcome::Loaded(image))) => {
             let image = image.clone();
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
@@ -4047,7 +4081,7 @@ fn sent_picture(
                 )
                 .into_any_element()
         }
-        Some(MediaEntry::Unsupported(mime)) => {
+        Some(Media::Done(Outcome::Unsupported(mime))) => {
             let said = i18n::around(
                 "conversation-image-unsupported",
                 "name",
@@ -4055,7 +4089,7 @@ fn sent_picture(
             );
             unavailable(id, path, said, cell, narrow, scale)
         }
-        Some(MediaEntry::Failed) => {
+        Some(Media::Done(Outcome::Failed)) => {
             let said = i18n::around("conversation-image-missing", "name", []);
             unavailable(id, path, said, cell, narrow, scale)
         }
@@ -4091,6 +4125,7 @@ fn unavailable(
     };
     div()
         .id(SharedString::from(format!("unavailable-{id}")))
+        .debug_selector(|| format!("sent-unavailable:{text}"))
         .tooltip(tooltip::text(path.to_owned()))
         .flex()
         .gap_2()
@@ -4199,7 +4234,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .child(text)
     };
     let stage = match (detail.media.get(&path), viewer.stage) {
-        (Some(MediaEntry::Loaded(image)), Some(bounds)) => {
+        (Some(Media::Done(Outcome::Loaded(image))), Some(bounds)) => {
             let natural = image.size(0);
             let natural = image_view::Size {
                 width: natural.width.0 as f32,
@@ -4240,10 +4275,10 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 stage.child(fitted).into_any_element()
             }
         }
-        (Some(MediaEntry::Failed), _) => stage
+        (Some(Media::Done(Outcome::Failed)), _) => stage
             .child(said(i18n::text("conversation-viewer-missing").into()))
             .into_any_element(),
-        (Some(MediaEntry::Unsupported(mime)), _) => stage
+        (Some(Media::Done(Outcome::Unsupported(mime))), _) => stage
             .child(said(i18n::text_with(
                 "conversation-viewer-unsupported",
                 [("type", type_said(mime).into())],
@@ -4748,10 +4783,14 @@ mod motion_tests {
 pub(super) mod layer_tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
-    use super::super::Screen;
+    use super::super::file_reads::Reader;
+    use super::super::media::Came;
     use super::super::parts::{painted_boxes, painted_lines, window_for_test};
     use super::super::tests::root_for_test;
+    use super::super::{INPUT, Screen};
     use super::*;
+    use gasho_gpui::file_router::{FileKey, FileSource};
+    use gasho_gpui::reply_image::reply_image;
 
     /// How many moving parts the conversation laid out for the layer over it.
     fn laid_out(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
@@ -4760,7 +4799,7 @@ pub(super) mod layer_tests {
 
     /// The open session, of a working server connected (`online`), with a SendUserFile call of `files` in its
     /// conversation, and `media` read.
-    fn sending(root: &mut Root, online: bool, files: &[(&str, &str)], media: Vec<(&str, MediaEntry)>) {
+    fn sending(root: &mut Root, online: bool, files: &[(&str, &str)], media: Vec<(&str, Came)>) {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
@@ -4787,15 +4826,14 @@ pub(super) mod layer_tests {
             .expect("an entry"),
         ];
         detail.transcript.revision += 1;
-        detail
-            .media
-            .make_mut()
-            .extend(media.into_iter().map(|(path, entry)| (path.to_owned(), entry)));
+        for (path, came) in media {
+            detail.media.put(path, came);
+        }
     }
 
-    fn picture(width: u32, height: u32, cx: &mut VisualTestContext) -> MediaEntry {
+    fn picture(width: u32, height: u32, cx: &mut VisualTestContext) -> Came {
         let bytes = super::super::tests::bmp(width, height);
-        MediaEntry::Loaded(cx.update(|_, cx| {
+        Outcome::Loaded(cx.update(|_, cx| {
             gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bytes)
                 .to_image_data(cx.svg_renderer())
                 .expect("a picture")
@@ -4804,7 +4842,7 @@ pub(super) mod layer_tests {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -4942,7 +4980,7 @@ pub(super) mod layer_tests {
             sending(root, true, &[("/repo/a.bmp", "image")], vec![]);
             root.open_viewer(vec!["/repo/a.bmp".into()], 0, cx);
             let media = &root.detail_ref().unwrap().media;
-            assert!(matches!(media.get("/repo/a.bmp"), Some(MediaEntry::Loading(_))));
+            assert!(matches!(media.get("/repo/a.bmp"), Some(Media::Reading(_))));
         });
     }
 
@@ -4988,8 +5026,8 @@ pub(super) mod layer_tests {
         // `py-1` in its border.
         let read = picture(40, 30, cx);
         root.update(cx, |root, _| {
-            let media = root.detail_mut().expect("the session is open").media.make_mut();
-            media.insert("/home/me/gasho/attachments/s1/20261210T123456-1-shot.png".into(), read);
+            let media = &mut root.detail_mut().expect("the session is open").media;
+            media.put("/home/me/gasho/attachments/s1/20261210T123456-1-shot.png", read);
         });
         redraw(&root, cx);
         redraw(&root, cx);
@@ -5178,7 +5216,7 @@ pub(super) mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         cx.simulate_resize(size(px(1400.), px(900.)));
-        let said = |root: &mut Root, online: bool, media: Vec<(&str, MediaEntry)>| {
+        let said = |root: &mut Root, online: bool, media: Vec<(&str, Came)>| {
             sending(root, online, &[], media);
             replied(
                 root,
@@ -5194,7 +5232,7 @@ pub(super) mod layer_tests {
                     ("https://example.test/tall.png", tall),
                     ("https://example.test/wide.png", wide),
                     ("/tmp/small.png", small),
-                    ("/repo/docs/gone.png", MediaEntry::Failed),
+                    ("/repo/docs/gone.png", Outcome::Failed),
                 ],
             );
             follow(root);
@@ -5233,13 +5271,17 @@ pub(super) mod layer_tests {
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         cx.simulate_resize(size(px(1400.), px(900.)));
         root.update(cx, |root, _| {
-            sending(root, true, &[], vec![("/repo/docs/a.png", MediaEntry::Loading(7))]);
+            sending(root, true, &[], vec![]);
             replied(root, "![図](./docs/a.png)");
             follow(root);
-            let detail = root.detail_mut().unwrap();
-            detail
-                .asked_files
-                .insert("docs/a.png".into(), ("/repo/docs/a.png".into(), 7));
+            let image = reply_image("docs/a.png", Some("/repo")).expect("an image");
+            let read = root.detail_mut().unwrap().media.want(image).expect("not read yet");
+            let source = FileSource::File(FileKey {
+                machine: "m1".into(),
+                session_id: "s1".into(),
+                path: "docs/a.png".into(),
+            });
+            assert!(root.file_reads.ask(source, Reader::Reply(read)).is_some());
         });
         redraw(&root, cx);
         let reading = cx.debug_bounds("reply-picture:./docs/a.png").expect("a box");
@@ -5261,14 +5303,13 @@ pub(super) mod layer_tests {
         }
         };
         root.update(cx, |root, cx| {
-            root.reply_file_received(&answer("docs/other.png"), cx);
-            root.reply_file_received(&answer("docs/a.png"), cx);
+            root.file_answered(answer("docs/other.png"), cx);
+            root.file_answered(answer("docs/a.png"), cx);
         });
         cx.run_until_parked();
         redraw(&root, cx);
         let read = cx.debug_bounds("reply-image:./docs/a.png").expect("a picture");
         assert_eq!(read.size, size(px(40.), px(30.)));
-        root.read_with(cx, |root, _| assert!(root.detail_ref().unwrap().asked_files.is_empty()));
     }
 
     // The name has a character across its 7th byte, as long as "file://" is (4rtofl/Gasho.Epic#1347).
@@ -5388,6 +5429,35 @@ pub(super) mod layer_tests {
         cx.executor().advance_clock(Duration::from_millis(1));
         cx.run_until_parked();
         assert!(copied(&root, cx).is_none(), "and no longer");
+    }
+
+    // 4rtofl/Gasho.Epic#1310: its words and its numbers as they are read, and Gasho's own under it as the screens are.
+    #[test]
+    fn a_figure_in_english_starts_at_the_left_over_what_is_in_arabic() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        let mut drawn = |title: &str| {
+            let block = format!(
+                r#"{{"component": "bar-chart", "title": "{title}", "source": "log",
+                "series": [{{"key": "a", "label": "A"}}], "data": [{{"label": "1", "a": 1}}, {{"label": "2", "a": 2}}]}}"#
+            );
+            root.update(cx, |root, _| {
+                sending(root, true, &[], vec![]);
+                replied(root, &format!("```gasho-ui\n{block}\n```"));
+                follow(root);
+            });
+            redraw(&root, cx);
+            let mut at = |name| cx.debug_bounds(name).expect(name);
+            let (tile, title) = (at("figure-tile"), at("figure-title"));
+            let (source, copy) = (at("figure-source"), at("figure-copy-json"));
+            assert!(copy.right() < source.left(), "{copy:?} {source:?}");
+            assert!(source.right() > tile.right() - px(5.), "{source:?} {tile:?}");
+            (title.left() - tile.left(), tile.right() - title.right())
+        };
+        assert_eq!(drawn("Requests").0, px(20.));
+        assert_eq!(drawn("الطلبات").1, px(20.));
     }
 
     #[test]
@@ -5536,12 +5606,62 @@ pub(super) mod layer_tests {
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
             (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
-            gpui::NoopTextSystem.layout_line(text, font_size, runs)
+            as_shown(text, gpui::NoopTextSystem.layout_line(text, font_size, runs))
         }
 
         fn recommended_rendering_mode(&self, font_id: gpui::FontId, font_size: Pixels) -> gpui::TextRenderingMode {
             gpui::NoopTextSystem.recommended_rendering_mode(font_id, font_size)
         }
+    }
+
+    /// `layout`, the letters of `text` in its order, in the order a platform shows them: those read from right to left
+    /// that way, and the pieces of the line from the side its first letter is read from.
+    fn as_shown(text: &str, mut layout: gpui::LineLayout) -> gpui::LineLayout {
+        use gpui::LayoutDirection::{self, LeftToRight, RightToLeft};
+        let line = LayoutDirection::of_text(text).unwrap_or_default();
+        let read = |c: char| match LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) {
+            None if c.is_ascii_digit() => LeftToRight,
+            read => read.unwrap_or(line),
+        };
+        let runs = layout
+            .runs
+            .iter_mut()
+            .filter(|_| text.chars().any(|c| read(c) == RightToLeft));
+        for run in runs {
+            let mut at = Pixels::ZERO;
+            let glyphs = std::mem::take(&mut run.glyphs).into_vec();
+            let ends = glyphs
+                .iter()
+                .skip(1)
+                .map(|glyph| glyph.position.x)
+                .chain([layout.width]);
+            let widths: Vec<_> = glyphs
+                .iter()
+                .zip(ends)
+                .map(|(glyph, end)| end - glyph.position.x)
+                .collect();
+            let mut letters: Vec<_> = glyphs.into_iter().zip(widths).collect();
+            let direction =
+                |(glyph, _): &(gpui::ShapedGlyph, Pixels)| read(text[glyph.index..].chars().next().expect("a letter"));
+            if line == RightToLeft {
+                letters.reverse();
+            }
+            // The pieces read the other way than the line.
+            for piece in letters.chunk_by_mut(|a, b| direction(a) == direction(b)) {
+                if direction(&piece[0]) != line {
+                    piece.reverse();
+                }
+            }
+            run.glyphs = letters
+                .into_iter()
+                .map(|(mut glyph, width)| {
+                    glyph.position.x = at;
+                    at += width;
+                    glyph
+                })
+                .collect();
+        }
+        layout
     }
 
     // 4rtofl/Gasho.Epic#1073: a candlestick chart names the company and the exchange its block writes, and no others
@@ -5652,7 +5772,7 @@ pub(super) mod layer_tests {
                     ..TranscriptEntry::default()
                 }];
                 transcript.revision += 1;
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
             });
             cx.run_until_parked();
             let column = cx.debug_bounds("user-row").expect("the row is drawn");
@@ -5732,7 +5852,7 @@ pub(super) mod layer_tests {
             cx.notify();
         });
         let line = |cx: &mut VisualTestContext| {
-            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+            root.update(cx, |root, cx| root.redraw_conversation(cx));
             cx.run_until_parked();
             ["tools-line", "tools-count", "tools-errors"].map(|name| cx.debug_bounds(name).expect(name))
         };
@@ -5860,7 +5980,7 @@ pub(super) mod layer_tests {
         // Read at its end, the messages sent are above, and the pill is there.
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").scroll_to_bottom();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         // The pill says the last message sent, the short one.
@@ -5914,7 +6034,7 @@ pub(super) mod layer_tests {
         // Read at its end, the message sent is above: the pill says it.
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").scroll_to_bottom();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
@@ -5925,7 +6045,7 @@ pub(super) mod layer_tests {
                 (
                     root.popover,
                     root.detail_ref().expect("the session is open").sent_highlight,
-                    root.inputs[INPUT].read(cx).text().to_owned(),
+                    root.message_box(cx).read(cx).text().to_owned(),
                 )
             })
         };
@@ -6521,6 +6641,7 @@ mod attachment_tests {
     use gasho_gpui::attachment::SentAttachment;
     use gpui::{Image, ImageFormat};
 
+    use super::super::media::Images;
     use super::super::{
         Screen,
         tests::{bmp, root_for_test},
@@ -6530,7 +6651,7 @@ mod attachment_tests {
     const IMAGE: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
     const NOTES: &str = "/home/me/gasho/attachments/s1/20261210T123456-2-notes.txt";
 
-    fn shown(files: Files, entry: Option<&MediaEntry>) -> &'static str {
+    fn shown(files: Files, entry: Option<&ImageState>) -> &'static str {
         match attachment_shown("shot.png", entry, files) {
             AttachmentShown::Chip => "chip",
             AttachmentShown::Reading => "reading",
@@ -6544,7 +6665,7 @@ mod attachment_tests {
             let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                 .to_image_data(cx.svg_renderer())
                 .unwrap();
-            let loaded = MediaEntry::Loaded(image);
+            let loaded = Media::Done(Outcome::Loaded(image));
             let on = Files {
                 online: true,
                 thumbnails: true,
@@ -6570,15 +6691,18 @@ mod attachment_tests {
             assert_eq!(shown(off, None), "chip");
             // Where they are, a picture once read, and its box while it is read.
             assert_eq!(shown(on, Some(&loaded)), "picture");
-            assert_eq!(shown(on, Some(&MediaEntry::Loading(1))), "reading");
+            let mut images = Images::of("m1", "s1");
+            assert!(images.want_opened(IMAGE).is_some());
+            assert_eq!(shown(on, images.get(IMAGE)), "reading");
             assert_eq!(shown(on, None), "reading");
             // While the working server is away, its chip, as gasho-web: the chip opens what was read.
             assert_eq!(shown(away, Some(&loaded)), "chip");
             assert_eq!(shown(away, None), "chip");
             // Not read, or not in a form shown: its chip.
-            let failed = MediaEntry::Failed;
+            let failed = Media::Done(Outcome::Failed);
             assert_eq!(shown(on, Some(&failed)), "chip");
-            assert_eq!(shown(on, Some(&MediaEntry::Unsupported("image/x-icon".into()))), "chip");
+            let unsupported = Media::Done(Outcome::Unsupported("image/x-icon".into()));
+            assert_eq!(shown(on, Some(&unsupported)), "chip");
             // A file that is not an image is its chip whatever is known of its path.
             assert!(matches!(
                 attachment_shown("notes.txt", Some(&loaded), on),
@@ -6606,7 +6730,7 @@ mod attachment_tests {
                     ]
                     .into();
                     let detail = live.detail.as_mut().unwrap();
-                    detail.media.make_mut().clear();
+                    detail.media = Images::of("m1", "s1");
                     detail.transcript.entries = serde_json::from_value(serde_json::json!([
                         {"uuid": "u1", "role": "user", "blocks": [
                             {"type": "text", "text": format!("見て\n@{IMAGE}\n@{NOTES}")}
@@ -6618,9 +6742,8 @@ mod attachment_tests {
                     .unwrap();
                 };
                 let asked = |root: &Root| {
-                    let mut asked: Vec<_> = root.detail_ref().unwrap().media.keys().cloned().collect();
-                    asked.sort();
-                    asked
+                    let asked = root.detail_ref().unwrap().media.asked();
+                    asked.into_iter().map(str::to_owned).collect::<Vec<_>>()
                 };
 
                 set(root, true);
@@ -6669,12 +6792,7 @@ mod attachment_tests {
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
-                live.detail
-                    .as_mut()
-                    .unwrap()
-                    .media
-                    .make_mut()
-                    .insert(IMAGE.into(), MediaEntry::Loaded(image));
+                live.detail.as_mut().unwrap().media.put(IMAGE, Outcome::Loaded(image));
 
                 let text = format!("見て\n@{IMAGE}\n@{DIAGRAM}");
                 let parts = message_parts(&text);
@@ -6683,8 +6801,8 @@ mod attachment_tests {
                 };
                 let [shot, diagram] = [&sent[0], &sent[1]];
                 let media = |root: &Root, path: &str| match root.detail_ref().unwrap().media.get(path) {
-                    Some(MediaEntry::Loaded(_)) => "loaded",
-                    Some(MediaEntry::Loading(_)) => "loading",
+                    Some(Media::Done(Outcome::Loaded(_))) => "loaded",
+                    Some(Media::Reading(_)) => "loading",
                     Some(_) => "failed",
                     None => "none",
                 };
@@ -6722,3 +6840,6 @@ mod attachment_tests {
         });
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;

@@ -1896,9 +1896,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "egpui"
-version = "0.3.9"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1b104263e1eefde9a36b8b3e9065c8f2d6199fae6ca5e094ad128507d841f4d"
+checksum = "5209db591bc77b21a7bf1d57e8e9aff722a51d58a259581ec8b705f143e64302"
 dependencies = [
  "gpui",
  "image",
@@ -2520,8 +2520,9 @@ dependencies = [
  "flate2",
  "futures",
  "gasho-gpui-core",
- "gasho-gpui-just-chat",
+ "gasho-gpui-primitives",
  "gasho-gpui-test-support",
+ "gasho-gpui-ui-kit",
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
@@ -2533,6 +2534,7 @@ dependencies = [
  "mail-parser",
  "markdown",
  "objc",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -2547,6 +2549,8 @@ dependencies = [
  "usvg",
  "vt100",
  "wasm-bindgen",
+ "wayland-client",
+ "wayland-protocols",
  "web-time",
  "windows 0.61.3",
  "zip",
@@ -2561,7 +2565,7 @@ dependencies = [
  "flate2",
  "fluent-bundle",
  "futures",
- "gasho-gpui-just-chat",
+ "futures-lite",
  "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
@@ -2593,14 +2597,17 @@ dependencies = [
  "windows 0.61.3",
  "windows-core 0.61.2",
  "windows-registry",
+ "zbus 6.6.0",
  "zip",
 ]
 
 [[package]]
-name = "gasho-gpui-just-chat"
+name = "gasho-gpui-primitives"
 version = "0.1.0"
 dependencies = [
- "serde",
+ "egpui",
+ "gpui",
+ "icu_segmenter",
  "web-time",
 ]
 
@@ -2613,9 +2620,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gasho-gpui-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "egpui",
+ "gasho-gpui-primitives",
+ "gpui",
+ "serde_json",
+ "ttf-parser",
+ "web-time",
+]
+
+[[package]]
 name = "gasho-wasm-host"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=95a2ca091ca27077ed5ea50471721d4251bfe402#95a2ca091ca27077ed5ea50471721d4251bfe402"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=14957a793188bb6c14d50e3e8c097a5176579458#14957a793188bb6c14d50e3e8c097a5176579458"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -2777,7 +2796,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2834,6 +2853,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny-skia-path",
  "ttf-parser",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg",
@@ -2847,7 +2867,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -2858,7 +2878,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2869,7 +2889,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2879,7 +2899,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2897,7 +2917,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2912,7 +2932,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2951,7 +2971,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2972,7 +2992,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3015,7 +3035,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3054,7 +3074,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3083,7 +3103,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3101,6 +3121,7 @@ dependencies = [
  "rand 0.9.5",
  "raw-window-handle",
  "smallvec",
+ "unicode-bidi",
  "uuid",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -3111,7 +3132,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3119,7 +3140,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3135,7 +3156,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3162,7 +3183,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3176,7 +3197,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "schemars",
  "serde",
@@ -3186,7 +3207,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "heapless",
  "rayon",
@@ -3195,7 +3216,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/4rtofl/gpui?rev=2ba221889f9398d61b5a9d7dd112903a33e58d88#2ba221889f9398d61b5a9d7dd112903a33e58d88"
+source = "git+https://github.com/4rtofl/gpui?rev=f932877dab365019d20a57cad2520e776ee34e5d#f932877dab365019d20a57cad2520e776ee34e5d"
 dependencies = [
  "anyhow",
  "log",

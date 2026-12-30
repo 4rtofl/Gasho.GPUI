@@ -15,15 +15,15 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, pr
 use std::borrow::Cow;
 use std::time::Duration;
 
-use super::anim::{HoverColorsExt, Hovered, spinner};
+use super::anim::{HoverColorsExt, Hovered, Slots, spinner};
 use super::devices::device_gone;
 use super::icons::icon;
-use super::parts::RootLayers;
+use super::parts::{Parts, under_tabs};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs, window_controls};
+use super::{Live, OutsideBanner, Root, Route, session_tabs, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -31,17 +31,14 @@ pub(super) fn padding(narrow: bool) -> f32 {
     if narrow { 16. } else { 24. }
 }
 
-/// The page of a worktree, in a window `narrow` or not.
-#[allow(clippy::too_many_arguments)]
+/// The page of a worktree. Its tabs go where `parts` has them ([`Parts::tabs`]).
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
     entry: Option<&WorktreeEntry>,
     tabs: &TabSort,
-    popover: Option<Popover>,
+    parts: &Parts,
     outside_banner: Option<OutsideBanner>,
-    layers: RootLayers,
-    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -92,7 +89,7 @@ pub(super) fn render_worktree(
     });
     let key = entry.key.clone();
     let forget = act(cx, move |this, _, cx| {
-        this.forget_worktree(&key);
+        this.forget_worktree(&key, cx);
         this.replacing(cx, |this, cx| this.go(Route::Home, cx));
     });
     div()
@@ -108,12 +105,8 @@ pub(super) fn render_worktree(
                 cx,
             ))
         })
-        .when_some(machine, |b, machine| {
-            b.child(session_tabs::render_worktree_tabs(
-                live, machine, tabs, popover, layers, narrow, cx,
-            ))
-        })
-        .child(
+        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .child(under_tabs(
             div()
                 .id("worktree-page")
                 .flex_1()
@@ -158,7 +151,7 @@ pub(super) fn render_worktree(
                         }),
                 )
                 .scrollbars(),
-        )
+        ))
         .into_any_element()
 }
 
@@ -175,19 +168,14 @@ pub(super) enum NotShown {
 }
 
 /// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
-pub(super) fn render_session_not_shown(
-    why: &NotShown,
-    stops: &Stops,
-    layers: &RootLayers<'_>,
-    cx: &Context<Root>,
-) -> AnyElement {
+pub(super) fn render_session_not_shown(why: &NotShown, stops: &Stops, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let said = match why {
         NotShown::Starting(_) => div()
             .debug_selector(|| "session-starting".into())
             .flex()
             .items_center()
             .gap_2()
-            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layers.root))
+            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layer))
             .child(i18n::text("app-session-starting")),
         NotShown::NotGasho => div()
             .debug_selector(|| "session-not-gasho".into())
@@ -257,10 +245,10 @@ fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> 
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
-    let place = format!("{} · {}", entry.machine_name, entry.path);
+    let place = i18n::in_a_row([&entry.machine_name, &entry.path]);
     match &entry.name {
         None => place,
-        Some(_) => format!("{} · {place}", entry.origin()),
+        Some(_) => i18n::in_a_row([entry.origin().as_str(), &entry.machine_name, &entry.path]),
     }
 }
 
@@ -423,7 +411,6 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-#[cfg(feature = "just-chat")]
 pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     warning_band("chat-stopped", narrow)
         .child(div().flex_1().min_w_0().child(text))
@@ -605,7 +592,7 @@ mod not_shown_tests {
                 machine: "m1".into(),
                 path: "/work/docs".into(),
             };
-            root.sidebar.kept = kept;
+            root.sidebar_view.as_mut(cx).kept = kept;
             cx.notify();
         });
         cx.run_until_parked();

@@ -33,8 +33,8 @@ pub(in crate::ui) use super::super::file_viewer::PanelView;
 
 /// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
 /// the window then leaves them to it.
-pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
-    viewer::text_focused(root, window)
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    viewer::text_focused(root, window, cx)
 }
 
 /// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
@@ -106,8 +106,8 @@ pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
 }
 
 /// …or is about to read it again by itself, as the working server is back…
-pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
-    root.panel_file_read_again();
+pub(in crate::ui) fn panel_file_read_again(root: &mut Root, cx: &App) {
+    root.panel_file_read_again(cx);
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…

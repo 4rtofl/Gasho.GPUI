@@ -12,15 +12,16 @@ use gasho_gpui::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, 
 use gasho_gpui::browser::{History, Input, PageSpace, PageWidth, Rect, Request};
 use gasho_gpui::i18n;
 use gpui::{
-    AnyElement, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, EntityInputHandler,
+    AnyElement, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, ElementInputHandler, EntityInputHandler,
     HitboxBehavior, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Point, ScrollEvent, UTF16Selection, WeakEntity, Window, canvas, fill, point,
-    prelude::*, px, quad, size,
+    NavigationDirection, Pixels, Point, ScrollEvent, UTF16Selection, Window, canvas, fill, point, prelude::*, px, quad,
+    size,
 };
 
+use super::super::APPLE;
+use super::super::key_bindings::KeyBindings;
 use super::super::theme::{RADIUS_XL, SURFACE, border};
 use super::super::trail::Way;
-use super::super::{APPLE, Root, secondary_modifier};
 use super::{Browser, browser};
 
 /// How often the mouse's moves and the wheel are sent.
@@ -72,24 +73,18 @@ fn button_of(button: MouseButton) -> Option<Button> {
     }
 }
 
-impl Browser {
-    fn places(&self, css: (f32, f32)) -> Option<PageSpace> {
-        placed(self.area?.0, self.width, css)
-    }
-}
-
 /// The place the page goes in, which it is measured by: the page's frame in it, while the tab shows a page (`shown`).
-pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(browser: &Browser, shown: bool, cx: &Context<Browser>) -> AnyElement {
     let entity = cx.entity();
-    let open = root.browser.open();
-    let width = root.browser.width;
+    let open = browser.open();
+    let width = browser.width;
     let drawn = (open.filter(|_| shown))
         .and_then(|open| open.frame.as_ref())
         .map(|drawn| (drawn.image.clone(), drawn.css, drawn.taken));
     let caret = open.and_then(|open| open.caret.as_ref()).and_then(|focus| focus.rect);
-    let (page, focus) = (root.browser.page.clone(), root.browser.focus.clone());
-    let measured = root.browser.area;
-    let cursor = if root.picking() {
+    let focus = browser.focus.clone();
+    let measured = browser.area;
+    let cursor = if browser.picking() {
         CursorStyle::Crosshair
     } else {
         CursorStyle::Arrow
@@ -99,7 +94,7 @@ pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement
         move |bounds, window, cx| {
             let now = (bounds, window.scale_factor());
             if measured != Some(now) {
-                cx.defer(move |cx| laid_out.update(cx, |root, cx| root.browser_measured(now.0, now.1, cx)));
+                cx.defer(move |cx| laid_out.update(cx, |browser, cx| browser.measured(now.0, now.1, cx)));
             }
             shown.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
         },
@@ -128,8 +123,8 @@ pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement
                     ));
                 }
                 if !taken {
-                    let root = entity.clone();
-                    cx.defer(move |cx| root.update(cx, |root, _| root.browser_frame_drawn()));
+                    let browser = entity.clone();
+                    cx.defer(move |cx| browser.update(cx, |browser, cx| browser.frame_drawn(cx)));
                 }
             }
             // The IME's own window opens by the page's cursor.
@@ -137,35 +132,35 @@ pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement
                 .zip(caret)
                 .map(|(space, rect)| bounds_of(space.rect_to_window(rect)))
                 .unwrap_or_else(|| Bounds::new(bounds.origin, size(px(1.), px(20.))));
-            if page.read(cx).caret != Some(caret) {
-                page.update(cx, |page, _| page.caret = Some(caret));
+            if entity.read(cx).caret != Some(caret) {
+                entity.update(cx, |browser, _| browser.caret = Some(caret));
                 window.invalidate_character_coordinates();
             }
-            window.handle_input(&focus, ElementInputHandler::new(caret, page.clone()), cx);
+            window.handle_input(&focus, ElementInputHandler::new(caret, entity.clone()), cx);
             window.set_cursor_style(cursor, &hitbox);
 
-            let (root, over) = (entity.clone(), hitbox.clone());
+            let (browser, over) = (entity.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && over.is_hovered(window) {
-                    root.update(cx, |root, cx| root.page_pressed(event, window, cx));
+                    browser.update(cx, |browser, cx| browser.page_pressed(event, window, cx));
                 }
             });
-            let root = entity.clone();
+            let browser = entity.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
-                    root.update(cx, |root, cx| root.page_let_go(event, cx));
+                    browser.update(cx, |browser, cx| browser.page_let_go(event, cx));
                 }
             });
-            let (root, over) = (entity.clone(), hitbox.clone());
+            let (browser, over) = (entity.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble {
                     let over = over.is_hovered(window);
-                    root.update(cx, |root, cx| root.page_moved(event, over, cx));
+                    browser.update(cx, |browser, cx| browser.page_moved(event, over, cx));
                 }
             });
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                    entity.update(cx, |root, cx| root.page_scrolled(event, cx));
+                    entity.update(cx, |browser, cx| browser.page_scrolled(event, cx));
                     cx.stop_propagation();
                 }
             });
@@ -176,25 +171,25 @@ pub(super) fn render(root: &Root, shown: bool, cx: &Context<Root>) -> AnyElement
     .into_any_element()
 }
 
-impl Root {
+impl Browser {
     /// Where the page is drawn, for the places of the window and of the page to be told from one another.
-    pub(in crate::ui) fn browser_space(&self) -> Option<PageSpace> {
-        self.browser.places(self.browser.open()?.frame.as_ref()?.css)
+    pub(in crate::ui) fn space(&self) -> Option<PageSpace> {
+        placed(self.area?.0, self.width, self.open()?.frame.as_ref()?.css)
     }
 
-    /// Whether the keys go to the page of the browser beside the conversation.
-    pub(in crate::ui) fn page_focused(&self, window: &Window) -> bool {
-        self.browser_shown()
-            && self.palette.is_none()
-            && !self.modal_open()
-            && self.detail_ref().is_none_or(|detail| !detail.viewing())
-            && self.browser.focus.is_focused(window)
-            && self.browser.open().is_some_and(|open| open.page().is_some())
+    /// Whether the page has the focus: the keys are its own, unless something open over the screen takes them
+    /// ([`super::super::Root::page_focused`]).
+    pub(super) fn page_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window) && self.open().is_some_and(|open| open.page().is_some())
+    }
+
+    fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.page_focused(window) && (self.root).read_with(cx, |root, cx| !root.covered(cx)).unwrap_or(false)
     }
 
     /// Does `input` in the page of the tab shown.
     fn page_input(&mut self, input: Input, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open_mut().filter(|open| open.page().is_some()) else {
+        let Some(open) = self.open_mut().filter(|open| open.page().is_some()) else {
             return;
         };
         let now = open.pace.push(input);
@@ -202,30 +197,31 @@ impl Root {
             open.pacing = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(FRAME).await;
-                    if !this.update(cx, |this, _| this.page_frame()).unwrap_or(false) {
+                    if !this.update(cx, |this, cx| this.page_frame(cx)).unwrap_or(false) {
                         break;
                     }
                 }
             }));
         }
-        self.send_page_inputs(now);
+        self.send_page_inputs(now, cx);
     }
 
-    fn send_page_inputs(&self, inputs: Vec<Input>) {
-        let Some(open) = self.browser.open() else { return };
+    fn send_page_inputs(&self, inputs: Vec<Input>, cx: &mut Context<Self>) {
+        let Some(open) = self.open() else { return };
         let Some(tab) = open.tab() else { return };
         for input in inputs {
-            self.browser_send(Request::Input {
+            let request = Request::Input {
                 view: open.id.clone(),
                 tab: tab.id.clone(),
                 input,
-            });
+            };
+            self.send(request, cx);
         }
     }
 
     /// Sends the moves and the turns of the wheel kept for this frame; whether another is to be waited for.
-    fn page_frame(&mut self) -> bool {
-        let Some(open) = self.browser.open_mut() else {
+    fn page_frame(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.open_mut() else {
             return false;
         };
         let now = open.pace.tick();
@@ -233,13 +229,13 @@ impl Root {
         if !running {
             open.pacing = None;
         }
-        self.send_page_inputs(now);
+        self.send_page_inputs(now, cx);
         running
     }
 
     /// Lets go of what is held in the page, as another tab or none is to have the keys.
     pub(super) fn release_page(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let mut let_go = Vec::new();
         if open.composing.take().is_some() {
             let_go.push(composed("", 0..0));
@@ -260,7 +256,7 @@ impl Root {
         for input in let_go {
             self.page_input(input, cx);
         }
-        if let Some(open) = self.browser.open_mut() {
+        if let Some(open) = self.open_mut() {
             open.pace = Pace::default();
             open.pacing = None;
         }
@@ -268,10 +264,11 @@ impl Root {
 
     fn page_pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let MouseButton::Navigate(direction) = event.button {
-            self.browser_history(match direction {
+            let way = match direction {
                 NavigationDirection::Back => History::Back,
                 NavigationDirection::Forward => History::Forward,
-            });
+            };
+            self.history(way, cx);
             cx.stop_propagation();
             return;
         }
@@ -279,13 +276,13 @@ impl Root {
             self.pick_pressed(event, cx);
             return;
         }
-        window.focus(&self.browser.focus, cx);
-        let Some(space) = self.browser_space().filter(|space| space.holds(at(event.position))) else {
+        window.focus(&self.focus, cx);
+        let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
         let Some(button) = button_of(event.button) else { return };
         let (x, y) = space.to_page(at(event.position));
-        if let Some(open) = self.browser.open_mut() {
+        if let Some(open) = self.open_mut() {
             open.pressed = Some((button, (x, y)));
         }
         self.page_input(
@@ -304,8 +301,8 @@ impl Root {
     /// The button pressed in the page is let go of, wherever that is.
     fn page_let_go(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let button = button_of(event.button);
-        let space = self.browser_space();
-        let Some(open) = self.browser.open_mut() else { return };
+        let space = self.space();
+        let Some(open) = self.open_mut() else { return };
         let Some((button, last)) = open.pressed.take_if(|(pressed, _)| Some(*pressed) == button) else {
             return;
         };
@@ -329,13 +326,13 @@ impl Root {
             self.pick_moved(at(event.position), over, cx);
             return;
         }
-        if self.page_select_open() {
+        if self.select_open() {
             return;
         }
-        let Some(space) = self.browser_space() else { return };
+        let Some(space) = self.space() else { return };
         let over = over && space.holds(at(event.position));
         let (x, y) = space.to_page(at(event.position));
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         if let Some((_, last)) = &mut open.pressed {
             *last = (x, y);
         }
@@ -361,10 +358,10 @@ impl Root {
     }
 
     fn page_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.page_select_open() {
+        if self.select_open() {
             return;
         }
-        let Some(space) = self.browser_space().filter(|space| space.holds(at(event.position))) else {
+        let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
         self.pick_scrolled(cx);
@@ -387,46 +384,47 @@ impl Root {
     }
 
     pub(super) fn page_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.page_focused(window) {
+        if !self.has_keys(window, cx) {
             return;
         }
         // While an element is picked, none is the page's: Esc ends it.
         if self.page_is_held() {
             if !event.keystroke.modifiers.platform {
                 if event.keystroke.key == "escape" {
-                    self.browser_escape(window, cx);
+                    self.escape(window, cx);
                 }
                 cx.stop_propagation();
             }
             return;
         }
         // The list of a `<select>` has them all, but the app's own.
-        if self.page_select_open() {
+        if self.select_open() {
             if !event.keystroke.modifiers.platform {
                 self.select_key(event, cx);
                 cx.stop_propagation();
             }
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
-        // It goes to the IME, or comes back as text ([`PageInput`]).
+        let Some(open) = self.open_mut() else { return };
+        // It goes to the IME, or comes back as text (its [`EntityInputHandler`]).
         if open.composing.is_some() || event.prefer_character_input {
             return;
         }
         let keystroke = &event.keystroke;
         let (name, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
-        if let Some(way) = Way::of_key(keystroke) {
-            self.browser_history(match way {
+        if let Some(way) = KeyBindings::of(cx).way(keystroke) {
+            let way = match way {
                 Way::Back => History::Back,
                 Way::Forward => History::Forward,
-            });
+            };
+            self.history(way, cx);
             cx.stop_propagation();
             return;
         }
-        if secondary_modifier(modifiers) && !modifiers.alt && matches!(name, "c" | "x" | "v") {
+        if modifiers.secondary(cx) && !modifiers.alt && matches!(name, "c" | "x" | "v") {
             match name {
                 "v" => self.paste_in_page(cx),
-                name => self.copy_page_selection(name == "x", cx),
+                name => self.copy_selection(name == "x", cx),
             }
             cx.stop_propagation();
             return;
@@ -450,7 +448,7 @@ impl Root {
 
     pub(super) fn page_key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
         let name = &event.keystroke.key;
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let Some(index) = open.held.iter().position(|held| held == name) else {
             return;
         };
@@ -470,16 +468,15 @@ impl Root {
         };
         let text = text.replace("\r\n", "\n");
         if text.len() > MAX_TEXT {
-            self.notice = Some(i18n::text("browser-paste-too-long").into());
-            cx.notify();
+            self.say(i18n::text("browser-paste-too-long").into(), cx);
         } else {
             self.page_text(text, cx);
         }
     }
 
     /// The text selected in the page goes, where it can be changed.
-    pub(super) fn delete_page_selection(&mut self, cx: &mut Context<Self>) {
-        let editable = (self.browser.open())
+    pub(super) fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        let editable = (self.open())
             .and_then(|open| open.caret.as_ref())
             .is_some_and(|caret| caret.editable);
         if editable {
@@ -491,10 +488,10 @@ impl Root {
 
     /// `text` is put in the page, in place of what an IME composes there; empty, that goes.
     fn page_text(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.page_select_open() || self.page_is_held() {
+        if self.select_open() || self.page_is_held() {
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let composing = open.composing.take().is_some();
         if !text.is_empty() {
             self.page_input(Input::Text { text }, cx);
@@ -503,12 +500,16 @@ impl Root {
         }
     }
 
+    fn composing(&self) -> Option<&(String, Range<usize>)> {
+        self.open()?.composing.as_ref()
+    }
+
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     fn page_compose(&mut self, text: &str, selected: Option<Range<usize>>, cx: &mut Context<Self>) {
-        if self.page_select_open() || self.page_is_held() {
+        if self.select_open() || self.page_is_held() {
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         if text.is_empty() && open.composing.is_none() {
             return;
         }
@@ -536,39 +537,16 @@ fn composed(text: &str, selected: Range<usize>) -> Input {
     }
 }
 
-/// What the platform's IME writes into: the page has the text, and here is only what is being composed. It is apart
-/// from [`Root`], which is the terminal's.
-pub(super) struct PageInput {
-    root: WeakEntity<Root>,
-    /// Where the page's cursor was drawn last, by which the IME opens its window.
-    caret: Option<Bounds<Pixels>>,
-}
-
-impl PageInput {
-    pub(super) fn new(root: WeakEntity<Root>) -> Self {
-        Self { root, caret: None }
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn caret_for_test(&self) -> Option<Bounds<Pixels>> {
-        self.caret
-    }
-
-    fn composing(&self, cx: &Context<Self>) -> Option<(String, Range<usize>)> {
-        let root = self.root.upgrade()?;
-        root.read(cx).browser.open()?.composing.clone()
-    }
-}
-
-impl EntityInputHandler for PageInput {
+/// What the platform's IME writes into: the page has the text, and here is only what is being composed.
+impl EntityInputHandler for Browser {
     fn text_for_range(
         &mut self,
         range: Range<usize>,
         adjusted: &mut Option<Range<usize>>,
         _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) -> Option<String> {
-        let (text, _) = self.composing(cx)?;
+        let (text, _) = self.composing()?;
         let units: Vec<u16> = text.encode_utf16().collect();
         let range = range.start.min(units.len())..range.end.min(units.len());
         let text = String::from_utf16_lossy(units.get(range.clone())?);
@@ -576,30 +554,28 @@ impl EntityInputHandler for PageInput {
         Some(text)
     }
 
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, cx: &mut Context<Self>) -> Option<UTF16Selection> {
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
         // Without one, the IME would not know where to open its window.
         Some(UTF16Selection {
-            range: self.composing(cx).map_or(0..0, |(_, selected)| selected),
+            range: self.composing().map_or(0..0, |(_, selected)| selected.clone()),
             reversed: false,
         })
     }
 
-    fn marked_text_range(&self, _: &mut Window, cx: &mut Context<Self>) -> Option<Range<usize>> {
-        let (text, _) = self.composing(cx)?;
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        let (text, _) = self.composing()?;
         Some(0..text.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         // What was composed stays, as in a field of the app's.
-        if let Some((text, _)) = self.composing(cx) {
-            self.root.update(cx, |root, cx| root.page_text(text, cx)).ok();
+        if let Some((text, _)) = self.composing().cloned() {
+            self.page_text(text, cx);
         }
     }
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
-        self.root
-            .update(cx, |root, cx| root.page_text(text.to_owned(), cx))
-            .ok();
+        self.page_text(text.to_owned(), cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -610,9 +586,7 @@ impl EntityInputHandler for PageInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.root
-            .update(cx, |root, cx| root.page_compose(text, selected, cx))
-            .ok();
+        self.page_compose(text, selected, cx);
     }
 
     fn bounds_for_range(
@@ -630,13 +604,10 @@ impl EntityInputHandler for PageInput {
     }
 
     /// Whether an IME is of use: only while the page has a field with the keys, once it told.
-    fn accepts_text_input(&self, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.root.upgrade().is_none_or(|root| {
-            let root = root.read(cx);
-            !root.page_is_held()
-                && (root.browser.open())
-                    .and_then(|open| open.caret.as_ref())
-                    .is_none_or(|caret| caret.editable)
-        })
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        !self.page_is_held()
+            && (self.open())
+                .and_then(|open| open.caret.as_ref())
+                .is_none_or(|caret| caret.editable)
     }
 }

@@ -44,13 +44,14 @@ use super::anim::{
     pinging_dot, spinner,
 };
 use super::conversation_pick::{Kind, TextPicks};
-use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
+use super::detail::{BoxView, COLUMN, FADE, RISE, SlashView, offline_over_box, render_markdown};
 use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
+use super::reading;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
@@ -71,6 +72,7 @@ pub(super) mod bubble;
 #[cfg(feature = "canary")]
 pub(super) mod handoff;
 mod motion;
+pub(super) mod view;
 
 /// Claude Code's effort levels, lowest first, with its own names, and the ids of the texts that say what each does.
 pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
@@ -85,7 +87,7 @@ pub fn render(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     detail.card_picks.forget_drawn();
@@ -140,8 +142,8 @@ pub fn render(
                 .flex_col()
                 .children(background_panel(
                     background_over_box(session, detail, background)
-                        .then(|| render_background(machine, session, detail, view.layers.root, cx)),
-                    super::trial::render_subtasks_over_box(live, background, view.layers.root, cx),
+                        .then(|| render_background(machine, session, detail, view.layers.over, cx)),
+                    super::trial::render_subtasks_over_box(live, background, view.layers.over, cx),
                 ))
                 .children(render_hibernation(machine, session, detail, cx))
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
@@ -393,11 +395,11 @@ fn page_top(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     next_number: usize,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let layer = view.layers.root;
+    let layer = view.layers.over;
     div()
         .flex()
         .flex_col()
@@ -1133,7 +1135,10 @@ fn render_permission(
                     input_stop
                         .button(
                             input_toggle,
-                            Some(act(cx, move |this, _, cx| this.toggle_fold(&input_key, cx))),
+                            Some(act(cx, move |this, _, cx| {
+                                this.toggle_fold(&input_key, cx);
+                                this.composer_shows(cx);
+                            })),
                         )
                         .button_outline(),
                 )
@@ -1700,7 +1705,7 @@ fn render_question(
             let key = format!("preview-{permission_id}-{q}");
             let scroll = picks.scroll_of(key.clone());
             let preview = picks.within(&scroll).mono_block(key, preview);
-            b.child(
+            b.child(reading::left_to_right(
                 div()
                     .id(SharedString::from(format!("preview-{index}-{q}")))
                     .debug_selector(move || format!("question-preview-{q}"))
@@ -1728,7 +1733,7 @@ fn render_question(
                     )
                     .scrollbars()
                     .handle(&scroll),
-            )
+            ))
         })
 }
 
@@ -2631,7 +2636,7 @@ fn render_prompt(
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     toolbar: Toolbar,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -2803,7 +2808,7 @@ fn render_prompt(
                     background_toggle(machine, session, toolbar.subtasks, toolbar.background),
                     |b| {
                         let background_spinner =
-                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
+                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.over);
                         let background_count = session.background.len() + toolbar.subtasks;
                         let tip = i18n::text(if detail.background_open {
                             "composer-background-hide"
@@ -2946,13 +2951,13 @@ fn send_button(
     streaming: bool,
     title: Cow<'static, str>,
     detail: &Detail,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     // Neither grows nor shrinks where the OS asks for less motion (`!reduce`).
     let still = motion_reduced(cx);
     let hovered = stop && detail.send_hovered && !still;
-    let layer = view.layers.root.clone();
+    let layer = view.layers.over.clone();
     let ring = div()
         .id("send-ring-box")
         .absolute()
@@ -3032,15 +3037,15 @@ fn send_title(stop: bool, scheduled: bool, shell: bool) -> Cow<'static, str> {
     })
 }
 
-/// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
-/// again only where that changes it.
+/// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the message box again
+/// only where that changes it.
 fn point_at_send(root: &mut Root, to: bool, cx: &mut Context<Root>) {
     let Some(detail) = root.detail_mut() else {
         return;
     };
     if detail.send_hovered != to {
         detail.send_hovered = to;
-        cx.notify();
+        root.composer_shows(cx);
     }
 }
 
@@ -3487,7 +3492,7 @@ mod send_tests {
         assert!(hovered(cx));
         cx.simulate_keystrokes("a");
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned()),
             "a"
         );
         assert!(hovered(cx), "a key leaves it");
@@ -3507,7 +3512,7 @@ mod chat_box_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, Screen, Sending};
+    use super::super::{Screen, Sending};
     use super::answer_tests::titled;
     use super::*;
 
@@ -3556,7 +3561,7 @@ mod chat_box_tests {
 
     fn type_in(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
         });
     }
 
@@ -3639,7 +3644,10 @@ mod chat_box_tests {
                 serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"}))
                     .expect("a result");
             root.update(cx, |root, cx| {
-                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "r1", "hi"));
                 root.handle_input_result("r1", &failed, cx);
             });
             assert!(bounds(&root, "bubble-failed", cx).is_some(), "{width}");
@@ -3675,18 +3683,26 @@ mod chat_box_tests {
         let (root, cx) = window(&mut app, json!({}));
         assert!(cx.debug_bounds("bubble-unsent").is_none());
         root.update(cx, |root, cx| {
-            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
-            root.sending_inputs
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
+                .push(Sending::for_test(("m1", "s1"), "r1", "first"));
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(Sending::for_test(("m1", "s1"), "r2", "second"));
-            root.clear_inflight_inputs();
+            root.clear_inflight_inputs(cx);
             cx.notify();
         });
         assert!(bounds(&root, "bubble-unsent", cx).is_some());
         cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
         cx.run_until_parked();
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "first");
-            assert_eq!(root.unsent[&("m1".to_owned(), "s1".to_owned())].len(), 1);
+            assert_eq!(root.message_box(cx).read(cx).text(), "first");
+            assert_eq!(
+                root.composer.read(cx).unsent[&("m1".to_owned(), "s1".to_owned())].len(),
+                1
+            );
         });
         assert!(bounds(&root, "bubble-unsent", cx).is_some(), "the second");
         root.update(cx, |root, cx| root.dismiss_unsent(cx));
@@ -3713,19 +3729,24 @@ mod chat_box_tests {
         root.update(cx, |root, cx| {
             let mut sending = Sending::for_test(("m1", "s1"), "r1", "見て");
             sending.attachments = files(&["a", "b"]);
-            root.sending_inputs.push(sending);
-            root.clear_inflight_inputs();
+            root.composer.as_mut(cx).sending_inputs.push(sending);
+            root.clear_inflight_inputs(cx);
             root.detail_mut().expect("the session is open").attachments = files(&["1", "2", "3", "4"]);
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+            root.message_box(cx)
+                .update(cx, |input, cx| input.set_text("書きかけ", cx));
         });
         let put_back = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 root.update(cx, |root, cx| {
                     root.put_back_unsent(window, cx);
                     (
-                        root.inputs[INPUT].read(cx).text().to_owned(),
+                        root.message_box(cx).read(cx).text().to_owned(),
                         root.detail_ref().expect("the session is open").attachments.names(),
-                        root.unsent.get(&key).map(|list| list[0].attachments.names()),
+                        root.composer
+                            .read(cx)
+                            .unsent
+                            .get(&key)
+                            .map(|list| list[0].attachments.names()),
                     )
                 })
             })
@@ -3763,16 +3784,21 @@ mod chat_box_tests {
         assert_eq!(sent["text"], "one");
         assert_eq!(sent.get("via"), None, "the session screen's own, from no plugin");
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert_eq!(root.message_box(cx).read(cx).text(), "");
             let key = ("m1".to_owned(), "s1".to_owned());
-            assert_eq!(root.prompt_histories[&key].entries(), ["one".to_owned()]);
+            assert_eq!(
+                root.composer.read(cx).prompt_histories[&key].entries(),
+                ["one".to_owned()]
+            );
         });
         type_in(&root, "two", cx);
         let send = bounds(&root, "send", cx).expect("the send button is drawn");
         cx.simulate_click(send.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(next()["text"], "two", "sent while the first one's result is awaited");
-        root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.composer.read(cx).sending_inputs.len(), 2)
+        });
     }
 
     // gasho-web's `disabled={offline}`: while the working server is offline, the box is faded, takes nothing typed,
@@ -3785,7 +3811,7 @@ mod chat_box_tests {
             if let Some(detail) = root.detail_mut() {
                 detail.skills = Some(vec![serde_json::from_value(json!({"name": "review"})).unwrap()]);
             }
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/re", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("/re", cx));
         });
         assert!(root.read_with(cx, |root, cx| root.slash_matches(cx).is_some()));
         root.update(cx, |root, cx| {
@@ -3799,9 +3825,9 @@ mod chat_box_tests {
         });
         cx.run_until_parked();
         root.read_with(cx, |root, cx| {
-            assert!(root.inputs[INPUT].read(cx).is_read_only());
+            assert!(root.message_box(cx).read(cx).is_read_only());
             assert!(root.slash_matches(cx).is_none());
-            assert!(root.emoji_matches().is_none());
+            assert!(root.emoji_matches(cx).is_none());
         });
         assert!(
             cx.debug_bounds("composer-bubble").is_none(),
@@ -3826,7 +3852,7 @@ mod chat_box_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         let over = |cx: &mut VisualTestContext| {
-            let field = root.read_with(cx, |root, _| root.inputs[INPUT].clone());
+            let field = root.read_with(cx, |root, cx| root.message_box(cx));
             field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(4.), px(4.))
         };
         let connected = |connected: bool, cx: &mut VisualTestContext| {
@@ -3897,7 +3923,7 @@ mod chat_box_tests {
         });
         let typed = |root: &Entity<Root>, text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 root.sync_slash(cx);
             });
         };
@@ -3905,7 +3931,7 @@ mod chat_box_tests {
             root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_active)
         };
         let text = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
         };
         typed(&root, "/re", cx);
         assert_eq!(chosen(&root, cx), None);
@@ -3998,7 +4024,7 @@ mod chat_box_tests {
                     root.detail_mut().expect("the session is open").skills = Some(vec![
                         serde_json::from_value(json!({"name": "review"})).expect("a skill"),
                     ]);
-                    root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                    root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                     assert_eq!(root.slash_matches(cx).is_some(), listed, "{profile}");
                 }
             });
@@ -4014,7 +4040,7 @@ mod chat_box_tests {
             let (root, cx) = window(&mut app, json!({"profile": profile}));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
+            let placeholder = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned());
             assert_eq!(placeholder, &*i18n::text(asks), "{profile}");
         }
     }
@@ -4067,7 +4093,7 @@ mod chat_box_tests {
     fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 set_session(
                     root,
                     &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
@@ -4076,7 +4102,7 @@ mod chat_box_tests {
                     unreachable!("the tests' window is connected")
                 };
                 live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
-                live.connection_lost();
+                live.connection_lost(cx);
                 let (machine, session) = live.open_session().expect("the session is open");
                 let detail = live.detail.as_ref().expect("the session is open");
                 assert_eq!(detail.waking, None, "no answer comes");
@@ -5128,7 +5154,7 @@ mod details_tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let note = |root: &Root, cx: &App| root.slash_matches(cx).and_then(|m| m.note.map(|n| n.to_string()));
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                 set_machine(root, &json!({}));
                 assert_eq!(
                     note(root, cx).as_deref(),
@@ -5152,14 +5178,14 @@ mod details_tests {
                 let detail = root.detail_mut().expect("the session is open");
                 detail.skills = skills(&["review", "impl-review", "preview"]);
                 detail.skills_error = Some("前に読めなかった".into());
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/rev", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/rev", cx));
                 let shown = root.slash_matches(cx).expect("the list shows");
                 assert_eq!(shown.note, None, "the skills read before are listed");
                 assert_eq!(shown.typed, 3);
                 let found: Vec<_> = shown.found.iter().map(|(s, at)| (s.name.as_str(), *at)).collect();
                 assert_eq!(found, [("review", 0), ("impl-review", 5)]);
                 // "view" is only in the middle of their names.
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/view", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/view", cx));
                 assert_eq!(root.slash_matches(cx), None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -5180,7 +5206,7 @@ mod details_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
         });
         let shown = |cx: &mut VisualTestContext| {
             cx.executor().advance_clock(Duration::from_secs(1));
@@ -5192,7 +5218,7 @@ mod details_tests {
             window.focus(&root.read(cx).focus(INPUT, cx), cx);
             // The tests' root is not told of what is typed, as `Root::new`'s is.
             root.update(cx, |root, cx| {
-                let input = root.inputs[INPUT].clone();
+                let input = root.message_box(cx);
                 cx.subscribe_in(&input, window, |root, _, event, window, cx| {
                     root.input_event(INPUT, event, window, cx)
                 })
@@ -5229,7 +5255,7 @@ mod details_tests {
         let (root, cx) = window(&mut app, json!({"features": ["files"]}));
         let typed = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -5261,7 +5287,7 @@ mod details_tests {
                 let skill = json!({"name": "review", "description": description});
                 root.detail_mut().expect("the session is open").skills =
                     Some(vec![serde_json::from_value(skill).expect("a skill")]);
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                 cx.notify();
             });
         });
@@ -5283,7 +5309,7 @@ mod details_tests {
         let (root, cx) = window(&mut app, json!({}));
         let over = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -5362,7 +5388,7 @@ mod details_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"features": ["files"]}));
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("!ls", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("!ls", cx));
         });
         drop_files(&root, "shell", &[("a.txt", b"a".to_vec())], cx);
         root.update(cx, |root, cx| {
@@ -5373,7 +5399,7 @@ mod details_tests {
             root.read_with(cx, |root, cx| {
                 let detail = root.detail_ref().expect("the session is open");
                 let why = detail.attach_error.as_ref().map(|why| why.to_string());
-                let text = root.inputs[INPUT].read(cx).text().to_owned();
+                let text = root.message_box(cx).read(cx).text().to_owned();
                 (text, detail.attachments.names(), why)
             })
         };
@@ -5504,3 +5530,5 @@ mod handoff_tests;
 mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;

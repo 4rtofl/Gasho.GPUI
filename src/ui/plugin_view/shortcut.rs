@@ -15,7 +15,7 @@ use gpui::{App, Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers,
 
 use super::super::focus_ring::{GONE_AFTER, REPEATS_UNSAID};
 use super::super::plugin_tree_view::Act;
-use super::super::{INPUT, Root, Screen};
+use super::super::{Root, Screen};
 use super::detail_shown;
 use super::view::PluginView;
 
@@ -138,7 +138,7 @@ impl PluginView {
         let (Some(holding), Some(tree)) = (self.holding.take(), self.tree.clone()) else {
             return;
         };
-        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(self.detail()));
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(self.detail(), cx));
         if let Some(id) = tree.node_of(&holding.of).filter(|_| !covered) {
             self.act(&tree, Act::Press(id, None), cx);
         }
@@ -269,7 +269,7 @@ impl Root {
             })
         };
         let in_dialog =
-            || (views.with_dialog()).is_some_and(|(view, _)| !self.is_over_plugin_view(view.read(cx).detail()));
+            || (views.with_dialog()).is_some_and(|(view, _)| !self.is_over_plugin_view(view.read(cx).detail(), cx));
         match key {
             "Enter" | " " | "Escape" if in_dialog() => true,
             "Enter" => in_picker(),
@@ -281,7 +281,7 @@ impl Root {
     /// has not: it is typed in by the keys that press no button.
     pub(super) fn types_in_field(&self, window: &Window, cx: &App) -> bool {
         let left = || {
-            let input = self.inputs[INPUT].read(cx);
+            let input = self.message_box(cx).read(cx);
             self.detail_ref().is_some_and(|detail| detail.left_box)
                 && input.focus_handle(cx).is_focused(window)
                 && !input.is_composing()
@@ -296,9 +296,9 @@ impl Root {
         };
         let views = &live.plugin_views;
         if self.types_in_field(window, cx)
-            || self.is_over_plugin_view(detail_shown(live))
+            || self.is_over_plugin_view(detail_shown(live, cx), cx)
             || (self.detail_ref().is_some_and(|detail| detail.viewing()) && !views.dialogs.is_open())
-            || self.terminal_focused(window)
+            || self.keys_go_out(window, cx)
             || (views.all()).any(|view| view.read(cx).kept.open.borrow().is_some())
         {
             return false;
@@ -307,7 +307,7 @@ impl Root {
         let presses = matches!(key, "Enter" | " ");
         let around = window.focused(cx).is_none_or(|focused| {
             focused == self.focus
-                || self.plugins.grid.detail_focus.as_ref() == Some(&focused)
+                || self.plugins_page(cx).grid.detail_focus.as_ref() == Some(&focused)
                 || views.bubble.around() == Some(&focused)
                 || (views.all().map(|view| view.read(cx))).any(|view| view.is_around(&focused, window))
         });
@@ -321,7 +321,7 @@ impl Root {
         };
         let views = &live.plugin_views;
         let mut found = Vec::new();
-        for view in views.placed(detail_shown(live), cx) {
+        for view in views.placed(detail_shown(live, cx), cx) {
             found.extend(view.read(cx).buttons_of(key).into_iter().map(|id| (view.clone(), id)));
         }
         let [(view, id)] = found.as_slice() else { return None };

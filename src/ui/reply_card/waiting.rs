@@ -115,8 +115,7 @@ fn redrawn_when_resized(scroll: ScrollHandle, drawn: Size<Pixels>, cx: &Context<
         move |_, _, cx| {
             if scroll.bounds().size != drawn {
                 cx.defer(move |cx| {
-                    root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()))
-                        .ok();
+                    root.update(cx, |root, cx| root.redraw_conversation(cx)).ok();
                 });
             }
         },

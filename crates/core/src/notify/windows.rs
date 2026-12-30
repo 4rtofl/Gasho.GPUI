@@ -32,7 +32,7 @@ use windows::core::{
 };
 use windows_registry::CURRENT_USER;
 
-use super::{Clicked, Notice};
+use super::{Clicked, Notice, Press};
 use crate::{app_icon, edition};
 
 const ACTIVATOR: GUID = GUID::from_u128(edition::TOAST_ACTIVATOR);
@@ -100,7 +100,7 @@ impl Desktop {
                     ),
                     Message::Pressed(id) => {
                         if let Some((_, clicked)) = held.take(&id) {
-                            clicked();
+                            clicked(Press::default());
                         }
                     }
                 }

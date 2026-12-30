@@ -173,15 +173,15 @@ fn laid_out(el: impl IntoElement, triggers: &Triggers, key: String) -> Div {
 /// A working server's section of the one list: its name and its 「＋」, its rows, what is asked before something is
 /// done, and what was done or went wrong.
 pub(super) fn render_machine(
-    root: &Root,
     live: &Live,
+    accounts: &Accounts,
     m: &MachineInfo,
     online: bool,
     layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
     let manages = m.can_manage_accounts;
-    let rows = root.accounts.machines.get(&m.id);
+    let rows = accounts.machines.get(&m.id);
     let offline = !m.connected || !online;
     // One thing at a time: the rest waits (gasho-web's `busy`).
     let pending = rows.and_then(|rows| {
@@ -195,7 +195,7 @@ pub(super) fn render_machine(
         }
         _ => None,
     });
-    let triggers = &root.accounts.triggers;
+    let triggers = &accounts.triggers;
     let list = listed(m);
     let usage = m.can_read_account_usage;
     let agy_usage = m.can_read_antigravity_usage;
@@ -204,7 +204,7 @@ pub(super) fn render_machine(
         let enabled = !offline;
         let key = trigger_key(&m.id, None);
         let machine = m.id.clone();
-        let focus = root.accounts.stops.get(format!("{}/add", m.id), cx);
+        let focus = accounts.stops.get(format!("{}/add", m.id), cx);
         laid_out(
             focusable(
                 small_button(
@@ -259,7 +259,7 @@ pub(super) fn render_machine(
                     .then(|| usage_note(live.machines.usage_of(&m.id, l.agent, Some(&l.account.id)), l.agent))
                     .flatten();
                 let busy = busy_row == Some((l.agent, l.account.id.as_str()));
-                render_row(m, l, usage, disabled, busy, triggers, &root.accounts.stops, layer, cx)
+                render_row(m, l, usage, disabled, busy, triggers, &accounts.stops, layer, cx)
             }))
             .into_any_element()
     };
@@ -304,7 +304,7 @@ pub(super) fn render_machine(
         )
         .child(body)
         .when_some(asking, |b, (agent, op)| {
-            b.child(render_asking(m, &machine_id, agent, op, &root.accounts.stops, cx))
+            b.child(render_asking(m, &machine_id, agent, op, &accounts.stops, cx))
         })
         .children(notices.into_iter().map(|notice| {
             let (text, color) = match notice {
@@ -359,21 +359,21 @@ fn state_only(m: &MachineInfo) -> Div {
 /// its plan alone: 「使えます」 tells nothing here).
 fn about(l: &Listed<'_>) -> String {
     let a = l.account;
-    [
-        Some(l.provider.name().into_owned()),
-        if l.provider == Provider::Api {
-            a.api.as_ref().map(|api| api.model.clone())
-        } else {
-            plan_label(a.plan.as_deref())
-        },
-        (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
-            .then(|| "CVP".to_owned()),
-        (a.status != "available").then(|| status_label(&a.status).into_owned()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+    i18n::in_a_row(
+        [
+            Some(l.provider.name().into_owned()),
+            if l.provider == Provider::Api {
+                a.api.as_ref().map(|api| api.model.clone())
+            } else {
+                plan_label(a.plan.as_deref())
+            },
+            (gasho_gpui::trial::CVP_MODEL_LABEL && l.provider == Provider::Claude && a.cvp == Some(true))
+                .then(|| "CVP".to_owned()),
+            (a.status != "available").then(|| status_label(&a.status).into_owned()),
+        ]
+        .into_iter()
+        .flatten(),
+    )
 }
 
 /// A row: the kind's mark, the account's name and 「既定」, its kind and plan (an API connection: its model), its
@@ -495,8 +495,10 @@ fn render_row(
                         }),
                 )
                 .child(
+                    // On more lines where the language says the state at length, beside the button to log in.
                     small_note(sub)
-                        .truncate()
+                        .line_clamp(3)
+                        .text_ellipsis()
                         .when(logged_out, |b| b.text_color(rgb(AMBER_400))),
                 )
                 .children(usage),
@@ -620,7 +622,7 @@ impl Root {
         offset: f32,
         cx: &mut Context<Self>,
     ) {
-        let Some(bounds) = self.accounts.triggers.borrow().get(key).copied() else {
+        let Some(bounds) = self.accounts_page(cx).triggers.borrow().get(key).copied() else {
             return;
         };
         self.open_menu_anchored(
@@ -712,12 +714,15 @@ impl Root {
         name: &str,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
-        for row in rows.values_mut() {
-            row.notice = None;
-        }
-        rows.entry(agent).or_default().notice = Some(Ok(i18n::text_with("accounts-added", [("name", name.into())])));
-        cx.notify();
+        self.change_accounts(cx, |accounts| {
+            let rows = accounts.machines.entry(machine.to_owned()).or_default();
+            for row in rows.values_mut() {
+                row.notice = None;
+            }
+            rows.entry(agent).or_default().notice =
+                Some(Ok(i18n::text_with("accounts-added", [("name", name.into())])));
+        });
+        self.accounts_changed(cx);
     }
 }
 

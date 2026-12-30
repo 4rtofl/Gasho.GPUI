@@ -10,7 +10,7 @@
 use crate::ui::theme::{AMBER, AMBER_400, RED_400, alpha, rgb};
 use std::borrow::Cow;
 
-use gasho_gpui::i18n;
+use gasho_gpui::i18n::{self, grouped};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
     LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
@@ -51,11 +51,13 @@ pub struct Room {
 }
 
 /// What the footer is drawn for.
-pub struct FooterView {
+pub struct FooterView<'a> {
     pub popover: Option<Popover>,
     /// The window is narrow: the footer is a phone's (gasho-web's below `DESKTOP`).
     pub phone: bool,
     pub room: Room,
+    /// This device's name, as it is signed in.
+    pub device: &'a str,
 }
 
 /// The footer's height, and its words' size (`h-7 text-[11.5px]`, a phone's `h-9 text-[13px]`).
@@ -182,7 +184,7 @@ fn connection_text(connected: bool, device: &str) -> String {
     if device.is_empty() {
         state.into()
     } else {
-        format!("{state} · {device}")
+        i18n::in_a_row([&state, device])
     }
 }
 
@@ -237,7 +239,7 @@ pub fn render(
     live: &Live,
     machine: &MachineInfo,
     session: &SessionInfo,
-    view: &FooterView,
+    view: &FooterView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let now = now_ms();
@@ -245,7 +247,7 @@ pub fn render(
     let wide = |from: f32| !phone && view.room.width >= from;
     let open = view.popover == Some(Popover::Usage);
     let connected = matches!(live.link, Link::Online);
-    let device = live.connected.me.name.clone();
+    let device = view.device.to_owned();
     let memory = machine
         .connected
         .then(|| live.machines.memory.get(&machine.id))
@@ -586,7 +588,7 @@ fn render_details(
     machine: &MachineInfo,
     session: &SessionInfo,
     limits: &Limits,
-    view: &FooterView,
+    view: &FooterView<'_>,
     now: f64,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -612,7 +614,7 @@ fn render_details(
             .tw_text_xs()
             .text_color(MUTED_FG())
             .child(dot(connected))
-            .child(connection_text(connected, &live.connected.me.name))
+            .child(connection_text(connected, view.device))
     });
     let memory_part = memory.map(|memory| {
         let percent = memory_percent(memory);
@@ -633,8 +635,8 @@ fn render_details(
             .child(small(i18n::text_with(
                 "usage-context-tokens",
                 [
-                    ("used", group_digits(context.used).into()),
-                    ("size", group_digits(context.size).into()),
+                    ("used", grouped(context.used).into()),
+                    ("size", grouped(context.size).into()),
                 ],
             )))
             .child(small(told("usage-from-reply", context.at, now)))
@@ -756,7 +758,7 @@ fn claude_limits(
                     .items_start()
                     .justify_between()
                     .gap_2()
-                    .child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
+                    .child(div().min_w_0().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
                     .when(notes.reread, |b| {
                         b.child(
                             div()
@@ -792,19 +794,6 @@ fn claude_limits(
             )
         })
         .when(!machine.connected, |b| b.child(small(i18n::text("usage-offline"))))
-}
-
-/// "64,000".
-fn group_digits(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]

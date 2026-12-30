@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -16,24 +17,80 @@ use gasho_gpui::state::{CommandResult, FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
+use super::super::browser_panel::{self, Browser};
 use super::super::conversation_pick::TextPicks;
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::dock_panel::{self, DockView};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, language, modal, themes};
+use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
+use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Launcher, Live, Root, Route, SidePanel, SidebarState, browser_panel, composer, dialogs, dock_panel,
-    question_bubble, rerouted as rerouted_note, scheduled, slash_commands, touch, week_pace,
+    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
+    scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
 };
+
+/// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
+/// settings, the place of the island over the conversation (header-island, as are those that follow).
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    match view.island {
+        Some(spot) => header::island::place(live, spot).into_any_element(),
+        None => header::render(live, detail, view, width, cx).into_any_element(),
+    }
+}
+
+/// Whether the header is always there, as an island: nothing hides it.
+pub(in crate::ui) fn header_stays(root: &Root) -> bool {
+    root.island.on
+}
+
+/// How much of the conversation's top is under the header, in px.
+pub(in crate::ui) fn header_over_conversation(root: &Root) -> f32 {
+    header::island::over_conversation(root)
+}
+
+/// [`Root`] is drawn again, and lays out again where the header goes.
+pub(in crate::ui) fn header_drawn(root: &Root) {
+    if let Some(spot) = root.island.spot() {
+        spot.forget();
+    }
+}
+
+/// [`Root`] was told to be drawn again: so is the header it does not draw.
+pub(in crate::ui) fn follow_header(root: &mut Root, cx: &mut Context<Root>) {
+    header::island::follow(root, cx);
+}
+
+/// The header [`Root`] does not draw, over it.
+pub(in crate::ui) fn header_layer(root: &Root) -> Option<AnyElement> {
+    header::island::layer(root)
+}
+
+/// Whether the keys are in it.
+pub(in crate::ui) fn header_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    header::island::focused(root, window, cx)
+}
+
+/// Esc in it, or in one of its lists: true where it closed something.
+pub(in crate::ui) fn escape_header(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_island(window, cx)
+}
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -75,10 +132,15 @@ pub(in crate::ui) fn tab_bubble(
     Some(question_bubble::in_tab(&live.question_bubbles, page, machine, session_id, cx).into_any_element())
 }
 
+/// The bindings of the keys [`take_keys`] takes.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    shortcuts::key_bindings()
+}
+
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
 /// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shell.capture_key_down(window.listener_for(root, Root::shortcut_key_down))
+    shortcuts::take_keys(shell, root, window)
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
@@ -114,21 +176,21 @@ pub(in crate::ui) fn register_repos(root: &mut Root, _: &mut Window, cx: &mut Co
     root.show_add_repo(cx);
 }
 
-pub(in crate::ui) fn sidebar_panel_open(state: &SidebarState) -> bool {
+pub(in crate::ui) fn sidebar_panel_open(state: &SidebarView) -> bool {
     state.add_repo.is_open()
 }
 
-pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
+pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarView) {
     state.add_repo.close();
 }
 
 /// The panel that opened in the place of what was opened from `opener` gives the keys back there: whether it is open.
-pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarState, opener: &FocusHandle) -> bool {
+pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarView, opener: &FocusHandle) -> bool {
     state.add_repo.opened_from(opener)
 }
 
 /// The field a trial feature's panel in the sidebar has.
-pub(in crate::ui) fn sidebar_field(state: &SidebarState) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn sidebar_field(state: &SidebarView) -> Option<&Entity<TextInput>> {
     state.add_repo.field()
 }
 
@@ -139,12 +201,12 @@ pub(in crate::ui) fn no_repos(live: &Live, collapsed: bool, cx: &Context<Root>) 
 
 /// `body`, a part of the list of the repository in the folder `folder` of `machine`: lit from `top` down while that is
 /// the one registered last.
-pub(in crate::ui) fn lit_repo(state: &SidebarState, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
+pub(in crate::ui) fn lit_repo(state: &SidebarView, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
     add_repo::lit(state, machine, folder, top, body)
 }
 
 /// Last in the list, which scrolls in `scroll`: scrolls it to the repository lit.
-pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
+pub(in crate::ui) fn lit_repo_in_view(state: &SidebarView, scroll: &ScrollHandle) -> Option<AnyElement> {
     add_repo::lit_in_view(state, scroll)
 }
 
@@ -166,8 +228,8 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
 
 /// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
 /// that follow)…
-pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
-    encoding::asked(root)
+pub(in crate::ui) fn file_encoding(root: &Root, cx: &App) -> Option<String> {
+    encoding::asked(root, cx)
 }
 
 /// …whether the open session's working server takes one…
@@ -176,13 +238,13 @@ pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
 }
 
 /// …the one an image of a reply is asked for in…
-pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
-    encoding::of_reply_file(live)
+pub(in crate::ui) fn reply_file_encoding(root: &Root, key: &FileKey, cx: &App) -> Option<String> {
+    encoding::of_reply_file(root, key, cx)
 }
 
 /// …whether the file is read again, as its working server comes back, only once it says it takes one…
-pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
-    encoding::awaited(root)
+pub(in crate::ui) fn file_encodings_awaited(root: &Root, cx: &App) -> bool {
+    encoding::awaited(root, cx)
 }
 
 /// …which it now says…
@@ -263,11 +325,6 @@ pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeM
     themes::in_use(root.picked_theme, plugins).values()
 }
 
-/// Whether a theme's `values` are a light one's: Light's.
-pub(in crate::ui) fn is_light(values: &BTreeMap<String, String>) -> bool {
-    values.get("color-scheme").is_some_and(|scheme| scheme == "light")
-}
-
 /// The card to pick it in 設定 › 表示, which is found by these words too.
 pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
     Some(themes::card(page, cx))
@@ -306,8 +363,17 @@ pub(in crate::ui) fn language_words() -> String {
     language::words()
 }
 
-pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
-    language::field(root)
+/// The card in 設定 › 表示 that makes the header an island, which is found by these words too.
+pub(in crate::ui) fn island_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(island::card(page, cx))
+}
+
+pub(in crate::ui) fn island_words() -> String {
+    island::words()
+}
+
+pub(in crate::ui) fn language_field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
+    language::field(root, cx)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
@@ -318,11 +384,12 @@ pub(in crate::ui) fn item_tiles(
     look: &SidebarLook,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    (root.sidebar.item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
+    (root.sidebar_view.read(cx).item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
 }
 
-pub(in crate::ui) fn shows_item_tiles(sidebar: &SidebarState) -> bool {
-    sidebar.item_tiles && (sidebar.narrow || !sidebar.collapsed)
+pub(in crate::ui) fn shows_item_tiles(root: &Root, cx: &App) -> bool {
+    let place = &root.sidebar;
+    root.sidebar_view.read(cx).item_tiles && (place.narrow || !place.collapsed)
 }
 
 /// …which the keys come to: the focus of each on screen, in their order…
@@ -344,17 +411,11 @@ pub(in crate::ui) fn tab_item_tiles(root: &Root, back: bool, window: &mut Window
 /// gasho-hub's: each card says where.
 pub(in crate::ui) const ITEM_LOOK: bool = true;
 
-pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
+pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
 }
 
-/// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
-/// 4rtofl/Gasho.Epic#1554), where it is for this device.
-pub(in crate::ui) fn browser_button(panel: &SidePanel, cx: &Context<Root>) -> Option<AnyElement> {
-    browser_panel::offered().then(|| browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
-}
-
-/// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.
+/// How wide the panel open is at the most (integrated-browser, 4rtofl/Gasho.Epic#1554): a page has more to show than the rest, and has what the conversation leaves.
 pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
     if root.browser_shown() {
         f32::INFINITY
@@ -370,13 +431,13 @@ pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
 }
 
 /// Whether the panel beside the conversation takes its place.
-pub(in crate::ui) fn panel_is_full(root: &Root) -> bool {
-    root.browser_shown() && root.browser.is_full()
+pub(in crate::ui) fn panel_is_full(root: &Root, dock: &DockView, cx: &App) -> bool {
+    root.browser_shown() && dock.browser.read(cx).is_full()
 }
 
 /// Whether the panel lies over the conversation, and over what the conversation has over itself.
-pub(in crate::ui) fn panel_over_conversation(root: &Root) -> bool {
-    root.browser_shown() && root.dock_layout(root.room()).is_some_and(|dock| dock.overlay)
+pub(in crate::ui) fn panel_over_conversation(root: &Root, cx: &App) -> bool {
+    root.browser_shown() && root.dock_layout(root.room(), cx).is_some_and(|dock| dock.overlay)
 }
 
 /// Whether the panel alone in a narrow window has a bar of its own in place of the top bar.
@@ -385,8 +446,8 @@ pub(in crate::ui) fn panel_has_bar(root: &Root) -> bool {
 }
 
 /// The field of the browser's address, while it is written.
-pub(in crate::ui) fn panel_field(root: &Root) -> Option<&Entity<TextInput>> {
-    root.browser_field()
+pub(in crate::ui) fn panel_field<'a>(root: &Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+    root.browser_field(cx)
 }
 
 pub(in crate::ui) fn panel_keeps_focus(root: &Root, window: &Window, cx: &App) -> bool {
@@ -394,8 +455,8 @@ pub(in crate::ui) fn panel_keeps_focus(root: &Root, window: &Window, cx: &App) -
 }
 
 /// Whether the keys go to the browser's page.
-pub(in crate::ui) fn page_focused(root: &Root, window: &Window) -> bool {
-    root.page_focused(window)
+pub(in crate::ui) fn page_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    root.page_focused(window, cx)
 }
 
 /// Esc in the browser's bars, before it closes the panel; whether it did anything.
@@ -404,9 +465,9 @@ pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut
 }
 
 /// How much wider the panel is than it was given: the stack of the comments is beside the page.
-pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
+pub(in crate::ui) fn panel_extra(root: &Root, dock: &DockView, cx: &App) -> f32 {
     if root.browser_shown() {
-        root.browser.beside_page()
+        dock.browser.read(cx).beside_page()
     } else {
         0.
     }
@@ -415,39 +476,32 @@ pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
 /// Whether a comment on a page is written and not sent, in whichever session: they are in memory alone.
 #[cfg(not(target_family = "wasm"))]
 pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
-    root.comments_written(cx)
+    root.browser(cx).read(cx).comments_written(cx)
 }
 
 /// What was written is forgotten, of every session: the comments on pages too.
-pub(in crate::ui) fn forget_comments(root: &mut Root, cx: &mut Context<Root>) {
-    root.forget_all_comments(cx);
+pub(in crate::ui) fn forget_comments(root: &Root, cx: &mut App) {
+    root.browser(cx).update(cx, Browser::forget_all_comments);
 }
 
-/// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of
-/// comments on a page, which are in their stack until then.
+/// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now, or it is told of no more:
+/// the conversation shows it (`sent`), or one sent after it; whether it was of comments on a page, which are in their
+/// stack until then.
 pub(in crate::ui) fn input_answered(
-    root: &mut Root,
+    root: &Root,
     key: &(String, String),
     request: &str,
     sent: bool,
-    cx: &mut Context<Root>,
+    cx: &mut App,
 ) -> bool {
-    let of_page = root.comments_answered(key, request, sent);
-    if of_page {
-        root.comments_changed(cx);
-    }
-    of_page
-}
-
-/// The message `request`, whose result was lost, is told of no more: the conversation shows it (`sent`), or one sent
-/// after it.
-pub(in crate::ui) fn input_settled(root: &mut Root, key: &(String, String), request: &str, sent: bool) {
-    root.comments_settled(key, request, sent);
+    root.browser(cx)
+        .update(cx, |browser, cx| browser.comments_answered(key, request, sent, cx))
 }
 
 /// The result of the message `request` was lost with the connection.
-pub(in crate::ui) fn input_lost(root: &mut Root, key: &(String, String), request: &str) {
-    root.comments_lost(key, request);
+pub(in crate::ui) fn input_lost(root: &Root, key: &(String, String), request: &str, cx: &mut App) {
+    root.browser(cx)
+        .update(cx, |browser, cx| browser.comments_lost(key, request, cx));
 }
 
 /// The message of comments was refused, as `result` says.
@@ -512,18 +566,13 @@ pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<
     settings.orchestration.fields()
 }
 
-/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
-/// window is about to be drawn.
+/// …and a candidate of a role dragged there, once the window is left, and at Esc (whether one was dragged).
 pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
     root.release_candidate(cx);
 }
 
 pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
     root.cancel_candidate_drag(cx)
-}
-
-pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
-    root.candidates_sorting_frame(window, cx);
 }
 
 /// At the top of the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who
@@ -594,8 +643,8 @@ pub(in crate::ui) fn tab_settings_modal(
     root.tab_settings_modal(back, window, cx)
 }
 
-pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    modal::render(root, live, cx)
+pub(in crate::ui) fn settings_modal(root: &Root, page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, page, cx)
 }
 
 /// Among them, what the agents' new sessions start with is in one category…

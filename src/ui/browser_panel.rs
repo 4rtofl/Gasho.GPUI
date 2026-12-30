@@ -5,12 +5,18 @@
 //! The IntegratedBrowser beside the conversation (4rtofl/Gasho.Epic#1554): the browser of the session, which runs on its
 //! working server, seen and used in the side panel. Gasho Canary's alone (docs/canary.md).
 //!
-//! This module opens the view on it and keeps what gasho-hub tells of it; `look` draws the panel, and `page` the page
-//! itself and what is done in it. Where a place of the window is in the page is told by [`Root::browser_space`] alone.
+//! It is a view of its own in the panel ([`super::dock_panel::DockView`]), as a terminal is ([`super::terminal::Panel`]):
+//! what comes of the page draws it, and neither the conversation nor the sidebar. This module keeps what gasho-hub tells
+//! of it; `host` is what [`Root`] does for it, `look` draws the panel, and `page` the page itself and what is done in it.
+//! Where a place of the window is in the page is told by [`Browser::space`] alone.
 //!
 //! The comments on the page's elements (4rtofl/Gasho.GPUI#817) are in `pick`, which finds the element under the mouse,
-//! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `sent` draws those sent, in the
-//! conversation. `attach` puts the page's image in the message box, and `console` shows its Console.
+//! `comments`, which keeps them, and `bubble` and `stack`, which draw them; `post` is what [`Root`] does for them, and
+//! `sent` draws those sent, in the conversation. `attach` puts the page's image in the message box, and `console` shows
+//! its Console.
+//!
+//! [`Root`] calls it, and it asks [`Root`] for what is the window's (to send, to close the panel, to say something) by
+//! [`Browser::ask`] alone: once what goes on now is done, in the order asked.
 
 mod attach;
 mod bubble;
@@ -18,9 +24,11 @@ mod bubble;
 mod comment_tests;
 mod comments;
 mod console;
+mod host;
 mod look;
 mod page;
 mod pick;
+mod post;
 mod select;
 pub(super) mod sent;
 mod stack;
@@ -29,6 +37,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,20 +48,18 @@ use gasho_gpui::browser::{
 };
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::state::HubToClient;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task,
-    Window, WindowVisibility, prelude::*,
+    App, Bounds, ClipboardItem, Context, Empty, Entity, FocusHandle, Focusable, Pixels, Render, RenderImage,
+    ScrollHandle, SharedString, Task, WeakEntity, Window, WindowVisibility, prelude::*,
 };
 use web_time::Instant;
 
-use super::dialogs::{BrowserData, Dialog};
+use super::Root;
 use super::input::{InputEvent, Placeholder, TextInput};
-use super::{Link, Root, Screen, SidePanel};
 use comments::Comments;
 use console::Console;
-pub(super) use look::{header_button, render};
-use page::PageInput;
+use host::Around;
 use pick::Pick;
 
 /// Whether the browser is for this device: not for one used by touch, an iPhone, whose screens have none
@@ -68,8 +75,6 @@ const ANSWERED: Duration = Duration::from_secs(5);
 /// How long the pages opened of late wait to be written: a page can change its title without end, and those that come
 /// meanwhile are written at once.
 const KEPT: Duration = Duration::from_secs(1);
-/// How long the data is waited to be cleared.
-const CLEARED: Duration = Duration::from_secs(30);
 /// The text of what was asked and not answered.
 const NO_ANSWER: &str = "common-no-reply";
 
@@ -86,12 +91,19 @@ enum BarMenu {
 }
 
 pub(super) struct Browser {
+    root: WeakEntity<Root>,
     /// The session whose browser the view is on.
     of: Option<Of>,
     view: View,
     /// Where the page goes in the window as it was last laid out, and the scale of its screen.
     area: Option<(Bounds<Pixels>, f32)>,
     window_hidden: bool,
+    /// An image or a file is open over the whole window, as it was drawn last.
+    under_viewer: bool,
+    /// The working server could not open a browser, as it was drawn last.
+    unavailable: bool,
+    /// The whole panel's width as it was drawn last, with what it has beside the page.
+    panel_width: f32,
     width: PageWidth,
     /// The panel takes the conversation's place.
     full: bool,
@@ -109,17 +121,21 @@ pub(super) struct Browser {
     /// The whole panel, and the page in it.
     panel: FocusHandle,
     focus: FocusHandle,
-    page: Entity<PageInput>,
+    /// Where the page's cursor was drawn last, by which the IME opens its window.
+    caret: Option<Bounds<Pixels>>,
     /// The page takes the keys as it is drawn next.
     focus_page: bool,
     /// The sessions left with their browser beside them: it comes back as they do.
-    left: HashSet<Of>,
-    recent: Vec<Recent>,
+    left_open: HashSet<Of>,
     comments: Comments,
     console: Console,
+    recent: Vec<Recent>,
+    /// The file they are kept in.
+    recent_at: Option<PathBuf>,
     keeper: Arc<Keeper>,
     /// They are to be written in a while.
     keeping: bool,
+    next_request: u64,
 }
 
 /// The view on the browser.
@@ -241,11 +257,10 @@ impl Open {
 }
 
 impl Browser {
-    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+    pub(super) fn new(root: WeakEntity<Root>, cx: &mut Context<Self>) -> Self {
         let address = cx.new(|cx| TextInput::new(false, "", Placeholder::Text("browser-address-hint"), cx).address());
-        cx.subscribe(&address, |root, _, event, cx| root.browser_address_event(event, cx))
+        cx.subscribe(&address, |browser, _, event, cx| browser.address_event(event, cx))
             .detach();
-        let root = cx.weak_entity();
         let keeper = Arc::<Keeper>::default();
         let last = keeper.clone();
         // The app's, not the window's: the window may be gone by then, and its state with it.
@@ -255,10 +270,14 @@ impl Browser {
         })
         .detach();
         Self {
+            root,
             of: None,
             view: View::Waiting,
             area: None,
             window_hidden: false,
+            under_viewer: false,
+            unavailable: false,
+            panel_width: 0.,
             width: PageWidth::default(),
             full: false,
             address,
@@ -271,29 +290,44 @@ impl Browser {
             tabs_scroll: ScrollHandle::new(),
             panel: cx.focus_handle(),
             focus: cx.focus_handle(),
-            page: cx.new(|_| PageInput::new(root)),
+            caret: None,
             focus_page: false,
-            left: HashSet::new(),
-            recent: Vec::new(),
+            left_open: HashSet::new(),
             comments: Comments::new(cx),
             console: Console::default(),
+            recent: Vec::new(),
+            recent_at: None,
             keeper,
             keeping: false,
+            next_request: 0,
         }
     }
 
-    /// 「即時投稿」 is as it was left.
-    pub(super) fn posts_at_once(&mut self, on: bool) {
-        self.comments.post_now = on;
+    /// Has `act` done by [`Root`] once what goes on now is done, in the order asked: it may be [`Root`] that calls.
+    fn ask(&self, cx: &mut App, act: impl FnOnce(&mut Root, &mut Context<Root>) + 'static) {
+        let root = self.root.clone();
+        cx.defer(move |cx| {
+            root.update(cx, act).ok();
+        });
     }
 
-    /// How much wider the panel is with the stack of the comments than without.
-    pub(super) fn beside_page(&self) -> f32 {
-        if self.comments.shown { stack::WIDTH } else { 0. }
+    fn send(&self, request: Request, cx: &mut App) {
+        self.ask(cx, move |root, _| {
+            root.browser_send(request);
+        });
     }
 
-    pub(super) fn is_full(&self) -> bool {
-        self.full
+    /// Says `text` over the window.
+    fn say(&self, text: SharedString, cx: &mut App) {
+        self.ask(cx, move |root, cx| {
+            root.notice = Some(text);
+            cx.notify();
+        });
+    }
+
+    fn request_id(&mut self) -> String {
+        self.next_request += 1;
+        format!("browser-{}", self.next_request)
     }
 
     fn open(&self) -> Option<&Open> {
@@ -329,25 +363,43 @@ fn write_recent(keeper: &Keeper) {
     }
 }
 
-impl Root {
-    /// Reads the pages opened of late, kept beside the settings.
-    pub(super) fn read_recent_pages(&mut self) {
-        if let Ok(path) = &self.path {
-            self.browser.recent = recent::load(&recent::path(path));
-        }
+impl Render for Browser {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, target_os = "linux"))]
+        super::parts::drawn::count(cx.entity_id());
+        let Some(around) = self.root.upgrade().map(|root| Around::of(root.read(cx), self)) else {
+            return Empty.into_any_element();
+        };
+        self.under_viewer = around.viewing;
+        self.unavailable = around.unavailable.is_some();
+        self.panel_width = around.width;
+        self.comments.sends_by_ctrl_enter(around.ctrl_enter_send, cx);
+        self.sync_seen(cx);
+        self.sync_focus(window, cx);
+        look::render(self, &around, cx)
+    }
+}
+
+/// The pages opened of late.
+impl Browser {
+    /// Reads them, kept beside the settings at `config`.
+    pub(super) fn read_recent(&mut self, config: &Path) {
+        let path = recent::path(config);
+        self.recent = recent::load(&path);
+        self.recent_at = Some(path);
     }
 
     /// Writes them, off the window's thread and in a while; at once as the app quits.
-    fn keep_recent_pages(&mut self, cx: &mut Context<Self>) {
-        let Ok(path) = &self.path else { return };
-        let keeper = self.browser.keeper.clone();
-        keeper.put(recent::path(path), self.browser.recent.clone());
-        if std::mem::replace(&mut self.browser.keeping, true) {
+    fn keep_recent(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = &self.recent_at else { return };
+        let keeper = self.keeper.clone();
+        keeper.put(path.clone(), self.recent.clone());
+        if std::mem::replace(&mut self.keeping, true) {
             return;
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(KEPT).await;
-            this.update(cx, |this, _| this.browser.keeping = false).ok();
+            this.update(cx, |this, _| this.keeping = false).ok();
             cx.background_executor()
                 .spawn(async move { write_recent(&keeper) })
                 .await;
@@ -355,349 +407,252 @@ impl Root {
         .detach();
     }
 
-    pub(super) fn browser_shown(&self) -> bool {
-        self.panel == SidePanel::Browser && self.panel_session().is_some()
-    }
-
-    /// The button in the session's header: it opens the browser beside the conversation, or closes it.
-    pub(super) fn toggle_browser(&mut self, cx: &mut Context<Self>) {
-        if self.panel == SidePanel::Browser {
-            self.close_panel(cx);
-        } else {
-            self.open_panel(SidePanel::Browser, cx);
-        }
-    }
-
-    /// The panel shows no browser any more. The browser itself goes on.
-    pub(super) fn browser_left(&mut self, cx: &mut Context<Self>) {
-        self.end_browser_view(cx);
-        let browser = &mut self.browser;
-        browser.of = None;
-        browser.area = None;
-        browser.full = false;
-        browser.menu = None;
-        browser.editing = false;
-        browser.address_error = None;
-        browser.width = PageWidth::default();
-        browser.comments.left();
-        browser.console = Console::default();
-    }
-
-    /// The session goes from the screen, and its browser with it: it comes back with the session.
-    pub(super) fn browser_goes_with_session(&mut self) {
-        if self.panel == SidePanel::Browser
-            && let Some((machine, session)) = self.panel_session()
-        {
-            let of = (machine.to_owned(), session.to_owned());
-            self.browser.left.insert(of);
-        }
-    }
-
-    /// The session is back on the screen. Not in a narrow window, where the browser would hide it.
-    pub(super) fn browser_comes_back(&mut self, cx: &mut Context<Self>) {
-        let Some(of) = self.panel_session().map(|(m, s)| (m.to_owned(), s.to_owned())) else {
-            return;
+    /// The titles and the addresses of those opened on the working server.
+    fn recent_pages(&self) -> Vec<(String, String)> {
+        let Some((machine, _)) = &self.of else {
+            return Vec::new();
         };
-        if self.browser.left.remove(&of) && self.panel == SidePanel::None && !self.sidebar.narrow {
-            self.replacing(cx, |this, cx| this.open_panel(SidePanel::Browser, cx));
-        }
+        (self.recent.iter())
+            .filter(|recent| recent.machine == *machine)
+            .map(|recent| (recent.title.clone(), recent.url.clone()))
+            .collect()
     }
+}
 
-    /// The panel is drawn again, apart from the rest of the window's state: the conversation is not.
-    fn browser_changed(&self, cx: &mut Context<Self>) {
-        self.parts.browser.update(cx, |_, cx| cx.notify());
-    }
-
-    fn browser_send(&self, request: Request) -> bool {
-        matches!(&self.screen, Screen::Connected(live)
-            if matches!(live.link, Link::Online) && live.send(&ClientToHub::Browser(request)).is_ok())
-    }
-
-    /// Ends the view, telling gasho-daemon: the next is opened from the start.
-    fn end_browser_view(&mut self, cx: &mut Context<Self>) {
-        self.settle_bubble(cx);
-        self.browser.console.forget();
-        self.release_page(cx);
-        if let View::Open(open) = std::mem::replace(&mut self.browser.view, View::Waiting) {
-            self.browser_send(Request::Close { view: open.id.clone() });
-            release(open.frame, cx);
+/// The view on the browser, and what gasho-hub tells of it.
+impl Browser {
+    /// The panel shows the browser of `of`, whose working server is there if `available`: the view is opened, once the
+    /// panel is laid out.
+    fn follow(&mut self, of: Of, available: bool, cx: &mut Context<Self>) {
+        if self.of.as_ref() != Some(&of) {
+            self.end_view(cx);
+            self.of = Some(of.clone());
         }
-        self.browser_data_lost();
-    }
-
-    /// The connection to gasho-hub was lost, and the views on it with it.
-    pub(super) fn browser_disconnected(&mut self, cx: &mut Context<Self>) {
-        self.settle_bubble(cx);
-        self.browser.console.forget();
-        if let View::Open(open) = std::mem::replace(&mut self.browser.view, View::Waiting) {
-            release(open.frame, cx);
-        }
-        self.browser_changed(cx);
-    }
-
-    /// The working server is there again, or the person asks again.
-    pub(super) fn reload_browser(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.browser.view, View::Failed(_)) {
-            self.browser.view = View::Waiting;
-        }
-        self.sync_browser(cx);
-        self.browser_changed(cx);
-    }
-
-    /// Opens the browser anew, as it failed.
-    fn restart_browser(&mut self, cx: &mut Context<Self>) {
-        self.end_browser_view(cx);
-        self.reload_browser(cx);
-    }
-
-    /// Why the working server cannot open a browser now.
-    fn browser_unavailable(&self) -> Option<String> {
-        let reconnecting = || Some(i18n::text("browser-reconnecting").into());
-        let Screen::Connected(live) = &self.screen else {
-            return reconnecting();
-        };
-        let (machine, session) = self.panel_session()?;
-        if !matches!(live.link, Link::Online) {
-            return reconnecting();
-        }
-        let Some(machine) = live.machines.list.iter().find(|m| m.id == machine) else {
-            return Some(i18n::text("browser-server-unknown").into());
-        };
-        if !machine.connected {
-            return Some(i18n::text_with(
-                "common-is-offline",
-                [("name", machine.name.as_str().into())],
-            ));
-        }
-        if !machine.can_browser {
-            return Some(i18n::text("browser-old-daemon").into());
-        }
-        if !machine.sessions.iter().any(|s| s.session_id == session) {
-            return Some(i18n::text("browser-session-gone").into());
-        }
-        None
-    }
-
-    /// Opens the view, once the panel is laid out and the working server is there.
-    pub(super) fn sync_browser(&mut self, cx: &mut Context<Self>) {
-        if self.panel != SidePanel::Browser {
-            return;
-        }
-        let Some(of) = self.panel_session().map(|(m, s)| (m.to_owned(), s.to_owned())) else {
-            return;
-        };
-        if self.browser.of.as_ref() != Some(&of) {
-            self.end_browser_view(cx);
-            self.browser.of = Some(of.clone());
-        }
-        if self.browser_unavailable().is_some() {
+        if !available {
             // Why it failed is of no matter once the working server is back.
-            if matches!(self.browser.view, View::Failed(_)) {
-                self.browser.view = View::Waiting;
+            if matches!(self.view, View::Failed(_)) {
+                self.view = View::Waiting;
             }
             return;
         }
-        if !matches!(self.browser.view, View::Waiting) {
+        if !matches!(self.view, View::Waiting) {
             return;
         }
-        let Some(size) = self.browser_size() else { return };
+        let Some(size) = self.size() else { return };
         let request = self.request_id();
-        let sent = self.browser_send(Request::Open {
-            request_id: request.clone(),
-            machine: of.0,
-            session_id: of.1,
-            width: size.width,
-            height: size.height,
-            scale: size.scale,
+        self.view = View::Opening {
+            request: request.clone(),
+            size,
+        };
+        self.ask(cx, move |root, cx| {
+            let sent = root.browser_send(Request::Open {
+                request_id: request.clone(),
+                machine: of.0,
+                session_id: of.1,
+                width: size.width,
+                height: size.height,
+                scale: size.scale,
+            });
+            if !sent {
+                root.browser(cx)
+                    .update(cx, |browser, cx| browser.not_sent(&request, cx));
+            }
         });
-        if sent {
-            self.browser.view = View::Opening { request, size };
-            self.browser_changed(cx);
+        cx.notify();
+    }
+
+    /// `request`, to open the view, did not go: it waits to be opened again.
+    fn not_sent(&mut self, request: &str, cx: &mut Context<Self>) {
+        if matches!(&self.view, View::Opening { request: asked, .. } if asked == request) {
+            self.view = View::Waiting;
+            cx.notify();
         }
+    }
+
+    /// Ends the view, telling gasho-daemon: the next is opened from the start.
+    fn end_view(&mut self, cx: &mut Context<Self>) {
+        self.settle_bubble(cx);
+        self.console.forget();
+        self.release_page(cx);
+        if let View::Open(open) = std::mem::replace(&mut self.view, View::Waiting) {
+            self.send(Request::Close { view: open.id.clone() }, cx);
+            release(open.frame, cx);
+        }
+        self.ask(cx, |root, cx| root.browser_data_lost(cx));
+    }
+
+    /// The panel shows no browser any more. The browser itself goes on.
+    fn left(&mut self, cx: &mut Context<Self>) {
+        self.end_view(cx);
+        self.of = None;
+        self.area = None;
+        self.menu = None;
+        self.editing = false;
+        self.address_error = None;
+        self.focus_page = false;
+        self.width = PageWidth::default();
+        self.full = false;
+        self.comments.left();
+        self.console = Console::default();
+    }
+
+    /// Who was signed in no longer is: nothing of their pages stays, but those opened of late, which are kept with the
+    /// device's settings, and the comments on them, which go with the rest that is written ([`Root::forget_written`]).
+    pub(super) fn reset(&mut self, cx: &mut Context<Self>) {
+        self.left(cx);
+        self.left_open.clear();
+        self.address.update(cx, |address, cx| address.set_text("", cx));
+        cx.notify();
+    }
+
+    /// The connection to gasho-hub was lost, and the view on it with it.
+    fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.settle_bubble(cx);
+        self.console.forget();
+        if let View::Open(open) = std::mem::replace(&mut self.view, View::Waiting) {
+            release(open.frame, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the browser anew, as it failed.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        self.end_view(cx);
+        self.ask(cx, |root, cx| root.sync_browser(cx));
+        cx.notify();
     }
 
     /// The page to ask for, as the panel is laid out.
-    fn browser_size(&self) -> Option<PageSize> {
-        let (area, scale) = self.browser.area?;
+    fn size(&self) -> Option<PageSize> {
+        let (area, scale) = self.area?;
         let area = (f32::from(area.size.width), f32::from(area.size.height));
-        Some(PageSize::of(area, self.browser.width, scale))
+        Some(PageSize::of(area, self.width, scale))
     }
 
     /// The place the page goes in was laid out at `area`, on a screen of `scale`.
-    fn browser_measured(&mut self, area: Bounds<Pixels>, scale: f32, cx: &mut Context<Self>) {
-        if self.browser.area == Some((area, scale)) || !self.browser_shown() {
+    fn measured(&mut self, area: Bounds<Pixels>, scale: f32, cx: &mut Context<Self>) {
+        if self.area == Some((area, scale)) || self.of.is_none() {
             return;
         }
-        self.browser.area = Some((area, scale));
-        let size = self.browser_size();
-        let Some(open) = self.browser.open_mut() else {
-            self.sync_browser(cx);
+        self.area = Some((area, scale));
+        let size = self.size();
+        let Some(open) = self.open_mut() else {
+            self.ask(cx, |root, cx| root.sync_browser(cx));
             return;
         };
         open.resizing = (size != Some(open.size)).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SETTLED).await;
-                this.update(cx, |this, _| this.resize_browser()).ok();
+                this.update(cx, |this, cx| this.resize(cx)).ok();
             })
         });
     }
 
-    fn resize_browser(&mut self) {
-        let Some(size) = self.browser_size() else { return };
-        let Some(open) = self.browser.open_mut().filter(|open| open.size != size) else {
+    fn resize(&mut self, cx: &mut Context<Self>) {
+        let Some(size) = self.size() else { return };
+        let Some(open) = self.open_mut().filter(|open| open.size != size) else {
             return;
         };
         open.size = size;
         let view = open.id.clone();
-        self.browser_send(Request::Resize {
+        let resize = Request::Resize {
             view,
             width: size.width,
             height: size.height,
             scale: size.scale,
-        });
-    }
-
-    fn toggle_browser_menu(&mut self, menu: BarMenu, cx: &mut Context<Self>) {
-        let just_closed = (self.browser.menu_dismissed.take())
-            .is_some_and(|(closed, at)| closed == menu && at.elapsed() < Duration::from_millis(300));
-        self.browser.menu = (self.browser.menu != Some(menu) && !just_closed).then_some(menu);
-        self.browser_changed(cx);
-    }
-
-    fn dismiss_browser_menu(&mut self, cx: &mut Context<Self>) {
-        self.browser.menu_dismissed = self.browser.menu.take().map(|menu| (menu, Instant::now()));
-        self.browser_changed(cx);
-    }
-
-    /// The working server's name.
-    fn browser_machine(&self) -> String {
-        let Some((id, _)) = self.panel_session() else {
-            return String::new();
         };
-        match &self.screen {
-            Screen::Connected(live) => (live.machines.list.iter())
-                .find(|machine| machine.id == id)
-                .map(|machine| machine.name.clone())
-                .unwrap_or_default(),
-            _ => String::new(),
-        }
-    }
-
-    /// The titles and the addresses of the pages opened of late on the working server.
-    fn recent_pages(&self) -> Vec<(String, String)> {
-        let Some((machine, _)) = self.panel_session() else {
-            return Vec::new();
-        };
-        (self.browser.recent.iter())
-            .filter(|recent| recent.machine == machine)
-            .map(|recent| (recent.title.clone(), recent.url.clone()))
-            .collect()
-    }
-
-    fn pick_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
-        self.browser.menu = None;
-        self.browser.width = width;
-        self.resize_browser();
-        self.browser_changed(cx);
-    }
-
-    fn toggle_browser_full(&mut self, cx: &mut Context<Self>) {
-        self.browser.full = !self.browser.full;
-        cx.notify();
+        self.send(resize, cx);
     }
 
     /// The window came to be seen, or is no longer.
-    pub(super) fn browser_window_changed(&mut self, visibility: WindowVisibility, cx: &mut Context<Self>) {
-        self.browser.window_hidden = !visibility.is_visible();
-        self.sync_browser_seen();
-        if !self.browser.window_hidden {
-            self.browser_changed(cx);
+    fn window_changed(&mut self, visibility: WindowVisibility, cx: &mut Context<Self>) {
+        self.window_hidden = !visibility.is_visible();
+        self.sync_seen(cx);
+        if !self.window_hidden {
+            cx.notify();
         }
     }
 
     /// Tells gasho-daemon whether the page is seen, where that changed: it sends no frame of one that is not.
-    fn sync_browser_seen(&mut self) {
-        let seen = !self.browser.window_hidden && self.detail_ref().is_none_or(|detail| !detail.viewing());
-        let Some(open) = self.browser.open_mut().filter(|open| open.seen != seen) else {
+    fn sync_seen(&mut self, cx: &mut Context<Self>) {
+        let seen = !self.window_hidden && !self.under_viewer;
+        let Some(open) = self.open_mut().filter(|open| open.seen != seen) else {
             return;
         };
         open.seen = seen;
         let view = open.id.clone();
-        self.browser_send(Request::Show { view, shown: seen });
+        self.send(Request::Show { view, shown: seen }, cx);
         if !seen {
             // It is not drawn, which would tell so.
-            self.browser_frame_drawn();
+            self.frame_drawn(cx);
         }
     }
 
-    pub(super) fn browser_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
+    fn message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
         match message {
-            HubToClient::BrowserOpened(opened) => self.browser_opened(opened, cx),
-            HubToClient::BrowserState(state) => self.browser_state(state, cx),
-            HubToClient::BrowserFrame(frame) => self.browser_frame(frame, cx),
+            HubToClient::BrowserOpened(opened) => self.opened(opened, cx),
+            HubToClient::BrowserState(state) => self.state(state, cx),
+            HubToClient::BrowserFrame(frame) => self.frame(frame, cx),
             HubToClient::BrowserFocus(focus) => {
-                let Some(open) = self.browser.view_mut(&focus.view) else {
+                let Some(open) = self.view_mut(&focus.view) else {
                     return;
                 };
                 open.caret = Some(focus);
-                self.browser_changed(cx);
+                cx.notify();
             }
-            HubToClient::BrowserSelect(select) => self.browser_select(select, cx),
+            HubToClient::BrowserSelect(select) => self.select(select, cx),
             HubToClient::BrowserClosed(closed) => {
-                if self.browser.view_mut(&closed.view).is_none() {
+                if self.view_mut(&closed.view).is_none() {
                     return;
                 }
-                if let View::Open(open) = std::mem::replace(&mut self.browser.view, View::Failed(closed.error)) {
+                if let View::Open(open) = std::mem::replace(&mut self.view, View::Failed(closed.error)) {
                     release(open.frame, cx);
                 }
-                self.browser_data_lost();
-                self.browser.console.forget();
+                self.ask(cx, |root, cx| root.browser_data_lost(cx));
+                self.console.forget();
                 self.settle_bubble(cx);
                 cx.notify();
             }
             HubToClient::BrowserElement(found) => self.element_found(found, cx),
             HubToClient::BrowserConsole(read) => self.console_read(read, cx),
-            HubToClient::BrowserRefused(refused) => self.browser_refused(refused, cx),
-            HubToClient::BrowserSelection(selection) => self.browser_selection(selection, cx),
+            HubToClient::BrowserRefused(refused) => self.refused(refused, cx),
+            HubToClient::BrowserSelection(selection) => self.selection(selection, cx),
             HubToClient::BrowserPorts(ports) => {
-                let Some(open) = self.browser.view_mut(&ports.view) else {
+                let Some(open) = self.view_mut(&ports.view) else {
                     return;
                 };
                 if open.ports.asked.take_if(|asked| *asked == ports.request_id).is_some() {
                     open.ports.list = ports.ports;
-                    self.browser_changed(cx);
+                    cx.notify();
                 }
-            }
-            HubToClient::BrowserDataCleared(cleared) => {
-                self.browser_data_answered(&cleared.request_id, cleared.error, cx);
             }
             _ => {}
         }
     }
 
-    fn browser_opened(&mut self, opened: browser::Opened, cx: &mut Context<Self>) {
-        let size = match &self.browser.view {
+    fn opened(&mut self, opened: browser::Opened, cx: &mut Context<Self>) {
+        let size = match &self.view {
             View::Opening { request, size } if *request == opened.request_id => *size,
             _ => {
                 // The panel closed as it was opened: only now has the view an id to be closed by.
                 if let Some(view) = opened.view {
-                    self.browser_send(Request::Close { view });
+                    self.send(Request::Close { view }, cx);
                 }
                 return;
             }
         };
-        self.browser.view = match opened.view {
+        self.view = match opened.view {
             Some(view) => View::Open(Box::new(Open::new(view, size))),
             None => View::Failed(opened.error.unwrap_or_else(|| i18n::text(NO_ANSWER).into())),
         };
         // The panel's size, or whether it is seen, may have changed as it was opened.
-        self.resize_browser();
-        self.sync_browser_seen();
-        self.browser_changed(cx);
+        self.resize(cx);
+        self.sync_seen(cx);
+        cx.notify();
     }
 
-    fn browser_state(&mut self, state: State, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.view_mut(&state.view) else {
+    fn state(&mut self, state: State, cx: &mut Context<Self>) {
+        let Some(open) = self.view_mut(&state.view) else {
             return;
         };
         let before = open.state.as_ref().and_then(|state| state.tab.clone());
@@ -740,60 +695,56 @@ impl Root {
             self.settle_bubble(cx);
         }
         if let Some(seq) = dropped {
-            self.browser_took(seq);
+            self.took(seq, cx);
         }
         if let Some(url) = then {
-            self.browser_go(url, cx);
+            self.go(url, cx);
         } else if moved && !writes {
-            self.browser.editing = false;
+            self.editing = false;
         }
         if asks {
             self.ask_ports(cx);
         }
-        let remembered = match (opened, &self.browser.of) {
-            (Some((url, title)), Some((machine, _))) => {
-                recent::remember(&mut self.browser.recent, machine, &url, &title)
-            }
+        let remembered = match (opened, &self.of) {
+            (Some((url, title)), Some((machine, _))) => recent::remember(&mut self.recent, machine, &url, &title),
             _ => false,
         };
         if remembered {
-            self.keep_recent_pages(cx);
+            self.keep_recent(cx);
         }
         self.comment_s_page_came(cx);
-        self.sync_marks();
+        self.sync_marks(cx);
         self.sync_console(cx);
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// Tells gasho-daemon that the frames up to `seq` were taken, or passed over.
-    fn browser_took(&self, seq: u64) {
-        if let Some(open) = self.browser.open() {
-            self.browser_send(Request::FrameAck {
-                view: open.id.clone(),
-                seq,
-            });
+    fn took(&self, seq: u64, cx: &mut Context<Self>) {
+        if let Some(open) = self.open() {
+            let view = open.id.clone();
+            self.send(Request::FrameAck { view, seq }, cx);
         }
     }
 
-    fn browser_frame(&mut self, frame: Frame, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.view_mut(&frame.view) else {
+    fn frame(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        let Some(open) = self.view_mut(&frame.view) else {
             return;
         };
         let shown = open.state.as_ref().and_then(|state| state.tab.as_deref());
         if !open.frames.take(frame.seq, &frame.tab, shown) {
-            self.browser_took(frame.seq);
+            self.took(frame.seq, cx);
         } else if open.decoding.is_some() {
             // The one it takes the place of is told taken with it.
             open.next = Some(frame);
         } else {
-            self.decode_frame(frame, cx);
+            self.decode(frame, cx);
         }
     }
 
     /// Decodes the frame off the window's thread, one at a time.
-    fn decode_frame(&mut self, frame: Frame, cx: &mut Context<Self>) {
+    fn decode(&mut self, frame: Frame, cx: &mut Context<Self>) {
         let svg = cx.svg_renderer();
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let (view, tab, seq) = (frame.view.clone(), frame.tab.clone(), frame.seq);
         let work = cx.background_executor().spawn(async move {
             let format = gpui::ImageFormat::from_mime_type(&frame.mime)?;
@@ -811,16 +762,16 @@ impl Root {
         open.decoding = Some(cx.spawn(async move |this, cx| {
             let drawn = work.await;
             this.update(cx, |this, cx| {
-                if this.browser.view_mut(&view).is_some() {
-                    this.frame_decoded(&tab, seq, drawn, cx);
+                if this.view_mut(&view).is_some() {
+                    this.decoded(&tab, seq, drawn, cx);
                 }
             })
             .ok();
         }));
     }
 
-    fn frame_decoded(&mut self, tab: &str, seq: u64, drawn: Option<Drawn>, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open_mut() else { return };
+    fn decoded(&mut self, tab: &str, seq: u64, drawn: Option<Drawn>, cx: &mut Context<Self>) {
+        let Some(open) = self.open_mut() else { return };
         open.decoding = None;
         let next = open.next.take();
         let shown = open.state.as_ref().and_then(|state| state.tab.as_deref()) == Some(tab);
@@ -830,39 +781,41 @@ impl Root {
                 let seen = open.seen;
                 release(before, cx);
                 if !seen {
-                    self.browser_frame_drawn();
+                    self.frame_drawn(cx);
                 }
                 self.follow_comment_bubble();
                 self.pick_in_frame(cx);
-                self.browser_changed(cx);
+                cx.notify();
             }
-            None => self.browser_took(seq),
+            None => self.took(seq, cx),
         }
         if let Some(next) = next {
-            self.decode_frame(next, cx);
+            self.decode(next, cx);
         }
     }
 
     /// The frame is on the screen: gasho-daemon may send another.
-    fn browser_frame_drawn(&mut self) {
-        let Some(open) = self.browser.open_mut() else { return };
+    fn frame_drawn(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.open_mut() else { return };
         if let Some(drawn) = open.frame.as_mut().filter(|drawn| !drawn.taken) {
             drawn.taken = true;
             let seq = drawn.seq;
-            self.browser_took(seq);
+            self.took(seq, cx);
         }
     }
 
-    fn browser_refused(&mut self, refused: browser::Refused, cx: &mut Context<Self>) {
+    fn refused(&mut self, refused: browser::Refused, cx: &mut Context<Self>) {
         if let Some(view) = &refused.view
-            && self.browser.view_mut(view).is_none()
+            && self.view_mut(view).is_none()
         {
             return;
         }
         match refused.message.as_str() {
             "browser.data.clear" => {
                 let request = refused.request_id.unwrap_or_default();
-                self.browser_data_answered(&request, Some(refused.error), cx);
+                self.ask(cx, move |root, cx| {
+                    root.browser_data_answered(&request, Some(refused.error), cx);
+                });
             }
             "browser.navigate"
             | "browser.tab.add"
@@ -872,13 +825,12 @@ impl Root {
             | "browser.install"
             | "browser.selection.get"
             | "browser.select.choose" => {
-                if let Some(open) = self.browser.open_mut() {
+                if let Some(open) = self.open_mut() {
                     open.adding = false;
                     open.then = None;
                     open.copying = None;
                 }
-                self.notice = Some(refused.error.into());
-                cx.notify();
+                self.say(refused.error.into(), cx);
             }
             "browser.element.get" => self.element_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
             "browser.console.get" => self.console_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
@@ -890,19 +842,19 @@ impl Root {
     /// Asks which ports are listened on, for the lists of pages to open.
     fn ask_ports(&mut self, cx: &mut Context<Self>) {
         let request = self.request_id();
-        let Some(open) = self.browser.open_mut().filter(|open| open.ports.asked.is_none()) else {
+        let Some(open) = self.open_mut().filter(|open| open.ports.asked.is_none()) else {
             return;
         };
         open.ports.asked = Some(request.clone());
-        let view = open.id.clone();
-        self.browser_send(Request::PortsGet {
-            view,
+        let ask = Request::PortsGet {
+            view: open.id.clone(),
             request_id: request.clone(),
-        });
+        };
+        self.send(ask, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED).await;
             this.update(cx, |this, _| {
-                if let Some(open) = this.browser.open_mut() {
+                if let Some(open) = this.open_mut() {
                     open.ports.asked.take_if(|asked| *asked == request);
                 }
             })
@@ -912,9 +864,9 @@ impl Root {
     }
 
     /// Asks for the text selected in the page, which goes into the clipboard; `cut`, it goes from the page then.
-    fn copy_page_selection(&mut self, cut: bool, cx: &mut Context<Self>) {
+    fn copy_selection(&mut self, cut: bool, cx: &mut Context<Self>) {
         let request = self.request_id();
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let Some(tab) = open.page().map(|tab| tab.id.clone()) else {
             return;
         };
@@ -922,22 +874,21 @@ impl Root {
             request: request.clone(),
             cut,
         });
-        let view = open.id.clone();
-        self.browser_send(Request::SelectionGet {
-            view,
+        let ask = Request::SelectionGet {
+            view: open.id.clone(),
             request_id: request.clone(),
             tab,
-        });
+        };
+        self.send(ask, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED).await;
             this.update(cx, |this, cx| {
-                let late = (this.browser.open_mut())
+                let late = (this.open_mut())
                     .and_then(|open| open.copying.take_if(|copying| copying.request == request))
                     .is_some();
                 if late {
-                    this.notice =
-                        Some(i18n::text_with("browser-not-copied", [("error", i18n::text(NO_ANSWER).into())]).into());
-                    cx.notify();
+                    let error = ("error", i18n::text(NO_ANSWER).into());
+                    this.say(i18n::text_with("browser-not-copied", [error]).into(), cx);
                 }
             })
             .ok();
@@ -945,16 +896,15 @@ impl Root {
         .detach();
     }
 
-    fn browser_selection(&mut self, selection: browser::Selection, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.view_mut(&selection.view) else {
+    fn selection(&mut self, selection: browser::Selection, cx: &mut Context<Self>) {
+        let Some(open) = self.view_mut(&selection.view) else {
             return;
         };
         let Some(copying) = open.copying.take_if(|copying| copying.request == selection.request_id) else {
             return;
         };
         if let Some(error) = selection.error {
-            self.notice = Some(error.into());
-            cx.notify();
+            self.say(error.into(), cx);
             return;
         }
         if selection.text.is_empty() {
@@ -962,70 +912,113 @@ impl Root {
         }
         cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
         if selection.truncated {
-            self.notice = Some(i18n::text("browser-copied-in-part").into());
-            cx.notify();
+            self.say(i18n::text("browser-copied-in-part").into(), cx);
         } else if copying.cut {
-            self.delete_page_selection(cx);
+            self.delete_selection(cx);
         }
+    }
+}
+
+/// What is done in the bars.
+impl Browser {
+    fn toggle_menu(&mut self, menu: BarMenu, cx: &mut Context<Self>) {
+        let just_closed = (self.menu_dismissed.take())
+            .is_some_and(|(closed, at)| closed == menu && at.elapsed() < Duration::from_millis(300));
+        self.menu = (self.menu != Some(menu) && !just_closed).then_some(menu);
+        cx.notify();
+    }
+
+    fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu_dismissed = self.menu.take().map(|menu| (menu, Instant::now()));
+        cx.notify();
+    }
+
+    fn pick_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.width = width;
+        self.resize(cx);
+        cx.notify();
+    }
+
+    /// 「即時投稿」 is as it was left.
+    pub(super) fn posts_at_once(&mut self, on: bool) {
+        self.comments.post_now = on;
+    }
+
+    /// How much wider the panel is with the stack of the comments than without.
+    pub(super) fn beside_page(&self) -> f32 {
+        if self.comments.shown { stack::WIDTH } else { 0. }
+    }
+
+    pub(super) fn is_full(&self) -> bool {
+        self.full
+    }
+
+    /// The panel takes the conversation's place, or is beside it again: the window is laid out by it.
+    fn toggle_full(&mut self, cx: &mut Context<Self>) {
+        self.full = !self.full;
+        self.ask(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn close_panel(&self, cx: &mut Context<Self>) {
+        self.ask(cx, |root, cx| root.close_panel(cx));
     }
 
     /// Opens a tab, whose address is to be written, or that opens `url`.
-    fn add_browser_tab(&mut self, url: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_tab(&mut self, url: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.release_page(cx);
         let writes = url.is_none();
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         open.adding = writes;
         let view = open.id.clone();
-        self.browser_send(Request::TabAdd { view, url });
+        self.send(Request::TabAdd { view, url }, cx);
         if writes {
             self.write_address("", window, cx);
         }
     }
 
-    fn select_browser_tab(&mut self, tab: String, cx: &mut Context<Self>) {
-        self.browser.comments.goes_elsewhere();
+    fn select_tab(&mut self, tab: String, cx: &mut Context<Self>) {
+        self.comments.goes_elsewhere();
         self.release_page(cx);
-        if let Some(view) = self.browser.open().map(|open| open.id.clone()) {
-            self.browser_send(Request::TabSelect { view, tab });
+        if let Some(view) = self.open().map(|open| open.id.clone()) {
+            self.send(Request::TabSelect { view, tab }, cx);
         }
     }
 
     /// Closes the tab, and the panel with the last.
-    fn close_browser_tab(&mut self, tab: String, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open() else { return };
+    fn close_tab(&mut self, tab: String, cx: &mut Context<Self>) {
+        let Some(open) = self.open() else { return };
         let last = open.state.as_ref().is_some_and(|state| state.tabs.len() == 1);
         let view = open.id.clone();
-        self.browser_send(Request::TabClose { view, tab });
+        self.send(Request::TabClose { view, tab }, cx);
         if last {
             self.close_panel(cx);
         }
     }
 
-    fn browser_history(&mut self, action: History) {
-        let Some(open) = self.browser.open() else { return };
+    fn history(&self, action: History, cx: &mut Context<Self>) {
+        let Some(open) = self.open() else { return };
         let Some(tab) = open.tab().filter(|tab| !tab.url.is_empty()) else {
             return;
         };
-        self.browser_send(Request::History {
-            view: open.id.clone(),
-            tab: tab.id.clone(),
-            action,
-        });
+        let (view, tab) = (open.id.clone(), tab.id.clone());
+        self.send(Request::History { view, tab, action }, cx);
     }
 
-    fn install_browser(&mut self) {
-        if let Some(view) = self.browser.open().map(|open| open.id.clone()) {
-            self.browser_send(Request::Install { view });
+    fn install(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.open().map(|open| open.id.clone()) {
+            self.send(Request::Install { view }, cx);
         }
     }
 
     /// Opens `url` in the tab shown; in the one asked for, once it is there.
-    fn browser_go(&mut self, url: String, cx: &mut Context<Self>) {
-        self.browser.comments.goes_elsewhere();
-        self.browser.editing = false;
-        self.browser.address_error = None;
-        self.browser.focus_page = true;
-        let Some(open) = self.browser.open_mut() else { return };
+    fn go(&mut self, url: String, cx: &mut Context<Self>) {
+        self.comments.goes_elsewhere();
+        self.editing = false;
+        self.address_error = None;
+        self.focus_page = true;
+        let Some(open) = self.open_mut() else { return };
         if open.adding {
             open.then = Some(url);
         } else {
@@ -1038,153 +1031,79 @@ impl Root {
                 },
                 None => Request::TabAdd { view, url: Some(url) },
             };
-            self.browser_send(request);
+            self.send(request, cx);
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// The address is written, from `text`, all of it selected.
     fn write_address(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.browser.editing = true;
-        self.browser.menu = None;
-        self.browser.address_error = None;
-        self.browser.address.update(cx, |address, cx| {
+        self.editing = true;
+        self.menu = None;
+        self.address_error = None;
+        self.address.update(cx, |address, cx| {
             address.set_text(text, cx);
             address.select_all(cx);
         });
-        window.focus(&self.browser.address.focus_handle(cx), cx);
+        window.focus(&self.address.focus_handle(cx), cx);
         self.ask_ports(cx);
-        self.browser_changed(cx);
+        cx.notify();
     }
 
-    fn browser_address_event(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
+    fn address_event(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
         match event {
             InputEvent::Submit => {
-                let typed = self.browser.address.read(cx).text().to_owned();
+                let typed = self.address.read(cx).text().to_owned();
                 match address::read(&typed) {
-                    Ok(url) => self.browser_go(url, cx),
-                    Err(error) => self.browser.address_error = Some(error),
+                    Ok(url) => self.go(url, cx),
+                    Err(error) => self.address_error = Some(error),
                 }
             }
-            InputEvent::Edited => self.browser.address_error = None,
+            InputEvent::Edited => self.address_error = None,
             _ => {}
         }
-        // Leaving the field ends the writing, as the panel is drawn ([`Self::sync_browser_focus`]).
-        self.browser_changed(cx);
+        // Leaving the field ends the writing, as the panel is drawn ([`Self::sync_focus`]).
+        cx.notify();
     }
 
     /// Esc in the panel closes what is open over it, then stops writing the address, then the comment, then the picking
     /// of an element; whether it did.
-    pub(super) fn browser_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.browser_shown() {
-            return false;
-        }
-        if self.browser.menu.is_some() {
-            self.browser.menu = None;
-        } else if self.browser.editing {
-            self.browser.editing = false;
-            self.browser.address_error = None;
-            window.focus(&self.browser.focus, cx);
-        } else if self.browser.comments.bubble.is_some() {
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_some() {
+            self.menu = None;
+        } else if self.editing {
+            self.editing = false;
+            self.address_error = None;
+            window.focus(&self.focus, cx);
+        } else if self.comments.bubble.is_some() {
             self.close_comment_bubble(cx);
         } else if self.picking() {
             self.end_picking(cx);
         } else {
             return false;
         }
-        self.browser_changed(cx);
+        cx.notify();
         true
     }
 
-    /// The field written in: the address's, or a comment's.
-    pub(super) fn browser_field(&self) -> Option<&Entity<TextInput>> {
-        if !self.browser_shown() {
-            None
-        } else if self.browser.editing {
-            Some(&self.browser.address)
-        } else {
-            let comments = &self.browser.comments;
-            comments.bubble.is_some().then_some(&comments.field)
-        }
-    }
-
-    /// Whether the keys are the panel's, asked as the window is drawn.
-    pub(super) fn browser_keeps_focus(&self, window: &Window, cx: &App) -> bool {
-        let browser = &self.browser;
-        let taking = browser.focus_page || browser.comments.takes_focus();
-        self.browser_shown() && (taking || browser.panel.contains_focused(window, cx))
-    }
-
     /// As the panel is drawn: the page takes the keys it was to take, and the address is written only in its field.
-    fn sync_browser_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.browser.focus_page) {
-            window.focus(&self.browser.focus, cx);
+    fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.focus_page) {
+            window.focus(&self.focus, cx);
         }
-        self.sync_comment_field(window, cx);
-        if self.page_select_open() && !self.browser.focus.is_focused(window) {
-            self.answer_select(false);
+        self.focus_comment_field(window, cx);
+        if self.select_open() && !self.focus.is_focused(window) {
+            self.answer_select(false, cx);
         }
-        if self.browser.editing && !self.browser.address.focus_handle(cx).is_focused(window) {
-            self.browser.editing = false;
-            self.browser.address_error = None;
+        if self.editing && !self.address.focus_handle(cx).is_focused(window) {
+            self.editing = false;
+            self.address_error = None;
         }
     }
 
-    fn ask_browser_data(&mut self, cx: &mut Context<Self>) {
-        self.browser.menu = None;
-        let name = match (&self.screen, &self.browser.of) {
-            (Screen::Connected(live), Some((machine, session))) => live
-                .machines
-                .session(machine, session)
-                .map(|(_, session)| gasho_gpui::state::display_name(session)),
-            _ => None,
-        };
-        self.open_dialog(Dialog::BrowserData(BrowserData::new(name.unwrap_or_default())), cx);
-        self.browser_changed(cx);
-    }
-
-    /// 「消す」 of the dialog.
-    pub(super) fn clear_browser_data(&mut self, cx: &mut Context<Self>) {
-        let request = self.request_id();
-        let sent = match self.browser.open().map(|open| open.id.clone()) {
-            Some(view) => self.browser_send(Request::DataClear {
-                view,
-                request_id: request.clone(),
-            }),
-            None => false,
-        };
-        if let Some(Dialog::BrowserData(d)) = self.live_mut().and_then(|live| live.dialog.as_mut()) {
-            d.asked(sent.then(|| request.clone()));
-        }
+    fn ask_data(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.ask(cx, |root, cx| root.ask_browser_data(cx));
         cx.notify();
-        if sent {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CLEARED).await;
-                this.update(cx, |this, cx| {
-                    this.browser_data_answered(&request, Some(i18n::text(NO_ANSWER).into()), cx);
-                })
-                .ok();
-            })
-            .detach();
-        }
-    }
-
-    fn browser_data_answered(&mut self, request: &str, error: Option<String>, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else { return };
-        if let Some(Dialog::BrowserData(d)) = &mut live.dialog
-            && let Some(done) = d.answered(request, error)
-        {
-            if done {
-                live.dialog = None;
-            }
-            cx.notify();
-        }
-    }
-
-    /// The view the data was to be cleared by is gone.
-    fn browser_data_lost(&mut self) {
-        if let Some(Dialog::BrowserData(d)) = self.live_mut().and_then(|live| live.dialog.as_mut()) {
-            d.connection_lost();
-        }
     }
 }
