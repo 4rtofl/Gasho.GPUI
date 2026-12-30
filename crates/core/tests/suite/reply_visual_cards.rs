@@ -7,12 +7,13 @@
 
 use g2rusl::{Now, State, Tree, check};
 use gasho_gpui_core::markdown::{Block, Html, Inline, parse};
+use gasho_gpui_core::reply_visual::cards;
 use gasho_gpui_core::reply_visual::cards::follow::Follow;
 use gasho_gpui_core::reply_visual::cards::layout::{self, Kind};
 use gasho_gpui_core::reply_visual::cards::path::{Point, Segment, read, rounded};
 use gasho_gpui_core::reply_visual::cards::seen::{dashes, laps, within};
 use gasho_gpui_core::reply_visual::cards::ticks::{ACROSS, UP, between, snap, step};
-use gasho_gpui_core::reply_visual::cards::{Cut, cut, ticket_of};
+use gasho_gpui_core::reply_visual::cards::{Cut, Written, ticket_of};
 
 fn paragraph(text: &str) -> Vec<Inline> {
     match parse(text, Html::Text).into_iter().next() {
@@ -23,6 +24,17 @@ fn paragraph(text: &str) -> Vec<Inline> {
 
 fn text(text: &str) -> Inline {
     Inline::Text(text.into())
+}
+
+fn cut(spans: &[Inline], is: impl Fn(&str) -> bool) -> Option<Vec<Cut<'_, Inline>>> {
+    fn written(span: &Inline) -> Written<'_> {
+        match span {
+            Inline::Break => Written::Break,
+            Inline::Text(text) => Written::Text(text),
+            _ => Written::Other,
+        }
+    }
+    cards::cut(spans, written, is)
 }
 
 #[test]
@@ -61,7 +73,7 @@ fn a_paragraph_is_cut_at_the_tickets_of_the_cards_there_are() {
             is
         ),
         Some(vec![
-            Cut::Lines(vec![
+            Cut::Lines(&[
                 text("前の "),
                 Inline::Strong(vec![text("文")]),
                 Inline::Break,
@@ -69,7 +81,7 @@ fn a_paragraph_is_cut_at_the_tickets_of_the_cards_there_are() {
             ]),
             Cut::Card("6tqf2d".into()),
             Cut::Card("abc123".into()),
-            Cut::Lines(vec![text("後の文 [g2:abc123]")]),
+            Cut::Lines(&[text("後の文 [g2:abc123]")]),
         ])
     );
     // As code, it is no ticket.

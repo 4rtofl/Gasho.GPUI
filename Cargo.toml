@@ -31,11 +31,6 @@ g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "784d55121b0948
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
-# The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
-# Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
-# The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
-markdown = "1.0.0"
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
@@ -196,7 +191,7 @@ canary = [
 ]
 
 [workspace]
-members = ["crates/core", "crates/primitives", "crates/test-support", "crates/ui-kit"]
+members = ["crates/core", "crates/primitives", "crates/protocol", "crates/test-support", "crates/ui-kit"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]

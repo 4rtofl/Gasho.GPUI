@@ -2,16 +2,35 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The lines of the message box as its Markdown is drawn ([`gasho_gpui::md_looks`]): each line of the text with its
-//! hidden marks left out, a list's mark drawn as "•", and room on each side of inline code, and the way between an
-//! offset of the text and one of what is drawn.
+//! The lines of the message box as its Markdown is drawn ([`gasho_gpui_primitives::md_looks`]): each line of the
+//! text with its hidden marks left out, a list's mark drawn as "•", and room on each side of inline code, and the way
+//! between an offset of the text and one of what is drawn.
 
 use std::ops::Range;
 
-use gasho_gpui::md_looks::{LineStyle, Look, Style};
+use gasho_gpui_primitives::md_looks::{self, LineStyle, Look, Style};
 
-use super::reading;
-use super::rich_text::code_rooms;
+use crate::reading;
+
+/// The room on each side of inline code, here and in the conversation (gasho-web's `padding: 0.125rem 0.375rem` and
+/// `px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size cannot change inside a line in GPUI, so its
+/// padding is spaces in what is drawn.
+pub const CODE_ROOM: &str = "\u{2009}\u{2005}";
+
+/// [`CODE_ROOM`] before and after inline code in a text with letters read from the right, with the marks that keep the
+/// code from left to right in it: `f()` would have its brackets on the left. Where the code ends a line, its last mark
+/// but one keeps the room on its right: spaces at the end of a line go to where the line ends (rule L1 of UAX #9).
+pub const CODE_OPEN: &str = "\u{2066}\u{2009}\u{2005}";
+pub const CODE_CLOSE: &str = "\u{2009}\u{2005}\u{200e}\u{2069}";
+
+/// What is drawn before and after inline code in a text, `from_right` with letters read from the right.
+pub fn code_rooms(from_right: bool) -> (&'static str, &'static str) {
+    if from_right {
+        (CODE_OPEN, CODE_CLOSE)
+    } else {
+        (CODE_ROOM, CODE_ROOM)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -116,7 +135,7 @@ pub(super) fn display_lines(text: &str, looks: &[Look]) -> Vec<DisplayLine> {
         }
     }
     hides.sort_by_key(|r| r.start);
-    let styles = gasho_gpui::md_looks::line_styles(looks);
+    let styles = md_looks::line_styles(looks);
     let mut lines = Vec::new();
     let mut start = 0;
     for line in text.split('\n') {
@@ -285,10 +304,7 @@ fn display_line(
 
 #[cfg(test)]
 mod tests {
-    use gasho_gpui::md_looks;
-
     use super::*;
-    use crate::ui::rich_text::{CODE_CLOSE, CODE_OPEN, CODE_ROOM};
 
     fn lines(text: &str, cursor: Option<usize>) -> Vec<DisplayLine> {
         let tree = md_looks::parse(text).unwrap();

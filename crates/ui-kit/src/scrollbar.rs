@@ -12,7 +12,7 @@
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
 use std::cell::RefCell;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,13 +28,13 @@ use web_time::Instant;
 
 use super::anim::motion_reduced;
 use super::theme::{MUTED_FG, border_hover};
-use gasho_gpui::motion::ease;
+use gasho_gpui_primitives::motion::ease;
 
 /// `::-webkit-scrollbar { width: 6px; height: 6px }`: the thumb's thickness, and the room the content gives up for it.
-pub(super) const THICKNESS: f32 = 6.;
+pub const THICKNESS: f32 = 6.;
 /// Chromium's shortest thumb, for a `::-webkit-scrollbar-thumb` of no length of its own: 17px on gasho-web, at any
 /// length of the bar.
-const MIN_THUMB: f32 = 17.;
+pub const MIN_THUMB: f32 = 17.;
 /// A press on the track scrolls by this much of what shows (`kMinFractionToStepWhenPaging`, Chromium's
 /// `cc/input/scroll_utils.h`).
 const PAGE: f32 = 0.875;
@@ -46,12 +46,12 @@ const REPEAT: Duration = Duration::from_millis(50);
 /// The room a scroller tracking `handle` gave up to its vertical bar as it was laid out last: the bar's 6px while it
 /// overflowed, else none: not the 6px it goes without while it shows no bar ([`gives_up`]). What measures the scroller's
 /// width as gasho-web's container queries do takes it off.
-pub(super) fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
+pub fn vertical_bar_room(handle: &ScrollHandle) -> f32 {
     if handle.max_offset().y > px(0.) { THICKNESS } else { 0. }
 }
 
 /// Scrollbars on a scroller, given as it is made.
-pub(super) trait ScrollbarsExt {
+pub trait ScrollbarsExt {
     /// Draws the scroller's scrollbars, for the axes it scrolls on (`overflow_y_scroll()` and the like), once it has
     /// all its children. A scroller that tracks a handle of its own (`track_scroll`) gives it to [`Scrollbars::handle`]:
     /// without, the bars scroll it with one of theirs.
@@ -79,7 +79,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
 
 /// A list of rows made only while in view ([`gpui::list`]), as its bar scrolls it: in px of all its rows, which it
 /// knows the heights of without making them.
-pub(super) trait ListScroll: 'static {
+pub trait ListScroll: 'static {
     /// How tall its rows are together.
     fn height(&self) -> f32;
     /// How far down it is scrolled.
@@ -90,7 +90,7 @@ pub(super) trait ListScroll: 'static {
 
 /// A bar on the list in `frame`, which fills it and scrolls as `scroll` tells: the frame gives up the bar's 6px on its
 /// right while the list overflows. `id` names the bar's state.
-pub(super) fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListScroll) -> Scrollbars {
+pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListScroll) -> Scrollbars {
     Scrollbars {
         id: id.into(),
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
@@ -160,7 +160,7 @@ impl Source {
 }
 
 /// The scrollbars of a scroller, laid out as its own element. See [`ScrollbarsExt::scrollbars`].
-pub(super) struct Scrollbars {
+pub struct Scrollbars {
     id: ElementId,
     scroller: Option<Scroller>,
     handle: Option<ScrollHandle>,
@@ -174,14 +174,14 @@ pub(super) struct Scrollbars {
 
 impl Scrollbars {
     /// Scrolls with `handle`: the one the scroller tracks.
-    pub(super) fn handle(mut self, handle: &ScrollHandle) -> Self {
+    pub fn handle(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
     }
 
     /// Lays the bar in the room the content leaves at its side, which is as wide or wider: the content gives up none,
     /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
-    pub(super) fn beside_content(mut self) -> Self {
+    pub fn beside_content(mut self) -> Self {
         self.beside = true;
         self
     }
@@ -190,7 +190,7 @@ impl Scrollbars {
     /// gpui does not clip it to: `top` and `bottom` are the radii of the corners at the bar's ends, outside the panel's
     /// border of `border`, and 0 where an end lies in none. The track ends where the thumb's own round end touches the
     /// corner from inside; what is past it is no part of the track.
-    pub(super) fn inside_corners(mut self, top: f32, bottom: f32, border: f32) -> Self {
+    pub fn inside_corners(mut self, top: f32, bottom: f32, border: f32) -> Self {
         let left_out = |radius: f32| px((radius - border - THICKNESS / 2.).max(0.));
         self.left_out = (left_out(top), left_out(bottom));
         self
@@ -345,7 +345,7 @@ impl Thumb {
 }
 
 /// The bars as drawn.
-pub(super) struct Drawn(Vec<Bar>);
+pub struct Drawn(Vec<Bar>);
 
 /// One bar as drawn: where its track and thumb are, and how far the scroller scrolls on its axis.
 #[derive(Clone)]
@@ -590,7 +590,7 @@ impl Element for Scrollbars {
         let state = &self.layout.state;
         {
             let state = state.borrow();
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 PAINTED.with_borrow_mut(Vec::clear);
                 let thumbs = bars.iter().map(Bar::thumb_bounds).collect();
@@ -602,7 +602,7 @@ impl Element for Scrollbars {
                 let radius = px(THICKNESS / 2.);
                 window.paint_quad(fill(bar.thumb_bounds(), thumb_color(lit)).corner_radii(radius));
                 window.set_cursor_style(CursorStyle::Arrow, &bar.hitbox);
-                #[cfg(all(test, target_os = "linux"))]
+                #[cfg(any(test, feature = "test-support"))]
                 PAINTED.with_borrow_mut(|painted| painted.push((bar.thumb_bounds(), thumb_color(lit))));
             }
         }
@@ -770,13 +770,13 @@ fn listen(window: &mut Window, state: &Rc<RefCell<State>>, source: &Source, bars
     });
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The thumbs painted last, with their colors.
     static PAINTED: RefCell<Vec<(Bounds<Pixels>, Hsla)>> = RefCell::default();
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The thumbs each scroller painted last, by the id of its bars.
     static PAINTED_ON: RefCell<HashMap<String, Vec<Bounds<Pixels>>>> = RefCell::default();
@@ -784,21 +784,27 @@ thread_local! {
 
 /// Where the thumbs of the scroller `id` are, as it was painted last: the one down its right first. `None` where it has
 /// no bars, or was not painted.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn thumbs_on(id: &str) -> Option<Vec<Bounds<Pixels>>> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn thumbs_on(id: &str) -> Option<Vec<Bounds<Pixels>>> {
     PAINTED_ON.with_borrow(|on| on.get(&format!("{id}-scrollbars")).cloned())
 }
 
+/// The ids of the bars of the scrollers painted.
+#[cfg(any(test, feature = "test-support"))]
+pub fn painted_ids() -> Vec<String> {
+    PAINTED_ON.with_borrow(|on| on.keys().cloned().collect())
+}
+
 /// Where the thumbs of the scroller painted last are.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn painted_thumbs() -> Vec<Bounds<Pixels>> {
     PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
 }
 
 /// How far out of `panel`, round by `radius` with a border of 1px, the thumb `thumb` is drawn, whose ends are round: 0
 /// where it touches the border from inside, and less further in.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -> f32 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -> f32 {
     let (inner, radius, end) = (panel.inset(px(1.)), radius - 1., THICKNESS / 2.);
     let out = |y: Pixels| {
         // How far past the middles of the corners the middle of the thumb's end is, on each axis.
@@ -811,9 +817,6 @@ pub(super) fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius:
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod conversation;
-
-#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::{
         Context, Entity, ListAlignment, ListOffset, ListState, Modifiers, Render, TestAppContext, VisualTestContext,
@@ -822,7 +825,7 @@ mod tests {
 
     use super::super::anim::set_motion_reduced;
     use super::*;
-    use crate::ui::theme::rgb;
+    use crate::theme::rgb;
 
     /// A list's row, in [`Probe`].
     const ROW: f32 = 20.;

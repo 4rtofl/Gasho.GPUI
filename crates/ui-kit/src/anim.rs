@@ -151,6 +151,14 @@ impl Motion {
     }
 }
 
+/// `motion` where it is laid out, or, in a cached view, drawn over it by `layer`.
+pub fn place(motion: Motion, layer: Option<&Slots>) -> AnyElement {
+    match layer {
+        Some(layer) => motion.over(layer).into_any_element(),
+        None => motion.into_any_element(),
+    }
+}
+
 impl Element for Motion {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();

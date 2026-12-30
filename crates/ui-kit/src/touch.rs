@@ -9,8 +9,8 @@
 //! and [`across`] for egpui's); and nothing is left lit where the finger was ([`unlight`]), but for what tells more where
 //! it was touched ([`stays`]).
 //!
-//! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here but [`Fit::anywhere`] leaves the
-//! screens as they are, however narrow the window.
+//! Whether the app is on such a device is told by the app ([`set_on`]) and asked in [`on`] alone: elsewhere,
+//! all here leaves the screens as they are, however narrow the window.
 
 use std::cell::{Cell, RefCell};
 
@@ -21,82 +21,45 @@ use gpui::{
     WeakFocusHandle, Window, canvas, point, prelude::*, px,
 };
 
-pub(super) mod menu;
-pub(super) mod prompt;
-pub(super) mod row;
-#[cfg(all(test, target_os = "linux", feature = "canary"))]
-mod tests;
+pub mod menu;
 
-/// Whether the app is on a device used by touch: in the browser of one alone, and in Gasho Canary alone. In a test, only
-/// once [`set_for_test`] asked for it.
-pub(super) fn on() -> bool {
-    gasho_gpui::trial::TOUCH && used_by_touch()
-}
-
-#[cfg(test)]
-fn used_by_touch() -> bool {
-    TEST_ON.with(Cell::get)
-}
-
-/// Whether the browser's first pointer is a finger (`(pointer: coarse)`), which does not change while the app runs.
-#[cfg(all(not(test), target_arch = "wasm32"))]
-fn used_by_touch() -> bool {
-    use wasm_bindgen::{JsCast as _, JsValue};
-
-    fn coarse() -> Option<bool> {
-        let global = js_sys::global();
-        let query: js_sys::Function = js_sys::Reflect::get(&global, &JsValue::from_str("matchMedia"))
-            .ok()?
-            .dyn_into()
-            .ok()?;
-        let answer = query.call1(&global, &JsValue::from_str("(pointer: coarse)")).ok()?;
-        js_sys::Reflect::get(&answer, &JsValue::from_str("matches"))
-            .ok()?
-            .as_bool()
-    }
-    thread_local! {
-        static COARSE: bool = coarse().unwrap_or(false);
-    }
-    COARSE.with(|coarse| *coarse)
-}
-
-#[cfg(not(any(test, target_arch = "wasm32")))]
-fn used_by_touch() -> bool {
-    false
-}
-
-#[cfg(test)]
 thread_local! {
-    static TEST_ON: Cell<bool> = const { Cell::new(false) };
+    static ON: Cell<bool> = const { Cell::new(false) };
     /// How many times [`ask_keyboard`] asked.
+    #[cfg(any(test, feature = "test-support"))]
     static ASKED: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Draws this test's windows as on a device used by touch ([`on`]) or not: gpui's tests draw each window on the thread
-/// of their test.
-#[cfg(all(test, target_os = "linux", feature = "canary"))]
-pub(super) fn set_for_test(on: bool) {
-    TEST_ON.with(|cell| cell.set(on));
+/// Whether the app is on a device used by touch, as [`set_on`] told: not, before it does.
+pub fn on() -> bool {
+    ON.get()
+}
+
+/// Tells the windows drawn on this thread whether they are on a device used by touch ([`on`]). The app tells it once,
+/// before it opens its window (gasho-gpui's src/ui/touch/device.rs); a test, whose windows are drawn on the thread of the
+/// test, as it needs it.
+pub fn set_on(on: bool) {
+    ON.set(on);
 }
 
 /// How many times this test's windows asked for the keyboard ([`ask_keyboard`]).
-#[cfg(all(test, target_os = "linux", feature = "canary"))]
-fn asked_for_test() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn asked_for_test() -> usize {
     ASKED.with(Cell::get)
 }
 
 /// Asks for the keyboard as a field is touched on a device used by touch: by itself, the platform brings back one put
 /// away only for a touch on the text of the field typed in last.
-pub(super) fn ask_keyboard(window: &Window) {
+pub fn ask_keyboard(window: &Window) {
     if on() {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ASKED.with(|asked| asked.set(asked.get() + 1));
         window.request_virtual_keyboard();
     }
 }
 
 /// What is seen of the window: all of it, but on a device used by touch.
-pub(super) fn visible(window: &Window) -> Bounds<Pixels> {
+pub fn visible(window: &Window) -> Bounds<Pixels> {
     if on() {
         window.fully_visible_bounds()
     } else {
@@ -105,7 +68,7 @@ pub(super) fn visible(window: &Window) -> Bounds<Pixels> {
 }
 
 /// The size of what is seen of the window ([`visible`]).
-pub(super) fn room(window: &Window) -> Size<Pixels> {
+pub fn room(window: &Window) -> Size<Pixels> {
     visible(window).size
 }
 
@@ -123,9 +86,14 @@ thread_local! {
     static SEEN: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
 }
 
+/// How high what is seen of the window was as it was last drawn ([`measure`]).
+pub fn seen_height() -> Pixels {
+    SEEN.get()
+}
+
 /// Keeps what is not seen of the window for [`hidden`], and how high what is seen is for [`at_most`], as its root is
 /// drawn, before all it holds.
-pub(super) fn measure(window: &Window) {
+pub fn measure(window: &Window) {
     let (seen, all) = (visible(window), window.viewport_size());
     SEEN.set(seen.size.height);
     HIDDEN.set(Edges {
@@ -138,16 +106,16 @@ pub(super) fn measure(window: &Window) {
 
 /// How much of each edge of the window is not seen: none but on a device used by touch. For what is drawn over the
 /// whole window, its ground up to the edges, and keeps what it holds from them.
-pub(super) fn hidden() -> Edges<Pixels> {
+pub fn hidden() -> Edges<Pixels> {
     if on() { HIDDEN.get() } else { Edges::default() }
 }
 
 /// How high what opens over the screens may be: `most`, but on a device used by touch no higher than what is seen of the
 /// window less `beside`, what is to stay clear over and under it.
-pub(super) fn at_most(most: f32, beside: f32) -> Pixels {
+pub fn at_most(most: f32, beside: f32) -> Pixels {
     let most = px(most);
     if on() {
-        most.min(SEEN.get() - px(beside)).max(Pixels::ZERO)
+        most.min(seen_height() - px(beside)).max(Pixels::ZERO)
     } else {
         most
     }
@@ -155,7 +123,7 @@ pub(super) fn at_most(most: f32, beside: f32) -> Pixels {
 
 /// A backdrop which fills what is seen of the window, with `padding` in it, drawn on to the window's edges, what it
 /// holds staying in place.
-pub(super) fn to_edges<E: Styled>(backdrop: E, padding: Pixels) -> E {
+pub fn to_edges<E: Styled>(backdrop: E, padding: Pixels) -> E {
     if !on() {
         return backdrop;
     }
@@ -175,7 +143,7 @@ pub(super) fn to_edges<E: Styled>(backdrop: E, padding: Pixels) -> E {
 
 /// How far to move what lies at `bounds` for it to lie in `seen`, `margin` from its edges: not at all where it does not
 /// run out of it. What is larger than it shows its top left.
-fn shift(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, margin: Pixels) -> Point<Pixels> {
+pub fn shift(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, margin: Pixels) -> Point<Pixels> {
     let along = |from: Pixels, to: Pixels, first: Pixels, last: Pixels| {
         let back = if to > last { last - margin - to } else { Pixels::ZERO };
         if from + back < first {
@@ -192,7 +160,7 @@ fn shift(bounds: Bounds<Pixels>, seen: Bounds<Pixels>, margin: Pixels) -> Point<
 
 /// `child`, a menu or a popover placed by its own means, moved into what is seen of the window, `margin` from its
 /// edges, where it runs out of it on a device used by touch. gpui's `anchored` keeps to the window's edges alone.
-pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
+pub fn fit(child: impl IntoElement, margin: f32) -> Fit {
     Fit {
         child: child.into_any_element(),
         margin: px(margin),
@@ -201,7 +169,7 @@ pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
 }
 
 /// What [`fit`] draws.
-pub(super) struct Fit {
+pub struct Fit {
     child: AnyElement,
     margin: Pixels,
     anywhere: bool,
@@ -209,7 +177,7 @@ pub(super) struct Fit {
 
 impl Fit {
     /// Moved in on every device: for what is as wide as what it lies in, which it would not be in gpui's `anchored`.
-    pub(super) fn anywhere(mut self) -> Self {
+    pub fn anywhere(mut self) -> Self {
         self.anywhere = true;
         self
     }
@@ -275,14 +243,14 @@ thread_local! {
 
 /// The long press held last, or none yet, as on a device not used by touch: what is opened now is open until the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Held(usize);
+pub struct Held(usize);
 
 impl Held {
-    pub(super) fn last() -> Self {
+    pub fn last() -> Self {
         Self(HELD.get())
     }
 
-    pub(super) fn is_last(self) -> bool {
+    pub fn is_last(self) -> bool {
         self == Self::last()
     }
 }
@@ -290,10 +258,7 @@ impl Held {
 /// `el` pressed long does what `hold` does, given where the finger is, on a device used by touch: what a right click on
 /// it does. The finger lifted presses nothing. It is told before what `el` holds (whose tooltips take a long press), but
 /// for what in it is `held` itself.
-pub(super) fn held<E: ParentElement + Styled>(
-    el: E,
-    hold: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static,
-) -> E {
+pub fn held<E: ParentElement + Styled>(el: E, hold: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static) -> E {
     if !on() {
         return el;
     }
@@ -330,7 +295,7 @@ thread_local! {
 
 /// `el`, a figure of egpui's which tells more where the pointer is, and no more once it has gone: on a device used by
 /// touch the pointer stays where a tap on it was ([`unlight`]), until something else is touched or scrolled.
-pub(super) fn stays<E: ParentElement + Styled>(el: E) -> E {
+pub fn stays<E: ParentElement + Styled>(el: E) -> E {
     if !on() {
         return el;
     }
@@ -355,7 +320,7 @@ pub(super) fn stays<E: ParentElement + Styled>(el: E) -> E {
 /// Leaves nothing lit where a finger was, nor its tooltip shown: gpui keeps the pointer where it was last, and egpui
 /// lights what is under it. What [`stays`] alone keeps it as it is tapped. Drawn before all the rest of the window, to
 /// be told of each touch.
-pub(super) fn unlight() -> impl IntoElement {
+pub fn unlight() -> impl IntoElement {
     let over = |phase: TouchPhase| matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
     canvas(
         |_, _, _| {},
@@ -413,7 +378,7 @@ fn leave(window: &Window, cx: &mut App) {
 }
 
 /// A list that scrolls down.
-pub(in crate::ui) trait ScrollsDown: StatefulInteractiveElement {
+pub trait ScrollsDown: StatefulInteractiveElement {
     /// gpui's `overflow_y_scroll`, which takes a move across for one down where the list scrolls down alone: not on a
     /// device used by touch, where a finger moved across is not to scroll it.
     fn scroll_down(self) -> Self {
@@ -425,7 +390,7 @@ pub(in crate::ui) trait ScrollsDown: StatefulInteractiveElement {
 impl<E: StatefulInteractiveElement> ScrollsDown for E {}
 
 /// What scrolls sideways alone.
-pub(in crate::ui) trait ScrollsAcross: StatefulInteractiveElement {
+pub trait ScrollsAcross: StatefulInteractiveElement {
     /// gpui's `overflow_x_scroll`, which takes a move down for one across as well: not on a device used by touch, where
     /// a finger moved down is to scroll what it is in alone.
     fn scroll_across(self) -> Self {
@@ -439,7 +404,7 @@ impl<E: StatefulInteractiveElement> ScrollsAcross for E {}
 /// Drawn first in what a list of egpui's holds, keeps a finger moved across from scrolling the list down on a device
 /// used by touch, as [`ScrollsDown`] does the app's own lists: egpui has no way to tell it to. What scrolls sideways in
 /// the list still does: gpui tells the last drawn first.
-pub(super) fn across(id: &'static str) -> Option<AnyElement> {
+pub fn across(id: &'static str) -> Option<AnyElement> {
     on().then(|| {
         keep_from_across(id, |_, window| window.content_mask().bounds)
             .absolute()
@@ -449,7 +414,7 @@ pub(super) fn across(id: &'static str) -> Option<AnyElement> {
 }
 
 /// The same, drawn after a list which holds nothing of the app's, over all of it.
-pub(super) fn across_over(id: &'static str) -> Option<AnyElement> {
+pub fn across_over(id: &'static str) -> Option<AnyElement> {
     on().then(|| {
         keep_from_across(id, |bounds, _| bounds)
             .absolute()
@@ -487,10 +452,10 @@ fn keep_from_across(
 
 /// The field typed in on a device used by touch, as it was last drawn.
 #[derive(Clone)]
-pub(super) struct Typed {
+pub struct Typed {
     /// Its focus, not kept from being let go with the field.
-    pub(super) focus: WeakFocusHandle,
-    pub(super) bounds: Bounds<Pixels>,
+    pub focus: WeakFocusHandle,
+    pub bounds: Bounds<Pixels>,
     /// What is drawn of what it is in.
     clip: Bounds<Pixels>,
     place: Spot,
@@ -498,28 +463,28 @@ pub(super) struct Typed {
 
 /// Where a field is to the message box, which is drawn over the conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Spot {
+pub enum Spot {
     /// It has nothing to do with it.
     Apart,
     /// In the conversation, which goes on under the message box.
     Under,
-    /// In the message box, kept over the keyboard by itself ([`prompt`]).
+    /// In the message box, kept over the keyboard by itself (gasho-gpui's src/ui/touch/prompt.rs).
     Box,
 }
 
 impl Typed {
     /// What is seen of what the field is in.
-    pub(super) fn seen(&self, window: &Window) -> Bounds<Pixels> {
+    pub fn seen(&self, window: &Window) -> Bounds<Pixels> {
         let mut seen = self.clip.intersect(&visible(window));
         if self.place == Spot::Under {
-            seen.size.height = seen.size.height.min(prompt::top() - seen.top()).max(px(0.));
+            seen.size.height = seen.size.height.min(CONVERSATION_END.get() - seen.top()).max(px(0.));
         }
         seen
     }
 
     /// Scrolls what the field is in, whatever it is, for the field to be seen, as the finger would: to its top when it
     /// is above it or taller than it, to its bottom when it is under it. Whether it was not seen.
-    pub(super) fn reveal(&self, window: &Window, cx: &mut App) -> bool {
+    pub fn reveal(&self, window: &Window, cx: &mut App) -> bool {
         if self.place == Spot::Box {
             return false;
         }
@@ -572,19 +537,26 @@ fn out_of(field: Bounds<Pixels>, seen: Bounds<Pixels>) -> Option<Pixels> {
 
 thread_local! {
     static TYPED: RefCell<Option<Typed>> = const { RefCell::new(None) };
+    /// Where what is seen of the conversation ends ([`conversation_ends`]).
+    static CONVERSATION_END: Cell<Pixels> = const { Cell::new(Pixels::ZERO) };
     /// Where what is painted now is.
     static PLACE: Cell<Spot> = const { Cell::new(Spot::Apart) };
 }
 
+/// Tells where what is seen of the conversation ends, over the message box: a field in it is brought over that.
+pub fn conversation_ends(at: Pixels) {
+    CONVERSATION_END.set(at);
+}
+
 /// The field typed in on a device used by touch: the last drawn in [`typed`] while it has the focus.
-pub(super) fn typed_in(window: &Window, cx: &App) -> Option<Typed> {
+pub fn typed_in(window: &Window, cx: &App) -> Option<Typed> {
     let focused = window.focused(cx)?;
     TYPED.with_borrow(|typed| typed.clone().filter(|typed| typed.focus == focused))
 }
 
 /// `field`, for [`typed_in`] to tell where it is while it `has_focus`: at `place` given where it was drawn, for one of
 /// which a part alone is to be seen.
-pub(super) fn typed(
+pub fn typed(
     field: impl IntoElement,
     has_focus: impl Fn(&Window, &App) -> bool + 'static,
     place: impl Fn(Bounds<Pixels>, &App) -> Bounds<Pixels> + 'static,
@@ -673,7 +645,7 @@ impl Element for TypedField {
 }
 
 /// `conversation`, which goes on under the message box: a field in it is brought over that.
-pub(super) fn under_box(conversation: impl IntoElement) -> AnyElement {
+pub fn under_box(conversation: impl IntoElement) -> AnyElement {
     if on() {
         placed(conversation, Spot::Under)
     } else {
@@ -681,7 +653,7 @@ pub(super) fn under_box(conversation: impl IntoElement) -> AnyElement {
     }
 }
 
-fn placed(child: impl IntoElement, place: Spot) -> AnyElement {
+pub fn placed(child: impl IntoElement, place: Spot) -> AnyElement {
     let child = child.into_any_element();
     Placed { child, place }.into_any_element()
 }

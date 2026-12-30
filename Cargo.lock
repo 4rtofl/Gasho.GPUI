@@ -2537,12 +2537,10 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_web",
  "hayro",
- "icu_segmenter",
  "image",
  "js-sys",
  "libc",
  "mail-parser",
- "markdown",
  "objc",
  "raw-window-handle",
  "serde",
@@ -2577,6 +2575,7 @@ dependencies = [
  "futures",
  "futures-lite",
  "g2rusl",
+ "gasho-gpui-protocol",
  "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
@@ -2618,8 +2617,13 @@ dependencies = [
  "egpui",
  "gpui",
  "icu_segmenter",
+ "markdown",
  "web-time",
 ]
+
+[[package]]
+name = "gasho-gpui-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "gasho-gpui-test-support"
@@ -2636,6 +2640,9 @@ dependencies = [
  "egpui",
  "gasho-gpui-primitives",
  "gpui",
+ "gpui_platform",
+ "icu_segmenter",
+ "markdown",
  "serde_json",
  "ttf-parser",
  "web-time",

@@ -7,7 +7,7 @@
 //! sidebar's look, and shows under the pointer once it has rested there (gpui's `tooltip`, after its 500ms), on any
 //! part that has an id: `.tooltip(tooltip::text("…"))`.
 
-use crate::ui::theme::{Shade, rgb};
+use crate::theme::{Shade, rgb};
 use gpui::{
     AnyView, App, Context, Div, FontWeight, Global, IntoElement, Render, SharedString, Window, div, prelude::*, px,
 };
@@ -19,7 +19,7 @@ const FACE: Shade = Shade::new(0xffffff, 0x171717);
 const TEXT: Shade = Shade::new(0x171717, 0xffffff);
 
 /// The tooltip's face with `label` on it (`rounded-md px-2 py-1 text-xs font-medium shadow-lg whitespace-nowrap`).
-pub(in crate::ui) fn face(label: SharedString) -> Div {
+pub fn face(label: SharedString) -> Div {
     div()
         .debug_selector(|| "tooltip".into())
         .flex_none()
@@ -70,14 +70,14 @@ struct Covered(bool);
 impl Global for Covered {}
 
 /// Tells that the Viewer lies over the window (`covered`), or no more: [`text`] says nothing then.
-pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
+pub fn cover(covered: bool, cx: &mut App) {
     if covered != is_covered(cx) {
         cx.set_global(Covered(covered));
     }
 }
 
 /// Whether the Viewer lies over the window, as [`cover`] told.
-pub(in crate::ui) fn is_covered(cx: &App) -> bool {
+pub fn is_covered(cx: &App) -> bool {
     cx.try_global::<Covered>().is_some_and(|covered| covered.0)
 }
 
@@ -91,41 +91,39 @@ impl Render for Nothing {
 }
 
 /// gasho-web's `title`: `label` by the pointer once it rests on the part. Nothing, while the Viewer lies over the part.
-pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     said(label.into(), false)
 }
 
 /// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files, and not on
 /// the web.
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-pub(in crate::ui) fn text_on_viewer(
-    label: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub fn text_on_viewer(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     said(label.into(), true)
 }
 
 /// [`text`] for a part that is drawn on the Viewer (`on_viewer`), as [`text_on_viewer`], or not.
-pub(in crate::ui) fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         if !on_viewer && is_covered(cx) {
             return cx.new(|_| Nothing).into();
         }
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(any(test, feature = "test-support"))]
         SAID.set(Some(label.clone()));
         let label = label.clone();
         cx.new(|_| Tip { label, on_viewer }).into()
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// What the tooltip drawn last says.
     static SAID: std::cell::RefCell<Option<SharedString>> = const { std::cell::RefCell::new(None) };
 }
 
 /// What `selector` says of itself once the pointer rests on it, and how large its tooltip is.
-#[cfg(all(test, target_os = "linux"))]
-pub(in crate::ui) fn said_over(
+#[cfg(any(test, feature = "test-support"))]
+pub fn said_over(
     cx: &mut gpui::VisualTestContext,
     selector: &'static str,
 ) -> Option<(String, gpui::Bounds<gpui::Pixels>)> {

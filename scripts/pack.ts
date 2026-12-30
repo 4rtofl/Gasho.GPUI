@@ -29,7 +29,7 @@ import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } fr
 
 export const PACKAGE = "gasho-gpui";
 /** The packages with the version of [workspace.package], which Cargo.lock has once for each. */
-const VERSIONED = [PACKAGE, "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-ui-kit"];
+const VERSIONED = [PACKAGE, "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"];
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";

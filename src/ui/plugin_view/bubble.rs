@@ -230,7 +230,7 @@ impl Root {
             self.close_bubble(cx);
             return;
         };
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let view_for = ViewFor::Session {
             machine: transcript.machine.clone(),
             session_id: transcript.session_id.clone(),
@@ -378,7 +378,7 @@ impl Root {
                 || live.route != open.route
                 || !live.detail.as_ref().is_some_and(|detail| {
                     matches!(&open.view_for, ViewFor::Session { machine, session_id }
-                        if detail.transcript.is_for(machine, session_id))
+                        if detail.transcript().is_for(machine, session_id))
                 })
         })
     }

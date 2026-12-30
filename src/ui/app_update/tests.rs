@@ -200,6 +200,13 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
     assert_eq!(buttons(cx), ["app-retry"]);
     assert!(drawn(cx, "app-note-0"));
 
+    // Gasho Canary updates under a panel over the window (update-together), closed once it has told what went wrong.
+    root.update(cx, |root, cx| root.update_all_step(cx));
+    settle(&root, cx);
+    if drawn(cx, "update-lock-close") {
+        click(&root, cx, "update-lock-close");
+    }
+
     // 「もう一度」 downloads again.
     click(&root, cx, "app-retry");
     downloaded(&root, cx);
@@ -821,3 +828,7 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     root.update(cx, |root, cx| root.close_modal(cx));
     assert!(!written(&root, cx), "closed");
 }
+
+/// This app among all that Gasho Canary updates at once (update-together).
+#[cfg(feature = "canary")]
+mod together;

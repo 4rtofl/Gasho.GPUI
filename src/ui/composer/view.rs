@@ -184,7 +184,10 @@ impl Root {
     /// What the message box shows of the open session's `detail`, `placed` on its screen.
     pub(in crate::ui) fn box_view<'a>(&'a self, detail: &Detail, placed: Placed<'a>, cx: &'a App) -> BoxView<'a> {
         let composer = self.composer.read(cx);
-        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         BoxView {
             narrow: self.sidebar.narrow,
             popover: self.popover,

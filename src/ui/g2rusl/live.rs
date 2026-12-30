@@ -113,8 +113,8 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let is_in = |detail: &&Detail| detail.transcript.is_for(&card.key.machine, &card.key.session);
-        let Some(Detail { transcript, .. }) = self.details().find(is_in) else {
+        let is_in = |detail: &&Detail| detail.transcript().is_for(&card.key.machine, &card.key.session);
+        let Some(transcript) = self.details().find(is_in).map(Detail::transcript) else {
             return false;
         };
         if card.lives().contains(&Live::Session) {

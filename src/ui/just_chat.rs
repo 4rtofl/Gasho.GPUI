@@ -440,7 +440,7 @@ impl ChatPage {
                 let open = live
                     .detail
                     .as_ref()
-                    .is_none_or(|d| !d.transcript.is_for(&key.machine, &id));
+                    .is_none_or(|d| !d.transcript().is_for(&key.machine, &id));
                 Step::Show { key, id, open, attach }
             }
             Next::Resume(id) => Step::Resume(key, id.to_owned()),
@@ -2144,7 +2144,7 @@ mod tests {
         assert!(drawn(cx, "chat-rename"), "the chat's header");
         assert!(drawn(cx, "composer-column"), "its conversation's box");
         root.read_with(cx, |root, _| {
-            assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+            assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
         });
 
         // The list is pressed all the same, as gasho-web's.
@@ -2175,7 +2175,7 @@ mod tests {
                     let key = Key::new("machine", "chat");
                     let detail = root.detail_ref().expect("the conversation is open");
                     assert_eq!(
-                        (detail.transcript.session_id.as_str(), detail.background_open),
+                        (detail.transcript().session_id.as_str(), detail.background_open),
                         ("session", false)
                     );
                     let (live, page) = root.chat_shown(cx).unwrap();
@@ -2228,7 +2228,7 @@ mod tests {
                 super::super::tests::connect_for_test(root, &url, cx);
                 let (running, ended) = with_an_ended_chat(root, cx);
                 let shows_running = |root: &Root, cx: &App| {
-                    assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                    assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
                     let chat = root.chat_page_kept(cx);
                     assert!(chat.page == Page::Chat(running.clone()));
                     assert_eq!(*chat.phase(&running), Phase::Open);
@@ -2317,7 +2317,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 let (running, _) = with_an_ended_chat(root, cx);
                 root.chat_select(running.clone(), cx);
-                assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
                 let chat = root.chat_page_kept(cx);
                 assert_eq!(*chat.phase(&running), Phase::Open);
                 assert!(chat.pending.is_empty());

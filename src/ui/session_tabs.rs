@@ -28,20 +28,23 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 #[cfg(not(feature = "canary"))]
-use gasho_gpui::folders::daemon_at_least;
-#[cfg(not(feature = "canary"))]
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::session_ui_state::{HeaderInput, HeaderMeta, HeaderRepo, HeaderUiState, account_title};
+use gasho_gpui::session_ui_state::{dot_status, shows_status};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::state::PrLink;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN,
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-#[cfg(not(feature = "canary"))]
-use gasho_gpui::worktree::basename;
-use gasho_gpui::worktree::{self, WorktreeEntry, shown_status};
+use gasho_gpui::worktree::{self, WorktreeEntry};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
@@ -647,18 +650,6 @@ fn loader(id: impl Into<gpui::ElementId>, size: f32, color: impl Tint, opacity: 
     spinning(id, "loader-circle", size, color.tint(), opacity, over)
 }
 
-/// A session's state as its dot shows it (gasho-web's `sessionDot`): not known while its working server is offline,
-/// and working while Claude Code comes back from hibernation.
-fn dot_status(machine: &MachineInfo, session: &SessionInfo) -> SessionStatus {
-    if !machine.connected {
-        SessionStatus::Unknown
-    } else if session.hibernation.as_deref() == Some("resuming") {
-        SessionStatus::Busy
-    } else {
-        shown_status(session)
-    }
-}
-
 /// The color of a session's dot.
 pub fn session_dot(machine: &MachineInfo, session: &SessionInfo) -> gpui::Rgba {
     match dot_status(machine, session) {
@@ -766,7 +757,7 @@ pub fn render_tabs(
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
-    let open_id = detail.map_or("", |detail| detail.transcript.session_id.as_str());
+    let open_id = detail.map_or("", |detail| detail.transcript().session_id.as_str());
     let hidden = super::trial::hides_session_tabs(live);
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
@@ -1829,22 +1820,19 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
     // The window is narrow: the top bar has the session's name and state.
     let narrow = view.narrow;
     let open = live.open_session();
-    let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
-    let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
-    let place = match open {
-        Some((_, s)) => i18n::in_a_row([&machine_name, &s.cwd]),
-        None => machine_name,
-    };
+    let now = now_ms();
+    let HeaderUiState { name, place, meta } = HeaderUiState::new(&HeaderInput {
+        machine_id: &detail.transcript().machine,
+        session_id: &detail.transcript().session_id,
+        open,
+        now,
+        offset: local_time::offset_seconds((now / 1000.) as i64),
+    });
     let mark = open
         .filter(|_| live.machines.shows_agents())
         .and_then(|(_, s)| agent_mark("header-agent", s.agent()));
-    let account = open.and_then(|(m, s)| other_account(m, s)).map(|a| {
-        let title = match &a.api {
-            Some(api) => i18n::text_with("tabs-session-api", [("model", api.model.as_str().into())]),
-            None => i18n::text("tabs-session-account").into_owned(),
-        };
-        (account_name(a).into_owned(), title)
-    });
+    let account =
+        (open.and_then(|(m, s)| other_account(m, s))).map(|a| (account_name(a).into_owned(), account_title(a)));
     div()
         .debug_selector(|| "session-header".into())
         .flex_none()
@@ -1946,10 +1934,17 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                     )
                 }),
         )
-        .when_some(open, |b, (machine, session)| {
+        .when_some(open.zip(meta), |b, ((machine, session), meta)| {
             let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, view.stops, cx);
             let repos_open = view.popover == Some(Popover::Repos);
-            b.child(render_meta(machine, session, view.panel, repos_open, plugins, cx))
+            b.child(render_meta(
+                meta,
+                &session.pr_links,
+                view.panel,
+                repos_open,
+                plugins,
+                cx,
+            ))
         })
 }
 
@@ -1963,7 +1958,7 @@ pub(super) fn status_badge(
     session: &SessionInfo,
     over: &Slots,
 ) -> Option<AnyElement> {
-    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+    shows_status(machine, session)
         .then(|| badge::status_badge(id, session, machines.stopped_by_error(machine, session), over))
 }
 
@@ -1971,8 +1966,8 @@ pub(super) fn status_badge(
 /// branch, its files, its pull requests, when it was last used, its cost.
 #[cfg(not(feature = "canary"))]
 fn render_meta(
-    machine: &MachineInfo,
-    session: &SessionInfo,
+    meta: HeaderMeta<'_>,
+    pr_links: &[PrLink],
     panel: &SidePanel,
     repos_open: bool,
     plugins: Vec<(f64, AnyElement)>,
@@ -1996,7 +1991,7 @@ fn render_meta(
             .flex_none()
             .when(cut, |b| b.max_w_full())
     };
-    let name = |text: String| {
+    let name = |text: SharedString| {
         if cut {
             div().min_w_0().truncate().child(text).into_any_element()
         } else {
@@ -2013,27 +2008,6 @@ fn render_meta(
             .hover_group(id)
             .hover_now(|b| b.text_color(FOREGROUND()).underline())
     };
-    // A folder of several repositories shows "複数のリポジトリ…" and "ブランチ…"; one that holds exactly one shows it as
-    // if the session worked in it.
-    let several = session.repos.len() >= 2;
-    let only = match session.repos.as_slice() {
-        [repo] => Some(repo),
-        _ => None,
-    };
-    let github = only.map_or_else(|| session.github.clone(), |repo| repo.github.clone());
-    let branch = match only {
-        Some(repo) => repo.branch.clone(),
-        // `branchLabel`: Claude Code records "HEAD" outside git repositories.
-        None => session
-            .git_branch
-            .clone()
-            .filter(|branch| branch != "HEAD" || session.github.is_some()),
-    };
-    let repo_text = match (&github, only) {
-        (Some(g), _) => format!("{}/{}", g.owner, g.name),
-        (None, Some(repo)) => repo.path.clone(),
-        (None, None) => basename(&session.cwd).to_owned(),
-    };
     let graph_open = matches!(panel, SidePanel::Graph { .. });
     let files_open = matches!(panel, SidePanel::Folder { .. } | SidePanel::File { .. });
     div()
@@ -2045,17 +2019,22 @@ fn render_meta(
         .tw_text_xs()
         .text_color(MUTED_FG())
         .children(plugins_before(100.))
-        .map(|b| {
-            if several {
-                b.child(repo_picker(&session.repos, repos_open, cx)).child(
-                    item().child(icon("git-branch", 14., MUTED_FG())).child(
-                        link("meta-branches", graph_open)
-                            .tooltip(tooltip::text(i18n::text("tabs-branches-tip")))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx)))
-                            .child(i18n::text("tabs-branches")),
-                    ),
-                )
-            } else if let Some(url) = github.as_ref().map(|g| g.url.clone()).filter(|url| !url.is_empty()) {
+        // A folder of several repositories shows "複数のリポジトリ…" and "ブランチ…"; one that holds exactly one shows it
+        // as if the session worked in it.
+        .map(|b| match meta.repo {
+            HeaderRepo::Several(repos) => b.child(repo_picker(repos, repos_open, cx)).child(
+                item().child(icon("git-branch", 14., MUTED_FG())).child(
+                    link("meta-branches", graph_open)
+                        .tooltip(tooltip::text(i18n::text("tabs-branches-tip")))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_graph(None, cx)))
+                        .child(i18n::text("tabs-branches")),
+                ),
+            ),
+            HeaderRepo::One {
+                name: repo,
+                url: Some(url),
+            } => {
+                let url = url.to_owned();
                 b.child(
                     item()
                         .id("meta-repo")
@@ -2063,19 +2042,17 @@ fn render_meta(
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                        .child(name(repo_text)),
+                        .child(name(repo.into())),
                 )
-            } else {
-                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
+            }
+            HeaderRepo::One { name: repo, url: None } => {
+                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo.into())))
             }
         })
         .children(plugins_before(200.))
-        .when_some(branch.filter(|_| !several), |b, branch| {
-            let tree = github
-                .as_ref()
-                .filter(|g| !g.url.is_empty())
-                .map(|g| hub::branch_url(&g.url, &branch));
-            let repo = only.map(|repo| repo.path.clone());
+        .when_some(meta.branch, |b, branch| {
+            let tree = branch.repo_url.map(|url| hub::branch_url(url, branch.name));
+            let repo = branch.repo.map(str::to_owned);
             b.child(
                 item()
                     .child(icon("git-branch", 14., MUTED_FG()))
@@ -2085,7 +2062,7 @@ fn render_meta(
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
                             // The icon before it and the button after it stay.
                             .when(cut, |b| b.flex_shrink(1.).min_w_0())
-                            .child(name(branch)),
+                            .child(name(branch.name.to_owned().into())),
                     )
                     .when_some(tree, |b, url| {
                         b.child(
@@ -2113,7 +2090,7 @@ fn render_meta(
         })
         .children(plugins_before(400.))
         // gasho-daemon 0.11 reads and writes the files of the session's folder.
-        .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
+        .when(meta.files, |b| {
             b.child(
                 link("meta-files", files_open)
                     .tooltip(tooltip::text(i18n::text("tabs-files-tip")))
@@ -2126,7 +2103,7 @@ fn render_meta(
             )
         })
         .children(plugins_before(800.))
-        .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
+        .children(pr_links.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let group = SharedString::from(format!("meta-pr-{i}"));
             item()
@@ -2151,19 +2128,9 @@ fn render_meta(
                 .child(format!("#{}", pr.number))
         }))
         .children(plugins_before(900.))
-        .when_some(session.last_activity_at, |b, at| {
-            b.child(item().child(i18n::text_with(
-                "tabs-last-active",
-                [("ago", relative_time(at, now_ms()).into())],
-            )))
-        })
+        .children(meta.last_activity.map(|said| item().child(said)))
         .children(plugins_before(1000.))
-        .when_some(session.cost_usd, |b, cost| {
-            b.child(item().child(i18n::text_with(
-                "tabs-cost",
-                [("cost", i18n::decimal(&format!("{cost:.2}")).into())],
-            )))
-        })
+        .children(meta.cost.map(|said| item().child(said)))
         .children(plugins.map(|(_, item)| item))
 }
 
