@@ -19,7 +19,7 @@ use gasho_gpui::{
 };
 use gpui::{App, Context, Entity, PromptButton, PromptLevel, Subscription, Window, prelude::*};
 
-use super::super::{Root, Screen, dock_panel::DockView, input::TextInput};
+use super::super::{Root, Screen, dock_panel::DockView, file_reads::FileReads, input::TextInput};
 use super::{NewFile, Shown, Written, move_kept};
 
 /// The field a file is edited in.
@@ -352,6 +352,7 @@ impl DockView {
         &mut self,
         request_id: &str,
         result: &CommandResult,
+        reads: &mut FileReads,
         cx: &mut Context<Self>,
     ) -> Option<Written> {
         let files = &mut self.files;
@@ -361,6 +362,7 @@ impl DockView {
             Answered::Saved(saved) => saved,
             Answered::NotSaved(_) => return Some(Written::Said),
         };
+        reads.written(&key);
         // Written just now, it is known as it was written (gasho-web's `saveFile`).
         let written = |file: &mut FileContent| {
             file.text = Some(text.clone());

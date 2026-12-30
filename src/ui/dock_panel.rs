@@ -9,6 +9,7 @@ use std::borrow::Cow;
 pub(super) use view::DockView;
 
 use gasho_gpui::{
+    file_router::{FileKey, FileSource},
     file_text::{base_name, parent_path},
     i18n,
     state::{ClientToHub, HubToClient},
@@ -19,6 +20,7 @@ use gpui::{
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
+use super::file_reads::Reader;
 use super::icons::icon;
 use super::sidebar::TopBar;
 use super::theme::{
@@ -31,7 +33,7 @@ pub(super) const MIN_WIDTH: f32 = 380.;
 /// The text of a panel when the Gasho server said no more of why it could not read it (gasho-web's store).
 const UNREAD: &str = "common-not-loaded";
 /// The text of a panel when it is read while the app is not connected to the Gasho server (gasho-web's store).
-const UNCONNECTED: &str = "common-not-connected";
+pub(super) const UNCONNECTED: &str = "common-not-connected";
 const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
@@ -194,7 +196,7 @@ impl Root {
         };
         let machine = machine.to_owned();
         let session_id = session_id.to_owned();
-        let message = match &self.panel {
+        match &self.panel {
             SidePanel::None => return,
             SidePanel::Terminal => {
                 self.sync_terminal(cx);
@@ -206,36 +208,37 @@ impl Root {
                 cx.notify();
                 return;
             }
-            SidePanel::Graph { repo } => ClientToHub::GitGraphGet {
-                machine,
-                session_id,
-                repo: repo.clone(),
-            },
-            SidePanel::Folder { path } => ClientToHub::DirGet {
-                machine,
-                session_id,
-                path: path.clone(),
-            },
-            SidePanel::File { path } => ClientToHub::FileGet {
-                machine,
-                session_id,
-                path: path.clone(),
-                encoding: trial::file_encoding(self, cx),
-            },
-        };
+            SidePanel::Graph { .. } | SidePanel::Folder { .. } | SidePanel::File { .. } => {}
+        }
         let dock = self.dock.clone();
         if dock.update(cx, |dock, _| *dock.reading(&self.panel).0) {
             return;
         }
-        let result = match &self.screen {
-            Screen::Connected(live) if matches!(live.link, Link::Online) => {
-                if !live.panel_machine_connected() {
-                    // As gasho-web, nothing is read from an offline working server: the panel says it is offline.
-                    return;
-                }
-                live.send(&message).map_err(|e| e.to_string())
+        if let Screen::Connected(live) = &self.screen
+            && matches!(live.link, Link::Online)
+            && !live.panel_machine_connected()
+        {
+            // As gasho-web, nothing is read from an offline working server: the panel says it is offline.
+            return;
+        }
+        let key = |path: &str| FileKey {
+            machine: machine.clone(),
+            session_id: session_id.clone(),
+            path: path.to_owned(),
+        };
+        let result = match &self.panel {
+            SidePanel::Folder { path } => self.read_source(FileSource::Folder(key(path)), None, Reader::Panel),
+            SidePanel::File { path } => {
+                let source = FileSource::File(key(path));
+                let encoding = trial::file_encoding(self, cx);
+                self.read_source(source, encoding.as_deref(), Reader::Panel)
             }
-            _ => Err(i18n::text(UNCONNECTED).into()),
+            SidePanel::Graph { repo } => self.send_online(&ClientToHub::GitGraphGet {
+                machine,
+                session_id,
+                repo: repo.clone(),
+            }),
+            _ => return,
         };
         dock.update(cx, |dock, _| {
             let (loading, error) = dock.reading(&self.panel);
@@ -259,12 +262,9 @@ impl Root {
         self.panel_file_connection_lost(cx);
     }
 
-    /// Reads no longer awaited: the working server went offline.
+    /// The graph is no longer awaited, as the working server went offline; the files are in [`Self::files_lost_with`].
     pub(super) fn stop_panel_loads(&self, cx: &mut App) {
-        self.dock.update(cx, |dock, _| {
-            dock.graph.loading = false;
-            dock.files.loading = false;
-        });
+        self.dock.update(cx, |dock, _| dock.graph.loading = false);
     }
 
     pub(super) fn panel_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {

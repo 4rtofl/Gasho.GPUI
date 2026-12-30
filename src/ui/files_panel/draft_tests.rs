@@ -7,7 +7,7 @@
 
 use gasho_gpui::state::result_lost;
 use gasho_gpui::{i18n, ws};
-use gpui::{Entity, EntityInputHandler, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Context, Entity, EntityInputHandler, Focusable, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::input::TextInput;
@@ -125,7 +125,8 @@ fn reads(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path
     let mut file = json!({"path": path, "size": 6, "mtime": 0, "writable": true, "text": "before", "hash": "h1"});
     file.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
     let message = json!({"type": "file", "machine": "m1", "sessionId": session_id, "path": path, "file": file});
-    told(root, cx, message);
+    root.update(cx, |root, cx| root.answered_for_test(hub_event(message), cx));
+    cx.run_until_parked();
 }
 
 /// Opens the file at `path`, read as `with` says, once it is asked for.
@@ -187,14 +188,16 @@ fn sent(next: &impl Fn() -> Value) -> (String, String, Option<String>) {
 
 /// Nothing was sent since the last [`sent`]: what is asked for now comes next.
 fn nothing_sent(root: &Entity<Root>, cx: &mut VisualTestContext, next: &impl Fn() -> Value) {
-    root.update(cx, |root, cx| {
+    let nothing_read = |root: &mut Root, cx: &mut Context<Root>| {
+        root.file_reads.connection_lost();
         root.dock.update(cx, |dock, _| dock.files.loading = false);
+    };
+    root.update(cx, |root, cx| {
+        nothing_read(root, cx);
         root.reload_panel(cx);
     });
     assert_eq!(next()["type"], "file.get");
-    root.update(cx, |root, cx| {
-        root.dock.update(cx, |dock, _| dock.files.loading = false)
-    });
+    root.update(cx, nothing_read);
 }
 
 fn answers(root: &Entity<Root>, cx: &mut VisualTestContext, request_id: &str, result: Value) {

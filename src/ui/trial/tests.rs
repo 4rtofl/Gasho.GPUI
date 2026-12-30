@@ -93,7 +93,7 @@ fn gasho_asks_for_a_file_in_no_encoding() {
         file.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
         let event =
             hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
-        root.update(cx, |root, cx| root.ws_event(event, cx));
+        root.update(cx, |root, cx| root.answered_for_test(event, cx));
         cx.run_until_parked();
         assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
         assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");

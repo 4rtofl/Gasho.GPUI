@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -233,8 +234,8 @@ pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
 }
 
 /// …the one an image of a reply is asked for in…
-pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
-    encoding::of_reply_file(live)
+pub(in crate::ui) fn reply_file_encoding(root: &Root, key: &FileKey, cx: &App) -> Option<String> {
+    encoding::of_reply_file(root, key, cx)
 }
 
 /// …whether the file is read again, as its working server comes back, only once it says it takes one…

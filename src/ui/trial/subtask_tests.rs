@@ -160,11 +160,12 @@ fn gasho_shows_a_subtask_as_any_session() {
 
 #[cfg(feature = "canary")]
 mod canary {
+    use gasho_gpui::attachment::base64_encode;
     use gpui::Modifiers;
 
     use super::super::super::Route;
     use super::super::super::test_hub::ws_hub;
-    use super::super::super::tests::{connect_for_test, hub_event};
+    use super::super::super::tests::{bmp, connect_for_test, hub_event};
     use super::*;
 
     fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
@@ -418,6 +419,45 @@ mod canary {
         press(&root, cx, "subtask-panel-full");
         assert_eq!(open_session(&root, cx), "c2");
         assert!(!drawn(cx, "subtask-panel"));
+    }
+
+    // 4rtofl/Gasho.GPUI#1106: the same path in the two sessions on the screen.
+    #[test]
+    fn an_image_of_a_subtasks_reply_is_drawn_in_its_panel() {
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c2", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), &["file.get"]);
+        press(&root, cx, "subtask-open-c2");
+        root.update(cx, |root, cx| root.read_reply_image("docs/a.png", cx));
+        assert_eq!(next()["sessionId"], "s1");
+        page(
+            &root,
+            cx,
+            "c2",
+            json!([
+                text("u2", "user", "撮って"),
+                text("a2", "assistant", "![図](docs/a.png)")
+            ]),
+        );
+        let sent = next();
+        assert_eq!(
+            (&sent["sessionId"], &sent["path"]),
+            (&json!("c2"), &json!("docs/a.png"))
+        );
+
+        let image = json!({"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))});
+        let file = json!({"path": "docs/a.png", "size": 1, "mtime": 0, "writable": false, "image": image});
+        for (session, shown) in [("s1", false), ("c2", true)] {
+            let answer = json!({
+                "type": "file", "machine": "m1", "sessionId": session, "path": "docs/a.png", "file": file
+            });
+            event(&root, cx, answer);
+            assert_eq!(drawn(cx, "reply-image:docs/a.png"), shown, "{session}");
+        }
+        assert!(at(cx, "subtask-panel").contains(&at(cx, "reply-image:docs/a.png").center()));
     }
 
     // 完了の条件 6.

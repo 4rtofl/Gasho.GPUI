@@ -27,6 +27,11 @@ impl Conversation {
         Self
     }
 
+    /// The one that `is` what is looked for.
+    pub(in crate::ui) fn find(root: &Root, is: impl Fn(&Detail) -> bool) -> Option<Self> {
+        root.detail_ref().is_some_and(is).then_some(Self)
+    }
+
     pub(in crate::ui) fn in_panel(self) -> bool {
         false
     }

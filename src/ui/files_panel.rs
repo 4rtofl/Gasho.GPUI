@@ -15,7 +15,7 @@ use std::{
 use gasho_gpui::{
     config::PanelFlags,
     file_editor::{Conflict, SaveMode},
-    file_router::FileKey,
+    file_router::{FileKey, FileSource},
     file_text::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count, parent_path,
         path_steps,
@@ -27,7 +27,7 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, result_lost},
+    state::{CommandResult, DirEntry, DirListing, FileContent, FileImage, result_lost},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
@@ -46,6 +46,7 @@ use super::{
     conversation_pick::TextPicks,
     detail::markdown_body,
     dock_panel::{DockView, Heading, panel_button},
+    file_reads::{FileReads, Reader},
     focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
     icons::icon,
@@ -414,6 +415,10 @@ impl Root {
                 folder,
             ))
         });
+        if self.dock.read(cx).files.active != active {
+            self.file_reads.forget(&Reader::Panel);
+            self.file_reads.forget(&Reader::PanelImages);
+        }
         self.dock.update(cx, |dock, cx| dock.show_files(active, cx));
     }
 
@@ -426,7 +431,7 @@ impl Root {
     }
 
     /// Asks for the listing of the open image's folder, for the images the arrows go to.
-    pub(super) fn request_panel_images(&self) {
+    pub(super) fn request_panel_images(&mut self) {
         let SidePanel::File { path } = &self.panel else {
             return;
         };
@@ -434,12 +439,13 @@ impl Root {
             return;
         };
         if is_previewed_image(path) && matches!(live.link, Link::Online) && live.panel_machine_connected() {
-            // Without it, the image is shown all the same, with no arrows.
-            let _ = live.send(&ClientToHub::DirGet {
+            let folder = FileSource::Folder(FileKey {
                 machine: machine.to_owned(),
                 session_id: session_id.to_owned(),
                 path: parent_path(path).to_owned(),
             });
+            // Without it, the image is shown all the same, with no arrows.
+            self.read_source(folder, None, Reader::PanelImages).ok();
         }
     }
 
@@ -558,6 +564,8 @@ impl Root {
     }
 
     pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
+        // The panel says so by itself, and the images of the replies are asked for again over the next connection.
+        self.file_reads.connection_lost();
         self.dock.update(cx, |dock, _| dock.files.connection_lost());
         cx.notify();
     }
@@ -635,7 +643,8 @@ impl Root {
     }
 
     pub(super) fn panel_file_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let answered = (self.dock).update(cx, |dock, cx| dock.file_written(request_id, result, cx));
+        let reads = &mut self.file_reads;
+        let answered = (self.dock).update(cx, |dock, cx| dock.file_written(request_id, result, reads, cx));
         match answered {
             None => return,
             Some(Written::Said) => {}
@@ -949,11 +958,24 @@ impl DockView {
         cx.notify();
     }
 
-    /// The answer to the write `request_id`, if it is one of the files': what is left to do of it.
-    fn file_written(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) -> Option<Written> {
+    /// The answer to the write `request_id`, if it is one of the files': what is left to do of it. `reads` are told of
+    /// the file written.
+    fn file_written(
+        &mut self,
+        request_id: &str,
+        result: &CommandResult,
+        reads: &mut FileReads,
+        cx: &mut Context<Self>,
+    ) -> Option<Written> {
         let Some(NewFile { folder, path }) = self.files.new_files.remove(request_id) else {
-            return self.draft_answered(request_id, result, cx);
+            return self.draft_answered(request_id, result, reads, cx);
         };
+        if result.ok {
+            reads.written(&FileKey {
+                path: path.clone(),
+                ..folder.clone()
+            });
+        }
         if self.files.key(true) != Some(&folder) {
             return None;
         }
