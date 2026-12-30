@@ -13,7 +13,7 @@ pub use gasho_gpui_protocol::orchestration::settings::*;
 use crate::i18n;
 use crate::model::MODELS;
 use crate::plugin::compare_versions;
-use crate::state::{CLAUDE, MachineInfo, OTHER_AGENTS, agent_name};
+use crate::state::{CLAUDE, MachineAgents as _, MachineInfo, OTHER_AGENTS, agent_name};
 
 /// The effort levels a role or a candidate can be kept to, lowest first.
 pub const LEVELS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
