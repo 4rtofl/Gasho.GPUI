@@ -30,7 +30,7 @@ use super::detail::place;
 use super::focus_ring::FocusRingExt;
 use super::fonts::{mono_text, sans};
 use super::icons::icon;
-use super::markdown_view::{Md, Reply, figure_table};
+use super::markdown_view::{Md, Reply, figure_data, figure_table};
 use super::reading;
 use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
@@ -165,7 +165,7 @@ pub(super) fn figure(
             let figure = reply.detail.figures.stop(id.clone(), md.cx);
             (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
         }
-        None => figure_table(&format!("{key}-part"), &visual.table, md.picks, &path).into_any_element(),
+        None => figure_table(&format!("{key}-part"), &figure_data(&visual.table), md.picks, &path).into_any_element(),
     };
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
@@ -270,7 +270,7 @@ pub(super) fn figure(
         .child(caption)
         .when(open, |figure| {
             figure.child(as_its_words(
-                figure_table(&format!("{key}-shown"), &visual.table, md.picks, &path)
+                figure_table(&format!("{key}-shown"), &figure_data(&visual.table), md.picks, &path)
                     .debug_selector(|| "figure-shown-table".to_owned())
                     .mt(px(8.))
                     .into_any_element(),
@@ -456,9 +456,11 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, reply: &Rep
         .text_size(px(12.5))
         .child(heading)
         .child(reasons)
-        .children(
-            (read.loose.as_ref()).map(|table| figure_table(key, table, md.picks, &inside).mt(px(10.)).bg(BACKGROUND())),
-        )
+        .children((read.loose.as_ref()).map(|table| {
+            figure_table(key, &figure_data(table), md.picks, &inside)
+                .mt(px(10.))
+                .bg(BACKGROUND())
+        }))
         .child(source(key, code, md, reply, path))
         .into_any_element()
 }

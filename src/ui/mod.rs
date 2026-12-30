@@ -59,7 +59,6 @@ mod key_bindings;
 mod key_tests;
 mod launcher;
 mod lazy_rows;
-mod markdown_view;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
@@ -93,11 +92,9 @@ mod reply_visuals;
 #[cfg(feature = "canary")]
 mod rerouted;
 mod resize_edge;
-mod rich_text;
 #[cfg(feature = "canary")]
 mod scheduled;
 mod screens;
-mod scrollbar;
 mod search_bar;
 mod select;
 #[cfg(feature = "canary")]
@@ -126,7 +123,6 @@ mod terminals;
 #[cfg(all(test, target_os = "linux"))]
 mod terminals_tests;
 mod toolbar_keys;
-mod tooltip;
 pub mod traffic_lights;
 mod trail;
 mod trial;
@@ -140,7 +136,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
-use gasho_gpui_ui_kit::{focus_ring, input};
+use gasho_gpui_ui_kit::{focus_ring, input, rich_text, tooltip};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
@@ -157,6 +153,22 @@ pub mod icons {
     mod tests;
 
     pub use gasho_gpui_ui_kit::icons::*;
+}
+
+/// gasho-gpui-ui-kit's Markdown, with what it is given of the app.
+mod markdown_view {
+    mod shown;
+
+    pub(super) use gasho_gpui_ui_kit::markdown_view::*;
+    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown};
+}
+
+/// gasho-gpui-ui-kit's scrollbars, tested on the conversation's boxes.
+mod scrollbar {
+    #[cfg(all(test, target_os = "linux"))]
+    mod conversation;
+
+    pub(super) use gasho_gpui_ui_kit::scrollbar::*;
 }
 
 /// gasho-gpui-ui-kit's theme, with what takes the plugins of gasho-gpui-core or a tooltip.

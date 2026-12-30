@@ -15,14 +15,9 @@ use gpui::{
     ScrollHandle, SharedString, Styled, TextAlign, TextLayout, Window, fill, point, px, size,
 };
 
-use super::conversation_pick::{Unit, autoscrolled_to, boundary, word_in};
+use super::conversation_pick::{LINE_BREAK, PICKED, Unit, autoscrolled_to, boundary, word_in};
 use super::fonts::{MonoText, mono_text};
 use super::theme::overlay;
-
-/// The ground of what is picked, as the text fields draw it (white at 20%).
-pub(super) const PICKED: u8 = 0x33;
-/// How far a picked line break reaches past its line's end, as a browser marks it.
-pub(super) const LINE_BREAK: f32 = 6.;
 
 /// A place in the text: a byte of one piece.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

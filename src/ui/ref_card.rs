@@ -25,8 +25,9 @@ use gpui::{
 
 use super::anim::motion_reduced;
 use super::icons::icon;
+use super::markdown_view::ref_key;
 use super::media::decoded;
-use super::rich_text::Peeks;
+use super::rich_text::{PeekKey, Peeks};
 use super::theme::*;
 use super::{Detail, Root};
 
@@ -344,10 +345,11 @@ impl super::markdown_view::Reply<'_> {
         let avatars = self.detail.ref_avatars.clone();
         let root = self.cx.entity().downgrade();
         Peeks {
-            content: Rc::new(move |key: &GitHubRefKey, _: &mut Window, cx: &mut App| {
-                content(key, &cache, &avatars, cx)
+            content: Rc::new(move |key: &PeekKey, _: &mut Window, cx: &mut App| {
+                content(&ref_key(key), &cache, &avatars, cx)
             }),
-            opened: Rc::new(move |keys: Vec<GitHubRefKey>, cx: &mut App| {
+            opened: Rc::new(move |keys: Vec<PeekKey>, cx: &mut App| {
+                let keys: Vec<GitHubRefKey> = keys.iter().map(ref_key).collect();
                 root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
             }),
         }

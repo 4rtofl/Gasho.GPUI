@@ -96,8 +96,8 @@ impl.Bind(ref.component("primitives_crate")) {
 
 ael.Component("ui_kit") {
     title = "画面の見た目の土台の crate"
-    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きと、文字の入力欄と、指で使う端末でのふるまいを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
-    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim`・`input`・`touch` の名前で使う。指で使う端末かどうかは、ui が調べて渡す（src/ui/touch/device.rs）。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
+    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きと、文字の入力欄と、Markdown の表示と、キーで回る部品と、指で使う端末でのふるまいを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim`・`input`・`touch`・`markdown_view`・`rich_text`・`text_picks`・`tab_stops`・`focus_ring`・`scrollbar`・`tooltip` の名前で使う。Markdown は、ui が読んで、リンクの行き先と画像を決めた表示の値で受け取る（src/ui/markdown_view/shown.rs）。指で使う端末かどうかは、ui が調べて渡す（src/ui/touch/device.rs）。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
     uses = [
         ael.Use(ref.component("primitives_crate")) {purpose = "動きの曲線とばね、入力欄の編集と、打った Markdown の見え方を使う。"}
         ael.Use(ref.component("gpui")) {purpose = "描くものの型と、egpui の動く部品を使う。"}
@@ -526,7 +526,7 @@ ael.Component("ui") {
     consumes = [ref.interface("hub_api")]
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
-        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動き・入力欄・指で使う端末でのふるまいを、元の名前のまま使う。"}
+        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動き・入力欄・Markdown の表示・キーで回る部品・スクロールバー・指で使う端末でのふるまいを、元の名前のまま使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
