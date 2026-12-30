@@ -14,6 +14,6 @@ const _: () = assert!(
 );
 
 pub use gasho_gpui_core::*;
-pub use gasho_gpui_primitives::{motion, text_edit};
+pub use gasho_gpui_primitives::{md_looks, motion, text_edit};
 
 pub mod app_badge;

@@ -64,7 +64,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   return root;
 }
 
-test("apply writes the version of gasho-gpui, gasho-gpui-core, gasho-gpui-primitives and gasho-gpui-ui-kit only, in Cargo.toml and Cargo.lock", () => {
+test("apply writes the version of gasho-gpui, gasho-gpui-core, gasho-gpui-primitives, gasho-gpui-protocol and gasho-gpui-ui-kit only, in Cargo.toml and Cargo.lock", () => {
   const root = path.join(dir, "apply");
   fs.mkdirSync(root);
   for (const f of ["Cargo.toml", "Cargo.lock"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
@@ -77,7 +77,7 @@ test("apply writes the version of gasho-gpui, gasho-gpui-core, gasho-gpui-primit
     const changed = before.flatMap((line, i) => (line === now[i] ? [] : [i]));
     assert.deepEqual(new Set(changed.map((i) => now[i])), new Set(['version = "1.8.3"']), f);
     if (f === "Cargo.lock") {
-      assert.deepEqual(changed.map((i) => now[i - 1]), ['name = "gasho-gpui"', 'name = "gasho-gpui-core"', 'name = "gasho-gpui-primitives"', 'name = "gasho-gpui-ui-kit"']);
+      assert.deepEqual(changed.map((i) => now[i - 1]), ['name = "gasho-gpui"', 'name = "gasho-gpui-core"', 'name = "gasho-gpui-primitives"', 'name = "gasho-gpui-protocol"', 'name = "gasho-gpui-ui-kit"']);
     } else {
       assert.equal(changed.length, 1);
       assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
@@ -113,7 +113,7 @@ test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, 
   assert.equal(tomlNow, toml.replace(`version = "${gpuiVersion()}"\r\n`, 'version = "1.8.3"\r\n'));
   const lockNow = writeLockVersion(lock, "1.8.3");
   let want = lock;
-  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-ui-kit"]) {
+  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"]) {
     const before = want;
     want = want.replace(`name = "${name}"\r\nversion = "${gpuiVersion()}"\r\n`, `name = "${name}"\r\nversion = "1.8.3"\r\n`);
     assert.notEqual(want, before, name);
@@ -323,7 +323,7 @@ test("with GASHO_NATIVE_REQUIRED=1 (the release), pack and check-release refuse 
 
 test("a Cargo.lock without one of the app's crates is refused, and says which", () => {
   const lock = fs.readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
-  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-ui-kit"]) {
+  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"]) {
     const without = lock.replace(`name = "${name}"\n`, 'name = "another"\n');
     assert.throws(() => writeLockVersion(without, "1.8.3"), new RegExp(`^Error: Cargo\\.lock has no package ${name}$`));
   }

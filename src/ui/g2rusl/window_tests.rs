@@ -583,7 +583,7 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
 fn paged<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
     let (root, cx) = entries(app, two_turns(reply("a1", source)));
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("open").transcript;
+        let mut transcript = root.detail_mut().expect("open").transcript_mut();
         transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
     });
     page(&root, cx, 0);
@@ -633,7 +633,7 @@ fn with_subtasks(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestCont
             ]
         }]))
         .expect("a machine");
-        let transcript = &mut live.detail.as_mut().expect("open").transcript;
+        let mut transcript = live.detail.as_mut().expect("open").transcript_mut();
         transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
     });
     (root, cx)
@@ -1882,7 +1882,7 @@ fn a_value_stays_with_its_reply_as_older_ones_are_read() {
     let (root, cx) = entries(&mut app, json!([asked(), reply("a1", CHOOSE)]));
     click(&root, cx, "g2-plan-2");
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("open").transcript;
+        let mut transcript = root.detail_mut().expect("open").transcript_mut();
         let older = serde_json::from_value::<Vec<gasho_gpui::state::TranscriptEntry>>(json!([
             {"uuid": "u0", "role": "user", "blocks": [{"type": "text", "text": "前"}]},
             reply("a0", CHOOSE)

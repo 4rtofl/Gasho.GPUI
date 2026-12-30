@@ -386,7 +386,7 @@ impl Card {
     pub(super) fn is_open(&self, cx: &App) -> bool {
         let root = self.root.borrow().as_ref().and_then(WeakEntity::upgrade);
         root.is_some_and(|root| {
-            (root.read(cx).details()).any(|detail| detail.transcript.is_for(&self.key.machine, &self.key.session))
+            (root.read(cx).details()).any(|detail| detail.transcript().is_for(&self.key.machine, &self.key.session))
         })
     }
 

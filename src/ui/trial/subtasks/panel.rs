@@ -79,7 +79,7 @@ pub(in crate::ui) fn subtask_panel(
 ) -> AnyElement {
     let error = row_of(live, session).and_then(|row| row.error);
     let conversation = beside(&live.subtasks)
-        .filter(|detail| detail.transcript.is_for(&machine.id, &session.session_id))
+        .filter(|detail| detail.transcript().is_for(&machine.id, &session.session_id))
         .map(|detail| {
             Conversation::of(detail).marked(|| conversation(root, live, (machine, session), detail, layer, cx))
         });

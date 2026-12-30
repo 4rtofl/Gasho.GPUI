@@ -85,12 +85,13 @@ fn window(app: &mut TestAppContext, session: Value, limits: Value) -> (Entity<Ro
         };
         live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("entries");
         transcript.total = 2;
         transcript.turns =
             serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "直して"}])).expect("turns");
+        drop(transcript);
         root
     });
     cx.update(|window, cx| {

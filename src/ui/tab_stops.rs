@@ -6,23 +6,13 @@
 //! the next in the order they are drawn, round from the last to the first, and Enter (and Space, for a button) presses
 //! the one they are at, which is ringed while the keys brought them there.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use gpui::{App, Context, FocusHandle, Keystroke, Window};
 
-use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, InteractiveElement, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-};
+pub(super) use gasho_gpui_ui_kit::tab_stops::*;
 
 use super::dialogs::Dialog;
-use super::focus_ring::{FocusRingExt, Ringed};
 use super::{History, Popover, Root, Route, Screen, trial};
 
-/// Enter and Space, as a `button` takes them.
-pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
-/// Enter, as a link takes it.
-pub(super) const LINK_KEYS: &[&str] = &["enter"];
 /// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
 pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
@@ -31,237 +21,6 @@ pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 /// The id of the mark where the message box is, with what is asked at its top, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
 
-/// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
-/// do.
-#[derive(Clone)]
-pub(super) struct Stop {
-    pub(super) focus: FocusHandle,
-    layout: ScrollHandle,
-    /// What scrolls it into view, the innermost first, of a control that is in none of the conversation's
-    /// ([`Stops::stop_in`]).
-    pub(super) within: Vec<ScrollHandle>,
-}
-
-impl Stop {
-    fn new(cx: &App) -> Self {
-        Self {
-            focus: cx.focus_handle().tab_stop(true),
-            layout: ScrollHandle::new(),
-            within: Vec::new(),
-        }
-    }
-
-    /// `control`, drawn where the stop keeps it: what [`Root::tab_session`] brings into view.
-    pub(super) fn drawn<E: StatefulInteractiveElement>(&self, control: E) -> E {
-        control.track_scroll(&self.layout)
-    }
-
-    /// The scroll handle `drawn` follows the control with, for an egpui control that follows it itself.
-    pub(super) fn scroll(&self) -> &ScrollHandle {
-        &self.layout
-    }
-
-    /// Where the control was drawn last.
-    pub(super) fn bounds(&self) -> Bounds<Pixels> {
-        self.layout.bounds()
-    }
-
-    /// A mark inside a control of egpui's, which has a focus of its own, that tells it is the one with the focus
-    /// ([`Stops::marked_inside`]) where it is drawn (with [`Stop::drawn`]). It takes no room, so no click comes to it.
-    pub(super) fn mark(&self, id: SharedString) -> impl IntoElement + use<> {
-        div()
-            .id(id)
-            .absolute()
-            .size_0()
-            .track_focus(&self.focus.clone().tab_stop(false))
-    }
-
-    /// `part`, drawn where the stop keeps it, around controls of egpui's, which have a focus of their own: the one with
-    /// the focus is inside it ([`Stops::holding`]). Tab does not come to it.
-    pub(super) fn around<E: StatefulInteractiveElement>(&self, part: E) -> E {
-        self.drawn(part).track_focus(&self.focus.clone().tab_stop(false))
-    }
-
-    /// What gives the keys to the control it is a child of, which takes the mouse itself: Tab comes to it, and one of
-    /// `keys` going down does `act`. A press of the mouse on the control leaves the focus where it was, as the control
-    /// takes none of its own. The control is ringed by its caller, with the stop's focus.
-    pub(super) fn holder<F: Fn(&mut Window, &mut App) + 'static>(
-        &self,
-        keys: &'static [&'static str],
-        act: F,
-    ) -> impl IntoElement + use<F> {
-        self.drawn(div().id(&self.focus))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            // It takes no room, so no click comes to it.
-            .child(on_keys(div().absolute().size_0().track_focus(&self.focus), keys, act))
-    }
-
-    /// `control`, drawn where the stop keeps it, as [`presses`] makes it.
-    pub(super) fn presses<E: StatefulInteractiveElement>(
-        &self,
-        control: E,
-        keys: &'static [&'static str],
-        act: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> E {
-        presses(self.drawn(control), &self.focus, keys, act)
-    }
-
-    /// `control`, a `button` doing `act`, ringed while the keys brought the focus to it. While it is `disabled`
-    /// (`None`) the keys do not come to it, and it gives up the focus it had ([`Root::focus_lost`]).
-    pub(super) fn button<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-        &self,
-        control: E,
-        act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-    ) -> Ringed<E> {
-        match act {
-            Some(act) => self.presses(control, BUTTON_KEYS, act).focus_ring(Some(&self.focus)),
-            None => control.focus_ring(None),
-        }
-    }
-}
-
-/// A `button` that takes the mouse itself, which the keys come to as well.
-pub(super) trait KeyedExt: ParentElement + Styled + IntoElement + 'static {
-    /// The button doing `act` by the keys at `stop` too ([`Stop::holder`]), ringed while they brought the focus to it.
-    fn keyed(self, stop: &Stop, act: impl Fn(&mut Window, &mut App) + 'static) -> Ringed<Self> {
-        self.child(stop.holder(BUTTON_KEYS, act)).focus_ring(Some(&stop.focus))
-    }
-
-    /// As [`KeyedExt::keyed`], and, while it is disabled (`None`), the keys do not come to it, and it gives up the focus
-    /// it had ([`Root::focus_lost`]).
-    fn keyed_if(self, stop: &Stop, act: Option<impl Fn(&mut Window, &mut App) + 'static>) -> Ringed<Self> {
-        match act {
-            Some(act) => self.keyed(stop, act),
-            None => self.focus_ring(None),
-        }
-    }
-}
-
-impl<E: ParentElement + Styled + IntoElement + 'static> KeyedExt for E {}
-
-/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn. A clone has the same
-/// ones, for a part of the screen that draws itself.
-#[derive(Clone, Default)]
-pub(super) struct Stops(Rc<RefCell<HashMap<SharedString, Stop>>>);
-
-impl Stops {
-    /// The focus of the control `id`.
-    pub(super) fn get(&self, id: impl Into<SharedString>, cx: &App) -> FocusHandle {
-        self.stop(id, cx).focus
-    }
-
-    /// The control `id`.
-    pub(super) fn stop(&self, id: impl Into<SharedString>, cx: &App) -> Stop {
-        self.0
-            .borrow_mut()
-            .entry(id.into())
-            .or_insert_with(|| Stop::new(cx))
-            .clone()
-    }
-
-    /// The control `id`, which `within` scrolls into view.
-    pub(super) fn stop_in(&self, id: impl Into<SharedString>, within: &ScrollHandle, cx: &App) -> Stop {
-        self.stop_in_each(id, [within], cx)
-    }
-
-    /// The control `id`, which each of `within` scrolls into view, the innermost first.
-    pub(super) fn stop_in_each<const N: usize>(
-        &self,
-        id: impl Into<SharedString>,
-        within: [&ScrollHandle; N],
-        cx: &App,
-    ) -> Stop {
-        let mut stops = self.0.borrow_mut();
-        let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
-        stop.within = within.map(ScrollHandle::clone).into();
-        stop.clone()
-    }
-
-    /// Whether one of the controls has the focus.
-    pub(super) fn focused(&self, window: &Window) -> bool {
-        self.focused_stop(window).is_some()
-    }
-
-    /// The control whose [`Stop::mark`] is inside `focused`, an element of a control (not one around them all).
-    pub(super) fn marked_inside(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus != *focused && focused.contains(&stop.focus, window))
-            .cloned()
-    }
-
-    /// The part whose [`Stop::around`] holds `focused`, an element of a control inside it (not the part itself).
-    pub(super) fn holding(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus != *focused && stop.focus.contains(focused, window))
-            .cloned()
-    }
-
-    /// The control that has the focus.
-    pub(super) fn focused_stop(&self, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus.is_focused(window))
-            .cloned()
-    }
-
-    /// The id of the control that has the focus.
-    pub(super) fn focused_id(&self, window: &Window) -> Option<SharedString> {
-        let stops = self.0.borrow();
-        stops
-            .iter()
-            .find(|(_, stop)| stop.focus.is_focused(window))
-            .map(|(id, _)| id.clone())
-    }
-}
-
-/// Scrolls each of `scrolls` in turn, the innermost first, as little as brings `bounds` into its view, as a browser
-/// brings the control the focus comes to into view (`block: "nearest"`): to its top when it is above the view or taller
-/// than it, to its bottom when it is under it.
-pub(super) fn reveal<'a>(mut bounds: Bounds<Pixels>, scrolls: impl IntoIterator<Item = &'a ScrollHandle>) {
-    for scroll in scrolls {
-        bounds.origin.y += reveal_above(bounds, scroll, px(0.));
-    }
-}
-
-/// As [`reveal`], in `scroll` alone, whose last `covered` pixels something is drawn over: `bounds` is brought above
-/// them (`scroll-padding-bottom`). How far it moved.
-pub(super) fn reveal_above(bounds: Bounds<Pixels>, scroll: &ScrollHandle, covered: Pixels) -> Pixels {
-    let mut viewport = scroll.bounds();
-    viewport.size.height = (viewport.size.height - covered).max(px(0.));
-    let mut offset = scroll.offset();
-    let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-        viewport.top() - bounds.top()
-    } else {
-        (viewport.bottom() - bounds.bottom()).min(px(0.))
-    };
-    let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-    let moved = y - offset.y;
-    offset.y = y;
-    scroll.set_offset(offset);
-    moved
-}
-
-/// As [`reveal`], of what scrolls sideways (`inline: "nearest"`).
-pub(super) fn reveal_across(bounds: Bounds<Pixels>, scroll: &ScrollHandle) {
-    let viewport = scroll.bounds();
-    let mut offset = scroll.offset();
-    let delta = if bounds.left() < viewport.left() || bounds.size.width > viewport.size.width {
-        viewport.left() - bounds.left()
-    } else {
-        (viewport.right() - bounds.right()).min(px(0.))
-    };
-    offset.x = (offset.x + delta).clamp(-scroll.max_offset().x, px(0.));
-    scroll.set_offset(offset);
-}
-
 /// `f` on the screen, as what a press or a key does in the conversation it is made for ([`trial::heard`]).
 pub(super) fn act(
     cx: &Context<Root>,
@@ -269,113 +28,6 @@ pub(super) fn act(
 ) -> impl Fn(&mut Window, &mut App) + 'static {
     let listener = trial::heard(cx, move |root, _: &(), window, cx| f(root, window, cx));
     move |window, cx| listener(&(), window, cx)
-}
-
-/// `control`, which the keys come to by `focus`, ringed while they brought it there, doing `act` (none while it is
-/// disabled) when pressed or when one of `keys` is.
-pub(super) fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-) -> AnyElement {
-    let control = match act {
-        Some(act) => presses(control, focus, keys, act),
-        None => control.track_focus(focus),
-    };
-    control.focus_ring(Some(focus)).into_any_element()
-}
-
-/// [`pressable`], of a control that may hold others (a row with a button at its end): a key does its act with the focus
-/// on it itself, and one that comes up from what it holds goes on.
-#[cfg(feature = "canary")]
-pub(super) fn pressable_itself<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-) -> AnyElement {
-    let Some(act) = act else {
-        return pressable(control, focus, keys, None::<fn(&mut Window, &mut App)>);
-    };
-    let act = Rc::new(act);
-    let (by_key, own) = (act.clone(), focus.clone());
-    let control = control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if own.is_focused(window) && presses_with(event, keys) {
-            by_key(window, cx);
-            cx.stop_propagation();
-        }
-    });
-    let by_mouse = move |window: &mut Window, cx: &mut App| act(window, cx);
-    pressable(control, focus, &[], Some(by_mouse))
-}
-
-/// `control`, which the keys come to by `focus`, ringed while they brought it there, that acts by its own click: Enter
-/// and Space give it the click GPUI gives the element with the focus as they are let go.
-pub(super) fn focusable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-) -> AnyElement {
-    control.track_focus(focus).focus_ring(Some(focus)).into_any_element()
-}
-
-/// `control`, which the keys come to by `focus`, doing `act` when pressed or when one of `keys` goes down, as a `button`
-/// (or a link) does: ringed by its caller, which knows how. The click GPUI sends as Enter or Space is let go is left
-/// alone, the key having acted as it went down.
-pub(super) fn presses<E: StatefulInteractiveElement>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    let act = Rc::new(act);
-    let by_key = act.clone();
-    let control = control.track_focus(focus).on_click(move |event, window, cx| {
-        if !event.is_keyboard() {
-            act(window, cx);
-        }
-    });
-    on_keys(control, keys, move |window, cx| by_key(window, cx))
-}
-
-/// `control`, doing `act` as one of `keys` goes down with the focus in it.
-pub(super) fn on_keys<E: InteractiveElement>(
-    control: E,
-    keys: &'static [&'static str],
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if presses_with(event, keys) {
-            act(window, cx);
-            cx.stop_propagation();
-        }
-    })
-}
-
-/// Whether `event` is one of `keys` going down, by itself.
-fn presses_with(event: &KeyDownEvent, keys: &[&str]) -> bool {
-    !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str())
-}
-
-/// `holder` of a button of egpui's which `focus` has the keys of, doing `act` as Enter or Space goes down, as
-/// [`pressable`] does: egpui's button would act as the key is let go, by the click GPUI sends then.
-pub(super) fn act_on_key_down<E: InteractiveElement>(
-    holder: E,
-    focus: &FocusHandle,
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    let focus = focus.clone();
-    holder.capture_key_down(move |event: &KeyDownEvent, window, cx| {
-        let key = &event.keystroke;
-        if !focus.is_focused(window) || key.modifiers.modified() || !BUTTON_KEYS.contains(&key.key.as_str()) {
-            return;
-        }
-        if !event.is_held {
-            act(window, cx);
-        }
-        // Kept from the button, which would click for it.
-        cx.stop_propagation();
-    })
 }
 
 impl Root {
@@ -702,9 +354,7 @@ impl Root {
             ("plugins", &self.plugins_page(cx).grid.stops),
             ("sidebar", &self.sidebar_view.read(cx).stops),
         ] {
-            let held = (stops.0.borrow().iter())
-                .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
-                .map(|(id, _)| id.clone());
+            let held = stops.id_of(|stop| stop.focus != focused && stop.focus.contains(&focused, window));
             if let Some(id) = held {
                 return format!("{name}:{id}");
             }
@@ -738,17 +388,14 @@ impl Root {
             if let Some(form) = written {
                 return format!("form:{}", form.permission_id);
             }
-            let marks = detail.marks.0.borrow();
-            let marked = marks.iter().find(|(_, mark)| {
-                focused != self.focus && mark.focus != focused && focused.contains(&mark.focus, window)
-            });
-            if let Some((id, _)) = marked {
+            let marked = detail
+                .marks
+                .id_of(|mark| focused != self.focus && mark.focus != focused && focused.contains(&mark.focus, window));
+            if let Some(id) = marked {
                 return format!("step:{id}");
             }
-            let figures = detail.figures.0.borrow();
-            let held =
-                (figures.iter()).find(|(_, part)| part.focus != focused && part.focus.contains(&focused, window));
-            if let Some((id, _)) = held {
+            let held = (detail.figures).id_of(|part| part.focus != focused && part.focus.contains(&focused, window));
+            if let Some(id) = held {
                 return format!("figure:{id}");
             }
             for controls in detail.forms.iter().filter_map(|form| form.question.as_ref()) {
@@ -1230,10 +877,11 @@ pub(super) mod session_tests {
                 .unwrap();
                 live.machines.received = true;
             }
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(entries).unwrap();
             transcript.revision += 1;
+            drop(transcript);
             root
         });
         root.update(cx, |root, cx| root.sync_forms(cx));
@@ -1307,7 +955,7 @@ pub(super) mod session_tests {
             connect_for_test(root, &url, cx);
             // What was asked as it connected is not waited for: the conversation is as the test has it.
             if let Some(detail) = root.detail_mut() {
-                detail.loading = None;
+                detail.set_idle();
             }
         });
         next
@@ -1670,12 +1318,12 @@ pub(super) mod session_tests {
             let (root, cx) = session(&mut app, true, entries, json!([]));
             if paged {
                 root.update(cx, |root, cx| {
-                    let transcript = &mut root.detail_mut().expect("the session is open").transcript;
-                    transcript.turns = serde_json::from_value(json!([
-                        {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
-                        {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
-                    ]))
-                    .expect("turns");
+                    root.detail_mut().expect("the session is open").transcript_mut().turns =
+                        serde_json::from_value(json!([
+                            {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
+                            {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+                        ]))
+                        .expect("turns");
                     root.go_page(0, cx);
                 });
                 redraw(&root, cx);
@@ -1925,75 +1573,5 @@ pub(super) mod session_tests {
         let ring: Hsla = alpha(RING(), 0x80).into();
         assert!(times > 0);
         assert_eq!((color, outline), (Some(ring), true));
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod presses_tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use gpui::{
-        Context, FocusHandle, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, Window, div,
-        prelude::*, px,
-    };
-
-    use super::{BUTTON_KEYS, LINK_KEYS, presses};
-
-    /// A control made by [`presses`], counting how many times it acts.
-    struct Pressed {
-        focus: FocusHandle,
-        keys: &'static [&'static str],
-        times: Rc<Cell<usize>>,
-    }
-
-    impl Render for Pressed {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let times = self.times.clone();
-            let control = div().id("control").debug_selector(|| "control".into()).size(px(40.));
-            div()
-                .p_10()
-                .child(presses(control, &self.focus, self.keys, move |_, _| {
-                    times.set(times.get() + 1)
-                }))
-        }
-    }
-
-    fn press_and_let_go(cx: &mut VisualTestContext, key: &'static str) {
-        cx.simulate_keystrokes(key);
-        cx.simulate_event(KeyUpEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
-        });
-        cx.run_until_parked();
-    }
-
-    // A `button` acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let go; a link
-    // takes Enter alone. A click acts once. The controls of the settings and the conversation
-    // (`pressable` and `Stop::presses`) are made so.
-    #[gpui::test]
-    fn a_control_acts_once_by_each_key_it_takes_and_once_by_a_click(app: &mut TestAppContext) {
-        for (keys, by_space) in [(BUTTON_KEYS, 1), (LINK_KEYS, 0)] {
-            let times = Rc::new(Cell::new(0));
-            let (view, cx) = app.add_window_view(|_, cx| Pressed {
-                focus: cx.focus_handle(),
-                keys,
-                times: times.clone(),
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.activate_window();
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus, cx);
-            });
-            cx.run_until_parked();
-
-            press_and_let_go(cx, "enter");
-            assert_eq!(times.get(), 1, "Enter, {keys:?}");
-            press_and_let_go(cx, "space");
-            assert_eq!(times.get(), 1 + by_space, "Space, {keys:?}");
-            let at = cx.debug_bounds("control").expect("drawn").center();
-            cx.simulate_click(at, Modifiers::none());
-            assert_eq!(times.get(), 2 + by_space, "a click, {keys:?}");
-        }
     }
 }

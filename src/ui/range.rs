@@ -201,6 +201,7 @@ mod tests {
     #[test]
     fn left_takes_it_a_step_higher_on_screens_read_from_right_to_left() {
         use_language_on_this_thread(&HEBREW);
+        reading::read_from_right(true);
         let at = |key| stepped(key, 14, 12, 20);
         assert_eq!([at("left"), at("up")], [Some(15), Some(15)]);
         assert_eq!([at("right"), at("down")], [Some(13), Some(13)]);

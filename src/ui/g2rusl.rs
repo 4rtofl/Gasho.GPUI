@@ -41,9 +41,8 @@ use std::rc::Rc;
 use egpui::SpotlightCard;
 use g2rusl::tree::{NodeId, Part};
 use gasho_gpui::i18n;
-use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
-use gasho_gpui::reply_visual::cards::{Cut, cut};
+use gasho_gpui::reply_visual::cards::{self, Cut, Written};
 use gasho_gpui::state::{ReplyCard, TranscriptBlock, TranscriptEntry};
 use gpui::{
     Animation, AnyElement, Context, FontWeight, LayoutDirection, SharedString, canvas, div, prelude::*, px, relative,
@@ -56,7 +55,7 @@ use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
 use super::icons::icon;
-use super::markdown_view::{Md, Reply, spans_read_from};
+use super::markdown_view::{Inline, Md, Paragraph, Reply, spans_read_from};
 use super::reading;
 use super::reply_card::NotSent;
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
@@ -74,24 +73,37 @@ const GROUPS: f32 = 20.;
 const IN_GROUP: f32 = 18.;
 const BESIDE_PICTURE: f32 = 14.;
 
-/// The paragraph `spans` of a reply, drawn as `key`, with the cards its tickets are the places of: none where it has
-/// none, and it is drawn as any other. The lines around a card are drawn as they were.
-pub(super) fn reply_cards(md: &Md, reply: &Reply, key: &str, spans: &[Inline], path: &Path) -> Option<AnyElement> {
+/// `spans` cut at the tickets of the cards of `entry` ([`cards::cut`]).
+fn cut<'a, 'b>(spans: &'a [Inline<'b>], entry: &TranscriptEntry) -> Option<Vec<Cut<'a, Inline<'b>>>> {
+    fn written<'a>(span: &'a Inline) -> Written<'a> {
+        match span {
+            Inline::Break => Written::Break,
+            Inline::Text(text) => Written::Text(text),
+            _ => Written::Other,
+        }
+    }
+    cards::cut(spans, written, |ticket| card_of(entry, ticket).is_some())
+}
+
+/// A `paragraph` of a reply with the cards its tickets are the places of: none where it has none, and it is drawn as any
+/// other. The lines around a card are drawn as they were.
+pub(super) fn reply_cards(md: &Md, reply: &Reply, paragraph: &Paragraph) -> Option<AnyElement> {
+    let &Paragraph { key, spans, path } = paragraph;
     let ticketed = |span: &Inline| matches!(span, Inline::Text(text) if text.contains("[g2:"));
     if !spans.iter().any(ticketed) {
         return None;
     }
     let entry = entry_of(reply.detail, key, spans)?;
-    let cuts = cut(spans, |ticket| card_of(entry, ticket).is_some())?;
-    let transcript = &reply.detail.transcript;
+    let cuts = cut(spans, entry)?;
+    let transcript = reply.detail.transcript();
     let mut taken = Vec::new();
     let drawn = cuts.iter().enumerate().map(|(i, cut)| {
         let ticket = match cut {
             Cut::Card(ticket) if !taken.contains(&ticket) => ticket,
             // The same card twice in a reply is drawn once: its line stays the second time.
             Cut::Card(ticket) => {
-                let line = [Inline::Text(format!("[g2:{ticket}]"))];
-                return line_of(md, &format!("{key}-line-{i}"), &line, path);
+                let line = format!("[g2:{ticket}]");
+                return line_of(md, &format!("{key}-line-{i}"), &[Inline::Text(&line)], path);
             }
             Cut::Lines(lines) => return line_of(md, &format!("{key}-line-{i}"), lines, path),
         };
@@ -140,8 +152,8 @@ fn card_of<'a>(entry: &'a TranscriptEntry, ticket: &str) -> Option<&'a ReplyCard
 /// The entry whose text the paragraph `key` is of. The key has the entry's number in it, but for what draws a text
 /// elsewhere: the latest entry with a card of a ticket in `spans`, then.
 fn entry_of<'a>(detail: &'a Detail, key: &str, spans: &[Inline]) -> Option<&'a TranscriptEntry> {
-    let has = |entry: &&TranscriptEntry| cut(spans, |ticket| card_of(entry, ticket).is_some()).is_some();
-    let transcript = &detail.transcript;
+    let has = |entry: &&TranscriptEntry| cut(spans, entry).is_some();
+    let transcript = detail.transcript();
     let number = key.split('-').find_map(|part| part.parse::<u64>().ok());
     number
         .and_then(|number| number.checked_sub(transcript.start))
@@ -153,8 +165,8 @@ fn entry_of<'a>(detail: &'a Detail, key: &str, spans: &[Inline]) -> Option<&'a T
 /// A card whose text cannot be read here, as gasho-daemon said it in words; its ticket where it said nothing.
 fn words_only(md: &Md, key: &str, card: &ReplyCard, path: &Path) -> AnyElement {
     if card.words.trim().is_empty() {
-        let line = [Inline::Text(format!("[g2:{}]", card.ticket))];
-        return line_of(md, key, &line, path);
+        let line = format!("[g2:{}]", card.ticket);
+        return line_of(md, key, &[Inline::Text(&line)], path);
     }
     let path = path.inside(key.to_owned(), Kind::Block);
     div()

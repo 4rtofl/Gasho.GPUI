@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use egpui::motion::{self, Spring};
 use gasho_gpui::config;
+use gasho_gpui::sidebar_ui_state::HeldList;
 use gasho_gpui::worktree::{self, grouping::Grouping};
 use gpui::{
     AnyElement, App, Context, Empty, Render, RenderOnce, ScrollHandle, SharedString, Task, WeakEntity, Window, div,
@@ -69,7 +70,7 @@ pub(in crate::ui) struct SidebarView {
     /// The worktrees kept in the list once their sessions are gone, as the working servers' list lists them.
     pub(in crate::ui) kept: worktree::Kept,
     /// The list as it showed when the pointer came over it, or the drawer opened: it shows so meanwhile.
-    pub(in crate::ui) held: Option<sorting::Held>,
+    pub(in crate::ui) held: Option<HeldList>,
     /// The pointer is over the list.
     pub(in crate::ui) over_list: bool,
     /// The worktrees and categories dragged into another order.

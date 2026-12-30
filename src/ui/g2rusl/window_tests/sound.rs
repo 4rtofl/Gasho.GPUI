@@ -507,7 +507,7 @@ fn a_sound_stops_as_its_page_is_left() {
     }
     fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Transcript)) {
         root.update(cx, |root, cx| {
-            change(&mut root.detail_mut().expect("open").transcript);
+            change(&mut root.detail_mut().expect("open").transcript_mut());
             cx.notify();
         });
         settle(root, cx);

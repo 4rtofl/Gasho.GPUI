@@ -659,7 +659,7 @@ fn chat_view(
     } else if let Some(detail) = live
         .detail
         .as_ref()
-        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
+        .filter(|d| session.is_some_and(|s| d.transcript().is_for(&key.machine, &s.session_id)))
     {
         conversation(root, live, detail, wide, cx)
     } else if chat.session_id.is_none() && !repair {
