@@ -8,7 +8,7 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui_core::state::{ClientToHub, SessionInfo};
-use gasho_gpui_core::trial::orchestration::handoff::Limit;
+use gasho_gpui_core::trial::orchestration::handoff::{Limit, LimitText as _};
 use gasho_gpui_core::trial::orchestration::settings::ModelRef;
 use gasho_gpui_core::usage::reset_label;
 use serde_json::{Value, json};

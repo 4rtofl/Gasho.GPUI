@@ -252,6 +252,7 @@ ael.Component("screen_state") {
     parent = ref.component("core")
     satisfies = [ref.requirement("work_with_sessions")]
     uses = [
+        ael.Use(ref.component("protocol_crate")) {purpose = "gasho-hub とやりとりする JSON の型を読み、元の名前のまま再輸出する。"}
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
         ael.Use(ref.component("digits")) {purpose = "ホームのカードと PR のカードの数を、桁を区切って書く。"}

@@ -11,6 +11,10 @@ description = "What Gasho's native app and gasho-hub say to each other, as types
 license = "MPL-2.0"
 
 # Not gasho-gpui-core, the screens' crates nor gpui: this crate is below them (4rtofl/Gasho.Epic#2028).
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# With gasho-gpui-core's features: a plugin's settings keep the order they come in, and the numbers their last bit.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [features]
 # What gasho-hub says to Gasho Canary's trial features alone. gasho-gpui-core passes its own on, and does not build when
