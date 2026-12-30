@@ -154,8 +154,6 @@ dialogs-menu-unpin = ট্যাব আনপিন করুন
 dialogs-menu-account-add = { $server }-এ যোগ করুন
 dialogs-menu-account-add-old = ব্যবহার করতে gasho-daemon আপডেট করুন
 dialogs-menu-account-default = { $provider }-এর ডিফল্ট করুন
-dialogs-menu-account-cvp = CVP চালু
-dialogs-menu-account-cvp-note = Opus, Sonnet ও Mythos সেশনে মডেলের নামের পাশে “CVP” দেখান
 dialogs-menu-account-remove = সরান…
 dialogs-menu-account-logout = লগ আউট করুন…
 

@@ -115,7 +115,6 @@ turns-reply-not-regenerated = Kunde inte generera om svaret: { $error }
 turns-reply-not-sent = Kunde inte skicka prompten.
 turns-reply-maybe-sent = Det är osäkert om prompten skickades. Försök igen om den inte finns i konversationen.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP är aktiverat i kontots inställningar
 turns-cvp-on = CVP är aktiverat
 
 ## What the agent does while it works

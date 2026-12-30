@@ -163,8 +163,6 @@ dialogs-menu-unpin = Rögzítés feloldása
 dialogs-menu-account-add = Hozzáadás ide: { $server }
 dialogs-menu-account-add-old = Használatához frissítse a gasho-daemont
 dialogs-menu-account-default = Legyen alap ehhez: { $provider }
-dialogs-menu-account-cvp = CVP bekapcsolva
-dialogs-menu-account-cvp-note = „CVP” megjelenítése a modell neve mellett az Opus-, Sonnet- és Mythos-munkamenetekben
 dialogs-menu-account-remove = Eltávolítás…
 dialogs-menu-account-logout = Kijelentkezés…
 

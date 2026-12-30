@@ -65,8 +65,6 @@ accounts-logged-in = Συνδεθήκατε στον λογαριασμό.
 accounts-logged-out = Έγινε αποσύνδεση: { $name }.
 accounts-removed = Αφαιρέθηκε: { $name }.
 accounts-added = Προστέθηκε: { $name }.
-accounts-cvp-on = Ενεργοποιήθηκε το CVP: { $name }. Στις συνεδρίες Opus, Sonnet και Mythos αυτού του λογαριασμού εμφανίζεται η ένδειξη «CVP» δίπλα στο όνομα του μοντέλου.
-accounts-cvp-off = Απενεργοποιήθηκε το CVP: { $name }.
 accounts-switched = Έγινε αλλαγή σε: { $name }. Θα χρησιμοποιείται στις νέες συνεδρίες.
 accounts-switched-stopped = { $count ->
     [one] Έγινε αλλαγή σε: { $name }. Διακόπηκε { $count } γύρος του Codex.

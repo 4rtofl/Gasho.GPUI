@@ -124,7 +124,6 @@ turns-reply-not-regenerated = Não foi possível gerar a resposta de novo: { $er
 turns-reply-not-sent = Não foi possível enviar o prompt.
 turns-reply-maybe-sent = Talvez o prompt não tenha sido enviado. Se ele não estiver na conversa, tente de novo.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = O CVP está ativado nas configurações da conta
 turns-cvp-on = CVP ativado
 
 ## What the agent does while it works
