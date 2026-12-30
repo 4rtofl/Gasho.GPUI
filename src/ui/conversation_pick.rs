@@ -6,7 +6,10 @@
 //! conversation, the cards over the message box or a file, and the view that draws what is picked of the conversation.
 //! The picks themselves are gasho-gpui-ui-kit's (`text_picks`).
 
-use gpui::{App, Context, IntoElement, MouseButton, MouseDownEvent, Render, Styled, WeakEntity, Window, canvas};
+use gpui::{
+    App, Context, DispatchPhase, IntoElement, MouseButton, MouseDownEvent, Render, Styled, TouchDragEvent, TouchPhase,
+    WeakEntity, Window, canvas,
+};
 
 pub(super) use gasho_gpui_ui_kit::text_picks::*;
 
@@ -30,6 +33,26 @@ impl Root {
         if self.terminal_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// As [`Root::press_over_conversation`], for a finger put down on what this is drawn in, all of it: nothing hidden
+    /// under it is dragged. The finger scrolls or taps as elsewhere.
+    pub(super) fn touch_over_conversation() -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            |bounds, (), window, _| {
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.phase == TouchPhase::Started
+                        && bounds.contains(&event.position)
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the

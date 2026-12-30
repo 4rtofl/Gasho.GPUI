@@ -8,7 +8,7 @@
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 //!
 //! It draws values ([`Block`]): the app reads the text, says where its links go and what its images show, and draws what
-//! is more than Markdown ([`Fence`]).
+//! is more than Markdown ([`Fence`], [`Paragraph`]).
 
 use crate::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, rgb};
 use std::ops::Range;
@@ -175,6 +175,8 @@ pub struct Md<'a> {
     pub code: &'a dyn Fn(&str, SharedString) -> MonoText,
     /// Draws the code blocks that are more than code.
     pub fence: Option<DrawFence<'a>>,
+    /// Draws the paragraphs that are more than their text.
+    pub paragraph: Option<DrawParagraph<'a>>,
     /// The cards of its links to issues and pull requests ([`LinkTo::peek`]).
     pub peeks: Option<Peeks>,
     /// Its images are pictures, where they have one ([`Inline::Image`]).
@@ -204,6 +206,18 @@ pub struct Fence<'a> {
 
 /// Draws a code block of a text as more than code: none where it is drawn as code.
 pub type DrawFence<'a> = &'a dyn Fn(&Fence, &Md) -> Option<AnyElement>;
+
+/// A paragraph that may be drawn as more than its text ([`Md::paragraph`]): one in no list, whose items are lines of it.
+pub struct Paragraph<'a> {
+    pub key: &'a str,
+    pub spans: &'a [Inline<'a>],
+    /// The blocks it is in.
+    pub path: &'a Path,
+}
+
+/// Draws a paragraph of a text as more than its text, each part of it going the way it is read: none where it is drawn
+/// as its text.
+pub type DrawParagraph<'a> = &'a dyn Fn(&Paragraph, &Md) -> Option<AnyElement>;
 
 /// What a text of a plugin's view does on its own.
 pub struct OfPlugin<'a> {
@@ -256,7 +270,7 @@ pub fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
         let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
         Flowed {
             element: match read_from(block) {
-                Some(LayoutDirection::LeftToRight) => reading::left_to_right(flowed.element),
+                Some(LayoutDirection::LeftToRight) if !flowed.goes_itself => reading::left_to_right(flowed.element),
                 _ => flowed.element,
             },
             ..flowed
@@ -272,20 +286,12 @@ pub fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
 /// left on screens read from right to left too. None for what has no letters, and for a block of code, whose code alone
 /// is from left to right, as is what a figure draws ([`Md::fence`]).
 pub fn read_from(block: &Block) -> Option<LayoutDirection> {
-    fn spans(inlines: &[Inline]) -> Option<LayoutDirection> {
-        inlines.iter().find_map(|inline| match inline {
-            Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
-            Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans(inlines),
-            Inline::Link { label, .. } => spans(label),
-            Inline::Break => None,
-        })
-    }
     match block {
-        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans(inlines),
+        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans_read_from(inlines),
         Block::List(list) => list_read_from(list),
         Block::Quote(blocks) => blocks.iter().find_map(read_from),
         Block::Table(table) => {
-            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans(cell));
+            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans_read_from(cell));
             cells(&table.head).or_else(|| table.rows.iter().find_map(cells))
         }
         Block::CodeBlock { .. } | Block::Rule => None,
@@ -293,11 +299,23 @@ pub fn read_from(block: &Block) -> Option<LayoutDirection> {
     }
 }
 
+/// …as `inlines` are.
+pub fn spans_read_from(inlines: &[Inline]) -> Option<LayoutDirection> {
+    inlines.iter().find_map(|inline| match inline {
+        Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
+        Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans_read_from(inlines),
+        Inline::Link { label, .. } => spans_read_from(label),
+        Inline::Break => None,
+    })
+}
+
 /// A block, and its margins above and under it.
 struct Flowed {
     element: AnyElement,
     top: f32,
     bottom: f32,
+    /// What is in it goes each the way it is read, whatever the letters of the block are ([`Md::paragraph`]).
+    goes_itself: bool,
 }
 
 impl Flowed {
@@ -306,6 +324,7 @@ impl Flowed {
             element: element.into_any_element(),
             top,
             bottom,
+            goes_itself: false,
         }
     }
 }
@@ -508,6 +527,15 @@ impl Md<'_> {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
+                if matches!(place, Place::Flow)
+                    && let Some(draw) = self.paragraph
+                    && let Some(drawn) = draw(&Paragraph { key, spans, path }, self)
+                {
+                    return Flowed {
+                        goes_itself: true,
+                        ..Flowed::new(drawn, margin, margin)
+                    };
+                }
                 let path = match place.paragraph(self.look) {
                     Some(kind) => path.inside(key.to_owned(), kind),
                     None => path.clone(),
@@ -603,7 +631,7 @@ impl Md<'_> {
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
     /// line of its own, or beside the pictures right before it: gasho-web's are in the line of text (`inline-block`).
-    fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
+    pub fn text(&self, key: &str, spans: &[Inline], path: &Path) -> AnyElement {
         let id = |i: usize| {
             SharedString::from(if i == 0 {
                 format!("{key}-text")

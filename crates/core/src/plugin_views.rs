@@ -19,7 +19,9 @@ use serde_json::{Map, Value, json};
 
 use crate::i18n;
 use crate::palette::fold;
-use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When};
+use crate::plugin::{
+    Contribution, DaemonStateText as _, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When,
+};
 use crate::plugin_host::{Ran, relays};
 use crate::state::{MachineInfo, SessionInfo};
 
@@ -591,7 +593,7 @@ pub fn answer_pick(entries: &[crate::state::TranscriptEntry], selected: &str) ->
                 .blocks
                 .iter()
                 .filter_map(|b| match b {
-                    TranscriptBlock::Text { text } => Some(text.as_str()),
+                    TranscriptBlock::Text { text, .. } => Some(text.as_str()),
                     _ => None,
                 })
                 .collect();
