@@ -5,13 +5,17 @@
 //! The dialog that asks to confirm what was picked (gasho-web's `AlertDialog`), and then waits for it to be done: it
 //! closes once it is, and says why where it could not be, to be tried again.
 
+use std::pin::Pin;
+use std::task::{self, Poll, Waker};
+
 use gpui::{
-    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, FontWeight, Render, SharedString, Stateful,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, FontWeight, Pixels, Render, SharedString,
+    Stateful, Task, Window, div, prelude::*, px,
 };
+use web_time::Instant;
 
 use super::anim::{HoverColors, HoverColorsExt, Hovered};
-use super::modal::{Modal, ModalStop};
+use super::modal::{DEFAULT_WIDTH, Modal, ModalStop};
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable};
 use super::texts;
 use super::theme::{
@@ -23,6 +27,7 @@ use super::theme::{
 const DANGER_HOVER: Shade = Shade::new(0xfb2c36, 0xc10007);
 
 /// What an [`AsyncConfirmDialog`] says of what it asks to confirm.
+#[derive(Clone)]
 pub struct ConfirmText {
     /// What it asks (「セッションを削除しますか？」).
     pub title: SharedString,
@@ -32,21 +37,52 @@ pub struct ConfirmText {
     pub working: SharedString,
 }
 
+/// What an [`AsyncConfirmDialog`] says as it is drawn, where that changes while it is open.
+pub struct ConfirmNow {
+    pub text: ConfirmText,
+    /// Whether it can be confirmed: its button is disabled, and Tab passes over it, while there is nothing to do.
+    pub ready: bool,
+}
+
+/// What came of confirming it.
+pub enum Confirmed {
+    /// Nothing was begun: the dialog is as it was, to be confirmed again.
+    NotStarted,
+    /// It is being done. A task that is ready already is over at once, with nothing said of it being done.
+    Started(Task<Result<(), Failure>>),
+}
+
+/// Why what was confirmed could not be done.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    /// What the dialog says of it, over its buttons.
+    Said(SharedString),
+    /// Its body tells it.
+    InBody,
+}
+
+impl From<SharedString> for Failure {
+    fn from(said: SharedString) -> Self {
+        Self::Said(said)
+    }
+}
+
 enum Progress {
     Asking,
     /// Being done: dropped with the dialog, which then hears nothing of how it went.
     Working {
         _task: Task<()>,
     },
-    Failed(SharedString),
+    Failed(Failure),
 }
 
-type Run = Box<dyn Fn(&mut Window, &mut App) -> Task<Result<(), SharedString>>>;
+type Now = Box<dyn Fn(&App) -> ConfirmNow>;
+type Run = Box<dyn Fn(&mut Window, &mut App) -> Confirmed>;
 type Body = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// Asks to confirm, in a [`ModalHost`](super::modal::ModalHost), what its `run` does.
 pub struct AsyncConfirmDialog {
-    text: ConfirmText,
+    now: Now,
     /// Of its own, in place of 「キャンセル」.
     cancel_label: Option<SharedString>,
     danger: bool,
@@ -54,6 +90,12 @@ pub struct AsyncConfirmDialog {
     controls: Vec<Stop>,
     run: Run,
     progress: Progress,
+    /// Where it stands among the dialogs of its screen: what it is, and how wide.
+    frame: Option<(SharedString, Pixels)>,
+    /// It is not confirmed before then, nor by a press that began before.
+    shut_until: Option<Instant>,
+    /// The press on it now began while it was shut.
+    early: bool,
     cancel: Stop,
     confirm: Stop,
 }
@@ -61,23 +103,50 @@ pub struct AsyncConfirmDialog {
 impl EventEmitter<DismissEvent> for AsyncConfirmDialog {}
 
 impl AsyncConfirmDialog {
-    /// `run` starts what is confirmed; its error is what the dialog says of the failure.
-    pub fn new(
-        text: ConfirmText,
-        run: impl Fn(&mut Window, &mut App) -> Task<Result<(), SharedString>> + 'static,
-        cx: &App,
-    ) -> Self {
+    /// `run` starts what is confirmed.
+    pub fn new(text: ConfirmText, run: impl Fn(&mut Window, &mut App) -> Confirmed + 'static, cx: &App) -> Self {
         Self {
-            text,
+            now: Box::new(move |_| ConfirmNow {
+                text: text.clone(),
+                ready: true,
+            }),
             cancel_label: None,
             danger: false,
             body: None,
             controls: Vec::new(),
             run: Box::new(run),
             progress: Progress::Asking,
+            frame: None,
+            shut_until: None,
+            early: false,
             cancel: Stop::new(cx),
             confirm: Stop::new(cx),
         }
+    }
+
+    /// What it says asked anew each time it is drawn, in place of the text it was made with.
+    pub fn now(mut self, now: impl Fn(&App) -> ConfirmNow + 'static) -> Self {
+        self.now = Box::new(now);
+        self
+    }
+
+    /// `what` it is among the dialogs of its screen, and how wide: opened in place of another of the same name, it does
+    /// not come in again.
+    pub fn frame(mut self, what: impl Into<SharedString>, width: Pixels) -> Self {
+        self.frame = Some((what.into(), width));
+        self
+    }
+
+    /// It opens as one that failed, for why it was not done before it was asked again.
+    pub fn failed(mut self, why: impl Into<Failure>) -> Self {
+        self.progress = Progress::Failed(why.into());
+        self
+    }
+
+    /// It is not confirmed until `then`: a press meant for what was there before it is no answer, though it ends later.
+    pub fn shut_until(mut self, then: Instant) -> Self {
+        self.shut_until = Some(then);
+        self
     }
 
     /// Its button that does it in red, of what removes something.
@@ -107,41 +176,68 @@ impl AsyncConfirmDialog {
     /// Why it could not be done, when it was tried last.
     pub fn error(&self) -> Option<&SharedString> {
         match &self.progress {
-            Progress::Failed(error) => Some(error),
-            Progress::Asking | Progress::Working { .. } => None,
+            Progress::Failed(Failure::Said(error)) => Some(error),
+            Progress::Failed(Failure::InBody) | Progress::Asking | Progress::Working { .. } => None,
         }
     }
 
-    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() {
+    /// Does what it asks to confirm, as its button does, unless it is being done or cannot be.
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() || self.is_shut(cx) || !(self.now)(cx).ready {
             return;
         }
-        let run = (self.run)(window, cx);
+        let Confirmed::Started(mut run) = (self.run)(window, cx) else {
+            return;
+        };
+        if let Poll::Ready(result) = Pin::new(&mut run).poll(&mut task::Context::from_waker(Waker::noop())) {
+            return self.done(result, cx);
+        }
         let task = cx.spawn(async move |this, cx| {
             let result = run.await;
             // The dialog has gone, and with it who would be told.
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.progress = Progress::Asking;
-                        cx.emit(DismissEvent);
-                    }
-                    Err(error) => this.progress = Progress::Failed(error),
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.done(result, cx));
         });
         self.progress = Progress::Working { _task: task };
         cx.notify();
     }
+
+    /// Its controls in the order Tab goes through them, by what they are (`body`, `cancel`, `confirm`), each with its
+    /// focus and whether it can be used now.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn named_stops(&self, cx: &App) -> Vec<(&'static str, FocusHandle, bool)> {
+        let names = (self.controls.iter().map(|_| "body")).chain(["cancel", "confirm"]);
+        names
+            .zip(self.stops(cx))
+            .map(|(name, stop)| (name, stop.focus(cx), stop.usable()))
+            .collect()
+    }
+
+    fn done(&mut self, result: Result<(), Failure>, cx: &mut Context<Self>) {
+        self.progress = match result {
+            Ok(()) => {
+                cx.emit(DismissEvent);
+                Progress::Asking
+            }
+            Err(failure) => Progress::Failed(failure),
+        };
+        cx.notify();
+    }
+
+    fn is_shut(&self, cx: &App) -> bool {
+        self.shut_until
+            .is_some_and(|then| cx.background_executor().now() < then)
+    }
 }
 
 impl Modal for AsyncConfirmDialog {
-    fn stops(&self, _: &App) -> Vec<ModalStop> {
+    fn stops(&self, cx: &App) -> Vec<ModalStop> {
+        let free = !self.busy();
+        let ready = free && (self.now)(cx).ready;
         self.controls
             .iter()
-            .chain([&self.cancel, &self.confirm])
-            .map(|stop| ModalStop::control(stop).usable_if(!self.busy()))
+            .chain([&self.cancel])
+            .map(|stop| ModalStop::control(stop).usable_if(free))
+            .chain([ModalStop::control(&self.confirm).usable_if(ready)])
             .collect()
     }
 
@@ -152,6 +248,14 @@ impl Modal for AsyncConfirmDialog {
 
     fn busy(&self) -> bool {
         matches!(self.progress, Progress::Working { .. })
+    }
+
+    fn width(&self) -> Pixels {
+        self.frame.as_ref().map_or(DEFAULT_WIDTH, |(_, width)| *width)
+    }
+
+    fn named(&self) -> Option<SharedString> {
+        self.frame.as_ref().map(|(what, _)| what.clone())
     }
 }
 
@@ -193,11 +297,13 @@ fn confirm_base(id: &'static str, label: SharedString, enabled: bool) -> Statefu
 impl Render for AsyncConfirmDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let free = !self.busy();
-        let label = if free { &self.text.confirm } else { &self.text.working }.clone();
+        let ConfirmNow { text, ready } = (self.now)(cx);
+        let ready = free && ready;
+        let label = if free { text.confirm } else { text.working };
         let confirm = if self.danger {
-            danger_button(label, free)
+            danger_button(label, ready)
         } else {
-            button("confirm-run", label, free)
+            button("confirm-run", label, ready)
                 .h(px(36.))
                 .px(px(14.))
                 .rounded(px(RADIUS_LG))
@@ -205,22 +311,18 @@ impl Render for AsyncConfirmDialog {
         let body = self.body.as_ref().map(|body| body(window, cx));
         let error = self.error().cloned();
         let cancel = (self.cancel_label.clone()).unwrap_or_else(|| texts::text("common-cancel"));
-        let act = |act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+        let act = |usable: bool, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let this = cx.weak_entity();
-            free.then_some(move |window: &mut Window, cx: &mut App| {
+            usable.then_some(move |window: &mut Window, cx: &mut App| {
                 // Pressed, it is drawn, and so is there.
                 let _ = this.update(cx, |this, cx| act(this, window, cx));
             })
         };
         div()
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.early = this.is_shut(cx)))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .tw_text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.text.title.clone()),
-            )
+            .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(text.title))
             .children(body.map(|body| {
                 div()
                     .debug_selector(|| "confirm-says".into())
@@ -252,13 +354,17 @@ impl Render for AsyncConfirmDialog {
                             .debug_selector(|| "confirm-cancel".into()),
                         &self.cancel.focus,
                         BUTTON_KEYS,
-                        act(|_, _, cx| cx.emit(DismissEvent)),
+                        act(free, |_, _, cx| cx.emit(DismissEvent)),
                     ))
                     .child(pressable(
                         self.confirm.drawn(confirm).debug_selector(|| "confirm-run".into()),
                         &self.confirm.focus,
                         BUTTON_KEYS,
-                        act(Self::start),
+                        act(ready, |this, window, cx| {
+                            if !std::mem::take(&mut this.early) {
+                                this.confirm(window, cx);
+                            }
+                        }),
                     )),
             )
     }

@@ -9,7 +9,7 @@ use gpui::{
     TestAppContext, VisualTestContext, point, size,
 };
 
-use super::super::confirm::{AsyncConfirmDialog, ConfirmText};
+use super::super::confirm::{AsyncConfirmDialog, ConfirmText, Confirmed};
 use super::super::modal::ModalHost;
 use super::super::theme::BACKGROUND;
 use super::*;
@@ -395,7 +395,7 @@ fn confirm(screen: &Entity<Screen>, cx: &mut VisualTestContext) {
         working: "消しています…".into(),
     };
     screen.update_in(cx, |screen, window, cx| {
-        let dialog = cx.new(|cx| AsyncConfirmDialog::new(text, |_, _| Task::ready(Ok(())), cx));
+        let dialog = cx.new(|cx| AsyncConfirmDialog::new(text, |_, _| Confirmed::Started(Task::ready(Ok(()))), cx));
         screen
             .dialogs
             .update(cx, |dialogs, cx| dialogs.open(dialog, window, cx));

@@ -31,6 +31,9 @@ const BACKDROP: u32 = 0x00000080;
 /// How far a dialog stays from the window's edges (`p-4`).
 const MARGIN: Pixels = px(16.);
 
+/// How wide a dialog is unless it says ([`Modal::width`]).
+pub const DEFAULT_WIDTH: Pixels = px(448.);
+
 /// What a [`ModalHost`] shows. It asks to be closed by emitting [`DismissEvent`].
 pub trait Modal: Render + EventEmitter<DismissEvent> {
     /// What Tab goes through in it, in the order they show.
@@ -46,7 +49,13 @@ pub trait Modal: Render + EventEmitter<DismissEvent> {
 
     /// How wide it is, where the window has the room.
     fn width(&self) -> Pixels {
-        px(448.)
+        DEFAULT_WIDTH
+    }
+
+    /// What it is among the dialogs of its screen, if it says: one opened in place of another of the same name stands
+    /// where that one stood, and does not come in again.
+    fn named(&self) -> Option<SharedString> {
+        None
     }
 }
 
@@ -84,7 +93,12 @@ impl ModalStop {
         self
     }
 
-    fn focus(&self, cx: &App) -> FocusHandle {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn usable(&self) -> bool {
+        self.usable
+    }
+
+    pub(super) fn focus(&self, cx: &App) -> FocusHandle {
         match &self.kind {
             StopKind::Control(stop) => stop.focus.clone(),
             StopKind::Field(field) => field.focus_handle(cx),
@@ -108,6 +122,7 @@ trait AnyModal {
     fn stops(&self, cx: &App) -> Vec<ModalStop>;
     fn busy(&self, cx: &App) -> bool;
     fn width(&self, cx: &App) -> Pixels;
+    fn named(&self, cx: &App) -> Option<SharedString>;
 }
 
 impl<M: Modal> AnyModal for Entity<M> {
@@ -125,6 +140,10 @@ impl<M: Modal> AnyModal for Entity<M> {
 
     fn width(&self, cx: &App) -> Pixels {
         self.read(cx).width()
+    }
+
+    fn named(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).named()
     }
 }
 
@@ -175,9 +194,13 @@ impl ModalHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let opener = match self.open.take() {
-            Some(open) => open.opener,
-            None => opener,
+        let named = modal.read(cx).named();
+        let (opener, scroll) = match self.open.take() {
+            Some(open) => {
+                let same = named.is_some() && open.modal.named(cx) == named;
+                (open.opener, same.then_some(open.scroll))
+            }
+            None => (opener, None),
         };
         let first = modal.read(cx).opens_on(cx);
         let subscriptions = [
@@ -189,7 +212,7 @@ impl ModalHost {
         self.open = Some(Open {
             modal: Box::new(modal),
             opener,
-            scroll: ScrollHandle::new(),
+            scroll: scroll.unwrap_or_default(),
             _subscriptions: subscriptions,
         });
         focus_ring::focus_by_last_input(&first, window, cx);
@@ -204,6 +227,26 @@ impl ModalHost {
         let back = open.opener.filter(|opener| self.screen.contains(opener, window));
         focus_ring::focus_by_last_input(back.as_ref().unwrap_or(&self.screen), window, cx);
         cx.notify();
+    }
+
+    /// Closes the dialog open though it waits for an answer, which no longer comes to anyone: what it was over has gone
+    /// (a sign-out), or another takes its place. What had the focus before it is the caller's to give it back to.
+    pub fn close_though_busy(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+        let open = self.open.take()?;
+        cx.notify();
+        open.opener
+    }
+
+    /// Whether the dialog open has the focus, in it or as a whole.
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.open.as_ref().is_some_and(|open| {
+            self.panel.is_focused(window)
+                || open
+                    .modal
+                    .stops(cx)
+                    .iter()
+                    .any(|stop| stop.focus(cx).is_focused(window))
+        })
     }
 
     /// Moves the focus to the next stop of the dialog, never out of it.
@@ -239,9 +282,12 @@ impl Render for ModalHost {
             return gpui::Empty.into_any_element();
         };
         let view = open.modal.view();
-        // Of each dialog its own: one that opens in place of another comes in anew.
-        let named =
-            |part: &str| -> ElementId { SharedString::from(format!("modal-{}-{part}", view.entity_id())).into() };
+        // Of each dialog its own: one that opens in place of another comes in anew, unless it is named the same.
+        let of = open
+            .modal
+            .named(cx)
+            .unwrap_or_else(|| view.entity_id().to_string().into());
+        let named = |part: &str| -> ElementId { SharedString::from(format!("modal-{of}-{part}")).into() };
         let (overlay_id, panel_id, enter_id, backdrop_id) =
             (named("overlay"), named("panel"), named("enter"), named("backdrop"));
         let panel = focus_ring::watch_pointer(div())
