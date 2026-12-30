@@ -106,7 +106,6 @@ turns-reply-not-regenerated = 응답을 다시 생성하지 못했습니다: { $
 turns-reply-not-sent = 프롬프트를 보내지 못했습니다.
 turns-reply-maybe-sent = 프롬프트가 전송되었는지 알 수 없습니다. 대화에 없으면 다시 시도하세요.
 turns-cvp = CVP({ $tier })
-turns-cvp-account = 계정 설정에서 CVP가 켜져 있음
 turns-cvp-on = CVP 켜짐
 
 ## What the agent does while it works
