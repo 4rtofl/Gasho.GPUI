@@ -145,6 +145,45 @@ fn a_band_of_a_warning_has_its_icon_first_and_nears_the_edges_of_a_narrow_window
     assert_eq!(narrow, (px(12.), px(800. - 12.)));
     let room = show(|| InlineNotice::band("notice", "知らせ").warning().room(px(100.)), cx);
     assert_eq!(room, (px(16.), px(800. - 100. - 16.)));
+    // Those at its left are over it: the band begins past them, however narrow.
+    let past = show(
+        || {
+            InlineNotice::band("notice", "知らせ")
+                .warning()
+                .narrow(true)
+                .starts_at(px(76.))
+        },
+        cx,
+    );
+    assert_eq!(past, (px(76.), px(800. - 12.)));
+}
+
+#[gpui::test]
+fn a_band_that_wraps_has_its_buttons_under_its_words_where_there_is_no_room_for_them(app: &mut TestAppContext) {
+    let (screen, cx) = opened(app, || InlineNotice::band("notice", LONG).warning().wraps(), true);
+    let parts = ["notice", "notice-icon", "notice-text", "notice-action", "notice-close"];
+    let wide = parts.map(|part| bounds(cx, part));
+    let show = |notice: Notice, cx: &mut VisualTestContext| {
+        screen.update(cx, |screen, cx| {
+            screen.notice = Some(notice);
+            cx.notify();
+        });
+        settle(cx);
+    };
+    show(|| InlineNotice::band("notice", LONG).warning(), cx);
+    assert_eq!(parts.map(|part| bounds(cx, part)), wide, "as any other, with room");
+
+    cx.simulate_resize(size(px(110.), px(600.)));
+    settle(cx);
+    let beside = bounds(cx, "notice-action");
+    assert!(
+        beside.left() > bounds(cx, "notice-icon").right(),
+        "it stays beside them"
+    );
+    show(|| InlineNotice::band("notice", LONG).warning().wraps(), cx);
+    let (text, action) = (bounds(cx, "notice-text"), bounds(cx, "notice-action"));
+    assert_eq!(action.top(), text.bottom() + px(4.));
+    assert_eq!(action.left(), px(16.));
 }
 
 #[gpui::test]

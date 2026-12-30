@@ -25,8 +25,17 @@ pub enum BoxTone {
 
 #[derive(Clone, Copy)]
 enum Look {
-    Band { warning: bool, narrow: bool, room: Pixels },
+    Band(Band),
     Box(BoxTone),
+}
+
+#[derive(Clone, Copy, Default)]
+struct Band {
+    warning: bool,
+    narrow: bool,
+    room: Pixels,
+    starts: Option<Pixels>,
+    wraps: bool,
 }
 
 type Act = Box<dyn Fn(&mut Window, &mut App)>;
@@ -58,12 +67,7 @@ impl InlineNotice {
     /// A band above the page. Its ground and its line are those of any card: what it tells of colors only its icon
     /// (4rtofl/Gasho.Epic#1753). `id` is what its parts (`{id}-text`, `{id}-action`, `{id}-close`) are found by.
     pub fn band(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
-        let look = Look::Band {
-            warning: false,
-            narrow: false,
-            room: px(0.),
-        };
-        Self::new(id, look, text)
+        Self::new(id, Look::Band(Band::default()), text)
     }
 
     /// A box in the color of `tone` at 10%, among what it is of.
@@ -73,24 +77,40 @@ impl InlineNotice {
 
     /// A band of something that went wrong or is to be seen to: an amber icon (`{id}-icon`) is before its words.
     pub fn warning(mut self) -> Self {
-        if let Look::Band { warning, .. } = &mut self.look {
-            *warning = true;
+        if let Look::Band(band) = &mut self.look {
+            band.warning = true;
         }
         self
     }
 
     /// A band nearer the window's edges, while that `is_narrow`.
     pub fn narrow(mut self, is_narrow: bool) -> Self {
-        if let Look::Band { narrow, .. } = &mut self.look {
-            *narrow = is_narrow;
+        if let Look::Band(band) = &mut self.look {
+            band.narrow = is_narrow;
         }
         self
     }
 
     /// A band that ends `width` before its right, where the window's own buttons are.
     pub fn room(mut self, width: Pixels) -> Self {
-        if let Look::Band { room, .. } = &mut self.look {
-            *room = width;
+        if let Look::Band(band) = &mut self.look {
+            band.room = width;
+        }
+        self
+    }
+
+    /// A band that begins `width` from its left, past the window's own buttons there.
+    pub fn starts_at(mut self, width: Pixels) -> Self {
+        if let Look::Band(band) = &mut self.look {
+            band.starts = Some(width);
+        }
+        self
+    }
+
+    /// A band whose buttons go under its words, where there is no room for them beside those.
+    pub fn wraps(mut self) -> Self {
+        if let Look::Band(band) = &mut self.look {
+            band.wraps = true;
         }
         self
     }
@@ -133,7 +153,7 @@ impl RenderOnce for InlineNotice {
         let action = action.map(|(label, act)| pressed_by(action_button(named("action"), label), action_stop, act));
         let close = close.map(|act| pressed_by(close_button(named("close")), close_stop, act));
         let (ground, warning) = match look {
-            Look::Band { warning, narrow, room } => (band(narrow, room), warning),
+            Look::Band(of) => (band(of), of.warning),
             Look::Box(tone) => (in_box(tone), false),
         };
         let (icon_name, text_name) = (named("icon"), named("text"));
@@ -154,15 +174,16 @@ impl RenderOnce for InlineNotice {
     }
 }
 
-fn band(narrow: bool, room: Pixels) -> Div {
-    let side = px(if narrow { 12. } else { 16. });
+fn band(of: Band) -> Div {
+    let side = px(if of.narrow { 12. } else { 16. });
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap_3()
-        .pl(side)
-        .pr(room + side)
+        .when(of.wraps, |band| band.flex_wrap().gap_y_1())
+        .pl(of.starts.unwrap_or(side))
+        .pr(of.room + side)
         .py_2()
         .border_b_1()
         .border_color(border())
