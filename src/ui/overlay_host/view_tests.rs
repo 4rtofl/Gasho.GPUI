@@ -89,7 +89,10 @@ fn live(root: &mut Root) -> &mut Live {
 
 /// The row of the command palette picked, while it is open.
 fn palette(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
-    root.read_with(cx, |root, cx| root.overlay.read(cx).palette)
+    root.read_with(cx, |root, cx| {
+        let list = root.overlay.read(cx).palette.as_ref()?;
+        Some(list.highlighted().unwrap_or_default())
+    })
 }
 
 /// What `read` makes of the dialog open, the clone palette among them.
@@ -103,7 +106,7 @@ fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(
 /// The row picked of the clone palette.
 fn clone_row(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
     dialog(root, cx, |dialog| match dialog {
-        Dialog::ClonePalette(d) => d.active,
+        Dialog::ClonePalette(d) => d.list.highlighted().unwrap_or_default(),
         _ => usize::MAX,
     })
 }

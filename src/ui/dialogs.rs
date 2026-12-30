@@ -5755,7 +5755,7 @@ mod root_tests {
                 assert_eq!(root.closed_opener(cx), None);
 
                 // The palette gives back what had the focus before it.
-                root.overlay.as_mut(cx).palette = Some(0);
+                root.overlay.as_mut(cx).open_palette();
                 root.palette_opener = Some(opener.clone());
                 assert_eq!(root.closed_opener(cx), None);
                 root.close_palette(cx);
@@ -5767,7 +5767,7 @@ mod root_tests {
                 };
                 live.show_dialog(Dialog::Repos(Repos::default()), cx);
                 root.dialog_opener = Some(opener.clone());
-                root.overlay.as_mut(cx).palette = Some(0);
+                root.overlay.as_mut(cx).open_palette();
                 root.palette_opener = Some(in_dialog);
                 root.close_palette(cx);
                 root.close_modal(cx);

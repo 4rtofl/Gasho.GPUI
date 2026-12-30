@@ -18,10 +18,10 @@ use egpui::{
     SpotlightSearchSpot,
 };
 use gasho_gpui::i18n;
-use gasho_gpui::selectable_list::SelectableList;
+use gasho_gpui::selectable_list::{Key, Outcome, SelectableList, Start};
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
-    SharedString, Size, deferred, div, prelude::*, px, rgba,
+    SharedString, Size, Window, deferred, div, prelude::*, px, rgba,
 };
 
 use super::anim::{Slots, motion_reduced};
@@ -34,7 +34,7 @@ use super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border,
     status_dot,
 };
-use super::{PaletteEntry, Root};
+use super::{PALETTE, PaletteEntry, Root};
 
 /// The priority the palette is deferred at: over the menus, and over the dialogs.
 pub(super) const PRIORITY: usize = MENU_PRIORITY + 1;
@@ -196,6 +196,48 @@ pub(super) fn point_at<Q: Clone + PartialEq>(list: &mut SelectableList<Q>, row: 
     let before = list.highlighted();
     list.point_at(row);
     list.highlighted() != before
+}
+
+impl Root {
+    pub(super) fn hover_palette(&self, row: usize, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |overlay, cx| {
+            if overlay.palette.as_mut().is_some_and(|list| point_at(list, row)) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// ↑↓ in the open palette.
+    pub(super) fn step_palette(&self, key: Key, cx: &mut Context<Self>) {
+        let (query, rows) = self.palette_searched(cx);
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(list) = overlay.palette_shows(query.clone(), rows) else {
+            return;
+        };
+        match list.press(key) {
+            Outcome::Moved(_) => overlay.palette_follow = true,
+            // No row is found. A new list, as in the old one the rows that come back would have the highlight where it
+            // was: it goes to the first of them.
+            _ => *list = SelectableList::new(Start::First, query, rows),
+        }
+    }
+
+    /// Enter in the open palette: does what the row picked does.
+    pub(super) fn enter_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (query, rows) = self.palette_searched(cx);
+        let picked = (self.overlay.as_mut(cx))
+            .palette_shows(query, rows)
+            .map(|list| list.press(Key::Enter));
+        if let Some(Outcome::Picked(row)) = picked {
+            self.run_palette_row(row, window, cx);
+        }
+    }
+
+    /// What is searched for in the palette, and how many rows it finds.
+    fn palette_searched(&self, cx: &App) -> (String, usize) {
+        let query = self.field(PALETTE, cx).read(cx).text().to_owned();
+        (query, self.palette_rows(cx, |_, rows| rows.len()))
+    }
 }
 
 /// The palette, its rows' moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.

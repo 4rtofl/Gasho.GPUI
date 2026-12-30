@@ -243,7 +243,7 @@ use gasho_gpui::launch::{Launch, LaunchFlow, form_account, launch_account, launc
 use gasho_gpui::model;
 use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
-use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
+use gasho_gpui::palette::{PaletteIndex, PaletteItem};
 use gasho_gpui::pending;
 use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
@@ -3530,11 +3530,7 @@ impl Root {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
-                PALETTE => {
-                    if let Some(row) = self.overlay.read(cx).palette {
-                        self.run_palette_row(row, window, cx);
-                    }
-                }
+                PALETTE => self.enter_palette(window, cx),
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
@@ -6673,11 +6669,7 @@ impl Root {
         self.popover = None;
         self.sidebar_view.as_mut(cx).close_menus();
         self.palette_opener = window.focused(cx);
-        {
-            let mut overlay = self.overlay.as_mut(cx);
-            overlay.palette = Some(0);
-            overlay.palette_scroll = palette::scroll();
-        }
+        self.overlay.as_mut(cx).open_palette();
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
@@ -6699,12 +6691,6 @@ impl Root {
         }
     }
 
-    fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.overlay.read(cx).palette.is_some_and(|active| active != row) {
-            self.overlay.as_mut(cx).palette = Some(row);
-        }
-    }
-
     fn palette_rows<R>(&self, cx: &App, read: impl FnOnce(&[PaletteEntry], &[usize]) -> R) -> R {
         let Screen::Connected(live) = &self.screen else {
             return read(&[], &[]);
@@ -6715,15 +6701,6 @@ impl Root {
             &palette.entries,
             &palette.found(self.field(PALETTE, cx).read(cx).text()),
         )
-    }
-
-    fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
-        let len = self.palette_rows(cx, |_, rows| rows.len());
-        let mut overlay = self.overlay.as_mut(cx);
-        if let Some(active) = overlay.palette {
-            overlay.palette = Some(step(active.min(len.saturating_sub(1)), len, by));
-            overlay.palette_follow = true;
-        }
     }
 
     /// Closes the palette and does what its row `row` does.
