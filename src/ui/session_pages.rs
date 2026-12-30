@@ -2073,7 +2073,8 @@ struct PageOf<'a> {
     uses: &'a [SkillUse<'a>],
 }
 
-/// A page's answer in a card of Claude's reply (`PageReplyCard`), or what Claude does while it works on it; then the skills it used and the way to the page that answers what it asks.
+/// A page's answer in a card of Claude's reply (`PageReplyCard`), or what Claude does while it works on it; then the
+/// subtasks and the skills it used, and the way to the page that answers what it asks.
 fn page_card(
     page: &PageOf<'_>,
     cards: &CardsOf,
@@ -2169,10 +2170,16 @@ fn page_card(
     let link = turn_after(turns, i)
         .filter(|_| state == TurnState::Ask)
         .map(|next| answer_link(&turns[next], next, &answer_stop(i, detail, cx), shown.scale, cx).into_any_element());
-    [Some(reply_card::render(&card, body, &drawn, cx)), skills, link]
-        .into_iter()
-        .flatten()
-        .collect()
+    let subtasks = trial::used_subtasks(&card, &drawn, cx);
+    [
+        Some(reply_card::render(&card, body, &drawn, cx)),
+        subtasks,
+        skills,
+        link,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A page's answers, whole: Claude's answer before each place a Stop hook kept it going, then its last. `mark`: the

@@ -133,3 +133,8 @@ pub(in crate::ui) fn with_delegated(
 ) -> Vec<AnyElement> {
     body
 }
+
+/// No reply lists them under it.
+pub(in crate::ui) fn used_subtasks(_: &Turn<'_>, _: &Drawn<'_>, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions an orchestrator hands work to, on its screen (4rtofl/Gasho.Epic#1941): their rows in its conversation
-//! ([`list`]), and the conversation of one in the panel beside it ([`panel`]).
+//! ([`list`]), those a turn used under its reply ([`used`]), and the conversation of one in the panel beside it
+//! ([`panel`]).
 //!
 //! The panel's conversation is a [`Detail`] of its own ([`Subtasks::beside`]), drawn by what draws the open session's.
 //! What is pressed in it acts through [`Root`], whose methods are of the open session: a handler made while the panel's
@@ -25,11 +26,13 @@ use super::super::{Answer, Detail, Live, MediaState, Root, SidePanel};
 
 mod list;
 mod panel;
+mod used;
 
 pub(in crate::ui) use list::{
     Delegated, delegated, render_subtasks_over_box, subtask_list, subtasks_at_work, subtasks_over_box, with_delegated,
 };
 pub(in crate::ui) use panel::{subtask_heading, subtask_panel};
+pub(in crate::ui) use used::used_subtasks;
 
 /// What the screen keeps of the subtasks of the open session.
 #[derive(Default)]

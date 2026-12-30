@@ -771,6 +771,8 @@ conversation-subtask-unfinished 864bafa6 8ad12529
 conversation-subtask-working da90c790 d5d2ffdc
 conversation-subtasks 0bfae1a2 51b9619d
 conversation-subtasks-given 338f2251 9d5982eb
+conversation-subtasks-more 03f614f2 0ea3b375
+conversation-subtasks-used b9e7a974 2787aa74
 conversation-summarized b66c4f43 6ff52370
 conversation-tool-error 0ac8b5be e9e9e033
 conversation-tool-failed 8f2ead9a f6cc01cb

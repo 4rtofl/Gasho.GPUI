@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions an orchestrator hands work to with its tool `orchestration_delegate` (4rtofl/Gasho.Epic#1941): which of
-//! them its conversation shows and what is said of each, those stopped from here ([`Stops`]), and what a call of the
-//! tool answered ([`tasks`]).
+//! them its conversation shows and what is said of each, those stopped from here ([`Stops`]), what a call of the tool
+//! answered ([`tasks`]), and those a turn used ([`used`]).
 
 use std::collections::HashMap;
 
 pub use gasho_gpui_protocol::orchestration::subtasks::*;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::state::{MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, display_name};
 use crate::working;
@@ -29,8 +30,9 @@ pub enum Doing {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub session_id: String,
-    /// [`Subtask::first_session_id`], by which what a call answered is told to be of it.
-    first: String,
+    /// The sessions that had the work, [`Subtask::first_session_id`] and those another took over from among them, by
+    /// which what a call answered is told to be of it.
+    sessions: Vec<String>,
     /// The orchestrator it is of now: another once it was handed over.
     orchestrator: Option<String>,
     pub agent: String,
@@ -91,9 +93,13 @@ pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) ->
                 None => Doing::Working,
             };
             let work = working::shown(machine, session, hooks, &[]);
+            let first = &subtask.first_session_id;
+            let had = (machine.sessions.iter())
+                .filter(|s| s.subtask.as_ref().is_some_and(|s| s.first_session_id == *first))
+                .map(|s| &s.session_id);
             Row {
                 session_id: session.session_id.clone(),
-                first: subtask.first_session_id.clone(),
+                sessions: std::iter::once(first).chain(had).cloned().collect(),
                 orchestrator: session.launched_by.as_ref().map(|by| by.session_id.clone()),
                 agent: session.agent().to_owned(),
                 name: display_name(session),
@@ -217,10 +223,24 @@ impl Stops {
     }
 }
 
-/// Whether a tool of an agent's hands work to subtasks: gasho-daemon's `orchestration_delegate`, which each agent names
-/// in its own way (`mcp__gasho__…`, `mcp_gasho_…`).
-pub fn is_delegate(tool: &str) -> bool {
-    (tool.strip_suffix("orchestration_delegate"))
+/// Whether a call of the tool `tool`, of which its agent says `summary`, hands work to subtasks: of gasho-daemon's
+/// `orchestration_delegate`.
+pub fn is_delegate(tool: &str, summary: Option<&str>) -> bool {
+    is_call_of("orchestration_delegate", tool, summary)
+}
+
+/// Whether a call of the tool `tool`, of which its agent says `summary`, takes the results of subtasks: of
+/// gasho-daemon's `orchestration_collect`.
+pub fn is_collect(tool: &str, summary: Option<&str>) -> bool {
+    is_call_of("orchestration_collect", tool, summary)
+}
+
+/// Whether a call is of gasho-daemon's tool `name`, which each agent names in its own way: `mcp__gasho__…`,
+/// `mcp_gasho_…`, and Antigravity at the end of what it says of the call, its `tool` being the one it calls those of
+/// every MCP server with.
+fn is_call_of(name: &str, tool: &str, summary: Option<&str>) -> bool {
+    let named = summary.filter(|_| tool == "call_mcp_tool").unwrap_or(tool);
+    (named.strip_suffix(name))
         .is_some_and(|before| before.chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric()))
 }
 
@@ -242,26 +262,107 @@ impl Task {
     /// The one of `rows` it is now.
     pub fn row<'a>(&self, rows: &'a [Row]) -> Option<&'a Row> {
         let session = self.session.as_ref()?;
-        rows.iter().find(|row| row.first == *session)
+        rows.iter().find(|row| row.sessions.contains(session))
     }
 }
 
-/// The subtasks in `result`, what a call of `orchestration_delegate` answered; none in one that failed. A gasho-daemon
-/// before 4rtofl/Gasho.Daemon#554 cuts a long one short: those before the cut are read, one by one.
+/// The subtasks in `result`, what a call of `orchestration_delegate` answered; none in one that failed.
 pub fn tasks(result: &str) -> Vec<Task> {
-    let mut tasks = Vec::new();
-    let list = (result.split_once("\"tasks\"")).and_then(|(_, after)| after.split_once('['));
+    listed(result, "\"tasks\"")
+}
+
+/// What the list `key` of `result`, a tool's answer, has. A gasho-daemon before 4rtofl/Gasho.Daemon#554 (of
+/// `orchestration_collect`: 4rtofl/Gasho.Daemon#577) cuts a long one short: those before the cut are read, one by one.
+fn listed<T: DeserializeOwned>(result: &str, key: &str) -> Vec<T> {
+    let mut all = Vec::new();
+    let list = (result.split_once(key)).and_then(|(_, after)| after.split_once('['));
     let Some((_, mut rest)) = list else {
-        return tasks;
+        return all;
     };
     loop {
-        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Task>();
-        let Some(Ok(task)) = read.next() else {
-            return tasks;
+        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<T>();
+        let Some(Ok(one)) = read.next() else {
+            return all;
         };
         rest = rest[read.byte_offset()..].trim_start().trim_start_matches(',');
-        tasks.push(task);
+        all.push(one);
     }
+}
+
+/// A subtask as `orchestration_collect` answered.
+#[derive(Deserialize)]
+struct Collected {
+    /// None when it was not started, or not yet.
+    session: Option<String>,
+    name: Option<String>,
+    agent: Option<String>,
+    status: String,
+    error: Option<String>,
+}
+
+/// A subtask a turn used: what a call answered of it, and the row it is now, if its session is there still.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Used<'a> {
+    task: Task,
+    pub row: Option<&'a Row>,
+}
+
+impl Used<'_> {
+    pub fn name(&self) -> &str {
+        self.row.map_or(&self.task.name, |row| &row.name)
+    }
+
+    pub fn agent(&self) -> Option<&str> {
+        self.row.map(|row| row.agent.as_str()).or(self.task.agent.as_deref())
+    }
+
+    /// Why it could not be started.
+    pub fn error(&self) -> Option<&str> {
+        self.task.error.as_deref()
+    }
+
+    /// Whether `other` is the same: one without its row is told by its name, as the session a call answered with may
+    /// have been another's before it or after it.
+    fn is(&self, other: &Self) -> bool {
+        match (self.row, other.row) {
+            (Some(row), Some(other)) => row.session_id == other.session_id,
+            (None, Some(_)) if self.task.session.is_some() => false,
+            (None, _) => self.error().is_none() && self.task.name == other.task.name,
+            (Some(_), None) => false,
+        }
+    }
+}
+
+/// The subtasks a turn used, each once: those it handed out, as its calls of `orchestration_delegate` answered
+/// (`handed_out`), and those whose results its calls of `orchestration_collect` answered with (`taken`), as they are now
+/// among `rows`.
+pub fn used<'a>(handed_out: &[&str], taken: &[&str], rows: &'a [Row]) -> Vec<Used<'a>> {
+    let now = |task: Task| Used {
+        row: task.row(rows),
+        task,
+    };
+    let mut all: Vec<Used<'a>> = (handed_out.iter()).flat_map(|result| tasks(result)).map(now).collect();
+    for one in taken
+        .iter()
+        .flat_map(|result| listed::<Collected>(result, "\"subtasks\""))
+    {
+        let over = matches!(one.status.as_str(), "done" | "failed");
+        let one = now(Task {
+            name: one.name.unwrap_or_default(),
+            agent: one.agent,
+            // Of one that has a session, it is how its turn ended.
+            error: one.error.filter(|_| one.session.is_none()),
+            session: one.session,
+        });
+        match all.iter_mut().find(|used| used.is(&one)) {
+            // It was starting as it was handed out.
+            Some(same) if same.task.session.is_none() => *same = one,
+            Some(_) => {}
+            None if over => all.push(one),
+            None => {}
+        }
+    }
+    all
 }
 
 #[cfg(test)]

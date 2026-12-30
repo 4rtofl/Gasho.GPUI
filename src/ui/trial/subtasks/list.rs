@@ -22,6 +22,7 @@ use super::super::super::tab_stops::{Stop, act};
 use super::super::super::theme::*;
 use super::super::super::touch::{ScrollsDown as _, prompt};
 use super::super::super::{Live, Root, tooltip};
+use super::used;
 
 /// The subtasks the cards of a conversation tell of: none but in a session's own ([`delegated`]).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -296,7 +297,7 @@ impl Rows<'_> {
 }
 
 /// How large the mark of a subtask's agent is.
-const AGENT: f32 = 16.;
+pub(super) const AGENT: f32 = 16.;
 
 /// What the tests find `part` of the row of `session` by.
 fn selector(part: &str, session: &str) -> impl FnOnce() -> String + use<> {
@@ -334,7 +335,7 @@ fn open_button(
 }
 
 /// `body`, the rows of `turn` that are not steps, under the line of the subtasks handed out in it, if any were: folded,
-/// it says how many; open, it lists them all, those over too.
+/// it says how many; open, it lists them all, those over too. Not where they are listed under the turn's card.
 pub(in crate::ui) fn with_delegated(
     turn: &Turn<'_>,
     mut body: Vec<AnyElement>,
@@ -342,7 +343,7 @@ pub(in crate::ui) fn with_delegated(
     cx: &Context<Root>,
 ) -> Vec<AnyElement> {
     let delegated = &drawn.cards.live.delegated;
-    if delegated.orchestrator.is_none() {
+    if delegated.orchestrator.is_none() || used::listed_under(turn, drawn.cards) {
         return body;
     }
     let tasks: Vec<Task> = (turn.answers_of(subtasks::is_delegate).into_iter())
@@ -391,6 +392,23 @@ pub(in crate::ui) fn with_delegated(
     body
 }
 
+/// How a subtask goes, in words, which the tests find by what `selector` makes of it.
+pub(super) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
+    let (part, said) = match doing {
+        Doing::Asking => ("asking", None),
+        Doing::Working => ("working", Some("conversation-subtask-working")),
+        Doing::Stopped => ("stopped", Some("conversation-subtask-stopped")),
+        Doing::Ended(Outcome::Done) => ("done", Some("conversation-subtask-done")),
+        Doing::Ended(Outcome::Failed) => ("failed", Some("conversation-subtask-unfinished")),
+    };
+    let selector = selector(part);
+    let state = div().debug_selector(move || selector);
+    match said {
+        Some(said) => state.text_color(MUTED_FG()).child(i18n::text(said)),
+        None => state.child(asking_label()),
+    }
+}
+
 /// The `n`th subtask handed out in the turn `key`: its agent, its name and how it goes, with the button that opens it;
 /// its name alone once its session is gone, and why it could not be started.
 fn task_row(key: &str, n: usize, task: &Task, rows: &[Row], drawn: &Drawn<'_>, cx: &Context<Root>) -> Div {
@@ -400,19 +418,7 @@ fn task_row(key: &str, n: usize, task: &Task, rows: &[Row], drawn: &Drawn<'_>, c
         move || selector
     };
     let row = task.row(rows);
-    let said = |part: &str, id: &str| {
-        div()
-            .debug_selector(selector(part))
-            .text_color(MUTED_FG())
-            .child(i18n::text(id))
-    };
-    let state = row.map(|row| match row.doing {
-        Doing::Asking => div().debug_selector(selector("asking")).child(asking_label()),
-        Doing::Working => said("working", "conversation-subtask-working"),
-        Doing::Stopped => said("stopped", "conversation-subtask-stopped"),
-        Doing::Ended(Outcome::Done) => said("done", "conversation-subtask-done"),
-        Doing::Ended(Outcome::Failed) => said("failed", "conversation-subtask-unfinished"),
-    });
+    let state = row.map(|row| state(row.doing, |part| format!("delegated-{part}-{n}")));
     let agent = row.map(|row| row.agent.as_str()).or(task.agent.as_deref());
     let mark = agent
         .and_then(|agent| agent_mark_sized(SharedString::from(format!("delegated-agent-{key}-{n}")), agent, AGENT));
