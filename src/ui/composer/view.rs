@@ -20,7 +20,7 @@ use super::super::detail::{self, BoxView};
 use super::super::input::{Placeholder, TextInput};
 use super::super::parts::BoxLayers;
 use super::super::toolbar_keys::{ListKeys, ToolbarFocus};
-use super::super::{Detail, Draft, INPUT, Live, PAGE_QUERY, Picks, Root, Route, Screen, Sending, Unsent, reactions};
+use super::super::{Detail, Draft, INPUT, Live, Picks, Root, Route, Screen, Sending, Unsent, reactions};
 
 /// A session: its working server and its ID.
 type Key = (String, String);
@@ -195,7 +195,7 @@ impl Root {
                 .filter(|_| placed.emoji),
             pending: self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
             unsent: self.unsent_view(detail, cx).filter(|_| placed.pages),
-            page_query: placed.pages.then(|| self.inputs[PAGE_QUERY].clone()),
+            page_query: placed.pages.then(|| self.pages_view.read(cx).query.clone()),
             layers: placed.layers,
             wide: placed.wide,
             tall: gpui::px(self.sidebar.window_height),

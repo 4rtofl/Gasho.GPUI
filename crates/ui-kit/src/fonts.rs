@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 #[cfg(feature = "canary")]
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
@@ -34,7 +34,7 @@ pub const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
 
 /// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
 /// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
-#[cfg(any(target_family = "wasm", test))]
+#[cfg(any(target_family = "wasm", test, feature = "test-support"))]
 const LIBERATION_MONO_FILES: [&[u8]; 2] = [
     include_bytes!("../../../assets/fonts/LiberationMono-Regular.ttf"),
     include_bytes!("../../../assets/fonts/LiberationMono-Bold.ttf"),
@@ -43,7 +43,7 @@ const LIBERATION_MONO_FILES: [&[u8]; 2] = [
 /// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web alone: the text system looks
 /// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
 /// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
-#[cfg(any(target_family = "wasm", test))]
+#[cfg(any(target_family = "wasm", test, feature = "test-support"))]
 const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
@@ -54,8 +54,37 @@ const SYSTEM_UI: &str = ".SystemUIFont";
 
 static SANS: OnceLock<&'static str> = OnceLock::new();
 
-/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added.
-pub fn load(cx: &App) {
+/// The tags of the languages set in a font of the OS's, each with it.
+static OF_THE_OS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+
+/// The tag of the language the screens are in, as [`set_in`] was told.
+static IN_USE: RwLock<&'static str> = RwLock::new("ja");
+
+/// The fonts of macOS, Windows and Linux that set the language `tag`, where Gen Interface JP does not: it has the letters
+/// of Chinese as Japanese writes them, and lacks some, which would stand among them in another font.
+fn of_the_os(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "zh-Hans" => &[
+            "PingFang SC",
+            "Microsoft YaHei UI",
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+        ],
+        "zh-Hant" => &[
+            "PingFang TC",
+            "Microsoft JhengHei UI",
+            "Noto Sans CJK TC",
+            "Noto Sans TC",
+            "Source Han Sans TC",
+        ],
+        _ => &[],
+    }
+}
+
+/// Adds Gen Interface JP to the app's fonts, or picks the font [`sans`] gives when it cannot be added; finds the OS's for
+/// the languages `tags` that the app can be in.
+pub fn load(cx: &App, tags: impl IntoIterator<Item = &'static str>) {
     let files = GEN_INTERFACE_JP_FILES.iter().map(|&file| Cow::Borrowed(file)).collect();
     let family = match cx.text_system().add_fonts(files) {
         Ok(()) => GEN_INTERFACE_JP,
@@ -65,6 +94,12 @@ pub fn load(cx: &App) {
         }
     };
     SANS.get_or_init(|| family);
+    let tags: Vec<_> = tags.into_iter().filter(|tag| !of_the_os(tag).is_empty()).collect();
+    if !tags.is_empty() {
+        let installed = cx.text_system().all_font_names();
+        let found = |tag| Some((tag, first_installed(of_the_os(tag), &installed)?));
+        OF_THE_OS.get_or_init(|| tags.into_iter().filter_map(found).collect());
+    }
     #[cfg(target_family = "wasm")]
     {
         let files = LIBERATION_MONO_FILES.into_iter().chain([DEJAVU_SANS_FILE]);
@@ -74,16 +109,32 @@ pub fn load(cx: &App) {
     }
 }
 
-/// The family of the UI's text: Gen Interface JP once [`load`] added it.
+/// Has [`sans`] give the family of the language `tag` from now on.
+pub fn set_in(tag: &'static str) {
+    *IN_USE.write().unwrap_or_else(PoisonError::into_inner) = tag;
+}
+
+/// The family of the UI's text in the language the screens are in: Gen Interface JP once [`load`] added it.
 pub fn sans() -> &'static str {
-    SANS.get().copied().unwrap_or(GEN_INTERFACE_JP)
+    sans_of(*IN_USE.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The family of text in the language `tag`.
+pub fn sans_of(tag: &str) -> &'static str {
+    let mut found = OF_THE_OS.get().into_iter().flatten();
+    match found.find(|(of, _)| *of == tag) {
+        Some(&(_, family)) => family,
+        None => SANS.get().copied().unwrap_or(GEN_INTERFACE_JP),
+    }
 }
 
 fn stand_in(installed: &[String]) -> &'static str {
-    STAND_INS
-        .into_iter()
-        .find(|family| installed.iter().any(|name| name == family))
-        .unwrap_or(SYSTEM_UI)
+    first_installed(&STAND_INS, installed).unwrap_or(SYSTEM_UI)
+}
+
+fn first_installed(families: &[&'static str], installed: &[String]) -> Option<&'static str> {
+    let mut families = families.iter().copied();
+    families.find(|family| installed.iter().any(|name| name == family))
 }
 
 /// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
@@ -101,10 +152,10 @@ pub fn is_cjk(c: char) -> bool {
 
 /// `runs` of `text` with each stretch of CJK in them set in [`sans`], the rest as it was.
 pub fn cjk_in_sans(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
-    if text.is_ascii() || runs.iter().all(|run| run.font.family.as_ref() == sans()) {
+    let family = sans();
+    if text.is_ascii() || runs.iter().all(|run| run.font.family.as_ref() == family) {
         return runs;
     }
-    let family = sans();
     let mut split = Vec::with_capacity(runs.len());
     let mut start = 0;
     for run in runs {
@@ -394,6 +445,27 @@ pub mod laid_out {
     }
 }
 
+/// What the web's app has to draw a character with, for the tests to tell which would be a □ there.
+#[cfg(any(test, feature = "test-support"))]
+pub mod on_web {
+    /// The app's fonts there: one weight of each.
+    pub const FILES: [&[u8]; 3] = [
+        super::GEN_INTERFACE_JP_FILES[0],
+        super::LIBERATION_MONO_FILES[0],
+        super::DEJAVU_SANS_FILE,
+    ];
+
+    /// Whether `c` is drawn with the app's fonts alone: not the emoji, the Hangul and the Chinese characters, which the
+    /// browser's fonts draw, nor what says how the character before it is.
+    pub fn is_the_fonts_to_draw(c: char) -> bool {
+        let by_browser = matches!(c, '⏰' | '⏳' | '✅' | '✋' | '❓' | '\u{1F000}'..='\u{1FFFF}')
+            || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
+            || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}');
+        let unseen = matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
+        !by_browser && !unseen
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Hsla, font};
@@ -475,7 +547,7 @@ mod tests {
         );
     }
 
-    /// The characters of the app's own text: its source without the comments and the tests.
+    /// The characters of the app's own text: its source without the comments, the tests and the names of the languages.
     fn drawn(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -487,7 +559,8 @@ mod tests {
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
                 let app = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
-                for line in app.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                let lines = app.lines().filter(|line| !line.trim_start().starts_with("//"));
+                for line in lines.filter(|line| !line.contains("= language!(")) {
                     let code = line.split(" // ").next().unwrap();
                     for c in code.chars().filter(|c| !c.is_ascii()) {
                         found.entry(c).or_insert_with(|| path.display().to_string());
@@ -501,16 +574,7 @@ mod tests {
     /// the app's fonts has them, and they are not those the browser's fonts draw, the emoji, and the Hangul and the
     /// Chinese characters (`main`).
     fn undrawable(root: &std::path::Path) -> std::collections::BTreeMap<char, String> {
-        let files = [GEN_INTERFACE_JP_FILES[0], LIBERATION_MONO_FILES[0], DEJAVU_SANS_FILE];
-        let faces = files.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
-        let by_browser = |c: char| {
-            matches!(c, '⏰' | '⏳' | '✅' | '✋' | '❓' | '\u{1F000}'..='\u{1FFFF}')
-                || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7FF}')
-                || matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
-        };
-        // Neither is drawn: they say how the character before them is.
-        let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
-
+        let faces = on_web::FILES.map(|file| ttf_parser::Face::parse(file, 0).unwrap());
         let mut found = std::collections::BTreeMap::new();
         for dir in ["src", "crates"] {
             drawn(&root.join(dir), &mut found);
@@ -520,7 +584,7 @@ mod tests {
         for c in "✔✘❯➜➤⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars() {
             found.insert(c, "a reply".into());
         }
-        found.retain(|&c, _| !by_browser(c) && !unseen(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
+        found.retain(|&c, _| on_web::is_the_fonts_to_draw(c) && faces.iter().all(|face| face.glyph_index(c).is_none()));
         found
     }
 
@@ -563,5 +627,22 @@ mod tests {
         let installed = ["Arial".to_owned(), "Yu Gothic UI".to_owned(), "Noto Sans JP".to_owned()];
         assert_eq!(stand_in(&installed), "Noto Sans JP");
         assert_eq!(stand_in(&["Arial".to_owned()]), SYSTEM_UI);
+    }
+
+    #[test]
+    fn chinese_is_set_in_the_os_s_font_for_its_script() {
+        let of = |tag, installed: &[&str]| {
+            let installed: Vec<_> = installed.iter().map(|&name| name.to_owned()).collect();
+            first_installed(of_the_os(tag), &installed)
+        };
+        let mac = ["Helvetica", "PingFang HK", "PingFang SC", "PingFang TC"];
+        assert_eq!(of("zh-Hans", &mac), Some("PingFang SC"));
+        assert_eq!(of("zh-Hant", &mac), Some("PingFang TC"));
+        let windows = ["Microsoft JhengHei UI", "Microsoft YaHei UI", "Segoe UI"];
+        assert_eq!(of("zh-Hans", &windows), Some("Microsoft YaHei UI"));
+        assert_eq!(of("zh-Hant", &windows), Some("Microsoft JhengHei UI"));
+        assert_eq!(of("zh-Hans", &["Noto Sans CJK SC"]), Some("Noto Sans CJK SC"));
+        assert_eq!(of("zh-Hans", &["Segoe UI"]), None);
+        assert_eq!(of("ja", &mac), None);
     }
 }

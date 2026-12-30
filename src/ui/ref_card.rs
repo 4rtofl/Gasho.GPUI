@@ -382,7 +382,7 @@ impl Root {
         if sent.is_err() {
             refs.connection_lost();
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// The answer to a `github.refs`: what it read is kept, and the icons of those who opened them are read.
@@ -400,7 +400,7 @@ impl Root {
         for url in wanted {
             self.read_ref_avatar(url, cx);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
@@ -433,7 +433,7 @@ impl Root {
                 if let Outcome::Loaded(image) = icon {
                     Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
                     this.images.push(image);
-                    cx.notify();
+                    this.conversation_shows(cx);
                 }
             })
             .ok();

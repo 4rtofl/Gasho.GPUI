@@ -144,12 +144,19 @@ impl State {
                 None,
             ),
             Self::Failed(Offer { version, .. }, why) => {
-                // What the system said of it comes after a colon ([`self_update::Error`]): under the sentence.
-                let (why, detail) = match why.split_once(": ") {
-                    Some((why, detail)) => (why, Some(detail.to_owned())),
+                // What the system said of it comes after a colon ([`self_update::Error`]), Chinese's own or one with a
+                // space before it in French: under the sentence.
+                let colon = why.split_once(gasho_gpui::not_shown!('：'));
+                let (why, detail) = match colon.or_else(|| why.split_once(": ")) {
+                    // Without the marks around what is filled in, in a language read from right to left: it is alone here.
+                    Some((why, detail)) => (
+                        why.trim_end(),
+                        Some(detail.trim_matches(['\u{2068}', '\u{2069}']).to_owned()),
+                    ),
                     None => (why.as_str(), None),
                 };
-                let why = why.trim_end_matches(gasho_gpui::not_shown!(['。', '.']));
+                // The last is Hindi's and Bengali's full stop.
+                let why = why.trim_end_matches(gasho_gpui::not_shown!(['。', '.', '\u{0964}']));
                 let note = CardNote {
                     tone: Tone::Error,
                     text: i18n::text_with(

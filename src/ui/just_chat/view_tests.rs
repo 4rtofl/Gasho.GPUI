@@ -113,7 +113,7 @@ fn drawn_by(
     cx: &mut VisualTestContext,
     act: impl FnOnce(&mut VisualTestContext),
 ) -> (usize, usize) {
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = || (drawn::times(root.entity_id()), drawn::times(conversation));
     let before = times();
     act(cx);

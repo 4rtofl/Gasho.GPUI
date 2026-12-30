@@ -215,6 +215,8 @@ app-agy-hub-outdated = כדי להשתמש בו, יש לעדכן את שרת Gas
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = פתוח
+app-ref-draft = טיוטה
 app-ref-done = הסתיים
 app-ref-not-planned = לא מתוכנן
 app-ref-merged = מוזג

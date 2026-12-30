@@ -1732,8 +1732,10 @@ pub(super) mod tests {
     use gasho_gpui::worktree::Renamed;
 
     use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
+    use super::super::key_actions::StepWorktree;
+    use super::super::key_bindings::{KeyBindings, Stage};
     use super::super::tests::root_for_test;
-    use super::super::{NAMES_SEARCH, Screen, SidePanel, sort_key, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, SidePanel};
     use super::*;
     use crate::ui::resize_edge::Pane;
 
@@ -4824,14 +4826,20 @@ pub(super) mod tests {
 
     #[test]
     fn alt_up_and_down_move_the_row_or_heading_pressed_last_and_ctrl_alt_opens_the_next() {
+        let keys = KeyBindings::default();
         let key = |s: &'static str| Keystroke::parse(s).unwrap();
+        let sort_key = |key: &Keystroke| keys.sort_step(key);
+        let worktree_key = |key: &Keystroke| {
+            let action = keys.action(Stage::Window, key, false, false)?;
+            action.as_any().downcast_ref().map(|StepWorktree(step)| *step)
+        };
         assert_eq!(sort_key(&key("alt-up")), Some(-1));
         assert_eq!(sort_key(&key("alt-down")), Some(1));
-        assert_eq!(worktree_key(&key("ctrl-alt-up"), false, false), Some(-1));
-        assert_eq!(worktree_key(&key("ctrl-alt-down"), false, false), Some(1));
+        assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
+        assert_eq!(worktree_key(&key("ctrl-alt-down")), Some(1));
         // As gasho-web's: none with Shift (Ctrl+Alt+Shift+↑↓ moved the open worktree here before).
         for other in ["ctrl-alt-shift-up", "alt-shift-down", "ctrl-alt-left", "shift-up", "up"] {
-            assert_eq!(worktree_key(&key(other), false, false), None, "{other}");
+            assert_eq!(worktree_key(&key(other)), None, "{other}");
         }
         for other in ["ctrl-alt-up", "alt-shift-up", "alt-left", "up"] {
             assert_eq!(sort_key(&key(other)), None, "{other}");

@@ -27,32 +27,30 @@
 use std::cell::Cell;
 use std::ops::Deref;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity,
+    AnyElement, AnyView, App, Bounds, Canvas, ContentMask, Context, Div, Element, ElementId, Empty, Entity, EntityId,
     GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, Pixels, Render, SharedString, Size, Style, StyleRefinement, Task, WeakEntity, WeakFocusHandle,
-    Window, canvas, deferred, div, prelude::*, px, rems,
+    NavigationDirection, Pixels, Render, Size, Style, StyleRefinement, WeakEntity, WeakFocusHandle, Window, canvas,
+    deferred, div, prelude::*, px, rems,
 };
 
 use super::anim::{self, Layer, Slots};
-use super::clock::Clock;
 use super::composer::view::ComposerView;
-use super::detail::{self, Files, WorkingSlot};
+use super::detail::{self, WorkingSlot};
 use super::dock_panel::DockView;
 use super::focus_ring;
 use super::launcher::LaunchFormView;
 use super::reading;
-use super::reply_card;
+use super::session_tabs::view::SessionTabsView;
 use super::sidebar::view::SidebarView;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
-    Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, plugins_grid, session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    Back, Root, Route, Screen, accounts, attached_image, conversation_pick, dialogs, fonts, palette, plugins_grid,
+    session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
@@ -157,18 +155,14 @@ impl Spot {
 }
 
 pub(super) struct Parts {
-    /// The open session's transcript, or the page of its turns.
-    pub(super) conversation: Entity<Part>,
+    /// Where the open session's conversation goes ([`super::detail::view::TranscriptView`]), or the page of its turns
+    /// ([`super::session_pages::view::SessionPagesView`]).
     conversation_spot: Spot,
     /// What is picked of the conversation's text, drawn over it: a drag draws it, and not the conversation.
     pub(super) picked: Entity<conversation_pick::Layer>,
     /// The parts of the conversation that go on moving, drawn over it: their frames draw it, and not the conversation.
     pub(super) over_conversation: Entity<Layer>,
     conversation_motion: Slots,
-    /// What the conversation was last told to be drawn from.
-    conversation_key: Option<ConversationKey>,
-    /// Draws the conversation again once a time it shows reads otherwise.
-    clock: Option<Task<()>>,
     /// The work going on, drawn over [`Self::working_slot`].
     pub(super) working: Entity<Part>,
     working_slot: WorkingSlot,
@@ -176,10 +170,6 @@ pub(super) struct Parts {
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
-    /// The parts that go on moving in what [`Root`] draws deferred at priority 1 (the popovers), drawn after them, over
-    /// them: [`Self::over_root`] is drawn before anything deferred, under it.
-    over_popovers: Entity<Layer>,
-    pub(super) popover_motion: Slots,
     /// The parts of the dialogs that go on moving, drawn over them while [`OverlayHost`] has something open. The dialogs
     /// are deferred, and drawn over the layer of [`Self::root_motion`]: their layer is deferred as they are, and drawn
     /// after them, under the menus.
@@ -229,6 +219,14 @@ pub(super) struct Parts {
     /// The parts of the sidebar that go on moving, drawn over it: their frames draw it, and not the sidebar.
     over_sidebar: Entity<Layer>,
     pub(super) sidebar_motion: Slots,
+    /// Where the tabs go ([`super::session_tabs::view::SessionTabsView`]).
+    tabs_spot: Spot,
+    /// The parts of the tabs that go on moving, drawn over them, and those of the list of the past conversations they
+    /// open, deferred as it is: their frames draw them, and not the tabs.
+    pub(super) over_tabs: Entity<Layer>,
+    tabs_motion: Slots,
+    over_tabs_popover: Entity<Layer>,
+    tabs_popover_motion: Slots,
     /// Where the panel of the session goes ([`super::dock_panel::DockView`]: the files, the Git graph, the terminal):
     /// beside the conversation, over it when the window leaves too little room for both, or in its place in a narrow one.
     dock_spot: Spot,
@@ -256,7 +254,6 @@ impl Parts {
         };
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
-        let popover_motion = Slots::default();
         let modal_motion = Slots::default();
         let launch_motion = Slots::default();
         let palette_motion = Slots::default();
@@ -267,22 +264,19 @@ impl Parts {
         let screen_motion = Slots::default();
         let beneath_screen_motion = Slots::default();
         let sidebar_motion = Slots::default();
+        let tabs_motion = Slots::default();
+        let tabs_popover_motion = Slots::default();
         let dock_motion = Slots::default();
         let overlays_motion = Slots::default();
         Self {
-            conversation: part(draw_conversation, cx),
             conversation_spot: Spot::default(),
             picked: cx.new(|_| conversation_pick::Layer::new(root.clone())),
             over_conversation: cx.new(|_| Layer::new(conversation_motion.clone())),
             conversation_motion,
-            conversation_key: None,
-            clock: None,
             working: part(draw_working, cx),
             working_slot: WorkingSlot::default(),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
-            over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
-            popover_motion,
             over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
             modal_motion,
             over_launch: cx.new(|_| Layer::new(launch_motion.clone())),
@@ -308,6 +302,11 @@ impl Parts {
             sidebar_spot: Spot::default(),
             over_sidebar: cx.new(|_| Layer::new(sidebar_motion.clone())),
             sidebar_motion,
+            tabs_spot: Spot::default(),
+            over_tabs: cx.new(|_| Layer::new(tabs_motion.clone())),
+            tabs_motion,
+            over_tabs_popover: cx.new(|_| Layer::new(tabs_popover_motion.clone())),
+            tabs_popover_motion,
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
             over_dock: cx.new(|_| Layer::new(dock_motion.clone())),
@@ -318,12 +317,39 @@ impl Parts {
         }
     }
 
-    /// The layers the parts of [`Root`] that go on moving are laid out over.
-    pub(super) fn layers(&self) -> RootLayers<'_> {
-        RootLayers {
-            root: &self.root_motion,
-            popovers: &self.popover_motion,
+    /// The layers the parts of the tabs that go on moving are laid out over.
+    pub(super) fn tabs_layers(&self) -> TabsLayers<'_> {
+        TabsLayers {
+            tabs: &self.tabs_motion,
+            popover: &self.tabs_popover_motion,
         }
+    }
+
+    /// The layer the parts of the conversation that go on moving are laid out over.
+    pub(super) fn conversation_layer(&self) -> &Slots {
+        &self.conversation_motion
+    }
+
+    /// Draws the list of the turns over a narrow window again.
+    pub(super) fn redraw_turn_sheet(&self, cx: &mut App) {
+        App::notify(cx, self.turn_sheet.entity_id());
+    }
+
+    /// Where the conversation lays out the work going on.
+    pub(super) fn working_slot(&self) -> WorkingSlot {
+        self.working_slot.clone()
+    }
+
+    /// Forgets what moves in the conversation, as [`Self::screen_drawn`] does in the screen.
+    pub(super) fn conversation_drawn(&self) {
+        self.conversation_motion.clear();
+        self.working_slot.set(None);
+    }
+
+    /// Forgets what moves in the tabs, as [`Self::screen_drawn`] does in the screen.
+    pub(super) fn tabs_drawn(&self) {
+        self.tabs_motion.clear();
+        self.tabs_popover_motion.clear();
     }
 
     /// The layers the parts of the message box of Just Chat's page are laid out over: the page is a view of its own, and
@@ -371,8 +397,8 @@ impl Parts {
         self.screen_spot.forget();
         self.dock_spot.forget();
         self.sidebar_spot.forget();
+        self.tabs_spot.forget();
         self.root_motion.clear();
-        self.popover_motion.clear();
         self.update_lock_motion.clear();
     }
 
@@ -385,6 +411,17 @@ impl Parts {
     /// draws them there.
     pub(super) fn conversation_and_box(&self) -> AnyElement {
         self.composer_spot.hold().flex_1().min_h_0().into_any_element()
+    }
+
+    /// Where the tabs go, over the screen under them: [`Shell`] draws them there.
+    pub(super) fn tabs(&self) -> AnyElement {
+        traffic_lights::tabs_laid_out();
+        self.tabs_spot
+            .hold()
+            .flex_none()
+            .w_full()
+            .h(px(session_tabs::ROW))
+            .into_any_element()
     }
 
     /// Where a screen that is a view of its own goes, in the room beside the sidebar: [`Shell`] draws it there.
@@ -460,10 +497,10 @@ impl Parts {
         self.dock_room.get()
     }
 
-    /// The conversation where the message box laid it out, what moves in it, and the work going on drawn over it.
-    fn under_root(&self) -> impl IntoElement + use<> {
+    /// The conversation, `view`, where the message box laid it out, what moves in it, and the work going on drawn over
+    /// it.
+    fn under_root(&self, view: AnyView) -> impl IntoElement + use<> {
         let at = self.conversation_at();
-        let conversation = self.conversation.clone();
         let picked = (at.clone(), self.picked.clone());
         let over_conversation = (at.clone(), self.over_conversation.clone());
         let working = (at.clone(), self.working_slot.clone(), self.working.clone());
@@ -474,7 +511,7 @@ impl Parts {
             .tab_group()
             .child(drawn_at(move || {
                 let place = at()?;
-                let view = AnyView::from(conversation).cached(StyleRefinement::default().size_full());
+                let view = view.cached(StyleRefinement::default().size_full());
                 Some((touch::under_box(view), place.bounds, place.mask))
             }))
             .child(drawn_at(move || {
@@ -552,6 +589,26 @@ impl Parts {
         })
     }
 
+    /// The tabs, `view`, where [`Root`] laid them out: painted after [`Root`], in no group of their own, Tab comes to
+    /// them after the bar [`Root`] draws over them, and to what it draws under them ([`under_tabs`]) after them.
+    fn tabs_over_root(&self, view: Entity<SessionTabsView>) -> impl IntoElement + use<> {
+        let spot = self.tabs_spot.clone();
+        drawn_at(move || {
+            let place = spot.get()?;
+            let view = AnyView::from(view).cached(StyleRefinement::default().size_full());
+            Some((view.into_any_element(), place.bounds, place.mask))
+        })
+    }
+
+    /// What moves in the tabs, drawn with them only, as the panel's is ([`Self::dock_over_root`]).
+    fn moving_in_tabs(&self, layer: &Entity<Layer>) -> impl IntoElement + use<> {
+        let (spot, layer) = (self.tabs_spot.clone(), layer.clone());
+        drawn_at(move || {
+            let place = spot.get()?;
+            Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+        })
+    }
+
     /// The screen shown, `view`, where [`Root`] laid it out, and what moves in it and under it. In no group of its own, Tab comes to
     /// it from the sidebar and the bands over it, as when it was drawn in [`Root`].
     fn screen_over_root(&self, view: AnyView) -> impl IntoElement + use<> {
@@ -605,11 +662,12 @@ impl Parts {
     }
 }
 
-/// The layers that draw the parts of [`Root`] that go on moving: those laid out in [`Root`], and those in its popovers.
+/// The layers that draw the parts of the tabs that go on moving: those laid out in the tabs, and those in the list of the
+/// past conversations they open.
 #[derive(Clone, Copy)]
-pub(super) struct RootLayers<'a> {
-    pub(super) root: &'a Slots,
-    pub(super) popovers: &'a Slots,
+pub(super) struct TabsLayers<'a> {
+    pub(super) tabs: &'a Slots,
+    pub(super) popover: &'a Slots,
 }
 
 /// The layers that draw the parts of the message box that go on moving.
@@ -690,10 +748,10 @@ impl Render for Shell {
             .track_focus(&root.focus)
             .map(|shell| super::trial::lock_keys(shell, &self.root, window))
             .map(|shell| super::trial::watch_keys(shell, &self.root, window))
-            .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
+            .map(|shell| super::key_actions::take_copy(shell, &self.root, window))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
             .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
-            .on_key_down(window.listener_for(&self.root, Root::key_down))
+            .map(|shell| super::key_actions::take_keys(shell, &self.root, window))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
                 this.dock.update(cx, |dock, cx| dock.drag_panel_image(event, cx));
@@ -800,8 +858,11 @@ impl Shell {
             // Before the dialogs, deferred at the same priority: they are drawn over it.
             .children(undo)
             .child(Beneath {
-                over: AnyView::from(self.root.clone())
-                    .cached(StyleRefinement::default().size_full())
+                over: div()
+                    .absolute()
+                    .inset_0()
+                    .child(AnyView::from(self.root.clone()).cached(StyleRefinement::default().size_full()))
+                    .child(parts.tabs_over_root(root.tabs_view.clone()))
                     .into_any_element(),
                 under: Beneath {
                     over: parts.composer_under_root(root.composer.clone()).into_any_element(),
@@ -809,7 +870,7 @@ impl Shell {
                         .absolute()
                         .inset_0()
                         .child(parts.sidebar_under_root(root.sidebar_view.clone()))
-                        .child(parts.under_root())
+                        .child(parts.under_root(root.conversation_view()))
                         .into_any_element(),
                 }
                 .into_any_element(),
@@ -827,6 +888,7 @@ impl Shell {
             )
             .child(parts.over_root.clone())
             .child(parts.moving_in_sidebar())
+            .child(parts.moving_in_tabs(&parts.over_tabs))
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
             .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .children(super::trial::header_layer(root))
@@ -839,8 +901,8 @@ impl Shell {
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
             .child(parts.over_overlays.clone())
-            // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
-            .child(deferred(parts.over_popovers.clone()).with_priority(1))
+            // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
+            .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))
             // Of the same priority, it is drawn after the dialogs, which were deferred before it.
             .when(root.overlay_shown(cx), |b| {
                 b.child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
@@ -925,6 +987,66 @@ fn follow_sorted(root: &Entity<Root>) -> impl IntoElement {
     .size_0()
 }
 
+/// `child`, which [`Root`] draws under the tabs: Tab comes to it after them, though they are painted after it, and
+/// before the conversation, a group ([`Parts::under_root`]). Laid out as `child` is.
+pub(super) fn under_tabs(child: impl IntoElement) -> UnderTabs {
+    UnderTabs(child.into_any_element())
+}
+
+pub(super) struct UnderTabs(AnyElement);
+
+impl Element for UnderTabs {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // gpui goes to what is in no group first, then by the numbers of the groups: the conversation's controls are in
+        // the group 0, at 0.
+        window.with_tab_group(Some(0), |window| {
+            window.with_tab_group(Some(-1), |window| self.0.paint(window, cx))
+        });
+    }
+}
+
 /// `over` laid out and prepainted first, and `under` after it, once `over` has laid out where it goes; `under` painted
 /// first, under `over`. The mouse finds `under` before `over`, as gpui finds hitboxes in the order they are prepainted:
 /// what [`Root`] draws over the conversation does not hold the mouse from it, and stops a press on its way there itself
@@ -992,103 +1114,14 @@ impl Element for Beneath {
     }
 }
 
-/// What the conversation is drawn from, besides the times it shows: once it changes, the conversation is drawn again.
-#[derive(PartialEq)]
-struct ConversationKey {
-    detail: u64,
-    revision: u64,
-    start: u64,
-    entries: usize,
-    loaded: bool,
-    loading: Option<Loading>,
-    older_error: Option<SharedString>,
-    transcript_error: Option<SharedString>,
-    toggled: u64,
-    media: u64,
-    copied: Option<String>,
-    saving: Option<String>,
-    scrolled: u64,
-    /// Of each input sent and not in the transcript yet: its `requestId`, its state, and whether it was typed in
-    /// while the session worked.
-    pending: Vec<(String, PendingState, bool)>,
-    chat_text_size: u16,
-    sent_prompts: bool,
-    /// An image or a file is open over the window: the button of the messages sent is not drawn.
-    viewing: bool,
-    sent_highlight: Option<usize>,
-    composer_height: Pixels,
-    files: Files,
-    /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
-    /// tokens it wrote, and whether it says its tool. What it says is drawn over it.
-    working: Option<(bool, bool)>,
-    /// The turns are shown a page at a time: drawn from much of the session's state, the page is drawn again each time
-    /// [`Root`] is.
-    pages: bool,
-    /// What the cards of Claude's replies say of the session, and what they keep of their own.
-    cards: Option<reply_card::CardsOf>,
-    reply_cards: u64,
-    /// How much of its top is under the header.
-    covered: f32,
-}
-
 impl Root {
-    fn conversation_key(&self) -> Option<ConversationKey> {
-        let Screen::Connected(live) = &self.screen else {
-            return None;
-        };
-        let detail = live
-            .detail
-            .as_ref()
-            .filter(|_| matches!(live.route, Route::Session { .. }))?;
-        let transcript = &detail.transcript;
-        let pending = self
-            .pending_inputs
-            .iter()
-            .find(|((machine, session_id), _)| transcript.is_for(machine, session_id))
-            .map_or_else(Vec::new, |(_, list)| {
-                list.iter()
-                    .map(|p| (p.request_id.clone(), p.state, p.while_working))
-                    .collect()
-            });
-        Some(ConversationKey {
-            detail: detail.id,
-            revision: transcript.revision,
-            start: transcript.start,
-            entries: transcript.entries.len(),
-            loaded: transcript.loaded,
-            loading: detail.loading,
-            older_error: detail.older_error.clone(),
-            transcript_error: detail.transcript_error.clone(),
-            toggled: detail.toggled.version(),
-            media: detail.media.version(),
-            copied: detail.copied.clone(),
-            saving: detail.saving_file.as_ref().map(|(_, path)| path.clone()),
-            scrolled: detail.scrolled,
-            pending,
-            chat_text_size: self.chat_text_size,
-            sent_prompts: self.popover == Some(Popover::SentPrompts),
-            viewing: detail.viewing(),
-            sent_highlight: detail.sent_highlight,
-            composer_height: detail.composer_height,
-            files: Files {
-                narrow: self.sidebar.narrow,
-                ..Files::of(live)
-            },
-            working: self
-                .shown_working()
-                .map(|work| (work.started_at.is_some() || work.tokens.is_some(), work.tool.is_some())),
-            pages: live.shown_turns().is_some(),
-            cards: reply_card::cards_of(live),
-            reply_cards: detail.reply_cards.version(),
-            covered: super::trial::header_over_conversation(self),
-        })
-    }
-
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
         super::trial::follow_subtasks(self, cx);
         super::trial::follow_header(self, cx);
+        // Before the conversation is looked at: its page is the one of the instruction just sent.
+        self.sync_sent_page();
         self.conversation_changed(cx);
         // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
         for part in [&self.parts.overlays, &self.parts.plugin_detail, &self.parts.turn_sheet] {
@@ -1097,6 +1130,7 @@ impl Root {
         App::notify(cx, self.composer.entity_id());
         App::notify(cx, self.dock.entity_id());
         App::notify(cx, self.sidebar_view.entity_id());
+        App::notify(cx, self.tabs_view.entity_id());
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
@@ -1111,13 +1145,27 @@ impl Root {
         }
     }
 
-    /// Has the conversation drawn again if what it is drawn from changed, and not [`Root`].
-    pub(super) fn conversation_changed(&mut self, cx: &mut App) {
-        let key = self.conversation_key();
-        if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
-            self.parts.conversation_key = key;
-            self.parts.conversation.update(cx, |_, cx| cx.notify());
+    /// The view of the conversation shown: of its turns a page at a time where it has them, or of the whole of it.
+    fn conversation_view(&self) -> AnyView {
+        if self.in_pages() {
+            self.pages_view.clone().into()
+        } else {
+            self.transcript_view.clone().into()
         }
+    }
+
+    pub(super) fn in_pages(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.shown_turns().is_some())
+    }
+
+    /// The id of the view of the conversation shown.
+    pub(super) fn conversation_shown(&self) -> EntityId {
+        self.conversation_view().entity_id()
+    }
+
+    /// Draws the conversation again, whether what it is drawn from changed or not, and not [`Root`].
+    pub(super) fn redraw_conversation(&self, cx: &mut App) {
+        App::notify(cx, self.conversation_shown());
     }
 
     /// Whether a palette or a dialog that [`OverlayHost`] draws is open.
@@ -1151,69 +1199,8 @@ impl Root {
     }
 }
 
-impl Parts {
-    /// Draws the conversation again at `at` (in ms since the epoch), once a time it shows reads otherwise.
-    fn redraw_conversation_at(&mut self, at: f64, cx: &mut Context<Root>) {
-        if !at.is_finite() {
-            self.clock = None;
-            return;
-        }
-        let wait = Duration::from_millis((at - now_ms()).max(0.) as u64);
-        self.clock = Some(cx.spawn(async move |root, cx| {
-            cx.background_executor().timer(wait).await;
-            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()))
-                .ok();
-        }));
-    }
-}
-
-fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
-    root.parts.conversation_motion.clear();
-    let Screen::Connected(live) = &root.screen else {
-        return Empty.into_any_element();
-    };
-    let Some(detail) = &live.detail else {
-        return Empty.into_any_element();
-    };
-    detail.transcript_cache.hold();
-    detail.text_picks.forget_drawn();
-    root.parts.working_slot.set(None);
-    let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-    let view = detail::TranscriptView {
-        popover: root.popover,
-        chat_text_size: root.chat_text_size,
-        pending: root.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
-        working: root
-            .working
-            .as_ref()
-            .map(|work| (work, root.parts.working_slot.clone())),
-        page_query: Some(root.inputs[PAGE_QUERY].clone()),
-        narrow: root.sidebar.narrow,
-        window_height: gpui::px(root.sidebar.window_height),
-        layer: Some(&root.parts.conversation_motion),
-        cards: reply_card::cards_of(live),
-        wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
-        ends: super::trial::conversation_ends(root),
-        covered: super::trial::header_over_conversation(root),
-    };
-    let clock = Clock::new(now_ms());
-    let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
-    root.parts.redraw_conversation_at(clock.changes.get(), cx);
-    let conversation = div()
-        .debug_selector(|| "conversation".into())
-        .size_full()
-        .flex()
-        .flex_col()
-        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
-        .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
-        .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-        .child(area);
-    // The pages go on under the message box's top corners, which takes the pointer there.
-    detail::hit_above(conversation.into_any_element(), detail::under_composer(live))
-}
-
 fn draw_working(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
-    match &root.working {
+    match &root.transcript_view.read(cx).working {
         Some(work) => {
             let scale = detail::chat_scale(root.chat_text_size);
             // gasho-web's star and light stand still where the OS asks for less motion (`prefers-reduced-motion`).
@@ -1234,7 +1221,7 @@ fn draw_turn_sheet(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
         return Empty.into_any_element();
     };
     let layer = &root.parts.turn_sheet_motion;
-    let sheet = session_pages::turn_sheet(live, &root.inputs[PAGE_QUERY], layer, window, cx);
+    let sheet = session_pages::turn_sheet(live, &root.pages_view.read(cx).query, layer, window, cx);
     div().size_full().children(sheet).into_any_element()
 }
 
@@ -1305,8 +1292,11 @@ impl Root {
     /// A second of the work going on has passed: what it says is drawn again, and the transcript is not. The next
     /// second is waited for here, as [`Root`] is not drawn again for it.
     pub(super) fn tick_working(&mut self, cx: &mut Context<Self>) {
-        self.working_tick = None;
-        self.tick_each_second(super::timed(self.working.as_ref()), cx);
+        let timed = self.transcript_view.update(cx, |view, _| {
+            view.working_tick = None;
+            super::timed(view.working.as_ref())
+        });
+        self.tick_each_second(timed, cx);
         self.parts.working.update(cx, |_, cx| cx.notify());
     }
 }
@@ -1355,8 +1345,8 @@ pub(super) fn run_until(cx: &mut gpui::VisualTestContext, mut done: impl FnMut(&
         if done(cx) {
             return;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "still waiting");
-        std::thread::sleep(Duration::from_millis(5));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "still waiting");
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -1446,19 +1436,22 @@ pub(super) use super::anim::drawn;
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::time::Duration;
 
     use gpui::App;
 
     use gasho_gpui::launch::Launch;
     use gasho_gpui::state::{MachineMemory, PastConversation};
-    use gpui::{Focusable, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        Focusable, Point, ScrollDelta, ScrollEvent, SharedString, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::{Value, json};
 
     use gasho_gpui::plugin::PluginCatalog;
 
     use super::super::dialogs::{Dialog, EndOutside, Repos};
     use super::super::tests::{hub_event, root_for_test};
-    use super::super::{INPUT, PALETTE, Pending, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, PALETTE, Pending, PendingState, Popover, SidePanel};
     use super::*;
     use crate::ui::theme::rgb;
     use gasho_gpui::hub::ProtocolMismatch;
@@ -1485,7 +1478,12 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let drawn = Rc::new(Cell::new(0));
-            let _counted = cx.observe(&root.read(cx).parts.conversation.clone(), {
+            let _counted = cx.observe(&root.read(cx).transcript_view.clone(), {
+                let drawn = drawn.clone();
+                move |_, _| drawn.set(drawn.get() + 1)
+            });
+            // Its turns not read yet, the pages say so.
+            let _pages_counted = cx.observe(&root.read(cx).pages_view.clone(), {
                 let drawn = drawn.clone();
                 move |_, _| drawn.set(drawn.get() + 1)
             });
@@ -1591,7 +1589,7 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let over = root.read(cx).parts.over_conversation.clone();
-            let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
+            let (conversation, _counting) = counter(&root.read(cx).transcript_view.clone(), cx);
             let (drawn, _counting) = counter(&over, cx);
             let (parts_changed, _counting) = counter(&root, cx);
 
@@ -1609,7 +1607,7 @@ mod tests {
     fn a_second_of_the_work_going_on_draws_what_it_says_and_not_the_conversation() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            let (conversation, _counting) = counter(&root.read(cx).parts.conversation.clone(), cx);
+            let (conversation, _counting) = counter(&root.read(cx).transcript_view.clone(), cx);
             let (working, _counting) = counter(&root.read(cx).parts.working.clone(), cx);
             let (parts_changed, _counting) = counter(&root, cx);
 
@@ -1675,14 +1673,14 @@ mod tests {
     /// Where the conversation is drawn now. gpui keeps a part's `debug_bounds` from where it last drew it, and not from
     /// a frame that took it from the cache, which may be one of two frames before: it is drawn again first.
     fn drawn_bounds(root: &Entity<Root>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-        root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+        root.update(cx, |root, cx| root.redraw_conversation(cx));
         cx.run_until_parked();
         cx.debug_bounds("conversation").expect("drawn")
     }
 
     /// How many times the window's state and the conversation were drawn.
     fn drawn_times(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        let conversation = root.read_with(cx, |root, _| root.conversation_shown());
         (drawn::times(root.entity_id()), drawn::times(conversation))
     }
 
@@ -1702,7 +1700,7 @@ mod tests {
                 ("the window's layer", parts.over_root.entity_id()),
                 ("the message box's layer", parts.over_composer.entity_id()),
                 ("the layer under the message box", parts.beneath_composer.entity_id()),
-                ("the popovers' layer", parts.over_popovers.entity_id()),
+                ("the layer of the tabs' popover", parts.over_tabs_popover.entity_id()),
                 ("the dialogs' layer", parts.over_modals.entity_id()),
                 ("the palette's layer", parts.over_palette.entity_id()),
                 ("the layer over the window", parts.over_overlays.entity_id()),
@@ -1782,12 +1780,14 @@ mod tests {
         );
     }
 
-    /// The ids of the parts the window's state laid out to move over its layer, and over the layer of its popovers.
+    /// The ids of the parts the window's state and the tabs laid out to move over them, and those of the tabs' popover.
     fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
         root.read_with(cx, |root, cx| {
+            let ids = |layer: &Entity<Layer>| layer.read(cx).laid_out_ids();
+            let parts = &root.parts;
             (
-                root.parts.over_root.read(cx).laid_out_ids(),
-                root.parts.over_popovers.read(cx).laid_out_ids(),
+                [ids(&parts.over_root), ids(&parts.over_tabs)].concat(),
+                ids(&parts.over_tabs_popover),
             )
         })
     }
@@ -2007,7 +2007,7 @@ mod tests {
             root.detail_mut().expect("the session is open").history.reading = Some("r1".into());
         });
         assert_eq!(moving(&root, cx), (vec![], vec!["history-reading".to_owned()]));
-        let over_popovers = root.read_with(cx, |root, _| root.parts.over_popovers.clone());
+        let over_popovers = root.read_with(cx, |root, _| root.parts.over_tabs_popover.clone());
         assert_eq!(
             drew(&over_popovers, cx),
             1,
@@ -2036,7 +2036,7 @@ mod tests {
             history.resuming = Some(("r1".into(), "c2".into()));
         });
         assert_eq!(moving(&root, cx), (vec![], vec!["history-resuming-c2".to_owned()]));
-        let over_popovers = root.read_with(cx, |root, _| root.parts.over_popovers.clone());
+        let over_popovers = root.read_with(cx, |root, _| root.parts.over_tabs_popover.clone());
         assert_eq!(
             drew(&over_popovers, cx),
             1,
@@ -2541,16 +2541,18 @@ mod tests {
             assert!(laid.contains(&bell), "{bell} in {laid:?}");
             assert!(!laid.contains(dot), "{dot} in {laid:?}: the bell is in its place");
         }
-        let (layer, over_sidebar, sidebar) = root.read_with(cx, |root, _| {
+        let id = root.entity_id();
+        let (header, tab, row) = root.read_with(cx, |root, _| {
             let parts = &root.parts;
             (
-                parts.over_root.clone(),
-                parts.over_sidebar.clone(),
-                root.sidebar_view.entity_id(),
+                (parts.over_root.clone(), id),
+                (parts.over_tabs.clone(), root.tabs_view.entity_id()),
+                (parts.over_sidebar.clone(), root.sidebar_view.entity_id()),
             )
         });
-        a_frame_draws_only(&layer, root.entity_id(), &root, cx);
-        a_frame_draws_only(&over_sidebar, sidebar, &root, cx);
+        for (layer, under) in [header, tab, row] {
+            a_frame_draws_only(&layer, under, &root, cx);
+        }
 
         change(&root, cx, |root| live(root).machines.notifications[0].read = true);
         let laid = [moving(&root, cx).0, moving_over_the_sidebar(&root, cx)].concat();
@@ -2806,14 +2808,14 @@ mod tests {
         cx.run_until_parked();
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").scroll_to_bottom();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         let (picks, scroll) = root.read_with(cx, |root, _| {
             let detail = root.detail_ref().expect("the session is open");
             (detail.text_picks.clone(), detail.scroll.clone())
         });
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        let conversation = root.read_with(cx, |root, _| root.conversation_shown());
         let from = picks.place_in("段落 79。", 0).expect("the last paragraph is drawn");
 
         cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
@@ -2893,7 +2895,7 @@ mod tests {
 
         cx.simulate_input("abc");
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[PAGE_QUERY].read(cx).text().to_owned()),
+            root.read_with(cx, |root, cx| root.field(PAGE_QUERY, cx).read(cx).text().to_owned()),
             "abc"
         );
         cx.simulate_keystrokes("ctrl-k");

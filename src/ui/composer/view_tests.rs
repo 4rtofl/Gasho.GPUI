@@ -149,7 +149,7 @@ fn drawn_by(
     cx: &mut VisualTestContext,
     act: impl FnOnce(&mut VisualTestContext),
 ) -> (usize, usize) {
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = || (drawn::times(root.entity_id()), drawn::times(conversation));
     let before = times();
     act(cx);
@@ -294,7 +294,7 @@ fn what_is_drawn_beside_the_box_leaves_it_as_it_was_drawn(app: &mut TestAppConte
         (
             root.composer.entity_id(),
             [
-                root.parts.conversation.entity_id(),
+                root.conversation_shown(),
                 root.dock.entity_id(),
                 root.sidebar_view.entity_id(),
             ],

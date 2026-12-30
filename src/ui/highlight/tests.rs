@@ -397,7 +397,7 @@ fn a_code_block_out_of_view_is_read_with_the_others_or_waits_until_it_is_in_view
         root.update(cx, |root, cx| {
             let detail = root.detail_mut().expect("the session is open");
             detail.scroll.set_offset(point(px(0.), px(0.)));
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         assert!(read(cx, first), "scrolled to");

@@ -57,7 +57,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
 
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();

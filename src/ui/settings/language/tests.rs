@@ -4,10 +4,11 @@
 
 //! 「言語」 pressed in a window of 設定 › 表示, on an OS in Japanese.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gasho_gpui::config;
-use gasho_gpui::i18n::{ARABIC, ENGLISH, HEBREW, JAPANESE, in_use, use_language_on_this_thread};
+use gasho_gpui::i18n::{ENGLISH, JAPANESE, in_use, use_language_on_this_thread};
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{Entity, Focusable, LayoutDirection, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
@@ -48,7 +49,18 @@ fn display(app: &mut TestAppContext) -> (Entity<Root>, PathBuf, &mut VisualTestC
     (root, path, cx)
 }
 
+/// The tags of the languages there are to pick, after `os` for the OS's.
+fn tags() -> impl Iterator<Item = &'static str> {
+    std::iter::once("os").chain(LANGUAGES.iter().map(|language| language.tag))
+}
+
+/// Presses the control `selector`: a language's in view in the list, which has room for some of them.
 fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+    let row = tags().position(|tag| selector.strip_prefix("language-") == Some(tag));
+    if let Some(row) = row {
+        root.update(cx, |root, _| root.language.list.scroll_to_item(row));
+        redraw(root, cx);
+    }
     scroll_to(root, cx, selector);
     let control = at(cx, selector);
     cx.simulate_click(control.center(), Modifiers::none());
@@ -177,6 +189,27 @@ fn the_next_run_opens_in_the_language_picked(app: &mut TestAppContext) {
     assert_eq!(config::load(&path).unwrap().unwrap().language, None);
 }
 
+/// Those of [`tags`] in the list, from the top.
+fn listed(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    let mut rows: Vec<_> = tags()
+        .filter_map(|tag| Some((cx.debug_bounds(format!("language-{tag}").leak())?.top(), tag)))
+        .collect();
+    rows.sort_by(|(a, _), (b, _)| a.partial_cmp(b).expect("a place on the screen"));
+    rows.into_iter().map(|(_, tag)| tag).collect()
+}
+
+#[gpui::test]
+fn the_thirty_languages_are_listed_in_the_order_of_their_names(app: &mut TestAppContext) {
+    let (_, _, cx) = display(app);
+    assert_eq!(
+        listed(cx),
+        [
+            "os", "id", "ms", "cs", "da", "de", "en", "es", "fr", "it", "hu", "nl", "nb", "pl", "pt-BR", "pt-PT", "ro",
+            "fi", "sv", "vi", "tr", "el", "ru", "uk", "he", "ar", "hi", "bn", "th", "ko", "ja", "zh-Hans", "zh-Hant",
+        ]
+    );
+}
+
 #[gpui::test]
 fn a_language_is_found_by_its_name_in_itself_in_japanese_and_in_english(app: &mut TestAppContext) {
     let (root, _, cx) = display(app);
@@ -185,21 +218,30 @@ fn a_language_is_found_by_its_name_in_itself_in_japanese_and_in_english(app: &mu
             (root.language.search).update(cx, |input, cx| input.set_text(query, cx));
         });
         redraw(&root, cx);
-        ["os", "en", "ja"].map(|row| drawn(cx, &format!("language-{row}")))
+        listed(cx)
     };
-    for language in [&JAPANESE, &ENGLISH] {
-        use_language_on_this_thread(language);
+    for used in [&JAPANESE, &ENGLISH] {
+        use_language_on_this_thread(used);
         for (query, found) in [
-            ("English", [false, true, false]),
-            ("英語", [false, true, false]),
-            ("日本語", [false, false, true]),
-            ("Japanese", [false, false, true]),
-            ("ｊａｐａｎ", [false, false, true]),
-            ("tlhIngan Hol", [false, false, false]),
-            ("", [true, true, true]),
+            ("英語", vec!["en"]),
+            ("ドイツ", vec!["de"]),
+            ("ｇｅｒｍａｎ", vec!["de"]),
+            ("ポルトガル語", vec!["pt-BR", "pt-PT"]),
+            ("Chinese", vec!["zh-Hans", "zh-Hant"]),
+            ("tlhIngan Hol", vec![]),
         ] {
-            assert_eq!(search(cx, query), found, "{query} in {language:?}");
-            assert_eq!(drawn(cx, "language-none-found"), found == [false; 3], "{query}");
+            assert_eq!(search(cx, query), found, "{query} in {used:?}");
+            assert_eq!(drawn(cx, "language-none-found"), found.is_empty(), "{query}");
+        }
+        assert_eq!(search(cx, "").len(), LANGUAGES.len() + 1);
+    }
+    for language in LANGUAGES {
+        for name in [
+            Cow::from(language.name),
+            language.name_in(&JAPANESE),
+            language.name_in(&ENGLISH),
+        ] {
+            assert!(search(cx, &name).contains(&language.tag), "{name}");
         }
     }
 }
@@ -221,19 +263,22 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
         redraw(&root, cx);
         root.read_with(cx, |root, _| root.language.looked)
     };
+    let [first, second, .., last] = LANGUAGES;
     // One control, as radios are, the arrows going round.
     assert_eq!(key(cx, "tab"), None);
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-list"));
-    for language in [&ENGLISH, &HEBREW, &ARABIC, &JAPANESE] {
-        assert_eq!(key(cx, "down"), Some(language));
-    }
+    assert_eq!(key(cx, "down"), Some(first));
+    assert_eq!(key(cx, "down"), Some(second));
+    assert_eq!(key(cx, "up"), Some(first));
+    assert_eq!(key(cx, "up"), None);
+    assert_eq!(key(cx, "up"), Some(last));
     assert_eq!(key(cx, "down"), None);
-    assert_eq!(key(cx, "up"), Some(&JAPANESE));
+    assert_eq!(key(cx, "end"), Some(last));
+    // The last is in view.
+    let (list, row) = (at(cx, "language-list"), at(cx, &format!("language-{}", last.tag)));
+    assert!(list.top() <= row.top() && row.bottom() <= list.bottom());
     assert_eq!(key(cx, "home"), None);
-    assert_eq!(key(cx, "end"), Some(&JAPANESE));
-    assert_eq!(key(cx, "up"), Some(&ARABIC));
-    assert_eq!(key(cx, "home"), None);
-    assert_eq!(key(cx, "down"), Some(&ENGLISH));
+    assert_eq!(key(cx, "down"), Some(first));
     assert_eq!(in_use(), &JAPANESE);
     key(cx, "tab");
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-use"));
@@ -242,7 +287,7 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
         "brought into view"
     );
     key(cx, "enter");
-    assert_eq!(in_use(), &ENGLISH);
+    assert_eq!(in_use(), first);
 
     // Enter in the field looks at the first found; Esc empties it, then leaves it.
     cx.update(|window, cx| {

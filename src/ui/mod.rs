@@ -55,6 +55,10 @@ mod info_tip;
 mod info_tip_tests;
 mod input;
 mod just_chat;
+mod key_actions;
+mod key_bindings;
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 mod launcher;
 mod lazy_rows;
 mod markdown_view;
@@ -225,18 +229,21 @@ use gasho_gpui::ws;
 #[cfg(all(test, target_os = "linux"))]
 use gasho_gpui_test_support as test_hub;
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, Pixels, ScrollHandle, SharedString,
-    Task, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, ScrollHandle, SharedString, Task,
+    Window, div, prelude::*, px,
 };
 use web_time::Instant;
 
 use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
+use detail::view::TranscriptView;
 use file_reads::FileReads;
 use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
+use session_pages::view::SessionPagesView;
+use session_tabs::view::SessionTabsView;
 use sidebar::view::SidebarView;
 use theme::StatusDot;
 
@@ -440,55 +447,8 @@ impl SidebarState {
     }
 }
 
-/// The step of ↑ (-1) or ↓ (1).
-fn arrow_step(keystroke: &Keystroke) -> Option<isize> {
-    match keystroke.key.as_str() {
-        "up" => Some(-1),
-        "down" => Some(1),
-        _ => None,
-    }
-}
-
-/// ⌘ on a Mac, Ctrl elsewhere: the keys of tab-shortcuts are taken with it (Gasho Canary's).
-#[cfg(feature = "canary")]
-fn secondary_modifier(m: gpui::Modifiers) -> bool {
-    if APPLE { m.platform } else { m.control }
-}
-
 /// Whether the keys are a Mac's (gasho-web's `appleBrowser`).
 const APPLE: bool = cfg!(target_os = "macos");
-
-/// The key the screen's shortcuts of gasho-web's `shortcutOf` (the palette, the sidebar, the next worktree, the
-/// removal) are taken with: ⌘ on a Mac (`apple`), and Ctrl too but not in a box that text is written in (`typing`),
-/// where Ctrl with a letter moves the cursor; Ctrl elsewhere.
-fn shortcut_modifier(m: gpui::Modifiers, apple: bool, typing: bool) -> bool {
-    if apple {
-        m.platform || (m.control && !typing)
-    } else {
-        m.control
-    }
-}
-
-/// Ctrl+Alt+↑/↓ (⌘⌥ on macOS), without Shift as gasho-web's: the worktree over (-1) or under (1) the open one opens.
-fn worktree_key(keystroke: &Keystroke, apple: bool, typing: bool) -> Option<isize> {
-    let m = keystroke.modifiers;
-    (shortcut_modifier(m, apple, typing) && m.alt && !m.shift)
-        .then(|| arrow_step(keystroke))
-        .flatten()
-}
-
-/// Alt+↑/↓ alone: the row or heading of the sidebar pressed last moves up (-1) or down (1), as gasho-web's.
-fn sort_key(keystroke: &Keystroke) -> Option<isize> {
-    let m = keystroke.modifiers;
-    (m.alt && !m.control && !m.platform && !m.shift && !m.function)
-        .then(|| arrow_step(keystroke))
-        .flatten()
-}
-
-fn remove_session_key(keystroke: &Keystroke, apple: bool, typing: bool) -> bool {
-    let m = keystroke.modifiers;
-    keystroke.key == "w" && shortcut_modifier(m, apple, typing) && m.alt && m.number_of_modifiers() == 2
-}
 
 /// What a row of the command palette does.
 #[derive(Debug, Clone, PartialEq)]
@@ -743,7 +703,7 @@ pub enum Popover {
 }
 
 impl Popover {
-    /// Whether it took the keys from the message box as it opened, for the window's own ([`Root::key_down`]).
+    /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
             Self::SentPrompts | Self::EffortSlider | Self::Model | Self::Effort | Self::Tools | Self::Plus => true,
@@ -2267,8 +2227,9 @@ const NAME: usize = 1;
 /// The boxes of a registration code: `ABCD-EF23`.
 const CODE_GROUPS: [usize; 2] = [4, 4];
 /// What narrows the list of the turns, on the session's pages.
+/// After those of [`Root::inputs`]: [`session_pages::view::SessionPagesView`] has it.
 const PAGE_QUERY: usize = 2;
-/// The message box's, after those of [`Root::inputs`]: [`composer::view::ComposerView`] has it.
+/// The message box's: [`composer::view::ComposerView`] has it.
 const INPUT: usize = 3;
 /// The fields of the palettes and the dialogs, after them: [`overlay_host::OverlayHost`] has them.
 const PALETTE: usize = 4;
@@ -2324,8 +2285,8 @@ pub struct Root {
     download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`] and [`PAGE_QUERY`].
-    inputs: [Entity<TextInput>; 3],
+    /// The fields, by [`URL`] and [`NAME`].
+    inputs: [Entity<TextInput>; 2],
     /// The message box, a view of its own: what is typed in it and what is kept of it by session are its
     /// [`ComposerView`]'s.
     composer: Entity<ComposerView>,
@@ -2368,9 +2329,6 @@ pub struct Root {
     task: Option<Task<()>>,
     /// Whether anyone is signed in, and where: [`Self::screen`] follows it.
     connection: connection::Connection,
-    /// The work going on in the open session, as the window was last drawn.
-    working: Option<Working>,
-    working_tick: Option<Task<()>>,
     /// Waits for the next minute's read of the plan usage the open session's footer shows.
     usage_tick: Option<Task<()>>,
     /// Waits for the open session's page to say that it is no longer starting ([`STARTING_FOR`]).
@@ -2429,7 +2387,12 @@ pub struct Root {
     just_chat: Entity<just_chat::JustChatView>,
     /// The page drawn last ([`Self::top_of_page`]).
     drawn_page: Option<ShownPage>,
-    tab_sort: session_tabs::TabSort,
+    /// The tabs over a session's screen and a worktree's.
+    tabs_view: Entity<SessionTabsView>,
+    /// The conversation of the open session as a whole.
+    transcript_view: Entity<TranscriptView>,
+    /// The same a turn at a time, where it has its turns.
+    pages_view: Entity<SessionPagesView>,
     devices: Entity<devices::DevicesView>,
     /// Updating all at once, in Gasho Canary (update-together): its run, which the panel over the window shows, and
     /// what the cards of the 端末 screen say of it.
@@ -2490,7 +2453,6 @@ impl Root {
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(&trial::theme_at_start(saved.as_ref()));
-        theme::set_egpui_theme(cx);
         #[cfg(feature = "canary")]
         let picked_theme = settings::themes::picked(saved.as_ref());
         #[cfg(feature = "canary")]
@@ -2505,6 +2467,9 @@ impl Root {
         // Before anything of the screens is made: a field keeps the placeholder it is made with.
         let os_language = i18n::os_language();
         i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        // Its font is the language's.
+        fonts::set_in(i18n::in_use().tag);
+        theme::set_egpui_theme(cx);
         // Why there is no path is said on the screens: in their language.
         let path = path.or_else(|_| config::path().map_err(|e| e.to_string()));
         #[cfg(feature = "canary")]
@@ -2512,6 +2477,14 @@ impl Root {
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
+        let tabs_view = {
+            let root = cx.weak_entity();
+            cx.new(|_| SessionTabsView::new(root, tab_sort))
+        };
+        let transcript_view = {
+            let root = cx.weak_entity();
+            cx.new(|_| TranscriptView::new(root))
+        };
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
         let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
         let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
@@ -2531,15 +2504,23 @@ impl Root {
         let inputs = [
             cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
         ];
         let composer = {
             let root = cx.weak_entity();
             cx.new(|cx| ComposerView::new(root, composer::PROMPT_PLACEHOLDER, cx))
         };
         let message = composer.read(cx).input.clone();
+        let pages_view = {
+            let root = cx.weak_entity();
+            cx.new(|cx| SessionPagesView::new(root, Placeholder::Text("app-filter-conversations"), cx))
+        };
+        let query = pages_view.read(cx).query.clone();
         let code = auth::code_input(window, cx);
-        for (index, input) in inputs.iter().enumerate().chain([(INPUT, &message)]) {
+        for (index, input) in inputs
+            .iter()
+            .enumerate()
+            .chain([(PAGE_QUERY, &query), (INPUT, &message)])
+        {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
             })
@@ -2689,8 +2670,6 @@ impl Root {
             notice: None,
             task: None,
             connection,
-            working: None,
-            working_tick: None,
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
@@ -2721,7 +2700,9 @@ impl Root {
             launch,
             just_chat,
             drawn_page: None,
-            tab_sort,
+            tabs_view,
+            transcript_view,
+            pages_view,
             devices,
             together: trial::Together::default(),
             plugins,
@@ -2776,6 +2757,9 @@ impl Root {
         }
         if index == INPUT {
             return &self.composer.read(cx).input;
+        }
+        if index == PAGE_QUERY {
+            return &self.pages_view.read(cx).query;
         }
         if !LAUNCH_FIELDS.contains(&index) {
             return &self.inputs[index];
@@ -3500,7 +3484,7 @@ impl Root {
         };
         self.sidebar_view.read(cx).reveal_focused(window, cx);
         trial::reveal_in_plugin_views(self, window, cx);
-        if let Some(stop) = self.tab_sort.stops.focused_stop(window)
+        if let Some(stop) = self.tabs(cx).stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
                 .first()
@@ -3581,7 +3565,7 @@ impl Root {
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
+            InputEvent::Edited if index == PAGE_QUERY => self.turn_list_shows(cx),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -3853,7 +3837,7 @@ impl Root {
             return;
         }
         self.detail_mut().map(toggle);
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
@@ -4518,16 +4502,17 @@ impl Root {
 
     /// Waits for the next second of the work going on, while it says how long it has been going on (`timed`).
     fn tick_each_second(&mut self, timed: bool, cx: &mut Context<Self>) {
-        if timed {
-            self.working_tick.get_or_insert_with(|| {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    this.update(cx, |this, cx| this.tick_working(cx)).ok();
-                })
-            });
-        } else {
-            self.working_tick = None;
+        let waits = self.transcript_view.read(cx).working_tick.is_some();
+        if timed && waits {
+            return;
         }
+        let tick = timed.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                this.update(cx, |this, cx| this.tick_working(cx)).ok();
+            })
+        });
+        self.transcript_view.update(cx, |view, _| view.working_tick = tick);
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -4934,36 +4919,6 @@ impl Root {
         }
     }
 
-    /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
-    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
-    fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        if keystroke.key != "c"
-            || !modifiers.secondary(cx)
-            || modifiers.alt
-            || modifiers.shift
-            || self.keys_owned(cx)
-            || self.terminal_focused(window, cx)
-        {
-            return;
-        }
-        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
-            trial::picked_of_viewed_file(self, cx)
-        } else if trial::file_text_focused(self, window, cx) {
-            // The table in the file panel copies the cell picked in it.
-            None
-        } else {
-            self.picked_text(cx)
-        };
-        let Some(text) = picked else {
-            return;
-        };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        cx.stop_propagation();
-    }
-
     /// Says why files were not attached or sent, in the bubble over the message box.
     fn say_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
@@ -5277,11 +5232,11 @@ impl Render for Root {
         self.release_images(cx);
         // A removal asked again opens once no dialog is open.
         self.ask_worktree_again(cx);
-        self.working = self.sync_working(cx);
+        let working = self.sync_working(cx);
+        self.transcript_view.update(cx, |view, _| view.working = working);
         self.ask_usage_each_minute(cx);
         #[cfg(feature = "canary")]
         self.tick_send_times(cx);
-        self.sync_sent_page();
         let app_update = self.updates.newer();
         if let Some(live) = self.live_mut() {
             live.app_update = app_update;
@@ -5429,7 +5384,6 @@ impl Render for Root {
         if !matches!(self.screen, Screen::Connected(_)) {
             self.list_gone(cx);
         }
-        self.tab_sorting_frame(window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
         traffic_lights::lay(self, window);
         if let Screen::Connected(live) = &self.screen {
@@ -5483,7 +5437,7 @@ impl Render for Root {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
-                pages::render_session_not_shown(why, &self.tab_sort.stops, &self.parts.layers(), cx)
+                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.root_motion, cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
                 let outside_banner = live.open_session().and_then(|(m, s)| {
@@ -5492,13 +5446,13 @@ impl Render for Root {
                 });
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    controls_room: self.controls_room(),
                     under_tabs: dock.take_if(|_| window_controls::shown()),
+                    stops: &self.tabs(cx).stops,
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     outside_banner,
-                    layers: self.parts.layers(),
-                    tabs: &self.tab_sort,
+                    layer: &self.parts.root_motion,
                     panel: &self.panel,
                     tall: room.height,
                     device: self.connection.connected().map_or("", |connected| &connected.me.name),
@@ -5515,17 +5469,14 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, conversation, footer_room, cx).into_any_element()
+                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
-                let layers = self.parts.layers();
-                let narrow = self.sidebar.narrow;
-                let (tabs, popover) = (&self.tab_sort, self.popover);
-                pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
+                pages::render_worktree(live, machine, entry, self.tabs(cx), &self.parts, outside_banner, cx)
                     .into_any_element()
             }
             (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
@@ -6404,7 +6355,11 @@ impl Root {
             let device_name = self.devices.read(cx).name.clone();
             let add = self.accounts.read(cx).add.clone();
             let message = self.message_box(cx);
-            for input in self.inputs.iter().chain([&message, &device_name]).chain(add.iter()) {
+            let query = self.pages_view.read(cx).query.clone();
+            for input in (self.inputs.iter())
+                .chain([&message, &query, &device_name])
+                .chain(add.iter())
+            {
                 input.update(cx, |input, _| input.set_touched(false));
             }
             self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));
@@ -6727,13 +6682,18 @@ impl Root {
                         &self.parts.root_motion,
                     ),
                     toggle: (!trial::header_stays(self)).then(|| {
-                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
+                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tabs(cx).stops, cx)
                             .into_any_element()
                     }),
                 }
             }
             _ => sidebar::TopBar::Logo,
         }
+    }
+
+    /// The top of the conversation's column is the window's top right, where the window's buttons are.
+    fn controls_room(&self) -> bool {
+        window_controls::shown() && !self.sidebar.narrow
     }
 
     /// What the sidebar leaves the page, as the window was drawn last.
@@ -6782,7 +6742,7 @@ impl Root {
     #[cfg(all(test, target_os = "linux"))]
     fn own_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
         (self.inputs.iter())
-            .chain([&self.composer.read(cx).input])
+            .chain([&self.composer.read(cx).input, &self.pages_view.read(cx).query])
             .chain(self.overlay.read(cx).fields.iter())
     }
 
@@ -6830,7 +6790,7 @@ impl Root {
             )
     }
 
-    /// Esc once nothing before it in [`Self::key_down`] took it, `in_prompt` when the message box has the keys; whether
+    /// Esc once nothing before it in [`Self::dismiss`] took it, `in_prompt` when the message box has the keys; whether
     /// it did anything.
     fn escape_last(&mut self, in_prompt: bool, cx: &mut Context<Self>) -> bool {
         // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
@@ -6894,217 +6854,6 @@ impl Root {
                 .find(|search| search.focus_handle(cx).is_focused(window))
                 .map(|search| search.is_composing())
         })
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_focused(window, cx) && !event.keystroke.modifiers.platform {
-            return;
-        }
-        if self.composing_in_focus(window, cx) {
-            return;
-        }
-        if !matches!(self.screen, Screen::Connected(_)) {
-            self.tab_auth(&event.keystroke, window, cx);
-            return;
-        }
-        let keystroke = &event.keystroke;
-        let m = keystroke.modifiers;
-        let typing = APPLE && self.field_in_focus(window, cx).is_some();
-        let only_secondary = shortcut_modifier(m, APPLE, typing) && !m.alt && !m.shift;
-        let up = keystroke.key == "up";
-        let worktree = worktree_key(keystroke, APPLE, typing);
-        let sorting = sort_key(keystroke);
-        let viewing = !self.palette_open(cx) && !self.modal_open(cx) && self.detail_ref().is_some_and(|d| d.viewing());
-        let over_file = self.detail_ref().is_some_and(trial::viewing_file);
-        let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
-        if trial::plugin_dialog_key(self, event, window, cx) {
-            return;
-        }
-        if let Some(way) = trail::Way::of_key(keystroke) {
-            self.travel_shortcut(way, cx);
-            return;
-        }
-        match keystroke.key.as_str() {
-            // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape"
-                if self.cancel_sorted(cx)
-                    || self.cancel_tab_drag(cx)
-                    || self.cancel_home_tile_drag(cx)
-                    || self.cancel_sidebar_item_drag(cx)
-                    || trial::cancel_candidate_drag(self, cx) => {}
-            // The card of a number open in a reply closes first, as a popover does.
-            "escape" if rich_text::close_card(cx) => {}
-            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_plugin_views(self, m.shift, window, cx) => {}
-            "tab"
-                if self.sidebar.drawer
-                    && !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
-            "tab" if self.tab_dialog(m.shift, window, cx) => {}
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_settings_modal(self, m.shift, window, cx) => {}
-            "escape" if self.palette_open(cx) => self.close_palette(cx),
-            "escape" if self.menu.is_some() => self.close_menu(cx),
-            // The bubble of a 「i」, over a dialog too, closes before the dialog.
-            "escape" if info_tip::close(cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar_view.read(cx).filter_open
-                    && !m.modified()
-                    && self.filter_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar_view.read(cx).more_open
-                    && !m.modified()
-                    && self.more_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
-            // What is open in the settings of a plugin's detail closes before that.
-            "escape" if self.dialog_open(cx) && trial::escape_plugin_settings(self, cx) => {}
-            "escape" if self.dialog_open(cx) => self.close_modal(cx),
-            "escape" if trial::escape_settings_modal(self, window, cx) => {}
-            "escape" if viewing => self.close_viewed(cx),
-            // Before the images: a table takes ← and → too.
-            _ if viewing
-                && self.field_in_focus(window, cx).is_none()
-                && trial::viewed_file_key(self, keystroke, window, cx) => {}
-            "left" | "right" if viewing => self.step_viewer(reading::step(&keystroke.key), cx),
-            "escape" if self.accounts_page(cx).open => self.close_accounts(cx),
-            // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
-            "left" | "right"
-                if !m.modified()
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && self.panel_image_focused(window, cx)
-                    && self.panel_image_has_others(cx) =>
-            {
-                self.step_panel_image(reading::step(&keystroke.key), cx);
-            }
-            // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
-            _ if self.toolbar_key(keystroke, window, cx) => {}
-            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
-            "escape" if trial::escape_header(self, window, cx) => {}
-            "escape" if self.popover.is_some() => self.close_popover(cx),
-            // The bubble over the conversation closes, and the agent goes on.
-            "escape" if trial::escape_plugin_views(self, window, cx) => {}
-            "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
-                if !m.modified()
-                    && self.popover == Some(Popover::SentPrompts)
-                    && self.sent_prompts_key(keystroke.key.as_str(), cx) => {}
-            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && self.popover == Some(Popover::EffortSlider)
-                    && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
-            "escape" if self.chat_cancel_rename(cx) => {}
-            "escape" if self.escape_settings_field(window, cx) => {}
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
-                self.write_heading_tabbed(window, cx)
-            }
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
-            "escape" if self.leave_notifications(window, cx) => {}
-            "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
-            // The palette closes with it as it opened: it is the palette's own key.
-            "k" if only_secondary && self.palette_open(cx) => self.close_palette(cx),
-            "k" if only_secondary && !self.keys_owned(cx) => self.toggle_palette(window, cx),
-            "w" if remove_session_key(keystroke, APPLE, typing)
-                && !self.keys_owned(cx)
-                && self.detail_ref().is_none_or(|d| !d.viewing()) =>
-            {
-                self.ask_remove_open(cx)
-            }
-            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned(cx) => {
-                self.move_worktree(worktree.unwrap_or_default(), cx)
-            }
-            // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
-            // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
-            "up" | "down"
-                if sorting.is_some()
-                    && !over_file
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && self.menu.is_none()
-                    && self.popover.is_none()
-                    && !self.sidebar_view.read(cx).menu_open()
-                    && !self.accounts_page(cx).open
-                    && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
-            "up" | "down" if self.palette_open(cx) && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
-            "escape" if self.sidebar_view.read(cx).filter_open => self.toggle_filter(cx),
-            "escape" if self.sidebar_view.read(cx).more_open => self.close_more(cx),
-            "escape" if self.reactions.more_open => self.close_reactions_more(cx),
-            "escape" if !self.sidebar_view.read(cx).selection.is_empty() && self.focus.is_focused(window) => {
-                self.clear_worktree_selection(cx)
-            }
-            // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
-            "escape" if self.paging_escape(window, cx) => {}
-            // gasho-web's `SidePanel` takes the Esc pressed in it, before the card's keys and the window's (`docked`).
-            "escape" if self.in_docked_panel(window, cx) => {
-                if !self.cancel_panel_creation(cx) {
-                    self.close_panel(cx);
-                }
-            }
-            // The card over the pages' message box answers with keys, while no field has them.
-            "1" | "2" | "3" | "escape"
-                if !m.modified()
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && !viewing
-                    && !self.panel_alone()
-                    && self.card_key(keystroke.key.as_str(), window, cx) => {}
-            // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
-            "left" | "right"
-                if !m.modified()
-                    && !self.keys_owned(cx)
-                    && self.flip_page(reading::step(&keystroke.key), window, cx) => {}
-            "escape" if self.escape_last(in_prompt, cx) => {}
-            "s" if only_secondary
-                && !viewing
-                && !self.palette_open(cx)
-                && !self.modal_open(cx)
-                && matches!(self.panel, SidePanel::File { .. }) =>
-            {
-                self.save_panel_file(cx)
-            }
-            "v" if only_secondary
-                && !viewing
-                && !self.palette_open(cx)
-                && !self.modal_open(cx)
-                && self.can_attach_open() =>
-            {
-                if let Some(item) = cx.read_from_clipboard() {
-                    let images = input::clipboard_images(item);
-                    if !images.is_empty() {
-                        self.paste_images(images, cx);
-                    } else {
-                        return;
-                    }
-                } else {
-                    return;
-                }
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -8501,8 +8250,8 @@ impl Root {
                     if let Some(detail) = this.detail_mut() {
                         detail.copied = None;
                     }
+                    this.conversation_shows(cx);
                 });
-                cx.notify();
             })
             .ok();
         });
@@ -8510,7 +8259,7 @@ impl Root {
             detail.copied = Some(key.to_owned());
             detail.copied_until = Some(until);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     fn open_viewer(&mut self, paths: Vec<String>, index: usize, cx: &mut Context<Self>) {
@@ -9106,7 +8855,17 @@ pub(crate) fn reads_agy_usage(machine: &MachineInfo, session: &SessionInfo) -> b
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::{Keystroke, palette, remove_session_key, shortcut_modifier, worktree_key};
+    use gpui::Keystroke;
+
+    use super::key_actions::{RemoveSession, StepWorktree, TogglePalette};
+    use super::key_bindings::{KeyBindings, Stage};
+    use super::palette;
+
+    fn is(key: &'static str, apple: bool, typing: bool, action: &dyn gpui::Action) -> bool {
+        KeyBindings::default()
+            .action(Stage::Window, &Keystroke::parse(key).unwrap(), apple, typing)
+            .is_some_and(|told| told.partial_eq(action))
+    }
 
     #[test]
     fn remove_shortcut_requires_alt_and_the_platform_modifier() {
@@ -9122,12 +8881,7 @@ mod shortcut_tests {
                 ("cmd-alt-q", false),
                 ("ctrl-alt-q", false),
             ] {
-                let keystroke = Keystroke::parse(key).unwrap();
-                assert_eq!(
-                    remove_session_key(&keystroke, apple, false),
-                    matches,
-                    "{key}, apple: {apple}"
-                );
+                assert_eq!(is(key, apple, false, &RemoveSession), matches, "{key}, apple: {apple}");
             }
         }
     }
@@ -9136,7 +8890,6 @@ mod shortcut_tests {
     // letter moves the cursor; elsewhere Ctrl alone.
     #[test]
     fn a_mac_takes_ctrl_for_the_shortcuts_outside_a_box_text_is_written_in() {
-        let modifiers = |key: &'static str| Keystroke::parse(key).unwrap().modifiers;
         for (key, apple, typing, takes) in [
             ("cmd-k", true, false, true),
             ("cmd-k", true, true, true),
@@ -9147,17 +8900,16 @@ mod shortcut_tests {
             ("cmd-k", false, false, false),
         ] {
             assert_eq!(
-                shortcut_modifier(modifiers(key), apple, typing),
+                is(key, apple, typing, &TogglePalette),
                 takes,
                 "{key}, apple: {apple}, typing: {typing}"
             );
         }
-        let keystroke = |key: &'static str| Keystroke::parse(key).unwrap();
-        assert_eq!(worktree_key(&keystroke("ctrl-alt-up"), true, false), Some(-1));
-        assert_eq!(worktree_key(&keystroke("ctrl-alt-down"), true, true), None);
-        assert_eq!(worktree_key(&keystroke("cmd-alt-down"), true, true), Some(1));
-        assert!(remove_session_key(&keystroke("ctrl-alt-w"), true, false));
-        assert!(!remove_session_key(&keystroke("ctrl-alt-w"), true, true));
+        assert!(is("ctrl-alt-up", true, false, &StepWorktree(-1)));
+        assert!(!is("ctrl-alt-down", true, true, &StepWorktree(1)));
+        assert!(is("cmd-alt-down", true, true, &StepWorktree(1)));
+        assert!(is("ctrl-alt-w", true, false, &RemoveSession));
+        assert!(!is("ctrl-alt-w", true, true, &RemoveSession));
     }
 
     // gasho-web's `shortcutKeys`: each key a chip of its own.
@@ -9473,7 +9225,6 @@ mod tests {
         let inputs = [
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
         ];
         let launch = LaunchForms::new(cx);
         let overlay = {
@@ -9572,8 +9323,6 @@ mod tests {
             message: None,
             notice: None,
             task: None,
-            working: None,
-            working_tick: None,
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
@@ -9617,7 +9366,18 @@ mod tests {
                 cx.new(|cx| just_chat::JustChatView::new(root, cx))
             },
             drawn_page: None,
-            tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
+            tabs_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| SessionTabsView::new(root, session_tabs::TabSort::new(BTreeMap::new())))
+            },
+            transcript_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| TranscriptView::new(root))
+            },
+            pages_view: {
+                let root = cx.weak_entity();
+                cx.new(|cx| SessionPagesView::new(root, "", cx))
+            },
             devices: {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
@@ -10289,7 +10049,7 @@ mod tests {
 
     fn question_key(key: &'static str) -> KeyDownEvent {
         KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
             is_held: false,
             prefer_character_input: false,
         }

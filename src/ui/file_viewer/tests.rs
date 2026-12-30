@@ -1911,7 +1911,7 @@ pub(in crate::ui) mod window {
     /// [`redraw`], whatever gasho-hub is yet to answer.
     fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -6037,10 +6037,12 @@ pub(in crate::ui) mod window {
 
         // It is a part of the conversation, which is drawn again only as what it is drawn from changes.
         let told = Rc::new(Cell::new(false));
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.clone());
+        let (transcript, pages) = root.read_with(cx, |root, _| (root.transcript_view.clone(), root.pages_view.clone()));
         cx.update(|_, cx| {
             let told = told.clone();
-            cx.observe(&conversation, move |_, _| told.set(true)).detach();
+            let told_pages = told.clone();
+            cx.observe(&transcript, move |_, _| told.set(true)).detach();
+            cx.observe(&pages, move |_, _| told_pages.set(true)).detach();
         });
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();

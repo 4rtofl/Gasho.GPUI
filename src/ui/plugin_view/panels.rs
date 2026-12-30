@@ -27,6 +27,7 @@ use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::Heading;
 use super::super::focus_ring;
 use super::super::icons::icon;
+use super::super::parts::under_tabs;
 use super::super::plugin_tree_view::named;
 use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{act, round_until};
@@ -670,14 +671,12 @@ pub(in crate::ui) fn panel(root: &Root, at: &PluginAt, alone: bool, cx: &Context
 
 /// The page of a worktree on a plugin's tab: the tabs, and the plugin's view under them.
 pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &str, cx: &Context<Root>) -> AnyElement {
-    let (tabs, popover, layers, narrow) = (&root.tab_sort, root.popover, root.parts.layers(), root.sidebar.narrow);
     let banner = root.outside_banner_for(live, machine, path);
     let server = (live.machines.list.iter()).find(|m| m.id == machine && listed(live, machine, path));
-    let Some(server) = server else {
+    if server.is_none() {
         // It says the worktree is not in the sidebar.
-        return pages::render_worktree(live, machine, None, tabs, popover, banner, layers, narrow, cx)
-            .into_any_element();
-    };
+        return pages::render_worktree(live, machine, None, root.tabs(cx), &root.parts, banner, cx).into_any_element();
+    }
     div()
         .flex_1()
         .min_w_0()
@@ -691,10 +690,8 @@ pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &st
                 cx,
             ))
         })
-        .child(session_tabs::render_worktree_tabs(
-            live, server, tabs, popover, layers, narrow, cx,
-        ))
-        .children(rooms(root, Kind::Tab, cx))
+        .child(root.parts.tabs())
+        .children(rooms(root, Kind::Tab, cx).map(under_tabs))
         .into_any_element()
 }
 

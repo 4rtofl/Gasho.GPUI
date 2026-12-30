@@ -17,8 +17,8 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
@@ -46,13 +46,8 @@ pub(in crate::ui) fn session_header(
     session_tabs::render_header(live, detail, view, cx)
 }
 
-/// The header is a row that can be hidden (no header-island)…
+/// The header is a row that can be hidden, never over the conversation, nor apart from [`Root`] (no header-island).
 pub(in crate::ui) fn header_stays(_: &Root) -> bool {
-    false
-}
-
-/// …never over the conversation, nor apart from [`Root`].
-pub(in crate::ui) fn header_floats(_: &View<'_>) -> bool {
     false
 }
 
@@ -104,6 +99,11 @@ pub(in crate::ui) fn tab_bubble(
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
+}
+
+/// No keys are bound but those of both apps.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    Vec::new()
 }
 
 /// The window's keys are the fields' and the screens' own (no tab-shortcuts).

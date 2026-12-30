@@ -15,8 +15,9 @@ use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row};
 use gpui::{App, Context, KeyDownEvent, Pixels, Point, Window};
 
+use super::super::key_bindings::KeyBindings;
 use super::super::sortable::{Dropped, moved, previewed};
-use super::super::{Placing, Refused, Root, Screen, sort_key, trial};
+use super::super::{Placing, Refused, Root, Screen, trial};
 use super::List;
 
 /// A list of the sidebar whose items are dragged into another order.
@@ -411,7 +412,7 @@ impl Root {
 
     /// Alt+↑↓ with the focus on the item `id` of `list`: it goes one place up or down, whichever was pressed last.
     pub(super) fn sort_focused(&mut self, event: &KeyDownEvent, list: &SortList, id: &str, cx: &mut Context<Self>) {
-        let Some(step) = sort_key(&event.keystroke) else {
+        let Some(step) = KeyBindings::of(cx).sort_step(&event.keystroke) else {
             return;
         };
         let focused = Some((list.clone(), id.to_owned()));

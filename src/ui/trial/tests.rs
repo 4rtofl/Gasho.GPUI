@@ -8,9 +8,9 @@
 
 use std::time::Duration;
 
-#[cfg(feature = "canary")]
-use gasho_gpui::i18n::ENGLISH;
 use gasho_gpui::i18n::JAPANESE;
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::{ENGLISH, FRENCH};
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::reply_image::reply_image;
 #[cfg(not(feature = "canary"))]
@@ -158,11 +158,13 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
     assert!(!drawn(cx, "settings-card-theme"));
 
-    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
-        "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": "vscode-dark-2026"
-    }))
-    .expect("the settings");
-    assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+    for picked in ["vscode-dark-2026", "tokyo-night"] {
+        let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+            "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": picked
+        }))
+        .expect("the settings");
+        assert_eq!(super::theme_at_start(Some(&saved)), saved.theme, "{picked}");
+    }
 }
 
 /// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
@@ -197,7 +199,8 @@ fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
         (Some("ja"), Some("en-US"), &JAPANESE),
         (None, Some("ja-JP"), &JAPANESE),
         (None, Some("en-GB"), &ENGLISH),
-        (None, Some("fr-FR"), &ENGLISH),
+        (None, Some("fr-FR"), &FRENCH),
+        (None, Some("sw-KE"), &ENGLISH),
     ] {
         assert_eq!(
             language_at_start(Some(&picked(saved)), os),
@@ -236,6 +239,26 @@ fn gasho_has_no_light_theme() {
     assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
     assert_eq!(well(0x33), gpui::rgba(0x00000033));
     assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
+}
+
+/// Gasho: Discord picked in Gasho Canary's settings does nothing (theme-setting), and 設定 › 表示 has no Discord theme
+/// to pick.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_discord_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "discord"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(!drawn(cx, "settings-card-theme"));
+    assert!(!drawn(cx, "theme-discord"));
+    assert_eq!(BACKGROUND(), rgb(0x0a0a0a));
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
@@ -375,7 +398,7 @@ fn gasho_opens_no_viewer_of_a_file() {
     let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         for _ in 0..2 {
             root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
                 cx.notify();
             });
             cx.run_until_parked();

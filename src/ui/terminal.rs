@@ -1534,7 +1534,7 @@ mod tests {
                 panel
             });
             let (terminal, _counting) = notified(&panel, cx);
-            let (conversation, _counting) = notified(&root.read(cx).parts.conversation.clone(), cx);
+            let (conversation, _counting) = notified(&root.read(cx).transcript_view.clone(), cx);
             let (window_state, _counting) = notified(&root, cx);
 
             let output = hub_event(json!({"type": "terminal.output", "terminal": "t1", "data": "$ ls"}));
@@ -2114,5 +2114,51 @@ mod tests {
         assert_eq!(sent(&root, cx, press), "");
         panel.update_in(cx, |panel, window, cx| panel.unmark_text(window, cx));
         assert_eq!(sent(&root, cx, press), "\x1bb", "once it is done");
+    }
+
+    // 4rtofl/Gasho.Epic#1890: the terminal keeps every key of the window's but those with the platform's, ⌘ or the
+    // Windows key, which the window takes.
+    #[gpui::test]
+    fn the_terminal_keeps_the_window_s_keys_but_those_with_the_platform_s(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        // The sidebar folded, the palette, what is open beside the conversation, and whether the terminal has the keys.
+        let shown = |cx: &mut VisualTestContext| {
+            root.update_in(cx, |root, window, cx| {
+                let route = match &root.screen {
+                    Screen::Connected(live) => live.route.clone(),
+                    _ => unreachable!(),
+                };
+                let open = (root.sidebar.collapsed, root.palette_open(cx), root.modal_open(cx));
+                (route, open, root.panel.clone(), root.terminal_focused(window, cx))
+            })
+        };
+        let before = shown(cx);
+        assert!(before.3, "the terminal has the keys");
+        for (key, to_the_shell) in [
+            ("ctrl-b", "\x02"),
+            ("ctrl-k", "\x0b"),
+            ("ctrl-c", "\x03"),
+            ("ctrl-n", "\x0e"),
+            ("alt-left", "\x1b[1;3D"),
+            ("ctrl-alt-w", "\x1b\x17"),
+            ("ctrl-alt-down", "\x1b[1;7B"),
+            ("escape", "\x1b"),
+            ("tab", "\t"),
+            ("shift-tab", "\x1b[Z"),
+        ] {
+            assert_eq!(sent(&root, cx, |cx| cx.simulate_keystrokes(key)), to_the_shell, "{key}");
+            assert_eq!(shown(cx), before, "{key}");
+        }
+
+        let typed = sent(&root, cx, |cx| cx.simulate_keystrokes("ctrl-cmd-b"));
+        assert_eq!(typed, "", "not the shell's");
+        assert!(shown(cx).1.0, "the sidebar is folded");
+        cx.simulate_keystrokes("ctrl-cmd-k");
+        cx.run_until_parked();
+        assert!(shown(cx).1.1, "the palette is open");
+        // Under it, the terminal has no key: Esc closes the palette.
+        let typed = sent(&root, cx, |cx| cx.simulate_keystrokes("escape"));
+        assert_eq!(typed, "");
+        assert!(!shown(cx).1.1);
     }
 }

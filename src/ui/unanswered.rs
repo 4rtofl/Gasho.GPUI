@@ -44,7 +44,7 @@ impl Root {
             .iter()
             .rev()
             .map(|p| p.request_id.as_str()))
-        .chain(self.tab_sort.pinning().rev());
+        .chain(self.tabs(cx).pinning().rev());
         let removals = (live.removing.iter())
             .filter(|r| !r.asked)
             .map(|r| r.request_id.as_str());

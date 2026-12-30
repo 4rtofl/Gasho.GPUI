@@ -375,7 +375,7 @@ impl Root {
                 self.island.open = true;
                 self.island.held = by_keys || self.island.pressed || touch::on();
                 if by_keys && let Some(first) = self.first_in_island(cx) {
-                    focus_by_last_input(&self.tab_sort.stops.get(first, cx), window, cx);
+                    focus_by_last_input(&self.tabs(cx).stops.get(first, cx), window, cx);
                 }
                 cx.notify();
             }
@@ -421,7 +421,7 @@ impl Root {
         let by_keys = focused(self, window, cx) && by_keyboard(cx);
         self.close_popover(cx);
         if by_keys && let Some(id) = opened_by {
-            focus_by_last_input(&self.tab_sort.stops.get(id, cx), window, cx);
+            focus_by_last_input(&self.tabs(cx).stops.get(id, cx), window, cx);
         }
     }
 
@@ -459,7 +459,7 @@ impl Root {
         let by_keys = focused(self, window, cx) && by_keyboard(cx);
         self.toggle_popover(popover, cx);
         if by_keys && self.popover == Some(popover) {
-            let first = first.map_or_else(|| self.island.focus.clone(), |id| self.tab_sort.stops.get(id, cx));
+            let first = first.map_or_else(|| self.island.focus.clone(), |id| self.tabs(cx).stops.get(id, cx));
             focus_by_last_input(&first, window, cx);
         }
     }
@@ -528,7 +528,7 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
             let count = i18n::text_with("tabs-repos-count", [("count", i18n::plain(session.repos.len()))]);
             island
                 .list_title(title("folder-git-2", count.into()))
-                .list_content(px(LIST.min(most)), repos(session, &root.tab_sort.stops, cx))
+                .list_content(px(LIST.min(most)), repos(session, &root.tabs(cx).stops, cx))
         }
         Some(List::More) => {
             let added = plugin_view::header(live, cx);
@@ -681,7 +681,7 @@ fn open(
     room: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let stops = &root.tab_sort.stops;
+    let stops = &root.tabs(cx).stops;
     let header = &live.plugin_views.header;
     let place = Place::of(live, machine, session);
     let bare = holds == Holds::Bare;
@@ -755,7 +755,7 @@ fn open(
 /// The branch, which opens the panel of the branches; without one, the repository or the folder. Of several repositories,
 /// what turns the island into the list of them, and the button of their branches.
 fn whereabouts(root: &Root, place: &Place, session: &SessionInfo, most: f32, cx: &Context<Root>) -> Vec<AnyElement> {
-    let stops = &root.tab_sort.stops;
+    let stops = &root.tabs(cx).stops;
     let does = |does: &str| format!("{}\n{}", i18n::text(does), place.about);
     let graph_open = matches!(root.panel, SidePanel::Graph { .. });
     let named = |id: &'static str, name: SharedString, tip: String| {
@@ -872,7 +872,7 @@ fn more(
     added: Vec<AnyElement>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let stops = &root.tab_sort.stops;
+    let stops = &root.tabs(cx).stops;
     let back = button(
         BACK,
         ("chevron-left", ICON),
