@@ -181,8 +181,6 @@ dialogs-menu-unpin = Ξεκαρφίτσωμα καρτέλας
 dialogs-menu-account-add = Προσθήκη στον { $server }
 dialogs-menu-account-add-old = Ενημερώστε πρώτα το gasho-daemon
 dialogs-menu-account-default = Ως προεπιλογή για { $provider }
-dialogs-menu-account-cvp = CVP ενεργό
-dialogs-menu-account-cvp-note = Εμφάνιση της ένδειξης «CVP» δίπλα στο όνομα του μοντέλου στις συνεδρίες Opus, Sonnet και Mythos
 dialogs-menu-account-remove = Αφαίρεση…
 dialogs-menu-account-logout = Αποσύνδεση…
 

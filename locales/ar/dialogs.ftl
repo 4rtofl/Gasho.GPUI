@@ -263,9 +263,6 @@ dialogs-menu-account-add = إضافة إلى { $server }
 dialogs-menu-account-add-old = حدّث gasho-daemon لاستخدام هذا
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = تعيينه افتراضيًا لـ { $provider }
-# Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = { "\u200F" }CVP مفعّل
-dialogs-menu-account-cvp-note = إظهار «CVP» بجانب اسم النموذج في جلسات Opus وSonnet وMythos
 # Of an API connection.
 dialogs-menu-account-remove = إزالة…
 dialogs-menu-account-logout = تسجيل الخروج…

@@ -154,8 +154,6 @@ dialogs-menu-unpin = เลิกปักหมุดแท็บ
 dialogs-menu-account-add = เพิ่มใน { $server }
 dialogs-menu-account-add-old = อัปเดต gasho-daemon เพื่อใช้งาน
 dialogs-menu-account-default = ตั้งเป็นค่าเริ่มต้นของ { $provider }
-dialogs-menu-account-cvp = เปิดใช้ CVP
-dialogs-menu-account-cvp-note = แสดง “CVP” ข้างชื่อโมเดลของเซสชัน Opus, Sonnet และ Mythos
 dialogs-menu-account-remove = นำออก…
 dialogs-menu-account-logout = ออกจากระบบ…
 

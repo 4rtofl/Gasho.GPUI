@@ -106,7 +106,6 @@ turns-reply-not-regenerated = Gagal membuat ulang balasan: { $error }
 turns-reply-not-sent = Gagal mengirim prompt.
 turns-reply-maybe-sent = Prompt mungkin belum terkirim. Jika tidak ada di percakapan, coba lagi.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP diaktifkan di pengaturan akun
 turns-cvp-on = CVP aktif
 
 ## What the agent does while it works
