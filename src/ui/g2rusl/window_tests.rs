@@ -580,26 +580,35 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
 
 /// A conversation of two turns shown by pages, on the page of the card of `source`, the first.
 fn paged<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
-    let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
-    let (root, cx) = entries(
-        app,
-        json!([
-            asked(),
-            reply("a1", source),
-            said("u2", "user", "続けて"),
-            said("a2", "assistant", "終わりました。")
-        ]),
-    );
+    let (root, cx) = entries(app, two_turns(reply("a1", source)));
     root.update(cx, |root, _| {
         let transcript = &mut root.detail_mut().expect("open").transcript;
-        transcript.turns = serde_json::from_value(json!([
-            {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
-            {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
-        ]))
-        .expect("turns");
+        transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
     });
     page(&root, cx, 0);
     (root, cx)
+}
+
+fn said(uuid: &str, role: &str, text: &str) -> Value {
+    json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
+}
+
+/// A conversation of two turns, the first answered with `first`…
+fn two_turns(first: Value) -> Value {
+    json!([
+        asked(),
+        first,
+        said("u2", "user", "続けて"),
+        said("a2", "assistant", "終わりました。")
+    ])
+}
+
+/// …and its turns, as gasho-daemon lists them.
+fn listed_turns() -> Value {
+    json!([
+        {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
+        {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+    ])
 }
 
 /// Shows the page `at`: the card is on the first alone.
