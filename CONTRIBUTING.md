@@ -157,42 +157,35 @@ gh api repos/4rtofl/Gasho.GPUI/actions/caches -q '.actions_caches[] | [.key, .re
 
 ## AEL
 
-`.ael/` には、このリポジトリの設計を [AEL](https://ael.sh/docs/)（Agentic Engineering Language。[0xff-ai/ael](https://github.com/0xff-ai/ael)）の KCL で書いています（[4rtofl/Gasho.Epic#1200](https://github.com/4rtofl/Gasho.Epic/issues/1200)）。主なコンポーネントと、それが持つファイル（`impl.Bind` の `owns`）、禁じる依存（`forbids`）とその理由の Decision、守っている不変条件と、それを確かめる試験（`verified_by`）、確かめていないこと（`impl.Gap`）です。
+`.ael/` には、このリポジトリの設計を [AEL](https://ael.sh/docs/)（Agentic Engineering Language。[0xff-ai/ael](https://github.com/0xff-ai/ael)）の KCL で書いています（[4rtofl/Gasho.Epic#1200](https://github.com/4rtofl/Gasho.Epic/issues/1200)）。CI で確かめるのは、依存の向きだけです（[4rtofl/Gasho.Epic#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)）。ふるまいは、完了の条件ごとの試験で確かめます。
 
-- `system.k`：コンポーネントと、持つファイル・使う依存・禁じる依存
-- `intent.k`：届けること（Requirement）・外からの枠（Constraint）・いつも守ること（Invariant）と、結んだ試験
+- `system.k`：コンポーネントと、持つファイル（`impl.Bind` の `owns`）・使う依存・禁じる依存（`forbids`）
+- `intent.k`：届けること（Requirement）・外からの枠（Constraint）・いつも守ること（Invariant）と、確かめていないこと（`impl.Gap`）。試験とは結びません（`verified_by`・`code` は書きません）
 - `reasoning.k`：決めた理由（Decision）と、確かめていない前提（Assumption）。Decision には、決めた Issue を書きます
-- `ael.pins`：結んだ試験と記号のハッシュ。`ael pin` だけが作ります（下）
+- `changes/`：今のコードが破っている境界と、直すまで見送る検査（Waiver）
 
-CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` とコードを構文木で突き合わせます。LLM は呼びません。禁じた依存を破る import を足すと、理由の Decision を添えて落ちます。
+CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` とコードを構文木で突き合わせます。LLM は呼びません。
 
-- PR では、checkout したマージのコミットを、その 1 つめの親（`HEAD^1`。マージのコミットを作ったときの base）と比べ、`ael check --allow-spec-edit --incremental --base <HEAD^1 のコミット> --strict` と `ael diff --base <HEAD^1 のコミット> --fail-on-breaking HEAD` で確かめます。base に無かった指摘だけで落ちます。base のブランチの今の先端とは比べないので、CI を待つあいだに base が進んでも、結果は変わりません（[4rtofl/Gasho.Epic#1456](https://github.com/4rtofl/Gasho.Epic/issues/1456)）。base に `.ael/kcl.mod` が無い PR（初めて `.ael/` を入れる PR）では、`ael diff` は表示だけにします（`[ael] ignore` が「足した ignore」と数えられて必ず落ちるため。初稿の受け入れは、Epic の PR の人のレビューで決めます）。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
+- 禁じた依存（`forbids`）を破る import を足すと、理由の Decision を添えて落ちます。`forbids` を緩めずに、コードの依存の向きを直します
+- ソースのファイルを足したら、受け持つコンポーネントの `owns` に入れます。どの `owns` にも当たらないファイルがあると落ちます（試験のフォルダー `tests/` のファイルは要りません）
+- ファイルを消す・動かすときは、`owns` も同じ PR で直します。当たるファイルの無い `owns` が残ると落ちます
+- 試験の中身を変えても、`.ael/` は直しません
+- PR では、checkout したマージのコミットを、その 1 つめの親（`HEAD^1`。マージのコミットを作ったときの base）と比べ、`ael check --allow-spec-edit --incremental --base <HEAD^1 のコミット> --strict` で確かめます。base に無かった指摘だけで落ちます。base のブランチの今の先端とは比べないので、CI を待つあいだに base が進んでも、結果は変わりません（[4rtofl/Gasho.Epic#1456](https://github.com/4rtofl/Gasho.Epic/issues/1456)）。`--allow-spec-edit` は、`.ael/` の変更をコードと一緒に確かめるためのもので、変更を受け入れることではありません
 - main への push では、`ael check --strict` で全体を確かめます
 - 使う版は、`ael.yml` の `AEL_VERSION` の 1 か所です。リリースの `ael-x86_64-unknown-linux-gnu.tar.gz` を、同じリリースの `SHA256SUMS` で確かめてから使い、合わなければ落ちます。版を上げるのは、それだけの PR にします
-- 必須のチェックには、まだ入れていません。2 週の様子見のあとに、別の Issue で決めます
+- 必須のチェックではありません。落ちても PR は止まりません
 
 ### `.ael/` を変える PR
 
-`.ael/` の下（`ael.pins` を含む）を変える PR は、親の `bump:*` を問わず、人のレビュー（CODEOWNERS の `*` の行の人の Approve）に回ります。設計の境界や理由を変えることは、エージェントだけで決めません。`.ael/` に合わせるためにコードを曲げることも、コードに合わせるために `.ael/` の約束を弱めることもしません。合わないときは、`impl.Gap` か Decision に書き、PR の本文で知らせます。
+`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
+
+`.ael/` に合わせるためにコードを曲げることも、コードに合わせるために `.ael/` の約束を弱めることもしません。合わないときは、`impl.Gap` か Decision に書き、PR の本文で知らせます。
 
 ### エージェントが触る前に
 
-エージェントは、コードや `.ael/` を触る前に、AEL のスキル `ael-understand` に従って `.ael/` を読みます（変えるときは `ael-code`・`ael-edit`、作り直すときは `ael-init`）。スキルは `.claude/skills/` と `.agents/skills/` に、0xff-ai/ael の v0.3.0 の `skills/` のまま置いています（Apache-2.0。`REUSE.toml`）。
+エージェントは、コードや `.ael/` を触る前に、AEL のスキル `ael-understand` に従って `.ael/` を読みます（変えるときは `ael-code`・`ael-edit`、作り直すときは `ael-init`）。スキルは `.claude/skills/` と `.agents/skills/` に、0xff-ai/ael の v0.3.0 の `skills/` のまま置いています（Apache-2.0。`REUSE.toml`）。スキルが `verified_by`・`ael pin`・`ael diff` を勧める所は、このリポジトリでは使いません。
 
 手元の機械では `ael` を動かしません（入れるかは利用者が決めます）。スキルが `ael map`・`ael contract <ファイル>` などを流す所では、`.ael/*.k` を直に読み、確かめは CI に任せます。落ちたら `gh run view <run> --log-failed` で読んで直します。試すときは、Draft の PR で CI を回します。
-
-### `ael.pins` を作り直す
-
-結んだ試験や記号（`verified_by`・`code`）を足す・変える・消すと、`ael.pins` の作り直しが要ります（`pin/needs-update` や `drift/verifier-modified` で落ちます）。`ael` の job は、確かめの結果にかかわらず、最後に `ael pin` を流し、作り直した `.ael/ael.pins` を Artifact `ael-pins` に上げます。それを受け取り、手元との差分を読んで（結び先が意図どおりか、関わりのない項目が変わっていないか）、コミットします。
-
-```sh
-dir=$(mktemp -d)
-gh run download <run> -R 4rtofl/Gasho.GPUI -n ael-pins -D "$dir"
-cp "$dir/ael.pins" .ael/ael.pins
-git diff .ael/ael.pins
-```
-
-試験の中身を変えたために `drift/verifier-modified` で落ちたときは、試験が約束を弱めていないかを先に読みます。弱めていなければ、作り直した `ael.pins` をコミットします。この変更も、人のレビューに回ります。
 
 ## 著作権とライセンスの表示
 
