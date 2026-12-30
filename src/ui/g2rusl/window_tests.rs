@@ -1320,7 +1320,7 @@ fn the_picture_of_a_high_card_stays_in_sight() {
 fn drawn_times(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
     root.read_with(cx, |root, _| {
         (
-            drawn::times(root.parts.conversation.entity_id()),
+            drawn::times(root.transcript_view.entity_id()),
             drawn::times(root.parts.over_conversation.entity_id()),
         )
     })
