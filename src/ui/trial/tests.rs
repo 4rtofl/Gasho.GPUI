@@ -681,7 +681,7 @@ fn a_message_of_comments_is_as_it_is_written_in_gasho() {
         transcript.loaded = true;
         transcript.entries = vec![serde_json::from_value(entry).expect("an entry")];
         transcript.revision += 1;
-        root.parts.redraw_conversation(cx);
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();

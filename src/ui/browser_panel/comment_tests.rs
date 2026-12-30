@@ -352,7 +352,7 @@ fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: 
         transcript.turns = serde_json::from_value(turns).unwrap();
         transcript.revision += 1;
         root.pending_inputs.clear();
-        root.parts.redraw_conversation(cx);
+        root.redraw_conversation(cx);
     });
     redraw(root, cx);
 }
