@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
 use super::super::parts::window_for_test;
-use super::super::tests::root_for_test;
+use super::super::session_tabs::Unread;
+use super::super::sidebar::worktree_dot;
+use super::super::tests::{hub_event, root_for_test};
+use super::super::theme::StatusDot;
 use super::super::{Root, Screen};
 
 /// The orchestrator s1 of `agent`, at work, with `more` of its fields.
@@ -138,6 +141,45 @@ fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
     place(cx, selector).is_some()
 }
 
+/// gasho-hub tells a notification of `kind` of the session c1, the kind its id too.
+fn notified(root: &Entity<Root>, cx: &mut VisualTestContext, kind: &str) {
+    let told = hub_event(json!({"type": "notification", "notification": {
+        "id": kind, "machine": "m1", "sessionId": "c1", "at": now_ms(), "kind": kind, "title": kind
+    }}));
+    root.update(cx, |root, cx| root.ws_event(told, cx));
+    settle(root, cx);
+}
+
+/// Whether the sidebar has a bell on the worktree at `path`, and how many notifications the home counts.
+fn rings(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) -> (bool, usize) {
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let worktree = (live.machines.list.worktrees().iter())
+            .find(|w| w.path == path)
+            .expect("the worktree");
+        let dot = worktree_dot(worktree, &Unread::of(&live.machines));
+        (dot == StatusDot::Bell, live.machines.unread())
+    })
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 7.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_rings_the_bell_as_a_subtask_ends_its_turn() {
+    for kind in ["done", "idle"] {
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c1", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx) = window(&mut app, sessions, delegated(json!([])));
+        notified(&root, cx, kind);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 1), "{kind}");
+    }
+}
+
 // 完了の条件 12.
 #[cfg(not(feature = "canary"))]
 #[test]
@@ -162,12 +204,13 @@ fn gasho_shows_a_subtask_as_any_session() {
 #[cfg(feature = "canary")]
 mod canary {
     use gasho_gpui::attachment::base64_encode;
+    use gasho_gpui::state::ClientToHub;
     use gpui::Modifiers;
 
     use super::super::super::Route;
     use super::super::super::media_tests::{Shown, drawn_in, freed_since, ids, shown_in};
     use super::super::super::test_hub::ws_hub;
-    use super::super::super::tests::{bmp, connect_for_test, hub_event};
+    use super::super::super::tests::{bmp, connect_for_test};
     use super::*;
 
     fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
@@ -272,6 +315,94 @@ mod canary {
         root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
         settle(&root, cx);
         assert!(!drawn(cx, "tab-c1"));
+    }
+
+    // 4rtofl/Gasho.Epic#2058 の再現の手順。4rtofl/Gasho.GPUI#1126 の完了の条件 1・2・3.
+    #[test]
+    fn a_subtask_in_no_tab_rings_no_bell_as_it_ends_its_turn_and_rings_it_as_it_needs_its_person() {
+        for (kind, bell) in [("done", false), ("idle", false), ("permission", true), ("error", true)] {
+            let mut app = TestAppContext::single();
+            let sessions = |c1| vec![orchestrator("claude", json!({})), child("c1", "claude", c1)];
+            let (root, cx) = window(&mut app, sessions(json!({})), asked());
+            told(&root, cx, sessions(json!({"status": "idle", "work": null})));
+            assert!(!drawn(cx, "tab-c1"), "{kind}");
+            notified(&root, cx, kind);
+            assert_eq!(rings(&root, cx, "/repo"), (bell, usize::from(bell)), "{kind}");
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1126 の完了の条件 4.
+    #[test]
+    fn a_session_with_a_tab_rings_the_bell_as_it_ends_its_turn() {
+        let gone = json!({"launchedBy": {"sessionId": "gone", "cwd": "/repo"}});
+        let elsewhere = json!({"cwd": "/repo-fix", "worktree": {"path": "/repo-fix", "repo": "/repo"}});
+        for (more, path, why) in [
+            (json!({"pinned": true}), "/repo", "pinned"),
+            (gone, "/repo", "its orchestrator is gone"),
+            (elsewhere, "/repo-fix", "in a worktree of its own"),
+            (json!({"subtask": null}), "/repo", "no subtask"),
+        ] {
+            let mut app = TestAppContext::single();
+            let sessions = vec![orchestrator("claude", json!({})), child("c1", "claude", more)];
+            let (root, cx) = window(&mut app, sessions, asked());
+            notified(&root, cx, "done");
+            assert_eq!(rings(&root, cx, path), (true, 1), "{why}");
+        }
+    }
+
+    /// No more notifications are said to be read: what is asked for now is the next gasho-hub hears of.
+    fn no_more_read(root: &Entity<Root>, cx: &mut VisualTestContext, next: &impl Fn() -> Value) {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.send(&ClientToHub::LatestCheck).expect("sent");
+        });
+        assert_eq!(next(), json!({"type": "latest.check"}));
+    }
+
+    // 4rtofl/Gasho.GPUI#1126 の完了の条件 5.
+    #[test]
+    fn that_a_subtask_in_no_tab_ended_its_turn_is_marked_read_once_and_stays_out_of_the_home_as_it_goes() {
+        let mut app = TestAppContext::single();
+        let kinds = &["notification.read", "latest.check"];
+        let alone = || orchestrator("claude", json!({}));
+        let sessions = || vec![alone(), child("c1", "claude", json!({"status": "idle", "work": null}))];
+        let (root, cx, next) = on_hub(&mut app, sessions(), asked(), kinds);
+        // Nobody looks at the window.
+        root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+        for kind in ["done", "idle"] {
+            notified(&root, cx, kind);
+            let read = json!({"type": "notification.read", "ids": [kind]});
+            assert_eq!(next(), read);
+            // The sessions are told again before gasho-hub says it is read.
+            told(&root, cx, sessions());
+            no_more_read(&root, cx, &next);
+            event(&root, cx, read);
+        }
+        for kind in ["permission", "error"] {
+            notified(&root, cx, kind);
+            no_more_read(&root, cx, &next);
+        }
+        told(&root, cx, vec![alone()]);
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (false, 2), "what it needed its person for");
+    }
+
+    // 4rtofl/Gasho.GPUI#1126 の完了の条件 5: the open session's are marked read as well.
+    #[test]
+    fn that_a_subtask_open_over_the_whole_window_ended_its_turn_is_marked_read_once() {
+        let mut app = TestAppContext::single();
+        let kinds = &["notification.read", "latest.check"];
+        let sessions = vec![orchestrator("claude", json!({})), child("c1", "claude", json!({}))];
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), kinds);
+        root.update(cx, |root, cx| {
+            root.open_session("m1", "c1", cx);
+            root.window_activation_changed(true, cx);
+        });
+        notified(&root, cx, "done");
+        assert_eq!(next(), json!({"type": "notification.read", "ids": ["done"]}));
+        no_more_read(&root, cx, &next);
     }
 
     // 完了の条件 2・3.
