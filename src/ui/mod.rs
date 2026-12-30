@@ -2836,6 +2836,10 @@ impl Root {
             }
         }
         self.chat_sync(cx);
+        // Before the open session's, which may be such a subtask: each is sent once.
+        if after.sync_notification_reads {
+            self.mark_read_for_orchestrators(cx);
+        }
         if after.restore {
             self.restore_selected(cx);
         }
@@ -5512,6 +5516,29 @@ impl Root {
             if !ids.is_empty() {
                 self.mark_read(ids, cx);
             }
+        }
+    }
+
+    /// Marks read the notifications for an orchestrator alone ([`Machines::for_orchestrator_alone`]), whose desktop
+    /// notifications were shown as they came. Once their sessions are gone, nothing tells them from the others, and the
+    /// home would list them.
+    fn mark_read_for_orchestrators(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if !matches!(live.link, Link::Online) {
+            return;
+        }
+        let ids: Vec<String> = (live.machines.notifications.iter())
+            .filter(|n| !n.read && live.machines.for_orchestrator_alone(n))
+            .map(|n| n.id.clone())
+            .collect();
+        if !ids.is_empty()
+            && self.mark_read(ids.clone(), cx)
+            && let Screen::Connected(live) = &mut self.screen
+        {
+            // Not left to gasho-hub's answer: they would be sent again each time the sessions change before it.
+            live.machines_take(HubToClient::NotificationRead { ids });
         }
     }
 

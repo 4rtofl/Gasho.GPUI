@@ -709,13 +709,33 @@ impl Machines {
         kinds.is_none_or(|kinds| kinds.contains(&notification.kind))
     }
 
+    /// Whether `notification` is for the orchestrator of its session alone: that a subtask the tabs leave out
+    /// ([`crate::trial::in_tabs`]) ended its turn or waits for input. What it asks, and an error that stopped it, are
+    /// for people too.
+    pub fn for_orchestrator_alone(&self, notification: &GashoNotification) -> bool {
+        if !matches!(notification.kind.as_str(), "done" | "idle") {
+            return false;
+        }
+        let Some(machine) = self.list.iter().find(|m| m.id == notification.machine) else {
+            return false;
+        };
+        let id = &notification.session_id;
+        // One told before /clear has the id the session had then.
+        (machine.sessions.iter().find(|s| s.session_id == *id))
+            .or_else(|| machine.sessions.iter().find(|s| s.previous_session_ids.contains(id)))
+            .is_some_and(|session| !crate::trial::in_tabs(machine, session))
+    }
+
     /// The notifications the home lists (gasho-web's `notificationShown`): those of a kind it shows, but of a session
     /// known to have been started elsewhere than Gasho (not [`SessionInfo::managed`]). One of a session it does not
-    /// know (it ended, or its working server is gone) is kept, and so is one of a chat Gasho started.
+    /// know (it ended, or its working server is gone) is kept, and so is one of a chat Gasho started. Those for an
+    /// orchestrator alone ([`Self::for_orchestrator_alone`]) are left out.
     pub fn home_notifications(&self) -> impl Iterator<Item = &GashoNotification> {
-        self.notifications
-            .iter()
-            .filter(|n| self.home_kind(n) && self.session(&n.machine, &n.session_id).is_none_or(|(_, s)| s.managed))
+        self.notifications.iter().filter(|n| {
+            self.home_kind(n)
+                && self.session(&n.machine, &n.session_id).is_none_or(|(_, s)| s.managed)
+                && !self.for_orchestrator_alone(n)
+        })
     }
 
     /// The notifications the home lists not read yet.
