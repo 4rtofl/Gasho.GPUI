@@ -244,6 +244,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/file_router.rs")
         impl.glob("crates/core/src/github_refs.rs")
         impl.glob("crates/core/src/graph_layout.rs")
+        impl.glob("crates/core/src/home_ui_state.rs")
         impl.glob("crates/core/src/just_chat.rs")
         impl.glob("crates/core/src/launch.rs")
         impl.glob("crates/core/src/media_controller.rs")
