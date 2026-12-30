@@ -7,7 +7,8 @@
 //   - every text is in every folder of locales/, and fills in the same names there as in Japanese
 //   - no translation is of a Japanese text changed since (locales/<tag>/translated-from.txt)
 //   - a language whose glossary lists the words it has (locales/<tag>/glossary.md) is written in those alone
-//   - every text is asked for in src/ or crates/core/src/, and every one asked for is there
+//   - every text is asked for in src/, crates/core/src/, crates/primitives/src/ or crates/ui-kit/src/, and every one asked
+//     for is there
 //   - no Japanese is written in them, but in the tests and in what no screen shows (not_shown! of crates/core/src/i18n.rs)
 //
 //   node scripts/check-translations.ts [--still-fits <id>]...
@@ -28,6 +29,8 @@ const SOURCE = "ja";
 /** gasho-gpui-core's sources, and the file of them that builds the texts in. */
 const CORE = "crates/core/src/";
 const BUILT_IN = `${CORE}i18n.rs`;
+const PRIMITIVES = "crates/primitives/src/";
+const UI_KIT = "crates/ui-kit/src/";
 const RECORD = "translated-from.txt";
 const GLOSSARY = "glossary.md";
 const RUN = "node scripts/check-translations.ts";
@@ -266,11 +269,11 @@ export function textsOf(root: string): { languages: Map<string, Map<string, Text
   return { languages, problems };
 }
 
-/** What each file of `src/` and `crates/core/src/` puts in the app. */
+/** What each file of `src/`, `crates/core/src/`, `crates/primitives/src/` and `crates/ui-kit/src/` puts in the app. */
 function sourcesOf(root: string): Map<string, Token[]> {
   const sources = new Map<string, Token[]>();
   const modules: string[] = [];
-  for (const file of fs.globSync(["src/**/*.rs", `${CORE}**/*.rs`], { cwd: root }).map(slashes).sort()) {
+  for (const file of fs.globSync(["src/**/*.rs", `${CORE}**/*.rs`, `${PRIMITIVES}**/*.rs`, `${UI_KIT}**/*.rs`], { cwd: root }).map(slashes).sort()) {
     const { app, tests } = withoutTests(file, readRust(read(root, file)));
     sources.set(file, app);
     modules.push(...tests);
@@ -328,7 +331,7 @@ export function check(root: string, { locked = false, stillFits = [] }: Options 
     if (without.length > 0) {
       problems.push(`${id} is not in ${without.join(", ")}: add it there (${text ? `in ${at(text)} it is ${quoted(text.source)}` : `${asked.get(id)} asks for it`})`);
     }
-    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/ or ${CORE}: delete it from every language (${at(text)})`);
+    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/, ${CORE}, ${PRIMITIVES} or ${UI_KIT}: delete it from every language (${at(text)})`);
   }
   const built = read(root, BUILT_IN);
   for (const name of new Set([...languages.values()].flatMap((own) => [...own.values()].map((text) => path.posix.basename(text.file))))) {

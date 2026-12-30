@@ -19,6 +19,7 @@ use gpui::{
 use super::anim::HoverColorsExt;
 use super::icons::icon;
 use super::input::TextInput;
+use super::reading;
 use super::tab_stops::focusable;
 use super::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_2XL, RADIUS_LG, RADIUS_MD, TwText,
@@ -188,7 +189,10 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                 i18n::text("app-register-note"),
             ))
             .children(root.code.clone().map(|code| {
-                let boxes = field(i18n::text("app-registration-code"), code.clone());
+                let boxes = field(
+                    i18n::text("app-registration-code"),
+                    reading::left_to_right(code.clone()),
+                );
                 if !touch::on() {
                     return boxes.into_any_element();
                 }
@@ -378,14 +382,14 @@ mod tests {
     use super::super::input::TextInput;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{NAME, Root, Screen, URL};
+    use super::super::{NAME, Root, URL};
     use super::{code_input, dashed};
 
     /// A window on the registration form, as `Root::new` makes its fields, the keys in the code.
     fn pairing(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.inputs[URL] = cx.new(|cx| TextInput::new(false, "http://hub:7742", "", cx).tab_stop());
             root.inputs[NAME] = cx.new(|cx| TextInput::new(false, "", "", cx).max_len(60).tab_stop());
             root

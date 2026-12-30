@@ -26,6 +26,7 @@ const GASHO: &str = "gasho";
 const LIGHT: &str = "light";
 const AYU: &str = "ayu-dark";
 const VSCODE: &str = "vscode-dark-2026";
+const TOKYO_NIGHT: &str = "tokyo-night";
 
 /// The theme plugin `id` as gasho-hub tells it.
 fn plugin(id: &str, enabled: bool) -> Value {
@@ -89,6 +90,19 @@ fn assert_drawn_in_light(cx: &mut VisualTestContext) {
     assert_eq!(egpui_appearance(cx), egpui::Appearance::Light);
 }
 
+/// Asserts that the window is drawn in Tokyo Night's colors, and stays a dark theme.
+fn assert_drawn_in_tokyo_night(cx: &mut VisualTestContext) {
+    assert_eq!(BACKGROUND(), rgb(0x1a1b26));
+    assert_eq!(theme::color(Var::Foreground), rgb(0xa9b1d6));
+    assert_eq!(theme::color(Var::Primary), rgb(0x7aa2f7));
+    assert_eq!(theme::color(Var::PrimaryForeground), rgb(0x1a1b26));
+    assert!(!theme::set(&BuiltinTheme::TokyoNight.values()));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
+}
+
 /// What egpui's components take the window's theme for.
 fn egpui_appearance(cx: &mut VisualTestContext) -> egpui::Appearance {
     cx.update(|_, cx| cx.global::<egpui::Theme>().appearance)
@@ -132,14 +146,24 @@ fn the_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
     let (_, _, cx) = display(app, &[]);
     assert_eq!(
         BuiltinTheme::ALL.map(BuiltinTheme::name),
-        ["Gasho（標準）", "ライト", "ayu Dark", "VS Code Dark 2026"]
+        [
+            "Gasho（標準）",
+            "ライト",
+            "ayu Dark",
+            "VS Code Dark 2026",
+            "Tokyo Night"
+        ]
     );
-    let [gasho, light, ayu, vscode] = [GASHO, LIGHT, AYU, VSCODE].map(|id| at(cx, &format!("theme-{id}")));
+    let [gasho, light, ayu, vscode, tokyo] =
+        [GASHO, LIGHT, AYU, VSCODE, TOKYO_NIGHT].map(|id| at(cx, &format!("theme-{id}")));
     assert!(
         gasho.right() < light.left() && light.right() < ayu.left(),
         "side by side"
     );
-    assert!(gasho.bottom() < vscode.top(), "as many to a row as it has room for");
+    assert!(
+        gasho.bottom() < vscode.top() && vscode.right() < tokyo.left(),
+        "as many to a row as it has room for"
+    );
     assert_eq!(marked(cx), [GASHO]);
     assert_drawn_as(GASHO);
 }
@@ -181,6 +205,20 @@ fn light_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &
 }
 
 #[gpui::test]
+fn tokyo_night_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_eq!(marked(cx), [TOKYO_NIGHT]);
+    assert_drawn_in_tokyo_night(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::TokyoNight));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_tokyo_night(cx);
+}
+
+#[gpui::test]
 fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppContext) {
     let (root, _, cx) = display(app, &[]);
     for id in [GASHO, AYU, VSCODE] {
@@ -193,6 +231,10 @@ fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppCont
         assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a), "{id}");
         assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark, "{id}");
     }
+    press(&root, cx, LIGHT);
+    assert_drawn_in_light(cx);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_drawn_in_tokyo_night(cx);
 }
 
 #[gpui::test]
@@ -239,7 +281,7 @@ fn the_card_tells_why_a_theme_could_not_be_kept(app: &mut TestAppContext) {
     let (root, path, cx) = display(app, &[]);
     let error = |cx: &mut VisualTestContext| {
         let said = cx.debug_bounds("settings-notes").is_some();
-        let error = root.read_with(cx, |root, _| root.settings.theme_error.clone());
+        let error = root.read_with(cx, |root, cx| root.settings_page(cx).theme_error.clone());
         assert_eq!(said, error.is_some());
         error
     };
@@ -285,7 +327,7 @@ fn picking_a_theme_tells_gasho_hub_nothing(app: &mut TestAppContext) {
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &root.connection.connected_for_test().device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {

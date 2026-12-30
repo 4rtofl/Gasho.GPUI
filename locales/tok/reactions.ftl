@@ -27,6 +27,8 @@ reactions-never-ran = ala
 reactions-new = Reaction sin
 # The groups, and the badges of the automations: 停止中 is one paused.
 reactions-group-draft = pini ala
+reactions-group-enabled = pali
+reactions-group-paused = lape
 reactions-enabled = pali
 reactions-paused = lape
 reactions-none-yet = Reaction li lon ala

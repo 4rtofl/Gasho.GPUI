@@ -129,7 +129,7 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
 
 impl Root {
     pub(in crate::ui) fn unregister_from_heading(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+        let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
             return;
         };
         if d.busy.is_some() {
@@ -141,7 +141,7 @@ impl Root {
             machine,
             path,
         });
-        if let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::RepoUnregister(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The themes picked from in 設定 › 表示 (the trial feature theme-setting, 4rtofl/Gasho.Epic#1255, Gasho Canary's alone):
-//! Gasho's own colors, Light (4rtofl/Gasho.Epic#1256), and those of the theme plugins ayu-dark and vscode-dark-2026 of
-//! Gasho.Plugins, which need not be installed.
+//! Gasho's own colors, Light (4rtofl/Gasho.Epic#1256), those of the theme plugins ayu-dark and vscode-dark-2026 of
+//! Gasho.Plugins (which need not be installed), and Tokyo Night (4rtofl/Gasho.Epic#2022).
 
 use std::collections::BTreeMap;
 
@@ -14,6 +14,7 @@ use gpui::SharedString;
 
 mod ayu_dark;
 mod light;
+mod tokyo_night;
 mod vscode_dark_2026;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,11 +23,18 @@ pub(in crate::ui) enum BuiltinTheme {
     Light,
     AyuDark,
     VscodeDark2026,
+    TokyoNight,
 }
 
 impl BuiltinTheme {
     /// In the order they are offered.
-    pub(in crate::ui) const ALL: [Self; 4] = [Self::Gasho, Self::Light, Self::AyuDark, Self::VscodeDark2026];
+    pub(in crate::ui) const ALL: [Self; 5] = [
+        Self::Gasho,
+        Self::Light,
+        Self::AyuDark,
+        Self::VscodeDark2026,
+        Self::TokyoNight,
+    ];
 
     /// What the settings keep it by ([`gasho_gpui::config::Config::picked_theme`]): the id of the plugin with its
     /// colors, where there is one.
@@ -36,6 +44,7 @@ impl BuiltinTheme {
             Self::Light => "light",
             Self::AyuDark => "ayu-dark",
             Self::VscodeDark2026 => "vscode-dark-2026",
+            Self::TokyoNight => "tokyo-night",
         }
     }
 
@@ -45,6 +54,7 @@ impl BuiltinTheme {
             Self::Light => i18n::text("settings-theme-light").into(),
             Self::AyuDark => "ayu Dark".into(),
             Self::VscodeDark2026 => "VS Code Dark 2026".into(),
+            Self::TokyoNight => "Tokyo Night".into(),
         }
     }
 
@@ -68,6 +78,7 @@ impl BuiltinTheme {
             Self::Light => light::VALUES,
             Self::AyuDark => ayu_dark::VALUES,
             Self::VscodeDark2026 => vscode_dark_2026::VALUES,
+            Self::TokyoNight => tokyo_night::VALUES,
         };
         values
             .iter()

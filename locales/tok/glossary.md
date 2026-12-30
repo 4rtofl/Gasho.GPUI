@@ -107,6 +107,8 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 会話 | `toki` | |
 | 言語 | `nasin toki` | 話し方。言語の名前は `toki Inli`（英語）のように書く |
 | テーマ・配色 | `nasin kule` | 色のしかた |
+| 音・再生・一時停止 | `kalama`・`o kalama`・`o lape` | |
+| 音を出す機器 | `ilo kalama` | |
 | ライト（明るい配色） | `walo` | 白 |
 | 説明（題の横の「i」） | `sona` | |
 | チャット（Just Chat） | `toki musi` | 気楽な話 |
@@ -193,7 +195,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 
 日本語の文に出てこなくても、訳に書ける名前と記号です。
 
-- 言語の名前：`Inli`（英語）・`Nijon`（日本語）
+- 言語の名前：`Inli`（英語）・`Nijon`（日本語）・`Intonesija`（インドネシア語）・`Malasija`（マレー語）・`Seki`（チェコ語）・`Tansi`（デンマーク語）・`Tosi`（ドイツ語）・`Epanja`（スペイン語）・`Kanse`（フランス語）・`Italija`（イタリア語）・`Mosijo`（ハンガリー語）・`Netelan`（オランダ語）・`Nosiki`（ノルウェー語）・`Posuka`（ポーランド語）・`Lomani`（ルーマニア語）・`Sumi`（フィンランド語）・`Wensa`（スウェーデン語）・`Wije`（ベトナム語）・`Tuki`（トルコ語）・`Elena`（ギリシャ語）・`Lusi`（ロシア語）・`Ukawina`（ウクライナ語）・`Isale`（ヘブライ語）・`Alapi`（アラビア語）・`Insi`（ヒンディー語）・`Panla`（ベンガル語）・`Tawi`（タイ語）・`Anku`（韓国語）・`Potuke`（ポルトガル語）・`Sonko`（中国語）。国の名前は `Pasila`（ブラジル）
 - 製品：`Gasho`・`Anthropic`・`Claude`・`GitHub`
 - 画面の言葉：`worktree`・`Effort`
 - 単位と通貨：`h`・`min`・`s`・`K`・`M`・`B`・`T`・`CN`

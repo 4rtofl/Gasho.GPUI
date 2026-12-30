@@ -8,16 +8,19 @@
 //! plugin's web part and daemon part are not run by this app (4rtofl/Gasho.GPUI#53).
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+pub use crate::version::compare_versions;
+
 use crate::i18n;
+use crate::just_chat::JustChat;
 use crate::palette::fold;
 use crate::state::{MachineInfo, null_as_default};
+use crate::version::{api_parts, api_up_to};
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
@@ -25,25 +28,11 @@ pub const PLUGIN_API: &str = "1.31";
 
 /// The plugin API 2 whose views this Gasho draws: a plugin with none but those names it alone (gasho-plugin.json `api`).
 /// Gasho (Stable), which draws none of them, adds and updates the same ones.
-pub const WASM_API: &str = "2.2";
+pub const WASM_API: &str = "2.3";
 
 /// Whether plugins written for `api` ("1.0") can be used: a minor up to [`PLUGIN_API`]'s, or [`WASM_API`]'s, of its major.
 pub fn api_supported(api: &str) -> bool {
-    [PLUGIN_API, WASM_API].iter().any(|own| up_to(api, own))
-}
-
-/// The major and the minor of a plugin API ("2.10").
-fn api_parts(api: &str) -> Option<(u32, u32)> {
-    let (major, minor) = api.split_once('.')?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
-}
-
-/// Whether `api` is of the same major as `own`, and a minor up to its.
-fn up_to(api: &str, own: &str) -> bool {
-    match (api_parts(api), api_parts(own)) {
-        (Some((major, minor)), Some((own_major, own_minor))) => major == own_major && minor <= own_minor,
-        _ => false,
-    }
+    [PLUGIN_API, WASM_API].iter().any(|own| api_up_to(api, own))
 }
 
 /// The plugin `id`, installed, turned on and usable; or why it is not.
@@ -67,14 +56,12 @@ fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, Co
     }
 }
 
-/// The plugin of the built-in Chat, which goes on with it once its screens are of plugin API 2.
-const JUST_CHAT: &str = "just-chat";
-
-/// Built-in screens share a specific API contract with their daemon plugin.
+/// Built-in screens share a specific API contract with their daemon plugin. The built-in Chat goes on with its plugin once
+/// its screens are of plugin API 2.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, Cow<'a, str>> {
     let info = turned_on(infos, id)?;
     let own = &info.manifest.api;
-    let serves = own == api || (id == JUST_CHAT && up_to(own, WASM_API));
+    let serves = own == api || (id == JustChat::ID && api_up_to(own, WASM_API));
     if !serves || !api_supported(api) {
         return Err(i18n::text("plugins-api-unsupported"));
     }
@@ -196,6 +183,10 @@ pub struct Contribution {
     /// How a page is laid out; none: with margins, as wide as Gasho's own.
     #[serde(default, deserialize_with = "well_formed")]
     pub layout: Option<Layout>,
+    // Plugin API 2.3's ([`Self::before_2_3`]).
+    /// The group (`sessionPanelGroups`) the button of a panel is in, by its id, which the plugins share.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub group: Option<String>,
 }
 
 impl Contribution {
@@ -213,6 +204,11 @@ impl Contribution {
             layout: None,
             ..self
         }
+    }
+
+    /// It, of a plugin for a plugin API before 2.3, which has none of what came with that.
+    pub fn before_2_3(self) -> Self {
+        Self { group: None, ..self }
     }
 }
 
@@ -656,28 +652,6 @@ pub fn plugin_note(infos: &[PluginInfo], info: &PluginInfo) -> Option<String> {
     let (in_use, others) = themes.split_first()?;
     (others.iter().any(|t| t.id == info.id))
         .then(|| i18n::text_with("plugins-two-themes", [("theme", in_use.name().into())]))
-}
-
-/// Orders two plugin versions ("1.2.0", "1.2.0-beta.1"): `Less` when `a` is older than `b`, as gasho-hub orders them.
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    fn parse(version: &str) -> ([u64; 3], Option<&str>) {
-        let numbers = version.split(['-', '+']).next().unwrap_or_default();
-        let mut parts = numbers.split('.');
-        let mut next = || parts.next().and_then(|p| p.parse().ok());
-        let (Some(x), Some(y), Some(z)) = (next(), next(), next()) else {
-            return ([0; 3], None);
-        };
-        let pre = version.strip_prefix(numbers).and_then(|rest| rest.strip_prefix('-'));
-        ([x, y, z], pre.map(|p| p.split('+').next().unwrap_or(p)))
-    }
-    let (x, pre_x) = parse(a);
-    let (y, pre_y) = parse(b);
-    x.cmp(&y).then_with(|| match (pre_x, pre_y) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(p), Some(q)) => p.cmp(q),
-    })
 }
 
 /// The catalog's newer versions of the installed plugins, by id. Plugins being developed are left out: they are never

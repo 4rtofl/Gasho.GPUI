@@ -38,5 +38,7 @@ time-month-day = mun { $month } suno { $day }
 time-year-month = sike { $year } mun { $month }
 time-year-month-day = sike { $year } mun { $month } suno { $day }
 time-year-month-day-weekday = sike { $year } mun { $month } suno { $day } ({ $weekday })
+time-month-day-figures = { $month }/{ $day }
+time-year-month-day-figures = { $year }/{ $month }/{ $day }
 # { $date } is time-month-day, and { $time } such as 9:05.
 time-date-time = { $date }, { $time }

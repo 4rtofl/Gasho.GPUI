@@ -49,7 +49,9 @@ fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
 
 fn handle(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> FocusHandle {
     let at = ("word".to_owned(), key.to_owned());
-    root.read_with(cx, |root, cx| root.plugins.fields[&at].input.read(cx).focus_handle(cx))
+    root.read_with(cx, |root, cx| {
+        root.plugins_page(cx).fields[&at].input.read(cx).focus_handle(cx)
+    })
 }
 
 /// Whether the field of the setting `key` has the focus, once the screen is drawn again.
@@ -71,7 +73,9 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str, keys: &str)
     cx.simulate_keystrokes(keys);
     redraw(root, cx);
     let at = ("word".to_owned(), key.to_owned());
-    root.read_with(cx, |root, cx| root.plugins.fields[&at].input.read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| {
+        root.plugins_page(cx).fields[&at].input.read(cx).text().to_owned()
+    })
 }
 
 // 6-9: a step up or down, none past the least and the most; saved as what is typed is, on Enter.
@@ -93,8 +97,8 @@ fn the_arrows_step_a_number_between_its_least_and_its_most(app: &mut TestAppCont
 
     let typed = |root: &Entity<Root>, cx: &mut VisualTestContext, text: &str| {
         root.update(cx, |root, cx| {
-            let field = &root.plugins.fields[&("word".to_owned(), "size".to_owned())];
-            field.input.update(cx, |input, cx| input.set_text(text, cx));
+            let field = &root.plugins_page(cx).fields[&("word".to_owned(), "size".to_owned())];
+            field.input.clone().update(cx, |input, cx| input.set_text(text, cx));
         });
     };
     typed(&root, cx, "150");
@@ -137,7 +141,9 @@ fn a_field_no_longer_shown_has_the_keys_no_more(app: &mut TestAppContext) {
     };
 
     let field = shown(&root, cx);
-    root.update(cx, |root, _| root.settings.show_sidebar());
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.show_sidebar())
+    });
     assert!(left(&root, cx, &field), "another category");
 
     // Folded, its fields are drawn on, with no height.

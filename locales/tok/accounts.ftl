@@ -17,7 +17,7 @@ accounts-daemon-too-old = ilo gasho-daemon ni la sina ken ala kama insa lon ni, 
 accounts-log-in-by-command = o pali e nimi lawa ni lon ilo pali, o kama insa.
 accounts-none = nimi jan li lon ala.
 # { "+" } is the button by the working server's name.
-accounts-none-add = nimi jan li lon ala. o kama jo e ona kepeken ＋.
+accounts-none-add = nimi jan li lon ala. o kama jo e ona kepeken +.
 
 ## The kinds of accounts, and how one is added (under its kind, in the menu)
 

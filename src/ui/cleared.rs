@@ -8,7 +8,7 @@
 //! open on the old ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s
 //! `moveDraft`).
 
-use super::{INPUT, Live, PendingState, Root, Route, Screen, SidePanel, trial};
+use super::{Live, PendingState, Root, Route, Screen, SidePanel, trial};
 use gpui::Context;
 
 /// A session's key: its machine's id and its session ID.
@@ -60,13 +60,13 @@ impl Root {
                 .then(|| self.panel.clone())
                 .filter(|panel| !matches!(panel, SidePanel::None | SidePanel::Terminal));
             let kept = shown.then(|| {
-                let cursor = self.inputs[INPUT].read(cx).selected_range().end;
+                let cursor = self.message_box(cx).read(cx).selected_range().end;
                 let picks = self.detail_ref().map(|d| d.picks.clone()).unwrap_or_default();
                 // The box's text and files, kept under the old ID to go with the rest.
                 self.keep_draft(cx);
                 (cursor, picks)
             });
-            self.move_session_state(&from, &to);
+            self.move_session_state(&from, &to, cx);
             if let Some((cursor, picks)) = kept {
                 self.replacing(cx, |this, cx| {
                     this.open_session(&to.0, &to.1, cx);
@@ -75,8 +75,8 @@ impl Root {
                     }
                 });
                 // Leaving the old page kept its text again under its ID.
-                self.drafts.remove(&from);
-                self.inputs[INPUT].update(cx, |input, cx| {
+                self.update_composer(cx, |composer| composer.drafts.remove(&from));
+                self.message_box(cx).update(cx, |input, cx| {
                     let text = input.text().to_owned();
                     input.set_text_at(&text, cursor.min(text.len()), cx);
                 });
@@ -89,28 +89,10 @@ impl Root {
 
     /// What is kept by session under `from`, put under `to`: what was there is of a session that ended (whose
     /// conversation the new one opened again), and gives way (gasho-web's `moveDraft` and `movePending`).
-    fn move_session_state(&mut self, from: &Key, to: &Key) {
-        if let Some(draft) = self.drafts.remove(from) {
-            self.drafts.insert(to.clone(), draft);
-        }
-        if let Some(picks) = self.kept_picks.remove(from) {
-            self.kept_picks.insert(to.clone(), picks);
-        }
-        self.files.move_drafts(&from.0, &from.1, &to.1);
-        if let Some(history) = self.prompt_histories.remove(from) {
-            self.prompt_histories.insert(to.clone(), history);
-        }
-        for sending in self.sending_inputs.iter_mut().filter(|s| s.key == *from) {
-            sending.key = to.clone();
-            sending.after = 0;
-        }
-        if let Some(mut list) = self.unsent.remove(from) {
-            // Looked for in the new conversation from its first entry.
-            for unsent in &mut list {
-                unsent.after = 0;
-            }
-            self.unsent.entry(to.clone()).or_default().extend(list);
-        }
+    fn move_session_state(&mut self, from: &Key, to: &Key, cx: &mut Context<Self>) {
+        self.update_composer(cx, |composer| composer.session_changed(from, to));
+        self.dock
+            .update(cx, |dock, _| dock.files.move_drafts(&from.0, &from.1, &to.1));
         if let Some(list) = self.pending_inputs.remove(from) {
             // One typed in already is not looked for in the new conversation; the others are, from its first entry.
             let moving: Vec<_> = list
@@ -131,9 +113,10 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::tests::root_for_test;
-    use super::super::{Draft, Pending, Picks, PromptHistory};
+    use super::super::{Draft, Pending, Picks};
     use super::*;
     use gasho_gpui::attachment::AttachmentQueue;
+    use gasho_gpui::prompt_history::PromptHistory;
     use gpui::AppContext as _;
     use serde_json::json;
     use std::collections::HashMap;
@@ -174,14 +157,14 @@ mod tests {
                     ]
                 }]))
                 .unwrap();
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text_at("書きかけの指示", 6, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text_at("書きかけの指示", 6, cx));
                 root.detail_mut().unwrap().picks.ultracode = Some(true);
-                root.prompt_histories.entry(key("s1")).or_default().push("前に送った文");
+                root.composer.as_mut(cx).prompt_histories.entry(key("s1")).or_default().push("前に送った文");
                 root.pending_inputs.insert(
                     key("s1"),
                     vec![pending(PendingState::Sent, 3), pending(PendingState::Queued, 4)],
                 );
-                root.drafts.insert(
+                root.composer.as_mut(cx).drafts.insert(
                     key("s3"),
                     Draft {
                         text: "s3 の下書き".into(),
@@ -197,13 +180,13 @@ mod tests {
                 };
                 assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2"));
                 assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s2"));
-                let input = root.inputs[INPUT].read(cx);
+                let input = root.message_box(cx).read(cx);
                 assert_eq!(input.text(), "書きかけの指示");
                 assert_eq!(input.selected_range(), 6..6);
                 assert_eq!(root.detail_ref().unwrap().picks.ultracode, Some(true));
-                assert!(!root.drafts.contains_key(&key("s1")));
+                assert!(!root.composer.read(cx).drafts.contains_key(&key("s1")));
                 assert_eq!(
-                    root.prompt_histories.get(&key("s2")).map(PromptHistory::entries),
+                    root.composer.read(cx).prompt_histories.get(&key("s2")).map(PromptHistory::entries),
                     Some(&["前に送った文".to_owned()][..])
                 );
                 // The one typed in already is not looked for again; the one waiting is, from the first entry.
@@ -212,12 +195,12 @@ mod tests {
                 assert_eq!((moved[0].state, moved[0].after), (PendingState::Queued, 0));
                 assert!(!root.pending_inputs.contains_key(&key("s1")));
                 // s0 is still listed: it is not s4's to take.
-                assert_eq!(root.drafts.get(&key("s4")).map(|d| d.text.as_str()), Some("s3 の下書き"));
-                assert!(!root.drafts.contains_key(&key("s3")));
+                assert_eq!(root.composer.read(cx).drafts.get(&key("s4")).map(|d| d.text.as_str()), Some("s3 の下書き"));
+                assert!(!root.composer.read(cx).drafts.contains_key(&key("s3")));
 
                 // Nothing is left to move: it changes nothing again.
                 root.follow_cleared(cx);
-                assert_eq!(root.inputs[INPUT].read(cx).text(), "書きかけの指示");
+                assert_eq!(root.message_box(cx).read(cx).text(), "書きかけの指示");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -268,10 +251,10 @@ mod tests {
                 );
                 root.follow_cleared(cx);
                 let moved = HashMap::from([(key("s2"), picked.clone())]);
-                assert_eq!(root.kept_picks, moved);
+                assert_eq!(root.composer.read(cx).kept_picks, moved);
                 // The list still tells the old IDs as it changes again: what is under the new one stays.
                 root.follow_cleared(cx);
-                assert_eq!(root.kept_picks, moved);
+                assert_eq!(root.composer.read(cx).kept_picks, moved);
 
                 root.open_session("m1", "s2", cx);
                 assert_eq!(root.detail_ref().unwrap().picks, picked);

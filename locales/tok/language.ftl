@@ -24,9 +24,39 @@ language-sample-settings = nasin ilo
 # A session's state: its work is done.
 language-sample-done = pini
 language-sample-send = o pana
+language-name-id = toki Intonesija
+language-name-ms = toki Malasija
+language-name-cs = toki Seki
+language-name-da = toki Tansi
+language-name-de = toki Tosi
 
 ## The languages' names, `language-name-` and the tag of each
 
 language-name-en = toki Inli
+language-name-es = toki Epanja
+language-name-fr = toki Kanse
+language-name-it = toki Italija
+language-name-hu = toki Mosijo
+language-name-nl = toki Netelan
+language-name-nb = toki Nosiki
+language-name-pl = toki Posuka
+language-name-pt-BR = toki Potuke (ma Pasila)
+language-name-pt-PT = toki Potuke (ma Potuke)
+language-name-ro = toki Lomani
+language-name-fi = toki Sumi
+language-name-sv = toki Wensa
+language-name-vi = toki Wije
 language-name-ja = toki Nijon
+language-name-zh-Hans = toki Sonko (sitelen sin)
+language-name-zh-Hant = toki Sonko (sitelen pi tenpo pini)
 language-name-tok = toki pona
+language-name-tr = toki Tuki
+language-name-el = toki Elena
+language-name-ru = toki Lusi
+language-name-uk = toki Ukawina
+language-name-he = toki Isale
+language-name-ar = toki Alapi
+language-name-hi = toki Insi
+language-name-bn = toki Panla
+language-name-th = toki Tawi
+language-name-ko = toki Anku

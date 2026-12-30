@@ -160,11 +160,13 @@ fn gasho_shows_a_subtask_as_any_session() {
 
 #[cfg(feature = "canary")]
 mod canary {
+    use gasho_gpui::attachment::base64_encode;
     use gpui::Modifiers;
 
     use super::super::super::Route;
+    use super::super::super::media_tests::{Shown, drawn_in, freed_since, ids, shown_in};
     use super::super::super::test_hub::ws_hub;
-    use super::super::super::tests::{connect_for_test, hub_event};
+    use super::super::super::tests::{bmp, connect_for_test, hub_event};
     use super::*;
 
     fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
@@ -418,6 +420,104 @@ mod canary {
         press(&root, cx, "subtask-panel-full");
         assert_eq!(open_session(&root, cx), "c2");
         assert!(!drawn(cx, "subtask-panel"));
+    }
+
+    // 4rtofl/Gasho.GPUI#1106: the same path in the two sessions on the screen.
+    #[test]
+    fn an_image_of_a_subtasks_reply_is_drawn_in_its_panel() {
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c2", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), &["file.get"]);
+        press(&root, cx, "subtask-open-c2");
+        root.update(cx, |root, cx| root.read_reply_image("docs/a.png", cx));
+        assert_eq!(next()["sessionId"], "s1");
+        page(
+            &root,
+            cx,
+            "c2",
+            json!([
+                text("u2", "user", "撮って"),
+                text("a2", "assistant", "![図](docs/a.png)")
+            ]),
+        );
+        let sent = next();
+        assert_eq!(
+            (&sent["sessionId"], &sent["path"]),
+            (&json!("c2"), &json!("docs/a.png"))
+        );
+
+        let image = json!({"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))});
+        let file = json!({"path": "docs/a.png", "size": 1, "mtime": 0, "writable": false, "image": image});
+        for (session, shown) in [("s1", false), ("c2", true)] {
+            let answer = json!({
+                "type": "file", "machine": "m1", "sessionId": session, "path": "docs/a.png", "file": file
+            });
+            event(&root, cx, answer);
+            assert_eq!(drawn(cx, "reply-image:docs/a.png"), shown, "{session}");
+        }
+        assert!(at(cx, "subtask-panel").contains(&at(cx, "reply-image:docs/a.png").center()));
+    }
+
+    // 4rtofl/Gasho.GPUI#1107: each conversation on the screen has its own pictures.
+    #[test]
+    fn a_subtask_put_away_frees_its_pictures_and_not_those_of_its_orchestrator() {
+        const KEY: &str = "/repo/docs/a.png";
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c2", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx, _next) = on_hub(&mut app, sessions, asked(), &["file.get"]);
+        let answer = |root: &Entity<Root>, cx: &mut VisualTestContext, session: &str| {
+            let image = json!({"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))});
+            let file = json!({"path": "docs/a.png", "size": 1, "mtime": 0, "writable": false, "image": image});
+            let answer = json!({
+                "type": "file", "machine": "m1", "sessionId": session, "path": "docs/a.png", "file": file
+            });
+            event(root, cx, answer);
+        };
+        let read_beside = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            press(root, cx, "subtask-open-c2");
+            let reply = text("a2", "assistant", "![図](docs/a.png)");
+            page(root, cx, "c2", json!([text("u2", "user", "撮って"), reply]));
+        };
+        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| -> Vec<Shown> {
+            root.read_with(cx, |root, _| {
+                root.details().map(|detail| shown_in(detail, KEY)).collect()
+            })
+        };
+
+        root.update(cx, |root, cx| root.read_reply_image("docs/a.png", cx));
+        read_beside(&root, cx);
+        assert_eq!(shown(&root, cx), [Shown::Reading, Shown::Reading]);
+        answer(&root, cx, "c2");
+        assert_eq!(shown(&root, cx), [Shown::Reading, Shown::Drawn], "that was of c2");
+        answer(&root, cx, "s1");
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Drawn]);
+        let pictures: Vec<_> = root.read_with(cx, |root, _| {
+            root.details().map(|detail| drawn_in(detail, KEY)).collect()
+        });
+        let beside = ids(&[&pictures[1]]);
+        assert_eq!(freed_since(), []);
+
+        root.update(cx, |root, cx| root.close_panel(cx));
+        settle(&root, cx);
+        assert_eq!(freed_since(), beside);
+        assert_eq!(shown(&root, cx), [Shown::Drawn]);
+        assert!(pictures[0].strong_count() > 0);
+
+        // Put away while its image is read, and open again: the answer goes to the one open now.
+        read_beside(&root, cx);
+        root.update(cx, |root, cx| root.close_panel(cx));
+        settle(&root, cx);
+        read_beside(&root, cx);
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Reading]);
+        answer(&root, cx, "c2");
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Drawn]);
+        assert_eq!(freed_since(), []);
     }
 
     // 完了の条件 6.

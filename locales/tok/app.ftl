@@ -80,7 +80,7 @@ app-update-not-put = mi ken ala ante tawa nanpa { $version }. tan ni la mi open 
 # Goes back to the home.
 app-home = tomo
 app-worktree-not-listed = worktree ni li lon ala poka.
-app-worktree-empty = worktree ni la tenpo pali li lon ala. “＋” lon poka pi lipu lili li open e tenpo pali sin. nena pi toki pini li open sin e toki pini.
+app-worktree-empty = worktree ni la tenpo pali li lon ala. “+” lon poka pi lipu lili li open e tenpo pali sin. nena pi toki pini li open sin e toki pini.
 app-worktree-empty-without-tabs = worktree ni la tenpo pali li lon ala. o open e tenpo pali sin, anu o open sin e toki pini kepeken nena pi toki pini lon linja sewi.
 app-worktree-of-registered = ni li worktree pi poki pali pi jo sina. ona li lon kulupu git la ona li lon poka.
 app-worktree-of-registered-named = ni li worktree pi poki pali { $repo } pi jo sina. ona li lon kulupu git la ona li lon poka.
@@ -212,6 +212,8 @@ app-agent-logged-out = sina lon ala insa
 app-agent-unknown = mi ken ala lukin e ona
 app-agy-missing = mi lukin ala e agy (o pana e ona tawa PATH, anu o toki e nasin ona lon GASHO_AGY_BIN)
 app-agy-hub-outdated = sina sin e ilo lawa Gasho tawa { $version } la sina ken kepeken e ona
+app-ref-open = open
+app-ref-draft = pini ala
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
@@ -347,6 +349,8 @@ app-ws-closed-why = ilo gasho-hub li pini e linja ({ $code }: { $reason })
 app-ws-cut = linja tawa ilo gasho-hub li pakala
 app-ws-kind = mi ken ala awen e linja pi nasin ni
 app-ws-address = mi lukin ala e ma pi { $host }
+app-ws-full = mi ken ala pana, tan ni: toki mute li awen tawa ilo gasho-hub
+app-ws-too-large = mi ken ala pana, tan ni: toki li suli mute
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

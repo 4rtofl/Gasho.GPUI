@@ -45,6 +45,7 @@ tabs-home = tomo
 tabs-session-account = nimi jan pi tenpo pali ni (ona li nanpa wan ala)
 # { $model }: the model asked for through an API key.
 tabs-session-api = linja API pi tenpo pali ni ({ $model })
+tabs-header-account = nimi jan: { $account }
 tabs-files = lipu
 tabs-files-tip = o open e lipu pi tenpo pali ni
 # { $ago }: how long ago, such as 3 hours ago.
@@ -58,9 +59,12 @@ tabs-repos = poki pali mute…
 tabs-repos-tip = o wile e poki pali, o open e ona lon ilo GitHub
 # Over the list of them.
 tabs-repos-count = poki pali ({ $count })
+tabs-repo-on-github = o open lon ilo GitHub
 tabs-repo-without-github = GitHub ala
 tabs-repo-without-github-tip = ilo GitHub (origin) li lon ala
 tabs-branches = palisa…
 tabs-branches-tip = o open e sitelen palisa, o ante e poki pali
 tabs-branch-tip = o open e sitelen palisa
 tabs-branch-on-github = o open lon ilo GitHub
+tabs-island-more = supa pi ilo sin
+tabs-island-close = o lili e sewi

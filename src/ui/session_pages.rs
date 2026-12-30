@@ -27,8 +27,8 @@ use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
-    rgba,
+    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, TouchPhase, Window, anchored, deferred, div, point,
+    prelude::*, px, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -47,6 +47,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
+use super::reading;
 use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
@@ -64,8 +65,8 @@ const MOVED: Duration = Duration::from_millis(500);
 /// How far a swipe goes sideways to flip a page (gasho-web's `SWIPE_PX`, a finger's on a phone), more than twice as far
 /// as it goes up or down.
 const SWIPE_PX: f32 = 60.;
-/// The trackpad's scrolls this close one after the other are one swipe: the OS (X11's, Windows', most of Wayland's) does
-/// not tell when the fingers are lifted, and its momentum goes on with the swipe.
+/// The trackpad's scrolls this close one after the other are one swipe unless a new gesture explicitly starts
+/// (`TouchPhase::Started`): X11 and web only send `Moved`, and touch momentum goes on with the swipe after `Ended`.
 const SWIPE_GAP: Duration = Duration::from_millis(200);
 
 /// What the trackpad has scrolled over the page in a swipe: a page flipped, the rest of it flips no more.
@@ -75,6 +76,8 @@ struct Swipe {
     y: f32,
     last: Instant,
     flipped: bool,
+    /// Between `TouchPhase::Started` and `Ended`/`Cancelled`: pausing without lifting fingers stays in the same swipe.
+    active: bool,
 }
 
 /// Where the pages of the open conversation are.
@@ -358,15 +361,25 @@ impl Paging {
     }
 
     /// The trackpad went `by` over the page at `now`: the way to flip the pages, once a swipe goes far enough sideways.
-    fn swiped(&mut self, by: Point<Pixels>, now: Instant) -> Option<isize> {
+    fn swiped(&mut self, by: Point<Pixels>, phase: TouchPhase, now: Instant) -> Option<isize> {
+        if phase == TouchPhase::Cancelled {
+            self.swipe = None;
+            return None;
+        }
         let mut swipe = (self.swipe)
-            .filter(|swipe| now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            .filter(|swipe| {
+                phase != TouchPhase::Started && (swipe.active || now.saturating_duration_since(swipe.last) < SWIPE_GAP)
+            })
             .unwrap_or(Swipe {
                 x: 0.,
                 y: 0.,
                 last: now,
                 flipped: false,
+                active: false,
             });
+        if phase == TouchPhase::Started {
+            swipe.active = true;
+        }
         swipe.x += f32::from(by.x);
         swipe.y += f32::from(by.y);
         swipe.last = now;
@@ -374,6 +387,9 @@ impl Paging {
             // Moved to the right, as a finger on gasho-web's page: the page before.
             .then_some(if swipe.x > 0. { -1 } else { 1 });
         swipe.flipped |= step.is_some();
+        if phase == TouchPhase::Ended {
+            swipe.active = false;
+        }
         self.swipe = Some(swipe);
         step
     }
@@ -785,7 +801,8 @@ impl Root {
     pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen {
             let placeholder = live.prompt_placeholder();
-            self.inputs[INPUT].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+            self.message_box(cx)
+                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         }
     }
 
@@ -862,7 +879,7 @@ impl Root {
 
     /// Whether nothing is written in the message box, nor being converted by the IME.
     fn nothing_written(&self, cx: &gpui::App) -> bool {
-        let input = self.inputs[INPUT].read(cx);
+        let input = self.message_box(cx).read(cx);
         input.text().is_empty() && !input.is_composing()
     }
 
@@ -1005,7 +1022,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let Some(step) = detail.paging.swiped(by, now) else {
+        let Some(step) = detail.paging.swiped(by, event.touch_phase, now) else {
             return;
         };
         if let Some(to) = detail.paging.current(count).checked_add_signed(step) {
@@ -1015,7 +1032,7 @@ impl Root {
 
     pub(super) fn flip_page(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) -> bool {
         let in_box = self.focus(INPUT, cx).is_focused(window);
-        if in_box && !self.inputs[INPUT].read(cx).text().is_empty() {
+        if in_box && !self.message_box(cx).read(cx).text().is_empty() {
             return false;
         }
         let Some((live, count, _)) = self.live_pages() else {
@@ -1082,8 +1099,7 @@ fn no_page(detail: &Detail, online: bool) -> NoPage {
 fn page_key(event: &KeyDownEvent) -> Option<isize> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
-        "left" => Some(-1),
-        "right" => Some(1),
+        key @ ("left" | "right") => Some(reading::step(key)),
         _ => None,
     }
 }
@@ -1119,6 +1135,7 @@ pub(super) fn render(
     wide: bool,
     layer: Option<&Slots>,
     ends: &ConversationEnds,
+    covered: f32,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1223,7 +1240,7 @@ pub(super) fn render(
                     div()
                         .debug_selector(|| "page-body".into())
                         .w_full()
-                        .pt_6()
+                        .pt(px(24. + covered))
                         .pb(px(PAGE_END + under))
                         .child(body)
                         .children(end),
@@ -2535,7 +2552,7 @@ fn used_by(u: &SkillUse, clock: &Clock) -> String {
         SkillBy::Claude => "turns-skill-by-claude",
     });
     match timestamp(u.ts.as_deref(), clock) {
-        Some(at) => format!("{at} · {by}"),
+        Some(at) => i18n::in_a_row([at.as_str(), &by]),
         None => by.into(),
     }
 }
@@ -3907,9 +3924,20 @@ mod layer_tests {
     }
 
     fn swipe(cx: &mut VisualTestContext, at: Point<Pixels>, delta: ScrollDelta, modifiers: Modifiers) {
+        swipe_phase(cx, at, delta, TouchPhase::Moved, modifiers);
+    }
+
+    fn swipe_phase(
+        cx: &mut VisualTestContext,
+        at: Point<Pixels>,
+        delta: ScrollDelta,
+        touch_phase: TouchPhase,
+        modifiers: Modifiers,
+    ) {
         cx.simulate_event(ScrollEvent {
             position: at,
             delta,
+            touch_phase,
             modifiers,
             ..Default::default()
         });
@@ -4167,6 +4195,107 @@ mod layer_tests {
         assert_eq!(page_now(&root, cx), 0, "by lines");
     }
 
+    // 4rtofl/Gasho.Epic#1988: when a platform marks a new gesture with `TouchPhase::Started`, it flips immediately even
+    // while momentum from the previous swipe is still arriving within `SWIPE_GAP` (both in the same direction and the
+    // opposite); pausing mid-gesture without lifting fingers (`Started`..`Ended`) and post-lift momentum (`Moved` after
+    // `Ended`) flip no second page; `Cancelled` and `Started` reset partial gestures.
+    #[test]
+    fn a_new_swipe_started_during_momentum_flips_without_waiting_for_the_gap() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = swiping(&mut app);
+        root.update(cx, |root, cx| {
+            let transcript = &mut root.detail_mut().unwrap().transcript;
+            transcript.turns = Some(
+                serde_json::from_value(json!([
+                    {"index": 0, "uuid": "e0", "prompt": "最初"},
+                    {"index": 50, "uuid": "e50", "prompt": "次"},
+                    {"index": 105, "uuid": "e105", "prompt": "最新"}
+                ]))
+                .unwrap(),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let page_at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(3))
+        };
+        let page = cx.debug_bounds("session-page").expect("the page");
+        let at = point(page.left() + px(4.), page.center().y);
+        let tick = Duration::from_millis(16);
+
+        assert_eq!(page_at(&root, cx), 2);
+        swipe_phase(cx, at, pixels(30., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 1, "first swipe flips back 2 -> 1");
+
+        // Pausing longer than SWIPE_GAP without lifting fingers stays in the same swipe and does not flip again.
+        cx.executor().advance_clock(SWIPE_GAP + Duration::from_millis(50));
+        swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 1, "pause mid-gesture does not re-flip");
+
+        // Finger lifts and post-fling momentum continues within SWIPE_GAP: no extra flip.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(15., 0.), TouchPhase::Ended, Modifiers::none());
+        for _ in 0..3 {
+            cx.executor().advance_clock(tick);
+            swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        }
+        assert_eq!(page_at(&root, cx), 1, "momentum stays with the first swipe");
+
+        // A new gesture in the SAME direction interrupts momentum (zero-delta Ended, then zero-delta Started) and flips
+        // 1 -> 0 without waiting SWIPE_GAP.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(65., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 0, "same-direction Started flips 1 -> 0 immediately");
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+
+        // Immediately flipping in the opposite direction works without waiting SWIPE_GAP.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-30., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(
+            page_at(&root, cx),
+            1,
+            "opposite-direction Started flips 0 -> 1 immediately"
+        );
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+
+        // Single-event fast Started swipe flips, and its tail does not re-flip.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(-65., 0.), TouchPhase::Started, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "single-event Started swipe flips 1 -> 2");
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(80., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "tail of the same swipe does not flip again");
+
+        // Cancelled clears an in-progress gesture so subsequent Moved does not accumulate with it.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(40., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Cancelled, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Moved, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "Cancelled resets partial gesture");
+
+        // Two short separate gestures within SWIPE_GAP do not accumulate across Started.
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(40., 0.), TouchPhase::Started, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(0., 0.), TouchPhase::Ended, Modifiers::none());
+        cx.executor().advance_clock(tick);
+        swipe_phase(cx, at, pixels(35., 0.), TouchPhase::Started, Modifiers::none());
+        assert_eq!(page_at(&root, cx), 2, "separate short gestures reset at Started");
+    }
+
     // Over a box that scrolls sideways (a code block's), the swipe is the box's, as gasho-web on a desktop, whose pages
     // a trackpad does not flip; and a swipe sideways does not scroll the page down (`restrict_scroll_to_axis`).
     #[test]
@@ -4207,12 +4336,12 @@ mod layer_tests {
         assert_eq!(cur(&root, cx), 1, "a modifier held");
 
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("a", cx))
+            root.message_box(cx).update(cx, |input, cx| input.set_text("a", cx))
         });
         cx.simulate_keystrokes("left");
         assert_eq!(cur(&root, cx), 1, "the box moves its cursor");
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("", cx));
             let file = gasho_gpui::attachment::IncomingFile {
                 name: "a.txt".into(),
                 mime: Some("text/plain".into()),
@@ -4313,9 +4442,9 @@ mod layer_tests {
         assert!(cx.debug_bounds("turn-gap-1").is_none());
     }
 
-    /// The ids of the moving parts the window laid out over it, but the conversation's.
-    fn over_root(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-        root.read_with(cx, |root, cx| root.parts.over_root.read(cx).laid_out_ids())
+    /// The ids of the moving parts the message box laid out over it.
+    fn over_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.over_composer.read(cx).laid_out_ids())
     }
 
     #[test]
@@ -4323,7 +4452,7 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         let pulsing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            over_root(root, cx)
+            over_the_box(root, cx)
                 .iter()
                 .filter(|id| id.starts_with("tick-mark"))
                 .count()
@@ -4491,9 +4620,11 @@ mod layer_tests {
         change(cx, &|live| live.detail.as_mut().unwrap().error = None);
 
         root.update(cx, |root, cx| {
-            root.sending_inputs
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(Sending::for_test(("m1", "s1"), "r1", "直して"));
-            root.clear_inflight_inputs();
+            root.clear_inflight_inputs(cx);
             cx.notify();
         });
         assert!(over(cx, "bubble-unsent"));
@@ -4518,7 +4649,7 @@ mod layer_tests {
         let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned())
         };
         assert_eq!(placeholder(&root, cx), "割り込んで指示する");
         root.update(cx, |root, cx| root.go_page(0, cx));
@@ -4550,7 +4681,7 @@ mod layer_tests {
         let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned())
         };
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
@@ -4635,7 +4766,7 @@ mod layer_tests {
         // It is the work going on: what is sent now goes to it.
         assert!(!sends_new_page(&root, cx));
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned()),
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned()),
             "割り込んで指示する"
         );
         // Not among what waits, as it shows as its page.
@@ -4682,8 +4813,10 @@ mod layer_tests {
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| root.go_page(0, cx));
         cx.run_until_parked();
-        root.update(cx, |root, _| {
-            root.sending_inputs
+        root.update(cx, |root, cx| {
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(super::super::Sending::for_test(("m1", "s1"), "r1", "それと"));
         });
         send(&root, cx, "r1", "それと", false);

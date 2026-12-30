@@ -13,14 +13,16 @@
 //!
 //! Whether the window is drawn so is decided in [`shown`] alone: on Windows, always; elsewhere, only for a look at it.
 
-#[cfg(test)]
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
+use std::rc::Rc;
+
 use gpui::{
-    App, Bounds, Canvas, Div, Global, Hitbox, HitboxBehavior, Pixels, Rgba, ScrollHandle, Window, WindowControlArea,
-    canvas, div, point, prelude::*, px,
+    App, Bounds, Canvas, DispatchPhase, Div, Global, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle, Window, WindowControlArea, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::anim::{HoverColorsExt, mix_oklab};
@@ -79,6 +81,12 @@ fn decide(windows: bool, variable: Option<&OsStr>) -> bool {
     windows || variable == Some(OsStr::new("1"))
 }
 
+/// Whether the window is dragged by places of the app's: with the app's titlebar, and on macOS, whose own is hidden
+/// too ([`super::traffic_lights`]) while the window is not in full screen.
+pub(super) fn places() -> bool {
+    shown() || super::traffic_lights::over_window()
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_SHOWN: Cell<bool> = const { Cell::new(false) };
@@ -98,6 +106,8 @@ struct Places {
     drags: BTreeMap<&'static str, Vec<Hitbox>>,
     /// What the page being laid out tells of itself, until its [`top`] takes it.
     page: PageTold,
+    /// Whether the mouse is held since it was pressed on one of them, on macOS, the window not moved yet.
+    held: Rc<Cell<bool>>,
 }
 
 impl Global for Places {}
@@ -122,10 +132,11 @@ impl PageTold {
     }
 }
 
-/// `el` is where the window is dragged, a double click maximizing or restoring it (Windows' `HTCAPTION`), while the
-/// window has the app's titlebar. What lies over it and is pressed holds the mouse from it ([`holds`]).
+/// `el` is where the window is dragged, a double click maximizing or restoring it (Windows' `HTCAPTION`; on macOS, what
+/// it is set to do), while the window has the app's titlebar. What lies over it and is pressed holds the mouse from it
+/// ([`holds`]).
 pub(super) fn drags(el: Div, selector: &'static str) -> Div {
-    if shown() {
+    if places() {
         el.debug_selector(move || selector.into())
             .child(place(selector, |bounds, _, _| vec![bounds]))
     } else {
@@ -155,17 +166,29 @@ fn place(
 /// Tells gpui every place the window is dragged by. [`super::parts::Shell`] draws it, on every frame: gpui (0.3.0) keeps
 /// the hitboxes of a view it draws from its cache, but not that the window is dragged by them, so that an element's own
 /// `window_control_area` is lost in the frames that [`super::Root`] is drawn so in.
+///
+/// macOS takes no such place from gpui (0.3.0: its `on_hit_test_window_control` does nothing). There the app moves the
+/// window itself, once the mouse pressed on one of them is moved, and tells a double click on one as the titlebar's.
 pub(super) fn tell() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, (), window, cx| {
             #[cfg(all(test, target_os = "linux"))]
             told::new_frame();
-            let places = cx.try_global::<Places>();
-            for hitbox in places.into_iter().flat_map(|places| places.drags.values().flatten()) {
+            let windows = shown();
+            let Some(places) = cx.try_global::<Places>() else {
+                return;
+            };
+            let drags: Vec<Hitbox> = places.drags.values().flatten().cloned().collect();
+            for hitbox in &drags {
                 #[cfg(all(test, target_os = "linux"))]
                 told::tell(hitbox);
-                window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox.clone());
+                if windows {
+                    window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox.clone());
+                }
+            }
+            if !windows {
+                follow(drags, places.held.clone(), window);
             }
         },
     )
@@ -173,9 +196,56 @@ pub(super) fn tell() -> impl IntoElement {
     .size_0()
 }
 
+/// Moves the window once the left button, pressed on one of `drags`, is held and moved, and tells macOS a double click
+/// on one of them as its titlebar's. What is pressed there itself is over them, or left out of them.
+fn follow(drags: Vec<Hitbox>, held: Rc<Cell<bool>>, window: &mut Window) {
+    let pressed = held.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        // As gpui finds the place under the pointer for Windows: through what lies over it and keeps only the hover
+        // for itself, and not through what holds the mouse ([`holds`]).
+        let over = drags.iter().any(|hitbox| hitbox.should_handle_scroll(window));
+        pressed.set(over && event.click_count == 1);
+        if over && event.click_count == 2 {
+            double_click(window);
+        }
+    });
+    let moved = held.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        if moved.replace(false) && event.pressed_button == Some(MouseButton::Left) {
+            start_move(window);
+        }
+    });
+    window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| held.set(false));
+}
+
+/// Starts the window's move with the mouse held. A test's window has none (gpui's panics): it is counted.
+#[cfg_attr(test, allow(unused_variables))]
+fn start_move(window: &Window) {
+    #[cfg(all(test, target_os = "linux"))]
+    told::moved();
+    #[cfg(not(test))]
+    window.start_window_move();
+}
+
+/// A double click on the titlebar, which macOS answers as it is set to: it zooms the window, minimizes it or does
+/// nothing.
+#[cfg_attr(test, allow(unused_variables))]
+fn double_click(window: &Window) {
+    #[cfg(all(test, target_os = "linux"))]
+    told::double_clicked();
+    #[cfg(not(test))]
+    window.titlebar_double_click();
+}
+
 /// Another page is about to be laid out: what was told of one with no [`top`] after it, as a dialog's, is not of it.
 pub(super) fn new_page(cx: &mut App) {
-    if shown() {
+    if places() {
         cx.default_global::<Places>().page = PageTold::default();
     }
 }
@@ -202,7 +272,7 @@ pub(super) fn words() -> Div {
 }
 
 fn telling(tell: impl Fn(&mut PageTold, &[Bounds<Pixels>]) + 'static) -> Div {
-    if !shown() {
+    if !places() {
         return div();
     }
     div()
@@ -229,7 +299,7 @@ fn same(inside: &Bounds<Pixels>, outside: &Bounds<Pixels>) -> bool {
 /// The top of the page it lies over, as high as the window's buttons, `beside` narrower at its right for what lies beside
 /// the page: the window is dragged by what the page tells is empty in it. Drawn after the page.
 pub(super) fn top(name: &'static str, beside: f32) -> Option<impl IntoElement> {
-    shown().then(|| {
+    places().then(|| {
         place(name, |bounds, window, cx| {
             let told = std::mem::take(&mut cx.default_global::<Places>().page);
             // A narrow window has its top bar.
@@ -294,7 +364,7 @@ fn around(room: Bounds<Pixels>, held: &Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
 /// `el`, over a place the window is dragged by ([`drags`]), keeps the mouse for itself while the window has the app's
 /// titlebar: the hitboxes gpui finds for Windows stop at it, and a press on it is not taken for one on the titlebar.
 pub(super) fn holds<E: InteractiveElement>(el: E) -> E {
-    if shown() { el.occlude() } else { el }
+    if places() { el.occlude() } else { el }
 }
 
 /// The three buttons, `height` high, the window `maximized` or not: gpui's [`WindowControlArea`]s, which Windows
@@ -563,7 +633,7 @@ mod tests {
 /// is told while a frame is painted and those under the pointer, and lets nothing else ask it.
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod told {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::{CursorStyle, Hitbox, Modifiers, Pixels, Point, VisualTestContext, point, px};
 
@@ -572,6 +642,27 @@ pub(super) mod told {
     thread_local! {
         /// What was told in the frame painted last.
         static TOLD: RefCell<Vec<Hitbox>> = const { RefCell::new(Vec::new()) };
+        /// How many times the window began to move, and a double click was told as the titlebar's, on macOS.
+        static MOVES: Cell<usize> = const { Cell::new(0) };
+        static DOUBLE_CLICKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn moved() {
+        MOVES.set(MOVES.get() + 1);
+    }
+
+    pub(super) fn double_clicked() {
+        DOUBLE_CLICKS.set(DOUBLE_CLICKS.get() + 1);
+    }
+
+    /// How many times the window began to move by the app, as it does on macOS.
+    pub(in super::super) fn moves() -> usize {
+        MOVES.get()
+    }
+
+    /// How many double clicks were told as the titlebar's, on macOS.
+    pub(in super::super) fn double_clicks() -> usize {
+        DOUBLE_CLICKS.get()
     }
 
     /// Another frame is painted, with nothing told yet.
@@ -599,7 +690,12 @@ pub(super) mod told {
     /// looked at the window is dragged. In none of them is anything pressed or typed in, which shows a pointer of its
     /// own.
     pub(in super::super) fn sweep(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> usize {
-        let mut dragged = 0;
+        swept(cx, left, right).0
+    }
+
+    /// [`sweep`], and in how many of the places something is pressed or typed in.
+    pub(in super::super) fn swept(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> (usize, usize) {
+        let (mut dragged, mut pressed) = (0, 0);
         for y in [4., 20., 34.] {
             let mut at = point(left + px(4.), px(y));
             while at.x < right {
@@ -607,11 +703,13 @@ pub(super) mod told {
                 if under_pointer(cx) {
                     assert_eq!(cursor, CursorStyle::Arrow, "what is pressed at {at:?} drags the window");
                     dragged += 1;
+                } else if cursor != CursorStyle::Arrow {
+                    pressed += 1;
                 }
                 at.x += px(16.);
             }
         }
-        dragged
+        (dragged, pressed)
     }
 }
 
@@ -869,6 +967,38 @@ mod window_tests {
         assert!(told::at(cx, empty), "right of the tabs");
     }
 
+    // The sidebar is a view of its own: the window is dragged by its top in the frames that draw the sidebar and not
+    // [`Root`], and in those that draw what is beside it, the sidebar from gpui's cache.
+    #[test]
+    fn on_windows_the_window_is_dragged_by_the_sidebar_s_top_whichever_of_them_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        for folded in [false, true] {
+            if folded {
+                root.update(cx, |root, cx| root.toggle_sidebar(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(800));
+                redraw(&root, cx);
+            }
+            let top = laid(cx, "sidebar-drag");
+            let at = point(top.center().x, top.top() + px(4.));
+            assert!(drags_in_a_cached_frame(&root, cx, at), "folded: {folded}");
+            let (sidebar, conversation) = root.read_with(cx, |root, _| {
+                (root.sidebar_view.entity_id(), root.parts.conversation.entity_id())
+            });
+            for view in [sidebar, conversation] {
+                let (view_drawn, root_drawn) = (drawn::times(view), drawn::times(root.entity_id()));
+                cx.update(|_, cx| cx.notify(view));
+                cx.run_until_parked();
+                assert!(drawn::times(view) > view_drawn, "a frame was drawn");
+                assert_eq!(drawn::times(root.entity_id()), root_drawn, "Root from the cache");
+                assert!(told::under_pointer(cx), "folded: {folded}");
+                let under = point(at.x, top.bottom() + px(30.));
+                assert!(!told::at(cx, under), "under its top");
+                assert!(told::at(cx, at));
+            }
+        }
+    }
+
     #[test]
     fn on_windows_nothing_pressed_in_the_tabs_row_drags_the_window() {
         let mut app = TestAppContext::single();
@@ -972,7 +1102,7 @@ mod window_tests {
     fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, panel: SidePanel) {
         root.update(cx, |root, cx| {
             root.panel = panel;
-            root.parts.redraw_dock(cx);
+            root.dock.update(cx, |_, cx| cx.notify());
         });
         redraw(root, cx);
     }
@@ -1194,9 +1324,14 @@ mod window_tests {
         go(&root, cx, Route::Home);
         let left = page_left(&root, cx);
         for down in [24., 120., 200.] {
-            root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-down))));
+            root.update(cx, |root, cx| {
+                root.home.read(cx).scroll.set_offset(point(px(0.), px(-down)))
+            });
             redraw(&root, cx);
-            assert_eq!(root.read_with(cx, |root, _| root.home_scroll.offset().y), px(-down));
+            assert_eq!(
+                root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y),
+                px(-down)
+            );
             assert!(
                 told::at(cx, point(left + px(8.), px(8.))),
                 "beside what it holds, {down} down"
@@ -1206,7 +1341,9 @@ mod window_tests {
         // Wide enough for the home, 1280 at most, to end before the window's buttons.
         cx.simulate_resize(size(px(2000.), px(300.)));
         redraw(&root, cx);
-        root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-24.))));
+        root.update(cx, |root, cx| {
+            root.home.read(cx).scroll.set_offset(point(px(0.), px(-24.)))
+        });
         redraw(&root, cx);
         let launch = laid(cx, "home-launch");
         let at = point(launch.center().x, px(HEIGHT - 4.));
@@ -1214,9 +1351,75 @@ mod window_tests {
         assert!(launch.right() < laid(cx, "window-controls").left(), "{launch:?}");
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
-        root.update(cx, |root, _| {
-            assert!(live(root).launcher_at(LaunchPlacement::Home).is_some(), "pressed");
+        root.update(cx, |root, cx| {
+            assert!(live(root).launcher_at(LaunchPlacement::Home, cx), "pressed");
         });
+    }
+
+    // A screen that is a view of its own is drawn after [`Root`], which holds only its place: what tells where the window
+    // is dragged is laid out after the screen all the same, and in the frames that draw the screen from the cache.
+    #[test]
+    fn on_windows_a_screen_of_its_own_is_dragged_by_what_is_empty_and_by_nothing_pressed_or_typed_in() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1100.);
+        // With something pressed on each.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            // Two, for the button of the first's accounts to be scrolled up to the window's top.
+            live.machines.list = ["m1", "m2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "name": id, "connected": true, "sessions": [],
+                        "canAutomations": true, "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}],
+                        "canManageAccounts": true, "agents": {"claude": {"status": "loggedIn"}},
+                    }))
+                    .unwrap()
+                })
+                .to_vec()
+                .into();
+            live.machines.received = true;
+            let run = super::super::automations::RunRow {
+                machine: "m1".into(),
+                run: serde_json::from_value(json!({
+                    "id": "p1", "automationId": "a1", "name": "ci-fix", "at": 0, "event": {"kind": "manual", "at": 0},
+                }))
+                .unwrap(),
+            };
+            root.automations
+                .update(cx, |automations, _| automations.page.runs = Some(vec![run]));
+        });
+        // Low, for all that each holds to be scrolled up to the window's top, however little it is.
+        cx.simulate_resize(size(px(1100.), px(120.)));
+        let mut seen = 0;
+        for (route, _) in screens() {
+            go(&root, cx, route.clone());
+            if root.read_with(cx, |root, _| root.screen_view().is_none()) {
+                continue;
+            }
+            seen += 1;
+            let left = page_left(&root, cx);
+            let empty = point(left + px(8.), px(8.));
+            assert!(told::at(cx, empty), "{route:?}");
+            assert!(drags_in_a_cached_frame(&root, cx, empty), "{route:?}, from the cache");
+            let mut pressed = 0;
+            for step in 0..24 {
+                // What each holds to be pressed is not as far down in Gasho as in Gasho Canary.
+                if step >= 6 && pressed > 0 {
+                    break;
+                }
+                pressed += told::swept(cx, left, px(1100.)).1;
+                cx.simulate_event(ScrollEvent {
+                    position: point(left + px(200.), px(60.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                    ..Default::default()
+                });
+                redraw(&root, cx);
+            }
+            assert!(pressed > 0, "{route:?}: something pressed came to the window's top");
+        }
+        assert!(seen > 0);
     }
 
     // What lies over the page keeps the mouse from what the window is dragged by.
@@ -1226,10 +1429,10 @@ mod window_tests {
         let (root, cx) = window(&mut app, true, 3, 1100.);
         go(&root, cx, Route::Home);
         let at = point(page_left(&root, cx) + px(8.), px(8.));
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
         assert!(!told::at(cx, at));
-        root.update(cx, |root, _| root.palette = None);
+        root.update(cx, |root, cx| root.drop_palette(cx));
         redraw(&root, cx);
         assert!(told::at(cx, at));
     }

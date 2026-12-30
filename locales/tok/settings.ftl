@@ -45,6 +45,9 @@ settings-theme-not-saved = mi ken ala awen e nasin kule. { $error }
 settings-theme-plugin-note = sina ken ante e nasin kule lon “lukin” pi nasin ilo.
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = nasin kule kule
+settings-island-header = o ante e sewi tawa Dynamic Island
+settings-island-header-description = sewi pi tenpo pali li kama Dynamic Island, li lon sewi pi toki. tenpo mute la ona li lili. luka sina li lon ona la ona li open. nasin ni li lon ilo ni taso.
+settings-island-header-not-saved = mi ken ala awen e nasin sewi. { $error }
 
 settings-text-size = suli pi sitelen toki
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
@@ -113,11 +116,11 @@ settings-defaults-words = jan ilo nanpa wan lawa sona Effort mani
 
 settings-default-agent = ni o jan ilo nanpa wan
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = “＋” li open e ilo Claude Code. jan ilo ante li kama nanpa wan la ni li lape. nasin ni li sama lon ilo ale.
-settings-default-agent-other = “＋” li open e ilo { $agent }. ilo pali li ken ala kepeken e ilo { $agent } la ilo Claude Code li open. sina lape e ni la ilo Claude Code li kama nanpa wan. nasin ni li sama lon ilo ale.
+settings-default-agent-claude = “+” li open e ilo Claude Code. jan ilo ante li kama nanpa wan la ni li lape. nasin ni li sama lon ilo ale.
+settings-default-agent-other = “+” li open e ilo { $agent }. ilo pali li ken ala kepeken e ilo { $agent } la ilo Claude Code li open. sina lape e ni la ilo Claude Code li kama nanpa wan. nasin ni li sama lon ilo ale.
 # Of the settings in a window of their own, where the agents' defaults are in one category.
 settings-defaults-agent = jan ilo nanpa wan
-settings-defaults-agent-description = “＋” li open e jan ilo ni. ilo pali li ken ala kepeken e ona la ilo Claude Code li open. nasin ni li sama lon ilo ale.
+settings-defaults-agent-description = “+” li open e jan ilo ni. ilo pali li ken ala kepeken e ona la ilo Claude Code li open. nasin ni li sama lon ilo ale.
 settings-defaults-claude-description = ni li lawa sona li Effort pi tenpo pali sin Claude Code (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). lawa sona li jo ala e Effort ni la mi kepeken e Effort poka. ona li open la poki sitelen li ken ante e nasin pi tenpo pali ona taso. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
 settings-defaults-pick-model = o wile e lawa sona
 settings-defaults-models = lawa sona { $agent }

@@ -741,11 +741,11 @@ mod tests {
         let (root, cx, next) = window(app, Route::Home, granted());
         click(cx, "screen-grant");
         let dialog = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!("connected")
                 };
-                match &live.dialog {
+                match live.dialog(cx) {
                     Some(Dialog::ScreenGrant(d)) => Some((d.device.clone(), d.level)),
                     _ => None,
                 }
@@ -1036,12 +1036,12 @@ mod tests {
         root: &Entity<Root>,
         cx: &mut VisualTestContext,
     ) -> Option<(&'static str, String, String, String)> {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("connected")
             };
-            match &live.dialog {
-                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
+            match live.dialog(cx) {
+                Some(Dialog::DeviceRename(d, _)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
                 Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
                 _ => None,
             }

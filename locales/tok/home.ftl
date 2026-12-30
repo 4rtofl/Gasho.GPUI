@@ -25,6 +25,7 @@ home-sent = wile pana
 home-tokens = nimi lili
 # Under the number of the sessions in a state, which: { $names } is two of them, { $count } how many more there are.
 home-names-more = { $names }, ante { $count }
+home-names-none = ala
 home-last-day = 24 h pini
 home-last-day-both = 24 h pini (ilo Claude Code en ilo Codex)
 home-last-day-subagents = 24 h pini (jan ilo lili li lon)
@@ -47,6 +48,7 @@ home-queued = pana kama { $count }
 home-session-tokens = nimi lili { $total }
 home-session-tokens-with = tenpo pali ni li kepeken e nimi lili ni (jan ilo lili li lon)
 home-session-tokens-without = tenpo pali ni li kepeken e nimi lili ni (jan ilo lili li lon ala)
+home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = wile ken
 home-needs-answer = wile sona
