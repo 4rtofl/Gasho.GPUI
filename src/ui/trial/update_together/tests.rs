@@ -602,5 +602,5 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
 
     // The screen takes clicks again.
     click(&root, cx, "devices-update-all");
-    assert!(root.read_with(cx, |root, cx| dialog_open(root, cx)));
+    assert!(root.read_with(cx, dialog_open));
 }
