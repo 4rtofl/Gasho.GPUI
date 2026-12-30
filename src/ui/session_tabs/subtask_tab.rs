@@ -46,18 +46,22 @@ pub(super) fn shown(machine: &MachineInfo, session: &SessionInfo, sort: &TabSort
     tabs
 }
 
-/// Where the page of a session goes once it is removed: to the tab after it as they show, else to the one before it.
-/// None when it is alone.
+/// Where the page of a session goes once it is removed: to its orchestrator's from a subtask whose tab is after that
+/// one's, else to the tab after it as they show, else to the one before it. None when it is alone.
 pub(in crate::ui) fn route_after_removal(root: &Root, machine: &str, session_id: &str, cx: &App) -> Option<Route> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
     let (machine, session) = live.machines.session(machine, session_id)?;
-    let tabs = shown(machine, session, root.tabs(cx));
-    let at = tabs.iter().position(|id| id == session_id)?;
-    let next = tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?))?;
+    let next = if let Some(orchestrator) = tab_before(machine, session) {
+        orchestrator.session_id.clone()
+    } else {
+        let tabs = shown(machine, session, root.tabs(cx));
+        let at = tabs.iter().position(|id| id == session_id)?;
+        tabs.get(at + 1).or_else(|| tabs.get(at.checked_sub(1)?))?.clone()
+    };
     Some(Route::Session {
         machine: machine.id.clone(),
-        session_id: next.clone(),
+        session_id: next,
     })
 }
