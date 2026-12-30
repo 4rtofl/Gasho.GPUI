@@ -69,13 +69,14 @@ pub(super) fn activity_heatmap(
     .into_any_element()
 }
 
-/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English, and whole
-/// in Arabic, which does not shorten them.
+/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English, of more in
+/// some languages, and whole in Arabic, which does not shorten them and joins its letters.
 pub(super) fn label_width() -> f32 {
-    match dates::weekdays().iter().map(|name| name.chars().count()).max() {
-        Some(1) => 20.,
-        Some(..=3) => 30.,
-        _ => 44.,
+    let letters = dates::weekdays().iter().map(|name| name.chars().count()).max();
+    match letters {
+        None | Some(0 | 1) => 20.,
+        Some(4..) if i18n::reads_right_to_left() => 44.,
+        Some(letters) => 30. + 6. * letters.saturating_sub(3) as f32,
     }
 }
 

@@ -27,6 +27,8 @@ reactions-never-ran = עדיין לא
 reactions-new = יצירת Reaction
 # The groups, and the badges of the automations: 停止中 is one paused.
 reactions-group-draft = טיוטות
+reactions-group-enabled = פעילים
+reactions-group-paused = מושהים
 reactions-enabled = פעיל
 reactions-paused = מושהה
 reactions-none-yet = אין עדיין Reactions

@@ -81,4 +81,6 @@ time-year-month = { "\u200F" }{ $month } { $year }
 time-year-month-day = { "\u200F" }{ $day } { $month } { $year }
 time-year-month-day-weekday = { "\u200F" }{ $weekday }، { $day } { $month } { $year }
 # { $date } is time-month-day, and { $time } such as 9:05.
+time-month-day-figures = { "\u200F" }{ "\u2066" }{ $day }/{ $month }{ "\u2069" }
+time-year-month-day-figures = { "\u200F" }{ "\u2066" }{ $day }/{ $month }/{ $year }{ "\u2069" }
 time-date-time = { "\u200F" }{ $date }، { $time }

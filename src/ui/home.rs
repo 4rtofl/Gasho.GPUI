@@ -1233,7 +1233,10 @@ fn session_card(
                         div()
                             .when(tokens.is_none(), |b| b.ml_auto())
                             .tabular_nums()
-                            .child(format!("${cost:.2}")),
+                            .child(i18n::text_with(
+                                "home-cost",
+                                [("cost", i18n::decimal(&format!("{cost:.2}")).into())],
+                            )),
                     )
                 }),
         );
@@ -1601,6 +1604,12 @@ fn render_notifications(
     /// What egpui draws round the heading, with the bell, and round each button.
     const BELL: f32 = 8. + 14. + 8.;
     const BUTTON: f32 = 10.;
+    // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
+    const ACTIONS_GAP: f32 = 2.;
+    /// What a card has beside its title and its time: its border and padding, the icon, the × and the gaps.
+    const CARD: f32 = 2. + 24. + 24. + 8. + 18. + 8.;
+    // Gasho, in Japanese alone, is laid out as it was.
+    let languages = gasho_gpui::trial::LANGUAGES.len() > 1;
     let items = unread
         .iter()
         .map(|n| {
@@ -1613,9 +1622,16 @@ fn render_notifications(
             // As the browser lays out a paragraph (`white-space: normal`): its line breaks and runs of spaces are one
             // space, so that two lines are cut of the whole.
             let body = n.body.as_deref().map(collapse_spaces).unwrap_or_default();
+            let time = relative_time(n.at, now);
+            // egpui cuts the title, never the time: a long time (“för 17 minuter sedan”) goes before the body instead.
+            if languages && width - CARD - text_width(&time, 10., FontWeight::NORMAL, window) < 56. {
+                let parts = [time, body].into_iter().filter(|part| !part.is_empty());
+                let body = parts.collect::<Vec<_>>().join(&i18n::text("common-dot"));
+                return NotificationItem::new(n.id.clone(), notify::title_of(n), body).kind(kind);
+            }
             NotificationItem::new(n.id.clone(), notify::title_of(n), body)
                 .kind(kind)
-                .time(relative_time(n.at, now))
+                .time(time)
         })
         .collect();
     let [heading, spread, stacked, read_all, none] = [
@@ -1629,26 +1645,26 @@ fn render_notifications(
     let (before, after) = i18n::around("home-notifications-count", "count", []);
     let button = |text: &str| BUTTON + text_width(text, 11., FontWeight::NORMAL, window);
     let count = unread.len();
-    let mut taken = BELL
-        + text_width(
-            &format!("{heading}{before}{count}{after}"),
-            12.,
-            FontWeight::MEDIUM,
-            window,
-        );
     // The buttons egpui draws for as many.
+    let mut buttons = 0.;
     if count >= 1 {
-        taken += button(&read_all);
+        buttons += button(&read_all);
     }
     if count >= 2 {
-        taken += 12. + button(&spread).max(button(&stacked));
+        buttons += button(&spread).max(button(&stacked));
     }
-    // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading.
-    // Gasho, in Japanese alone, keeps it as it was.
-    let (heading, before) = if gasho_gpui::trial::LANGUAGES.len() > 1 && taken > width + 8. {
-        (SharedString::default(), before.trim_start().to_owned())
+    let gap = if count >= 2 { ACTIONS_GAP } else { 0. };
+    let too_wide = |heading: &str| {
+        languages && BELL + text_width(heading, 12., FontWeight::MEDIUM, window) + buttons + gap > width + 8.
+    };
+    // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading, and
+    // where that is too wide as well, the number goes without its brackets.
+    let (heading, before, after) = if !too_wide(&format!("{heading}{before}{count}{after}")) {
+        (heading, before, after)
+    } else if !too_wide(&format!("{}{count}{after}", before.trim_start())) {
+        (SharedString::default(), before.trim_start().to_owned(), after)
     } else {
-        (heading, before)
+        (SharedString::default(), String::new(), String::new())
     };
     let brackets = (SharedString::from(before), SharedString::from(after));
     let root = cx.entity().downgrade();
@@ -1704,8 +1720,7 @@ fn render_notifications(
             m.title_ellipsis = true;
             m.title_fills = false;
             m.focus_as_border = true;
-            // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
-            m.actions_gap = 2.;
+            m.actions_gap = ACTIONS_GAP;
             m.toggle_from = 2;
         })
         .colors(|c| {
