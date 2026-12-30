@@ -20,7 +20,7 @@ use super::super::theme::{
     builtin::BuiltinTheme,
 };
 use super::super::touch::set_for_test;
-use super::super::{INPUT, Pending, PendingState, Screen, SidePanel, now_ms, trial, ws};
+use super::super::{Pending, PendingState, Screen, SidePanel, now_ms, trial, ws};
 use super::tests::{bounds, browser, click, frame, on_page, open, redraw, state, tell, window};
 use super::*;
 
