@@ -501,17 +501,14 @@ impl Root {
                     overlay: true,
                 }
             } else {
-                self.dock_with(extra, room)
+                self.dock_in(extra, room)
             }
         })
     }
 
-    /// How a panel is laid out in `room`, beside what it opened from.
-    pub(super) fn dock_in(&self, room: f32, cx: &App) -> Dock {
-        self.dock_with(trial::panel_extra(self, self.dock.read(cx), cx), room)
-    }
-
-    fn dock_with(&self, extra: f32, room: f32) -> Dock {
+    /// How a panel, `extra` wider than it was given ([`trial::panel_extra`]), is laid out in `room`, beside what it
+    /// opened from.
+    pub(super) fn dock_in(&self, extra: f32, room: f32) -> Dock {
         Dock {
             width: self.panel_width_with(extra, room),
             overlay: panel_is_overlay(room),
