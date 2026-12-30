@@ -28,6 +28,8 @@ mod connection;
 #[cfg(all(test, target_os = "linux"))]
 mod connection_tests;
 mod conversation_pick;
+#[cfg(all(test, target_os = "linux"))]
+mod conversation_reads_tests;
 mod desktop_notices;
 mod detail;
 mod devices;
