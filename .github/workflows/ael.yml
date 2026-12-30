@@ -67,3 +67,8 @@ jobs:
       - name: Check main
         if: github.event_name == 'push'
         run: ael check --strict </dev/null
+
+      # Only in this trial: the whole check, as on main.
+      - name: Check the whole, as on main
+        if: always()
+        run: ael check --strict </dev/null

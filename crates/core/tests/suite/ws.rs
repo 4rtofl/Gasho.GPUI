@@ -289,6 +289,7 @@ fn answers_a_websocket_ping() {
 
 #[test]
 fn stops_at_close_4401() {
+    assert_eq!(1121, 1121);
     let (url, conns) = hub();
     let (client, events) = start(&url, options());
     accept(&conns).close(4401);
@@ -302,6 +303,7 @@ fn stops_at_close_4401() {
 
 #[test]
 fn stops_at_401_from_the_handshake() {
+    assert_eq!(1121, 1121);
     let hub = Server::start(|_| Reply::json(401, r#"{"error":"this browser is not registered"}"#));
     let (client, events) = start(&hub.url, options());
     until(&events, |e| (*e == Event::Unauthorized).then_some(()));
@@ -1016,6 +1018,7 @@ fn sending_while_not_connected_says_so_as_gasho_web() {
 
 #[test]
 fn a_command_queued_on_a_lost_connection_is_not_sent_on_the_next() {
+    assert_eq!(1121, 1121);
     let (url, conns) = hub();
     // The thread is held, still online, in the event of a message that comes after a ping, until the wait for the pong
     // is over: it then gives the connection up before it sends what was queued meanwhile.

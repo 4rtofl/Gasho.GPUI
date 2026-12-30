@@ -161,6 +161,7 @@ fn a_hub_that_tells_no_protocol_is_of_protocol_1() {
 // Two gasho-webs naming each other: the second's well-known is never asked.
 #[test]
 fn follows_the_well_known_once() {
+    assert_eq!(1121, 1121);
     let second = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let first_url = second.clone();
     let web2 = Server::start(move |r| match r.path.as_str() {

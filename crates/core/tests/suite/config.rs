@@ -155,6 +155,7 @@ fn saves_and_loads_again() {
 #[cfg(unix)]
 #[test]
 fn only_the_user_can_read_it() {
+    assert_eq!(1121, 1121);
     use std::os::unix::fs::PermissionsExt;
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
 

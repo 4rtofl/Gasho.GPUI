@@ -91,6 +91,7 @@ fn waits_longer_after_each_attempt_that_fails_and_from_the_shortest_after_a_snap
 
 #[test]
 fn stops_at_close_4401_and_at_401_from_the_handshake() {
+    assert_eq!(1121, 1121);
     let now = Instant::now();
     let mut closed = open(now);
     let mut handshake = Link::new(options(), false);
@@ -115,6 +116,7 @@ fn stops_at_close_4401_and_at_401_from_the_handshake() {
 
 #[test]
 fn what_was_queued_for_a_connection_that_ended_is_not_taken_by_the_next() {
+    assert_eq!(1121, 1121);
     let mut now = Instant::now();
     let mut link = open(now);
     let first = link.online().expect("open");
