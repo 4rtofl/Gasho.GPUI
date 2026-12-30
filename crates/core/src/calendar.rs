@@ -5,6 +5,8 @@
 //! The dates and the clock of a moment, by arithmetic alone: the offset from UTC is given, which
 //! `local_time` asks the system for.
 
+use crate::state::Machines;
+
 /// The day of the week of a number of days since 1970-01-01, from Sunday (0).
 pub fn weekday(day: i64) -> usize {
     // 1970-01-01 was a Thursday.
