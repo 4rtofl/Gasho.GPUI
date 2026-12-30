@@ -801,6 +801,7 @@ pub(super) fn wave(ui: &Ui, slider: WaveSlider) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::{self, BACKGROUND, builtin::BuiltinTheme, is_light};
 
     #[test]
     fn a_value_is_rolled_only_where_it_is_written_as_it_is() {
@@ -818,6 +819,48 @@ mod tests {
         assert!(!Palette::of(Theme::Paper).dark && !Palette::of(Theme::Rose).dark);
         assert_eq!(Palette::of(Theme::Ink).tone(Tone::Success), rgb(0x34d399).into());
         assert_eq!(Palette::of(Theme::Paper).tone(Tone::Danger), rgb(0xb91c1c).into());
+    }
+
+    /// WCAG 2.1's contrast of `text` on `ground`.
+    fn contrast(text: Hsla, ground: Hsla) -> f32 {
+        let light = |color: Hsla| {
+            let color = gpui::Rgba::from(color);
+            let line = |part: f32| match part {
+                0.04045.. => ((part + 0.055) / 1.055).powf(2.4),
+                _ => part / 12.92,
+            };
+            0.2126 * line(color.r) + 0.7152 * line(color.g) + 0.0722 * line(color.b) + 0.05
+        };
+        let (text, ground) = (light(text), light(ground));
+        text.max(ground) / text.min(ground)
+    }
+
+    #[test]
+    fn the_colors_of_the_screen_are_read_in_each_theme_of_the_settings() {
+        let ink = Palette::of(Theme::Ink);
+        let own = Palette::of_the_screen();
+        for (own, ink) in [
+            (own.ground, ink.ground),
+            (own.ink, ink.ink),
+            (own.soft, ink.soft),
+            (own.accent, ink.accent),
+            (own.line, ink.line),
+            (own.fill, ink.fill),
+        ] {
+            assert_eq!(own, ink, "Gasho's own are those a card always had");
+        }
+        for theme in BuiltinTheme::ALL {
+            theme::set(&theme.values());
+            let own = Palette::of_the_screen();
+            assert_eq!(own.ground, BACKGROUND().into());
+            assert_eq!(own.dark, !is_light(), "{theme:?}");
+            let tones = [Tone::Neutral, Tone::Accent, Tone::Success, Tone::Warning, Tone::Danger];
+            for text in tones.map(|tone| own.tone(tone)) {
+                let ratio = contrast(text, own.ground);
+                assert!(ratio >= 4.5, "{theme:?}: {ratio:.2}");
+            }
+            assert!(contrast(own.soft, own.ground) >= 4.5, "{theme:?}");
+        }
     }
 
     #[test]

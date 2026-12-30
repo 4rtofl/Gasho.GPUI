@@ -52,7 +52,7 @@ g2rusl-pr-missing = PR が見つかりません。
 g2rusl-pr-unread = PR の今の状態を読めません。{ $why }
 g2rusl-pr-failed = PR の今の状態を読めませんでした。1 分後にもう一度読みます。
 
-## Why a card cannot go on with a value, after g2rusl-stopped (src/ui/g2rusl/words.rs)
+## Why a card cannot go on with a value, after g2rusl-stopped (src/ui/g2rusl/says.rs)
 
 # The names in the texts, such as range( ), are of the language the card is written in.
 g2rusl-stop-steps = 計算が多すぎます（{ $most } 歩まで）。
