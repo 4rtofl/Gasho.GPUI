@@ -11,13 +11,14 @@
 //! act.
 
 use gpui::{
-    AnyView, App, Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Window, deferred, div, prelude::*, px, rgba,
+    AnyElement, AnyView, App, Context, DismissEvent, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Window, deferred,
+    div, prelude::*, px, rgba,
 };
 
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{Stop, reveal};
+use super::tab_stops::{Stop, next_stop, reveal};
 use super::theme::{FOREGROUND, RADIUS_2XL, SURFACE, TwShadow, TwText as _, border};
 use super::touch::{self, ScrollsDown as _};
 use super::{enter, focus_ring};
@@ -25,8 +26,10 @@ use super::{enter, focus_ring};
 /// Where a dialog is drawn among what is deferred: over the popovers (1).
 pub const PRIORITY: usize = 2;
 
-/// The black at 50% the window is dimmed with (`bg-black/50`, `DIALOG_OVERLAY`).
-const BACKDROP: u32 = 0x00000080;
+/// The black at 50% the window is dimmed with (`bg-black/50`, `DIALOG_OVERLAY`). gasho-web's also blurs what is
+/// under it by 2px (`backdrop-blur-[2px]`), which GPUI 0.3.0 cannot: its renderer draws each thing over what is drawn and
+/// never reads that back (it blurs only shadows).
+pub const BACKDROP: u32 = 0x00000080;
 
 /// How far a dialog stays from the window's edges (`p-4`).
 const MARGIN: Pixels = px(16.);
@@ -35,7 +38,7 @@ const MARGIN: Pixels = px(16.);
 pub const DEFAULT_WIDTH: Pixels = px(448.);
 
 /// What a [`ModalHost`] shows. It asks to be closed by emitting [`DismissEvent`].
-pub trait Modal: Render + EventEmitter<DismissEvent> {
+pub trait Modal: Render + EventEmitter<DismissEvent> + Sized {
     /// What Tab goes through in it, in the order they show.
     fn stops(&self, cx: &App) -> Vec<ModalStop>;
 
@@ -43,7 +46,13 @@ pub trait Modal: Render + EventEmitter<DismissEvent> {
     fn opens_on(&self, cx: &App) -> FocusHandle;
 
     /// Whether it waits for an answer: it stays open to show it.
-    fn busy(&self) -> bool {
+    fn busy(&self, _: &App) -> bool {
+        false
+    }
+
+    /// Closes what is open in it and goes before it (a bubble, a list): whether there was something, and the Esc or the
+    /// press beside the dialog told now is done with. The dialog closes otherwise.
+    fn close_inner(&mut self, _: &mut Context<Self>) -> bool {
         false
     }
 
@@ -66,25 +75,36 @@ pub struct ModalStop {
 }
 
 enum StopKind {
-    Control(Stop),
+    /// Its focus, and where it is drawn.
+    Control(FocusHandle, ScrollHandle),
     Field(Entity<TextInput>),
+    /// Its focus, and whether its IME converts.
+    OtherField(FocusHandle, bool),
 }
 
 impl ModalStop {
     /// A button or another control, drawn by `stop`.
     pub fn control(stop: &Stop) -> Self {
-        Self {
-            kind: StopKind::Control(stop.clone()),
-            usable: true,
-        }
+        Self::control_at(&stop.focus, stop.scroll())
+    }
+
+    /// A control the screen keeps the focus of itself, which `drawn` follows ([`Stop::scroll`]).
+    pub fn control_at(focus: &FocusHandle, drawn: &ScrollHandle) -> Self {
+        Self::of(StopKind::Control(focus.clone(), drawn.clone()))
     }
 
     /// A text field. While its IME converts, Esc and Tab are the IME's.
     pub fn field(field: &Entity<TextInput>) -> Self {
-        Self {
-            kind: StopKind::Field(field.clone()),
-            usable: true,
-        }
+        Self::of(StopKind::Field(field.clone()))
+    }
+
+    /// A text field that is none of this crate's, whose IME is `composing` or not now: [`Self::field`] otherwise.
+    pub fn other_field(focus: FocusHandle, composing: bool) -> Self {
+        Self::of(StopKind::OtherField(focus, composing))
+    }
+
+    fn of(kind: StopKind) -> Self {
+        Self { kind, usable: true }
     }
 
     /// Passed over by Tab unless `usable`, as a disabled button is.
@@ -100,20 +120,18 @@ impl ModalStop {
 
     pub(super) fn focus(&self, cx: &App) -> FocusHandle {
         match &self.kind {
-            StopKind::Control(stop) => stop.focus.clone(),
+            StopKind::Control(focus, _) | StopKind::OtherField(focus, _) => focus.clone(),
             StopKind::Field(field) => field.focus_handle(cx),
         }
     }
-}
 
-/// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
-/// from none, the first one (Shift+Tab: the last). `None` when none can be used.
-fn next_stop(stops: &[ModalStop], at: Option<usize>, back: bool) -> Option<&ModalStop> {
-    let len = stops.len();
-    let from = at.unwrap_or(if back { 0 } else { len.checked_sub(1)? });
-    (1..=len)
-        .map(|step| &stops[if back { from + len - step } else { from + step } % len])
-        .find(|stop| stop.usable)
+    fn composing(&self, cx: &App) -> bool {
+        match &self.kind {
+            StopKind::Control(..) => false,
+            StopKind::Field(field) => field.read(cx).is_composing(),
+            StopKind::OtherField(_, composing) => *composing,
+        }
+    }
 }
 
 /// A [`Modal`] of any type.
@@ -121,6 +139,7 @@ trait AnyModal {
     fn view(&self) -> AnyView;
     fn stops(&self, cx: &App) -> Vec<ModalStop>;
     fn busy(&self, cx: &App) -> bool;
+    fn close_inner(&self, cx: &mut App) -> bool;
     fn width(&self, cx: &App) -> Pixels;
     fn named(&self, cx: &App) -> Option<SharedString>;
 }
@@ -135,7 +154,11 @@ impl<M: Modal> AnyModal for Entity<M> {
     }
 
     fn busy(&self, cx: &App) -> bool {
-        self.read(cx).busy()
+        self.read(cx).busy(cx)
+    }
+
+    fn close_inner(&self, cx: &mut App) -> bool {
+        self.update(cx, |modal, cx| modal.close_inner(cx))
     }
 
     fn width(&self, cx: &App) -> Pixels {
@@ -177,6 +200,12 @@ impl ModalHost {
 
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// What scrolls the dialog open, for a control of it that moves the keys on inside itself (radio buttons) to bring what
+    /// they come to into view, as Tab does.
+    pub fn scroll(&self) -> Option<&ScrollHandle> {
+        self.open.as_ref().map(|open| &open.scroll)
     }
 
     /// Opens `modal`, in place of the one open if there is one, whose opener it keeps.
@@ -229,6 +258,13 @@ impl ModalHost {
         cx.notify();
     }
 
+    /// Esc, or a press beside the dialog: closes what is open in it, or else the dialog.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open.as_ref().is_some_and(|open| open.modal.close_inner(cx)) {
+            self.close(window, cx);
+        }
+    }
+
     /// Closes the dialog open though it waits for an answer, which no longer comes to anyone: what it was over has gone
     /// (a sign-out), or another takes its place. What had the focus before it is the caller's to give it back to.
     pub fn close_though_busy(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
@@ -256,11 +292,12 @@ impl ModalHost {
         };
         let stops = open.modal.stops(cx);
         let at = stops.iter().position(|stop| stop.focus(cx).is_focused(window));
-        if let Some(next) = next_stop(&stops, at, back) {
-            if let StopKind::Control(stop) = &next.kind {
-                reveal(stop.bounds(), [&open.scroll]);
+        let usable: Vec<bool> = stops.iter().map(|stop| stop.usable).collect();
+        if let Some(next) = next_stop(&usable, at, back) {
+            if let StopKind::Control(_, drawn) = &stops[next].kind {
+                reveal(drawn.bounds(), [&open.scroll]);
             }
-            focus_ring::focus_by_last_input(&next.focus(cx), window, cx);
+            focus_ring::focus_by_last_input(&stops[next].focus(cx), window, cx);
         }
     }
 
@@ -268,12 +305,72 @@ impl ModalHost {
     /// they go on to is to leave them alone.
     pub fn composing(&self, window: &Window, cx: &App) -> bool {
         self.open.as_ref().is_some_and(|open| {
-            open.modal.stops(cx).iter().any(|stop| match &stop.kind {
-                StopKind::Field(field) => stop.focus(cx).is_focused(window) && field.read(cx).is_composing(),
-                StopKind::Control(_) => false,
-            })
+            let mut stops = open.modal.stops(cx).into_iter();
+            stops.any(|stop| stop.focus(cx).is_focused(window) && stop.composing(cx))
         })
     }
+}
+
+/// The look of a dialog `name`d so among those of its screen, `width` wide where the window has the room: the window
+/// dimmed around it, coming in as it opens, and `content`, whose scrolling `scroll` follows. Drawn at `priority` among
+/// what is deferred. `around` says what the window around it does with the keys and the mouse. For a dialog drawn where
+/// no [`ModalHost`] can.
+pub fn frame(
+    name: &str,
+    width: Pixels,
+    scroll: Option<&ScrollHandle>,
+    priority: usize,
+    around: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    content: impl IntoElement,
+) -> AnyElement {
+    let named = |part: &str| -> ElementId { SharedString::from(format!("modal-{name}-{part}")).into() };
+    let panel = focus_ring::watch_pointer(div())
+        .id(named("panel"))
+        .debug_selector(|| "modal-panel".into())
+        .occlude()
+        .min_h_0()
+        .scroll_down()
+        .when_some(scroll, |b, scroll| b.track_scroll(scroll))
+        .p_5()
+        // The face draws the border: this keeps its place.
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_color(FOREGROUND())
+        .tw_text_sm()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(content)
+        .scrollbars()
+        .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
+        .when_some(scroll, |b, scroll| b.handle(scroll));
+    let overlay = div()
+        .id(named("overlay"))
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(MARGIN);
+    let overlay = around(overlay).child(enter::panel(
+        named("enter"),
+        div().w(width).max_w_full().max_h_full().flex().flex_col(),
+        div()
+            .rounded(px(RADIUS_2XL))
+            .border_1()
+            .border_color(border())
+            .bg(SURFACE())
+            .shadow(TwShadow::Xl2.layers()),
+        panel,
+    ));
+    deferred(enter::backdrop(
+        named("backdrop"),
+        touch::to_edges(overlay, MARGIN),
+        rgba(BACKDROP),
+    ))
+    .with_priority(priority)
+    .into_any_element()
 }
 
 impl Render for ModalHost {
@@ -287,81 +384,30 @@ impl Render for ModalHost {
             .modal
             .named(cx)
             .unwrap_or_else(|| view.entity_id().to_string().into());
-        let named = |part: &str| -> ElementId { SharedString::from(format!("modal-{of}-{part}")).into() };
-        let (overlay_id, panel_id, enter_id, backdrop_id) =
-            (named("overlay"), named("panel"), named("enter"), named("backdrop"));
-        let panel = focus_ring::watch_pointer(div())
-            .id(panel_id)
-            .debug_selector(|| "modal-panel".into())
-            .occlude()
-            .min_h_0()
-            .scroll_down()
-            .track_scroll(&open.scroll)
-            .p_5()
-            // The face draws the border: this keeps its place.
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .text_color(FOREGROUND())
-            .tw_text_sm()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(view)
-            .scrollbars()
-            .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
-            .handle(&open.scroll);
-        let overlay = div()
-            .id(overlay_id)
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(MARGIN)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.close(window, cx)),
-            )
-            // Before a field in it, which would take Tab for itself.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "tab" && !this.composing(window, cx) {
-                    this.tab(event.keystroke.modifiers.shift, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            // After what is in it, which may have something of its own to close.
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && !this.composing(window, cx) {
-                    this.close(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            // Not on the panel, which a press on its text would then give the focus.
-            .child(div().absolute().size_0().track_focus(&self.panel))
-            .child(enter::panel(
-                enter_id,
-                div()
-                    .w(open.modal.width(cx))
-                    .max_w_full()
-                    .max_h_full()
-                    .flex()
-                    .flex_col(),
-                div()
-                    .rounded(px(RADIUS_2XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl2.layers()),
-                panel,
-            ));
-        deferred(enter::backdrop(
-            backdrop_id,
-            touch::to_edges(overlay, MARGIN),
-            rgba(BACKDROP),
-        ))
-        .with_priority(PRIORITY)
-        .into_any_element()
+        let around = |overlay: Stateful<Div>| {
+            overlay
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                )
+                // Before a field in it, which would take Tab for itself.
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "tab" && !this.composing(window, cx) {
+                        this.tab(event.keystroke.modifiers.shift, window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                // After what is in it, which may have something of its own to close.
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && !this.composing(window, cx) {
+                        this.dismiss(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                // Not on the panel, which a press on its text would then give the focus.
+                .child(div().absolute().size_0().track_focus(&self.panel))
+        };
+        frame(&of, open.modal.width(cx), Some(&open.scroll), PRIORITY, around, view)
     }
 }
 
