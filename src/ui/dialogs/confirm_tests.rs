@@ -14,15 +14,16 @@ use gasho_gpui::ws;
 use gpui::{Entity, FocusHandle, Modifiers, Pixels, TestAppContext, VisualTestContext, point, size};
 use serde_json::{Value, json};
 
-use super::super::INPUT;
 use super::super::connection_tests::{connected, hub};
 use super::super::detail::layer_tests::Written;
 use super::super::devices::{UpdateAsk, UpdateDialog};
 use super::super::parts::{drawn, run_until, window_for_test};
+use super::super::plus_menu::PlusItem;
 use super::super::reconnect::tests::end;
 use super::super::test_hub::{Reply, ws_hub};
 use super::super::tests::{connect_for_test, hub_event, root_for_test};
 use super::super::theme;
+use super::super::{INPUT, Popover};
 use super::*;
 
 type Opens = fn(&mut Root, &mut Context<Root>);
@@ -761,4 +762,74 @@ fn each_that_waits_for_no_answer_closes_as_it_is_confirmed() {
         assert_eq!(backdrops(cx).len(), 0, "{}", asks.title);
         leave(&root, cx);
     }
+}
+
+// An answer dropped with nothing told is a lost one: the dialog says so, and does not wait for ever.
+#[test]
+fn an_answer_nobody_tells_any_more_is_said_to_be_lost() {
+    let (_, mut app) = app();
+    let (root, cx, next) = window(&mut app, ALL);
+    open(&root, cx, ASKS[0].open);
+    press(&root, cx, "tab enter");
+    next();
+    root.update(cx, |root, cx| match &mut root.overlay.as_mut(cx).dialog {
+        Some(Dialog::RepoUnregister(d)) => drop(d.busy.take().expect("it waits")),
+        _ => panic!("another dialog"),
+    });
+    settle(&root, cx);
+    let told = root.read_with(cx, |root, cx| root.confirming_error(cx));
+    assert_eq!(told, Some(result_lost().into()));
+    press(&root, cx, "escape");
+    assert!(!is_open(&root, cx));
+    leave(&root, cx);
+}
+
+// One that opens in the very update another closes in is not taken for that one.
+#[test]
+fn one_opened_as_another_closes_stays_open() {
+    let (written, mut app) = app();
+    let (root, cx, _next) = window(&mut app, ALL);
+    let (first, then) = (&ASKS[0], &ASKS[1]);
+    open(&root, cx, first.open);
+    let host = root.read_with(cx, |root, cx| {
+        let confirming = root.overlay.read(cx).confirming.as_ref();
+        confirming.expect("it asks to confirm").host.clone()
+    });
+    cx.update(|window, cx| {
+        host.update(cx, |host, cx| host.close(window, cx));
+        root.update(cx, then.open);
+    });
+    settle(&root, cx);
+    assert!(is_open(&root, cx));
+    assert!(drew(&written, &root, cx, then.title));
+    assert_eq!(backdrops(cx).len(), 1);
+    leave(&root, cx);
+}
+
+// A list of the message box that is still open under a dialog has none of its keys.
+#[test]
+fn tab_goes_on_in_a_dialog_over_an_open_list_of_the_message_box() {
+    let (_, mut app) = app();
+    let (root, cx, next) = window(&mut app, ALL);
+    let asks = &ASKS[0];
+    root.update(cx, |root, _| {
+        root.plus_for_test = vec![PlusItem {
+            id: "later",
+            label: "あとで送る".into(),
+            icon: "plus",
+            disabled: None,
+            run: |_, _, _| {},
+        }];
+        root.popover = Some(Popover::Plus);
+    });
+    settle(&root, cx);
+    open(&root, cx, asks.open);
+    assert_eq!(
+        root.read_with(cx, |root, _| root.popover),
+        Some(Popover::Plus),
+        "it is open under the dialog"
+    );
+    press(&root, cx, "tab enter");
+    assert_eq!(next()["type"], asks.sends);
+    leave(&root, cx);
 }

@@ -294,11 +294,6 @@ impl Root {
         awaited.confirmed(cx)
     }
 
-    /// Whether a dialog that asks to confirm is open.
-    pub(in crate::ui) fn confirming(&self, cx: &App) -> bool {
-        self.overlay.read(cx).dialog.as_ref().is_some_and(Dialog::confirms)
-    }
-
     /// Whether the dialog that asks to confirm has the focus.
     pub(in crate::ui) fn confirming_focused(&self, window: &Window, cx: &App) -> bool {
         let confirming = self.overlay.read(cx).confirming.as_ref();
