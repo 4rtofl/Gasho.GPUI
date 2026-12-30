@@ -7,8 +7,8 @@
 
 use crate::i18n;
 use crate::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN, agent_login_command,
-    agent_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineAgents as _, MachineInfo, Machines, OTHER_AGENTS, QWEN,
+    agent_login_command, agent_name,
 };
 
 pub fn offers_agent_choice(machine: &MachineInfo) -> bool {

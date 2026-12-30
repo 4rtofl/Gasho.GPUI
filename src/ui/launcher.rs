@@ -16,7 +16,9 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::i18n::{self, FluentValue};
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
-use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name};
+use gasho_gpui::state::{
+    AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineAgents as _, MachineInfo, agent_name,
+};
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Font, FontWeight, SharedString, Stateful, StyledText, TextRun,
