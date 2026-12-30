@@ -41,7 +41,6 @@ use super::composer::view::ComposerView;
 use super::detail::{self, WorkingSlot};
 use super::dock_panel::DockView;
 use super::focus_ring;
-use super::launcher::LaunchFormView;
 use super::reading;
 use super::session_tabs::view::SessionTabsView;
 use super::sidebar::view::SidebarView;
@@ -881,11 +880,6 @@ impl Shell {
                 let overlay = AnyView::from(root.overlay.clone());
                 b.child(overlay.cached(StyleRefinement::default().absolute().inset_0()))
             })
-            // Deferred next after the other dialogs, whose place it takes.
-            .children(
-                root.launch_dialog()
-                    .map(|form| AnyView::from(form.clone()).cached(StyleRefinement::default().absolute().inset_0())),
-            )
             .child(parts.over_root.clone())
             .child(parts.moving_in_sidebar())
             .child(parts.moving_in_tabs(&parts.over_tabs))
@@ -908,7 +902,7 @@ impl Shell {
                 b.child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
                     .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
             })
-            .when(root.launch_dialog().is_some(), |b| {
+            .when(root.launch_dialog(), |b| {
                 b.child(deferred(parts.over_launch.clone()).with_priority(dialogs::MODAL_PRIORITY))
             })
             .when(super::trial::update_lock_shown(root), |b| {
@@ -1137,9 +1131,6 @@ impl Root {
         if self.overlay_shown(cx) {
             App::notify(cx, self.overlay.entity_id());
         }
-        if let Some(form) = self.launch_dialog() {
-            App::notify(cx, form.entity_id());
-        }
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
@@ -1170,15 +1161,12 @@ impl Root {
 
     /// Whether a palette or a dialog that [`OverlayHost`] draws is open.
     fn overlay_shown(&self, cx: &App) -> bool {
-        matches!(self.screen, Screen::Connected(_)) && self.overlay.read(cx).open()
+        self.launch_dialog() || matches!(self.screen, Screen::Connected(_)) && self.overlay.read(cx).open()
     }
 
-    /// The launch form open as a dialog.
-    fn launch_dialog(&self) -> Option<&Entity<LaunchFormView>> {
-        match &self.screen {
-            Screen::Connected(live) if live.launch_open.dialog => Some(&self.launch.dialog),
-            _ => None,
-        }
+    /// Whether the launch form is open as a dialog.
+    fn launch_dialog(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.launch_open.dialog)
     }
 
     /// The screen shown, of those that are views of their own.

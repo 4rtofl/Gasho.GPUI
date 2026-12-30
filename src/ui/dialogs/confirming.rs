@@ -3,9 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The dialogs that ask to confirm, as gasho-web's `AlertDialog`s, shown by the parts every screen has
-//! ([`ModalHost`], [`AsyncConfirmDialog`]). [`OverlayHost`](super::super::overlay_host::OverlayHost)'s `dialog` alone
-//! tells which dialog is open, whoever draws it: [`Root::sync_confirming`] has the [`ModalHost`] follow it, so that a
-//! dialog drawn here and one drawn by [`super::render`] are never open together.
+//! ([`super::hosted`], [`AsyncConfirmDialog`]).
 //!
 //! What a dialog asks of gasho-hub is answered later, to [`Root::dialog_result`]: the dialog keeps the request with an
 //! [`Answer`], which tells the part how it went, once.
@@ -16,9 +14,7 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 
 use gasho_gpui_ui_kit::confirm::{AsyncConfirmDialog, ConfirmNow, ConfirmText, Confirmed, Failure};
-use gasho_gpui_ui_kit::modal::{DEFAULT_WIDTH, ModalHost};
 use gasho_gpui_ui_kit::tab_stops;
-use gpui::Subscription;
 
 use super::*;
 
@@ -135,16 +131,6 @@ pub(in crate::ui) mod told {
     }
 }
 
-/// The dialog that asks to confirm, while there is one: what [`OverlayHost`](super::super::overlay_host::OverlayHost)
-/// draws it with.
-pub(in crate::ui) struct Confirming {
-    pub(in crate::ui) host: Entity<ModalHost>,
-    /// The one `host` shows, and which of the dialogs opened it is.
-    shown: Option<(usize, Entity<AsyncConfirmDialog>)>,
-    /// It closes by itself: Esc, a press beside it, its cancel.
-    _closes: Subscription,
-}
-
 /// The texts of a dialog whose button says `confirm`, or `working` while it is being done.
 fn text(title: impl Into<SharedString>, confirm: &str, working: &str) -> ConfirmText {
     ConfirmText {
@@ -182,27 +168,23 @@ impl EndOutside {
 }
 
 impl Dialog {
-    /// The name and the width of the dialog, of those that ask to confirm (gasho-web's `AlertDialog`).
-    fn frame(&self) -> Option<(&'static str, f32)> {
-        let name = match self {
-            Self::WorktreeRemove(_) => "worktree-remove",
-            Self::BulkRemove(_) => return Some(("worktrees-remove", 512.)),
-            Self::EndOutside(_) => "end-outside",
-            Self::DeviceRevoke(_) => "device-revoke",
-            Self::DeviceUpdate(_) => "device-update",
-            Self::RepoUnregister(_) => "repo-unregister",
-            Self::SessionRemove(_) => "session-remove",
-            Self::Plugin(_) => "plugin-confirm",
-            #[cfg(feature = "canary")]
-            Self::PluginButton(_) => "plugin-button",
-            _ => return None,
-        };
-        Some((name, f32::from(DEFAULT_WIDTH)))
-    }
-
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`).
     pub(in crate::ui) fn confirms(&self) -> bool {
-        self.frame().is_some()
+        #[cfg(feature = "canary")]
+        if matches!(self, Self::PluginButton(_)) {
+            return true;
+        }
+        matches!(
+            self,
+            Self::WorktreeRemove(_)
+                | Self::BulkRemove(_)
+                | Self::EndOutside(_)
+                | Self::DeviceRevoke(_)
+                | Self::DeviceUpdate(_)
+                | Self::RepoUnregister(_)
+                | Self::SessionRemove(_)
+                | Self::Plugin(_)
+        )
     }
 
     /// What it says, as it is now.
@@ -294,79 +276,17 @@ impl Root {
         awaited.confirmed(cx)
     }
 
-    /// Whether the dialog that asks to confirm has the focus.
-    pub(in crate::ui) fn confirming_focused(&self, window: &Window, cx: &App) -> bool {
-        let confirming = self.overlay.read(cx).confirming.as_ref();
-        confirming.is_some_and(|confirming| confirming.host.read(cx).has_focus(window, cx))
-    }
-
-    /// Has the [`ModalHost`] show the dialog open where it asks to confirm, and nothing where none does.
-    pub(in crate::ui) fn sync_confirming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (wanted, shown) = {
-            let overlay = self.overlay.read(cx);
-            let wanted = overlay.dialog.as_ref().filter(|dialog| dialog.confirms());
-            let shown = (overlay.confirming.as_ref()).and_then(|confirming| confirming.shown.as_ref());
-            (wanted.map(|_| overlay.opened), shown.map(|(opened, _)| *opened))
-        };
-        if wanted == shown {
-            return;
-        }
-        let host = self.confirm_host(cx);
-        let dialog = wanted.and_then(|opened| Some((opened, self.confirm_dialog(cx)?)));
-        match &dialog {
-            Some((_, dialog)) => {
-                // One opened from a menu keeps the menu's opener, which [`Self::sync_menu_focus`] gave it before.
-                if self.dialog_opener.is_none() {
-                    self.dialog_opener = window.focused(cx);
-                }
-                let opener = self.dialog_opener.clone();
-                host.update(cx, |host, cx| host.open_from(dialog.clone(), opener, window, cx));
-            }
-            // Though it waits: what it asked of is over (answered, signed out) or gave way to a dialog drawn elsewhere,
-            // and no answer comes to it. The person cannot close it so, which [`Self::close_modal`] sees to. Nothing
-            // else is to call this. [`Self::closed_opener`] gives the focus back.
-            None => {
-                host.update(cx, ModalHost::close_though_busy);
-            }
-        }
-        if let Some(confirming) = &mut self.overlay.as_mut(cx).confirming {
-            confirming.shown = dialog;
-        }
-    }
-
-    fn confirm_host(&mut self, cx: &mut Context<Self>) -> Entity<ModalHost> {
-        if let Some(confirming) = &self.overlay.read(cx).confirming {
-            return confirming.host.clone();
-        }
-        let host = cx.new(|cx| ModalHost::new(self.focus.clone(), cx));
-        let closes = cx.observe(&host, |this, host, cx| {
-            if host.read(cx).is_open() {
-                return;
-            }
-            let closed = (this.overlay.as_mut(cx).confirming.as_mut()).and_then(|confirming| confirming.shown.take());
-            let overlay = this.overlay.read(cx);
-            // Not one that has been closed already, nor one opened since.
-            if closed.is_some_and(|(opened, _)| opened == overlay.opened)
-                && overlay.dialog.as_ref().is_some_and(Dialog::confirms)
-            {
-                this.close_modal(cx);
-            }
-        });
-        self.overlay.as_mut(cx).confirming = Some(Confirming {
-            host: host.clone(),
-            shown: None,
-            _closes: closes,
-        });
-        host
-    }
-
     /// The dialog that shows what is open.
-    fn confirm_dialog(&self, cx: &mut Context<Self>) -> Option<Entity<AsyncConfirmDialog>> {
+    pub(super) fn confirm_dialog(
+        &self,
+        name: &'static str,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<AsyncConfirmDialog>> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
         let dialog = live.dialog(cx)?;
-        let (name, width) = dialog.frame()?;
         let ConfirmNow { text, .. } = dialog.now(live)?;
         let changes = dialog.changing().is_some();
         let (danger, cancel, shut_until) = (dialog.removes(), dialog.cancel_label(), dialog.shut_until());
@@ -393,7 +313,7 @@ impl Root {
                 },
                 cx,
             )
-            .frame(name, px(width))
+            .frame(name, width)
             .body(move |_, cx| {
                 body.update(cx, |root, cx| root.confirm_body(&drawn, cx))
                     .ok()
@@ -478,9 +398,7 @@ impl Root {
 
     /// Confirms the dialog open once more, where what it does had to be asked about first.
     pub(in crate::ui) fn confirm_again(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = (self.overlay.read(cx).confirming.as_ref()).and_then(|confirming| confirming.shown.as_ref());
-        if let Some((_, dialog)) = shown {
-            let dialog = dialog.clone();
+        if let Some(dialog) = self.shown_confirming(cx).cloned() {
             // It does it by the window's state, which is being changed now.
             window.defer(cx, move |window, cx| {
                 dialog.update(cx, |dialog, cx| dialog.confirm(window, cx))
@@ -503,11 +421,6 @@ impl Asked {
 /// What the tests see of the dialog that asks to confirm.
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
-    fn shown_confirming<'a>(&self, cx: &'a App) -> Option<&'a Entity<AsyncConfirmDialog>> {
-        let confirming = self.overlay.read(cx).confirming.as_ref()?;
-        confirming.shown.as_ref().map(|(_, dialog)| dialog)
-    }
-
     /// The view that draws it.
     pub(in crate::ui) fn confirming_view(&self, cx: &App) -> Option<gpui::EntityId> {
         self.shown_confirming(cx).map(Entity::entity_id)

@@ -19,7 +19,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::focus_ring::FocusRingExt;
 use super::super::radios::Radios;
 use super::super::reactions::{self, EMOJIS};
-use super::super::select::{OnPick, SelectOption, select};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Live, Root, Screen, error_text, field_label, lost, pressable_button, primary,
@@ -194,15 +194,15 @@ pub(super) fn render(
             }
         });
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
-        div()
-            .mt_4()
-            .child(field_label(i18n::text("reactions-working-server")).child(select(
+        div().mt_4().child(
+            field_label(i18n::text("reactions-working-server")).child(select_in_dialog(
                 "reaction-server",
-                focus.handle.clone(),
+                focus.clone(),
                 options,
                 at,
                 (!busy).then_some(pick),
-            )))
+            )),
+        )
     });
     let choices = d.choices();
     let picked = match &d.emoji {
@@ -267,7 +267,6 @@ pub(super) fn render(
         })
         .collect();
     div()
-        .debug_selector(|| "reaction-dialog".into())
         .flex()
         .flex_col()
         .child(super::title(title, None, busy, focus.get(&Control::Close), cx))

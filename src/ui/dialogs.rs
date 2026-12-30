@@ -59,6 +59,7 @@ mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod confirm_tests;
 mod confirming;
+mod hosted;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -86,7 +87,8 @@ pub(super) use account_add::{AddField, AddFields};
 use bulk_remove::BulkRemove;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use confirming::told;
-pub(super) use confirming::{Answer, Asked, Confirming, refused};
+pub(super) use confirming::{Answer, Asked, refused};
+pub(super) use hosted::Hosted;
 #[cfg(feature = "canary")]
 pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
@@ -575,7 +577,7 @@ pub struct DialogFocus {
     lists: HashMap<String, OfferList>,
     /// The field of a folder to register, by working server (gasho-web's `MachineRepos` has its own).
     pub(super) repo_fields: HashMap<String, Entity<TextInput>>,
-    /// The dialog's panel.
+    /// What scrolls the dialog.
     panel: ScrollHandle,
 }
 
@@ -786,8 +788,8 @@ impl Dialog {
 
     /// What Tab goes through in the dialog, in the order they show, each with whether it can be used now: one that
     /// cannot is passed over, as a disabled button of gasho-web is. `None` for the clone palette, for a plugin's
-    /// detail, which [`Root::tab_held`] goes round, and for those that ask to confirm, whose
-    /// [`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost) does.
+    /// detail, which [`Root::tab_held`] goes round, and for those that ask to confirm, which tell theirs themselves
+    /// ([`AsyncConfirmDialog`](gasho_gpui_ui_kit::confirm::AsyncConfirmDialog)).
     pub(super) fn stops(
         &self,
         live: &Live,
@@ -1037,20 +1039,9 @@ fn under_label(label: gpui::Div) -> gpui::Div {
         .child(label.tw_text_xs().text_color(MUTED_FG()))
 }
 
-/// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
-/// which [`Root::close_modal`] tells). `scroll` follows the scrolling of its panel. It comes in as gasho-web's do
-/// ([`enter`]), each time it opens.
-pub fn modal(
-    id: &'static str,
-    width: f32,
-    panel: impl IntoElement,
-    scroll: Option<&ScrollHandle>,
-    cx: &Context<Root>,
-) -> AnyElement {
-    modal_at(id, width, panel, scroll, MODAL_PRIORITY, cx)
-}
-
-/// A [`modal`] drawn at `priority` among what is deferred.
+/// A dialog of its own: the window dimmed under it, a press there closing it (unless something waits for its answer, which
+/// [`Root::close_modal`] tells), coming in as gasho-web's do ([`enter`]) each time it opens. `scroll` follows the scrolling
+/// of its panel. Drawn at `priority` among what is deferred.
 pub fn modal_at(
     id: &'static str,
     width: f32,
@@ -1346,8 +1337,8 @@ pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement
     error.map(|e| div().tw_text_sm().text_color(DESTRUCTIVE()).child(e))
 }
 
-/// `server`: the URL of the gasho-hub signed in at.
-pub fn render(
+/// What the dialog says and holds, of those that do not ask to confirm. `server`: the URL of the gasho-hub signed in at.
+fn body(
     live: &Live,
     server: &str,
     dialog: &Dialog,
@@ -1356,69 +1347,28 @@ pub fn render(
     layer: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let panel = Some(&focus.panel);
     match dialog {
-        Dialog::Repos(d) => modal("repos", 576., render_repos(live, d, focus, layer, cx), panel, cx),
-        Dialog::WorktreeName(d) => modal(
-            "worktree-name",
-            448.,
-            render_worktree_name(d, inputs, focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::AccountAdd(d, fields) => modal(
-            "account-add",
-            448.,
-            account_add::render(d, fields, matches!(live.link, super::Link::Online), focus, layer, cx),
-            None,
-            cx,
-        ),
-        Dialog::SessionFork(d) => modal(
-            "session-fork",
-            448.,
-            session_fork::render(d, &inputs[FORK_NAME], focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::WorktreeNames(d) => modal(
-            "worktree-names",
-            512.,
-            render_worktree_names(live, d, inputs, focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::DeviceRename(d, name) => modal(
-            "device-rename",
-            448.,
-            devices::render_rename(d, name, focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::DeviceRegister(d) => modal(
-            "device-register",
-            448.,
-            devices::register::render(server, d, focus, cx),
-            None,
-            cx,
-        ),
-        Dialog::ScreenGrant(d) => modal(
-            "screen-grant",
-            448.,
-            screen_grant::render(live, d, focus, cx),
-            panel,
-            cx,
-        ),
+        Dialog::Repos(d) => render_repos(live, d, focus, layer, cx).into_any_element(),
+        Dialog::WorktreeName(d) => render_worktree_name(d, inputs, focus, cx).into_any_element(),
+        Dialog::AccountAdd(d, fields) => {
+            let online = matches!(live.link, super::Link::Online);
+            account_add::render(d, fields, online, focus, layer, cx).into_any_element()
+        }
+        Dialog::SessionFork(d) => session_fork::render(d, &inputs[FORK_NAME], focus, cx).into_any_element(),
+        Dialog::WorktreeNames(d) => render_worktree_names(live, d, inputs, focus, cx).into_any_element(),
+        Dialog::DeviceRename(d, name) => devices::render_rename(d, name, focus, cx).into_any_element(),
+        Dialog::DeviceRegister(d) => devices::register::render(server, d, focus, cx).into_any_element(),
+        Dialog::ScreenGrant(d) => screen_grant::render(live, d, focus, cx).into_any_element(),
         #[cfg(feature = "canary")]
-        Dialog::SwitchAccount(d) => modal(
-            "switch-account",
-            448.,
-            switch_account::render(live, d, focus, cx),
-            panel,
-            cx,
-        ),
-        // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
-        Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
-        // Drawn by the `ModalHost` of [`confirming`].
+        Dialog::SwitchAccount(d) => switch_account::render(live, d, focus, cx).into_any_element(),
+        Dialog::SessionRename(d) => session_rename::render(d, inputs, focus, cx).into_any_element(),
+        #[cfg(feature = "canary")]
+        Dialog::Schedule(d) => schedule::render(d, focus, cx).into_any_element(),
+        Dialog::Reaction(d) => reaction::render(live, d, inputs, focus, cx).into_any_element(),
+        // Drawn by [`super::clone_palette::render`], over the screen as the command palette is, and by `plugins_grid`,
+        // which knows how its plugin stands.
+        Dialog::ClonePalette(_) | Dialog::PluginDetail(_) => gpui::Empty.into_any_element(),
+        // [`Root::confirm_body`] says it.
         Dialog::WorktreeRemove(_)
         | Dialog::BulkRemove(_)
         | Dialog::EndOutside(_)
@@ -1429,24 +1379,6 @@ pub fn render(
         | Dialog::Plugin(_) => gpui::Empty.into_any_element(),
         #[cfg(feature = "canary")]
         Dialog::PluginButton(_) => gpui::Empty.into_any_element(),
-        // Drawn by `plugins_grid`, which knows how its plugin stands.
-        Dialog::PluginDetail(_) => div().into_any_element(),
-        Dialog::SessionRename(d) => modal(
-            "session-rename",
-            448.,
-            session_rename::render(d, inputs, focus, cx),
-            None,
-            cx,
-        ),
-        #[cfg(feature = "canary")]
-        Dialog::Schedule(d) => modal("schedule-dialog", 352., schedule::render(d, focus, cx), None, cx),
-        Dialog::Reaction(d) => modal(
-            "reaction-dialog",
-            448.,
-            reaction::render(live, d, inputs, focus, cx),
-            None,
-            cx,
-        ),
     }
 }
 
@@ -1650,27 +1582,16 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                 (Some(_), None) => div().into_any_element(),
                 (Some(_), Some(list)) => {
                     let search = list.combobox.read(cx).search_input().focus_handle(cx);
-                    // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
-                        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key == "tab"
-                                && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
-                            {
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .child(
-                            div()
-                                .debug_selector(|| "repos-offered".into())
-                                .relative()
-                                .child(touch::typed(
-                                    list.combobox.clone(),
-                                    move |window, _| search.is_focused(window),
-                                    |bounds, _| bounds,
-                                ))
-                                .children(touch::across_over("offered-across"))
-                                .when(touch::on(), |b| b.child(search_menu(&list.combobox, cx))),
-                        )
+                        .debug_selector(|| "repos-offered".into())
+                        .relative()
+                        .child(touch::typed(
+                            list.combobox.clone(),
+                            move |window, _| search.is_focused(window),
+                            |bounds, _| bounds,
+                        ))
+                        .children(touch::across_over("offered-across"))
+                        .when(touch::on(), |b| b.child(search_menu(&list.combobox, cx)))
                         .into_any_element()
                 }
             };
@@ -1691,14 +1612,6 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                 .min_w_0()
                                 // `disabled:opacity-60`, while its working server waits.
                                 .when(d.busy_with(&m.id).is_some(), |b| b.opacity(0.6))
-                                // Tab goes on through the dialog from the field.
-                                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                                    if event.keystroke.key == "tab"
-                                        && this.tab_dialog(event.keystroke.modifiers.shift, window, cx)
-                                    {
-                                        cx.stop_propagation();
-                                    }
-                                }))
                                 .child(field.clone()),
                         )
                         .child(pressable_button(
@@ -3433,62 +3346,32 @@ impl Root {
             || self.dialog_focus.focused_repo_field(window, cx).is_some()
     }
 
-    /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
-    /// order they show, round the ends, never out of the dialog. False when neither is open (under the palette).
+    /// Tab and Shift+Tab in the launch form on the home: they go through its fields and its controls in the order they
+    /// show, round the ends, and only from one of them, the rest of the home being the page's. In a dialog its
+    /// [`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost) has them, but for what a field tells while its IME converts,
+    /// which moves nothing. False under the palette, and where there is neither.
     pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         if self.palette_open(cx) {
             return false;
         }
+        if self.hosted(cx) {
+            return true;
+        }
         let Some(stops) = self.dialog_stops(cx) else {
             return false;
         };
-        let search = |machine: &String| {
-            self.dialog_focus
-                .lists
-                .get(machine)
-                .map(|list| list.combobox.read(cx).focus_handle(cx))
+        let focus = |stop: &Stop, cx: &App| match stop {
+            Stop::Field(i) => Some(self.focus(*i, cx)),
+            Stop::Control(control) => self.dialog_focus.get(control).map(|focus| focus.handle.clone()),
+            Stop::Search(_) | Stop::RepoField(_) | Stop::DeviceName | Stop::AccountAdd(_) => None,
         };
-        let repo_field = |machine: &String| {
-            self.dialog_focus
-                .repo_fields
-                .get(machine)
-                .map(|field| field.read(cx).focus_handle(cx))
-        };
-        let device_name = self.devices.read(cx).name.read(cx).focus_handle(cx);
-        let add = self.accounts.read(cx).add.clone();
-        let at = stops.iter().position(|(stop, _)| match stop {
-            Stop::Field(i) => self.focus(*i, cx).is_focused(window),
-            Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
-            Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
-            Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
-            Stop::DeviceName => device_name.is_focused(window),
-            Stop::AccountAdd(field) => add[*field].focus_handle(cx).is_focused(window),
-        });
-        // The home's form takes Tab only from its own controls: the rest of the home is the page's.
-        if at.is_none() && !self.dialog_open(cx) {
+        let at = (stops.iter()).position(|(stop, _)| focus(stop, cx).is_some_and(|focus| focus.is_focused(window)));
+        if at.is_none() {
             return false;
         }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
-        match next_stop(&usable, at, back).map(|next| &stops[next].0) {
-            Some(Stop::Field(i)) => window.focus(&self.focus(*i, cx), cx),
-            Some(Stop::Control(c)) => {
-                if let Some(focus) = self.dialog_focus.get(c) {
-                    focus.focus(None, &self.dialog_focus.panel, window, cx);
-                }
-            }
-            Some(Stop::Search(machine)) => {
-                if let Some(focus) = search(machine) {
-                    window.focus(&focus, cx);
-                }
-            }
-            Some(Stop::RepoField(machine)) => {
-                if let Some(focus) = repo_field(machine) {
-                    window.focus(&focus, cx);
-                }
-            }
-            Some(Stop::DeviceName) => window.focus(&device_name, cx),
-            Some(Stop::AccountAdd(field)) => window.focus(&add[*field].focus_handle(cx), cx),
-            None => {}
+        if let Some(next) = next_stop(&usable, at, back).and_then(|next| focus(&stops[next].0, cx)) {
+            window.focus(&next, cx);
         }
         true
     }

@@ -479,7 +479,7 @@ fn a_new_reaction_says_what_is_decided_later() {
         root.close_modal(cx);
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx);
     });
-    at(cx, "reaction-dialog");
+    at(cx, "modal-panel");
     assert_eq!(find(cx, "reaction-dialog-says"), None);
 }
 

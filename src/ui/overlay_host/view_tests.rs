@@ -374,7 +374,7 @@ fn scrolling_a_dialog_draws_only_it_and_it_stays_scrolled(app: &mut TestAppConte
     let (root, cx) = window(app);
     cx.simulate_resize(size(px(1280.), px(260.)));
     act(&root, cx, |root, window, cx| root.open_repos(window, cx));
-    let frame = at(cx, "repos-dialog");
+    let frame = at(cx, "modal-panel");
     // On its title, over none of the lists in it.
     let over = point(frame.left() + px(60.), frame.top() + px(30.));
     rest_at(cx, over);
@@ -710,7 +710,7 @@ fn nothing_of_the_palettes_and_the_dialogs_outlives_a_sign_out(app: &mut TestApp
     cx.run_until_parked();
     assert_eq!(palette(&root, cx), None);
     assert!(cx.debug_bounds("palette").is_none());
-    assert!(cx.debug_bounds("worktree-name-dialog").is_none());
+    assert!(cx.debug_bounds("modal-panel").is_none());
     for index in FIELDS {
         assert_eq!(value(&root, cx, index), "", "{index}");
     }
@@ -727,6 +727,6 @@ fn a_dialog_opened_closes_the_palette_and_the_dialog_before_it(app: &mut TestApp
         root.open_dialog(Dialog::Repos(Repos::default()), cx);
     });
     assert_eq!(palette(&root, cx), None);
-    assert!(cx.debug_bounds("modal-panel").is_none());
+    assert!(root.read_with(cx, |root, cx| root.confirming_view(cx)).is_none());
     assert_eq!(dialog(&root, cx, |d| matches!(d, Dialog::Repos(_))), Some(true));
 }

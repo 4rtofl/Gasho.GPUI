@@ -22,7 +22,7 @@ use gpui::{
 use super::dialogs::MENU_PRIORITY;
 use super::icons::icon;
 use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover};
-use super::touch;
+use super::{ScrollFocus, touch};
 
 /// What is done with the option picked, by its index.
 pub(super) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -60,6 +60,8 @@ pub(super) struct Select {
     pick: Option<OnPick>,
     /// Drawn 28 high in the small text, as gasho-web's `h-7 rounded-md px-1.5 text-xs` field of a popover.
     small: bool,
+    /// Follows where the field is drawn, for a dialog to bring it into view.
+    drawn: Option<ScrollHandle>,
 }
 
 /// Whether its list is open, the option the list highlights, and how far it is scrolled.
@@ -89,6 +91,7 @@ impl Select {
             selected,
             pick,
             small: false,
+            drawn: None,
         }
     }
 
@@ -172,6 +175,7 @@ impl RenderOnce for Select {
                 move || format!("{id}-field")
             })
             .track_focus(&self.focus)
+            .when_some(self.drawn.as_ref(), |field, drawn| field.track_scroll(drawn))
             .w_full()
             .flex()
             .items_center()
@@ -389,6 +393,19 @@ pub(super) fn select(
     pick: Option<OnPick>,
 ) -> AnyElement {
     Select::new(id, focus, options, selected, pick).into_any_element()
+}
+
+/// [`select`] in a dialog, or in the launch form, which brings it into view as Tab comes to it.
+pub(super) fn select_in_dialog(
+    id: impl Into<SharedString>,
+    focus: ScrollFocus,
+    options: Vec<SelectOption>,
+    selected: Option<usize>,
+    pick: Option<OnPick>,
+) -> AnyElement {
+    let mut select = Select::new(id, focus.handle, options, selected, pick);
+    select.drawn = Some(focus.layout);
+    select.into_any_element()
 }
 
 #[cfg(test)]

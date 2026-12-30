@@ -26,7 +26,6 @@ use gasho_gpui::launch::{Launch, LaunchFlow};
 type Opens = fn(&mut Root, &mut Window, &mut Context<Root>);
 
 struct Kind {
-    /// Its panel's selector is `<id>-dialog`.
     id: &'static str,
     /// What Tab goes through, from what has the focus as it opens.
     goes: fn() -> Vec<Stop>,
@@ -199,7 +198,7 @@ const KINDS: &[Kind] = &[
     },
     #[cfg(feature = "canary")]
     Kind {
-        id: "schedule-dialog",
+        id: "schedule",
         goes: || {
             use Control::*;
             // The days left of December.
@@ -457,8 +456,12 @@ fn each(check: impl Fn(&Kind, &Entity<Root>, &mut VisualTestContext)) {
     }
 }
 
-fn panel(kind: &Kind, cx: &mut VisualTestContext) -> Option<gpui::Bounds<Pixels>> {
-    cx.debug_bounds(Box::leak(format!("{}-dialog", kind.id).into_boxed_str()))
+fn panel(cx: &mut VisualTestContext) -> Option<gpui::Bounds<Pixels>> {
+    cx.debug_bounds("modal-panel")
+}
+
+fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    root.read_with(cx, |root, cx| root.shown_plain(cx))
 }
 
 // 完了の条件 1.
@@ -468,7 +471,7 @@ fn tab_goes_round_each_in_its_order() {
         open(root, cx, kind);
         assert!(is_open(root, cx), "{}", kind.id);
         let goes = (kind.goes)();
-        if kind.id == "schedule-dialog" {
+        if kind.id == "schedule" {
             // Of no field and no list of choices, it opens on none of its controls.
             assert_eq!(at(root, cx), None);
             assert_eq!(tab(root, cx, false).as_ref(), goes.first());
@@ -501,7 +504,7 @@ fn esc_and_a_press_beside_each_close_it_and_the_focus_goes_back() {
 
         open(root, cx, kind);
         let first = at(root, cx);
-        let bounds = panel(kind, cx).expect("it is drawn");
+        let bounds = panel(cx).expect("it is drawn");
         cx.simulate_click(bounds.origin + point(px(6.), px(6.)), Modifiers::none());
         settle(root, cx);
         assert!(is_open(root, cx), "{}: pressed in it", kind.id);
@@ -590,7 +593,7 @@ fn each_takes_the_place_of_the_one_open() {
             }
             let of = format!("{} after {}", then.id, first.id);
             open(&root, cx, first);
-            assert!(panel(first, cx).is_some(), "{of}");
+            assert_eq!(shown(&root, cx), Some(first.id), "{of}");
             cx.update(|window, cx| root.update(cx, |root, cx| (then.open)(root, window, cx)));
             for _ in 0..3 {
                 draw(&root, cx);
@@ -598,7 +601,7 @@ fn each_takes_the_place_of_the_one_open() {
             }
             settle(&root, cx);
             assert_eq!(confirm_tests::backdrops(cx).len(), 1, "{of}");
-            assert!(panel(then, cx).is_some(), "{of}");
+            assert_eq!(shown(&root, cx), Some(then.id), "{of}");
             press(&root, cx, "escape");
             assert!(!is_open(&root, cx), "{of}");
             assert!(on_message(&root, cx), "{of}");
