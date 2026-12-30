@@ -7,6 +7,7 @@
 use gasho_gpui::config;
 
 use super::super::super::home::{TileOrder, tile_sort_tests::config_file};
+use super::super::typing_tests;
 use super::*;
 
 const TILE: &str = "git.repos";
@@ -14,7 +15,7 @@ const TILE: &str = "git.repos";
 /// The plugin git, whose tiles are `tiles`, drawn by its hub part.
 fn git(tiles: Value) -> Value {
     json!({"id": "git", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "git", "name": "Git",
-        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm",
+        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.2", "hub": "hub.wasm",
             "contributes": {"homeTile": tiles}}}})
 }
 
@@ -45,7 +46,15 @@ fn has(root: &Entity<Root>, plugins: Value, cx: &mut VisualTestContext) {
 }
 
 fn ids(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
-    root.read_with(cx, |root, _| root.home_tiles.ids.clone())
+    root.read_with(cx, |root, cx| root.home.read(cx).tiles.ids.clone())
+}
+
+/// The tiles in the order `saved`, as the app starts with it.
+fn arrange(root: &Entity<Root>, saved: &[String], cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let tiles = TileOrder::new(saved, cx);
+        root.change_home(cx, |home| home.tiles = tiles);
+    });
 }
 
 fn place(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Option<usize> {
@@ -137,7 +146,7 @@ fn a_plugin_s_tile_stays_where_it_was_moved(app: &mut TestAppContext) {
             .home_tile_order
     });
     assert_eq!(saved.iter().position(|id| id == TILE), Some(1));
-    root.update(cx, |root, cx| root.home_tiles = TileOrder::new(&saved, cx));
+    arrange(&root, &saved, cx);
     redraw(&root, cx);
     assert_eq!(place(&root, TILE, cx), Some(1));
 }
@@ -148,7 +157,7 @@ fn a_tile_saved_by_an_id_it_had_before_is_there(app: &mut TestAppContext) {
     let (root, cx, _) = home(app, json!([repos()]));
     for before in ["github", "github.repos"] {
         let saved = ["busy", before, "waiting"].map(str::to_owned);
-        root.update(cx, |root, cx| root.home_tiles = TileOrder::new(&saved, cx));
+        arrange(&root, &saved, cx);
         redraw(&root, cx);
         assert_eq!(place(&root, TILE, cx), Some(1), "{before}");
     }
@@ -185,7 +194,7 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     assert!(tile(TILE, cx).is_none() && place(&root, TILE, cx).is_none());
 
     // Nor is it, while it is drawn again as the home is come back to.
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Devices, cx));
     redraw(&root, cx);
     root.update(cx, |root, cx| root.go(Route::Home, cx));
     redraw(&root, cx);
@@ -193,6 +202,74 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     draws(&root, &render(&sent), tree("一つの場所", &[]), cx);
     redraw(&root, cx);
     assert!(tile(TILE, cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#861: a tile with another root, or with none, leaves the home scrolled where it is, which is not the
+/// tile's own.
+#[gpui::test]
+fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppContext) {
+    let (root, cx, sent) = home(app, json!([repos()]));
+    // So low that the home scrolls without the tile too.
+    cx.simulate_resize(size(px(1200.), px(400.)));
+    let first = typing_tests::of(&[typing_tests::button("one", json!({}))]);
+    draws(&root, &render(&sent), first, cx);
+    settle(&root, cx);
+    let instance = root.update(cx, |root, cx| {
+        let live = root.live_mut().unwrap();
+        live.plugin_views.all().next().unwrap().read(cx).instance.clone()
+    });
+    let scroll = root.read_with(cx, |root, cx| root.home.read(cx).scroll.clone());
+    assert!(scroll.max_offset().y > px(40.));
+    scroll.set_offset(point(px(0.), px(-40.)));
+    for next in [
+        typing_tests::of(&[typing_tests::button("two", json!({}))]),
+        typing_tests::of(&[]),
+    ] {
+        let stale = json!({"type": "plugin.view.invalidate", "machine": null, "plugin": "git", "instance": instance});
+        says(&root, stale, cx);
+        draws(&root, &render(&sent), next, cx);
+        settle(&root, cx);
+        assert!(scroll.max_offset().y > px(40.));
+        assert_eq!(scroll.offset().y, px(-40.));
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861: the dialog of a tile, which is not drawn in the views' layer, is over the app as it comes in its
+/// tree, and goes with that.
+#[test]
+fn the_dialog_of_a_tile_is_over_the_app() {
+    use super::super::part_tests::{part, text};
+    use super::super::typing_tests::{of, row};
+
+    let (written, mut app) = written();
+    let (root, cx, sent) = home(&mut app, json!([repos()]));
+    let first = render(&sent);
+    let plain = || of(&[text("t", "一覧"), row(&[0])]);
+    draws(&root, &first, plain(), cx);
+    redraw(&root, cx);
+    let again = |tree: Value, cx: &mut VisualTestContext| {
+        let message = json!({"type": "plugin.view.invalidate", "plugin": "git", "instance": first["instance"]});
+        says(&root, message, cx);
+        draws(&root, &render(&sent), tree, cx);
+    };
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.keys_owned(cx));
+    let dialog = |title: &str| json!({"title": title, "wide": false, "children": [], "actions": []});
+    again(
+        of(&[text("t", "一覧"), part("ask", "dialog", dialog("聞く")), row(&[0, 1])]),
+        cx,
+    );
+    assert!(written.drew("聞く") && owned(cx));
+    again(
+        of(&[
+            text("t", "一覧"),
+            part("ask", "dialog", dialog("もう一度聞く")),
+            row(&[0, 1]),
+        ]),
+        cx,
+    );
+    assert!(written.drew("もう一度聞く"), "it follows the tree");
+    again(plain(), cx);
+    assert!(!owned(cx));
 }
 
 /// Tab goes from a tile's handle to what is in a plugin's, then to its own handle, and back.
@@ -218,13 +295,13 @@ fn tab_goes_through_what_is_in_a_plugin_s_tile(app: &mut TestAppContext) {
             if view.stops.focused(window) {
                 return "in it";
             }
-            let tiles = &root.home_tiles.focus;
+            let tiles = &root.home.read(cx).tiles.focus;
             let id = tiles.iter().find(|(_, focus)| focus.handle.is_focused(window));
             id.map_or("nowhere", |(id, _)| id)
         })
     };
     root.update_in(cx, |root, window, cx| {
-        window.focus(&root.home_tiles.focus["operations"].handle, cx);
+        window.focus(&root.home.read(cx).tiles.focus["operations"].handle.clone(), cx);
     });
     for (key, to) in [
         ("tab", "in it"),

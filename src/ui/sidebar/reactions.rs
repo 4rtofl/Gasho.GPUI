@@ -16,6 +16,7 @@ use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
 use gasho_gpui::automation::{glyph, month_day_time};
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -29,10 +30,12 @@ use super::super::icons::icon;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
-    SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_100, NEUTRAL_400, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
+    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
+    border, rgb, shadow,
 };
-use super::super::{Live, Root, SidebarState, tooltip, touch};
+use super::super::{Live, Root, tooltip, touch};
+use super::view::SidebarView;
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -50,7 +53,8 @@ pub(in crate::ui) fn section(
     live: &Live,
     reactions: &Reactions,
     open: bool,
-    state: &SidebarState,
+    state: &SidebarView,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let folded = state.reactions_folded;
@@ -91,13 +95,13 @@ pub(in crate::ui) fn section(
             .pb_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("Reaction はまだありません")
+            .child(i18n::text("sidebar-reactions-none"))
             .into_any_element();
         Some(none)
     } else {
         let stack = stack(&list, reactions, cx);
         // The name of the one touched; the drawer goes as one is, for the Reaction to be seen.
-        Some(if state.narrow { stack } else { touch::stays(stack) }.into_any_element())
+        Some(if narrow { stack } else { touch::stays(stack) }.into_any_element())
     };
     div().flex().flex_col().child(heading).children(body).into_any_element()
 }
@@ -114,7 +118,11 @@ fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElemen
         .size(px(20.))
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .tooltip(tooltip::text(if folded { "開く" } else { "畳む" }))
+        .tooltip(tooltip::text(i18n::text(if folded {
+            "sidebar-reactions-unfold"
+        } else {
+            "sidebar-reactions-fold"
+        })))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
         .hover_group(FOLD)
         .hover_now(|b| b.bg(SECONDARY()))
@@ -242,7 +250,7 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui
         })
         .colors(|c| {
             c.circle = SECONDARY().into();
-            c.text = MUTED_FG().into();
+            c.text = MUTED_ON_GRAY().into();
             c.border = SIDEBAR_BG().into();
             c.dot = rgb(SKY_400).into();
             c.more_hover_text = FOREGROUND().into();
@@ -254,14 +262,14 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui
             c.ring = gpui::transparent_black();
             c.lift_shadow = vec![
                 BoxShadow {
-                    color: hsla(0., 0., 0.898, 0.4),
+                    color: alpha(Shade::new(0xe5e5e5, 0x262626), 0x66).into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),
                     inset: false,
                 },
                 BoxShadow {
-                    color: hsla(0., 0., 0., 0.4),
+                    color: shadow(hsla(0., 0., 0., 0.4)),
                     offset: point(px(0.), px(20.)),
                     blur_radius: px(25.),
                     spread_radius: px(-5.),
@@ -303,7 +311,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
         let selector = format!("reactions-more-{key}");
         let note = match r.automation.last_run_at.filter(|at| *at > 0.) {
             Some(at) => month_day_time(at, offset),
-            None => "まだ動いていません".into(),
+            None => i18n::text("sidebar-reactions-not-run").into(),
         };
         div()
             .id(SharedString::from(selector.clone()))
@@ -316,7 +324,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(reactions.more_highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
+            .when(reactions.more_highlight == Some(at), |b| b.bg(HIGHLIGHT()))
             .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
                 if this.reactions.more_highlight != Some(at) {
                     this.reactions.more_highlight = Some(at);
@@ -344,7 +352,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                             .truncate()
                             .tw_text_xs()
                             .tabular_nums()
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child(note),
                     ),
             )
@@ -386,7 +394,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("動いた順"),
+                        .child(i18n::text("sidebar-reactions-by-run")),
                 )
                 .child(
                     div()
@@ -448,7 +456,7 @@ pub(in crate::ui) fn row_glyph(text: &str, emoji: bool, dim: bool) -> gpui::Div 
         .justify_center()
         .rounded_full()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .line_height(gpui::relative(1.))
         .when(emoji, |b| b.text_size(px(15.)))
         .when(!emoji, |b| b.text_size(px(10.)).bg(SECONDARY()))

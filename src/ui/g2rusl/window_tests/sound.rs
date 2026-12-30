@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sounds of the cards (4rtofl/Gasho.GPUI#787), by a device of the tests: each test names the condition of the issue
-//! it is for (完了の条件). What the waves are is tried in `src/reply_visual/cards/sound/tests.rs`.
+//! it is for (完了の条件). What the waves are is tried in `crates/core/tests/suite/reply_visual_sound.rs`.
 
 use std::cell::RefCell;
 use std::sync::Arc;

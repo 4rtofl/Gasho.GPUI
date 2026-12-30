@@ -6,7 +6,8 @@
 //! right edge of the sidebar and the left edge of the panel beside the conversation. Pressed twice, it takes the pane
 //! back to its own width; with the focus, ←/→ move it by 8. A width it is let go at, or moved to by a key, is kept.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, rgb};
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gpui::{
     App, Context, CursorStyle, FocusHandle, HoverListenerMode, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
@@ -15,7 +16,7 @@ use gpui::{
 
 use super::anim::{TransitionExt, mix_oklab};
 use super::theme::alpha;
-use super::{Root, focus_ring, sidebar, tooltip};
+use super::{Root, focus_ring, reading, sidebar, tooltip};
 
 /// How far ←/→ move a focused edge.
 const STEP: f32 = 8.;
@@ -24,10 +25,9 @@ const HIT_WIDTH: f32 = 6.;
 /// The line drawn along the edge (`w-0.5`).
 const LINE_WIDTH: f32 = 2.;
 /// The line under the pointer (`dark:group-hover:bg-neutral-700`).
-const LINE_HOVER: u32 = 0x404040;
+const LINE_HOVER: Shade = Shade::new(0x404040, 0xd4d4d4);
 /// The line of an edge the keyboard brought the focus to (`dark:group-focus-visible:bg-neutral-600`).
-const LINE_FOCUS: u32 = 0x525252;
-const TIP: &str = "ドラッグで幅を変える（ダブルクリックで元の幅）";
+const LINE_FOCUS: Shade = Shade::new(0x525252, 0xa1a1a1);
 
 /// A pane whose edge changes its width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,7 +112,7 @@ impl EdgeFocus {
 
 /// The step ←/→ move an edge by: out of its pane, or into it.
 fn step(keystroke: &Keystroke, pane: Pane) -> Option<f32> {
-    let towards = match keystroke.key.as_str() {
+    let towards = match reading::along(&keystroke.key) {
         "left" => -1.,
         "right" => 1.,
         _ => return None,
@@ -144,11 +144,14 @@ pub(super) fn render(pane: Pane, root: &Root, window: &Window, cx: &Context<Root
         .w(px(HIT_WIDTH))
         .track_focus(focus)
         .cursor(CursorStyle::ResizeLeftRight)
-        .tooltip(tooltip::text(TIP))
+        .tooltip(tooltip::text(i18n::text("app-resize-tip")))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             this.edge_mut(pane).hovered = *over;
-            cx.notify();
+            match pane {
+                Pane::Sidebar => this.sidebar_shows(cx),
+                Pane::Panel => cx.notify(),
+            }
         }))
         .on_mouse_down(
             MouseButton::Left,
@@ -218,11 +221,11 @@ impl Root {
     }
 
     /// Keeps `width` as the pane's, or, with none, takes it back to its own.
-    fn keep_pane(&mut self, pane: Pane, width: Option<f32>) {
+    fn keep_pane(&mut self, pane: Pane, width: Option<f32>, cx: &mut Context<Self>) {
         match pane {
             Pane::Sidebar => {
                 self.sidebar.width = width.unwrap_or(sidebar::WIDTH);
-                self.keep_sidebar();
+                self.keep_sidebar(cx);
             }
             Pane::Panel => {
                 self.panel_width = width;
@@ -235,7 +238,7 @@ impl Root {
     pub(super) fn press_edge(&mut self, pane: Pane, x: f32, clicks: usize, cx: &mut Context<Self>) {
         if clicks >= 2 {
             self.edge_mut(pane).drag = None;
-            self.keep_pane(pane, None);
+            self.keep_pane(pane, None, cx);
         } else {
             let from = self.pane_width(pane);
             self.edge_mut(pane).drag = Some(Drag { x, from, to: from });
@@ -273,7 +276,7 @@ impl Root {
                 continue;
             };
             if drag.to != drag.from {
-                self.keep_pane(pane, Some(drag.to));
+                self.keep_pane(pane, Some(drag.to), cx);
             }
             cx.notify();
         }
@@ -285,7 +288,7 @@ impl Root {
         let width = self.pane_width(pane);
         let to = self.fit_pane(pane, width + by);
         if to != width {
-            self.keep_pane(pane, Some(to));
+            self.keep_pane(pane, Some(to), cx);
             cx.notify();
         }
     }
@@ -313,5 +316,9 @@ pub(super) mod tests {
         assert_eq!(step(&key("left"), Pane::Panel), Some(8.));
         assert_eq!(step(&key("right"), Pane::Panel), Some(-8.));
         assert_eq!(step(&key("up"), Pane::Panel), None);
+        // The sidebar is on the right there, and the edge dragged is its left one (4rtofl/Gasho.Epic#1310).
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        assert_eq!(step(&key("left"), Pane::Sidebar), Some(8.));
+        assert_eq!(step(&key("right"), Pane::Panel), Some(8.));
     }
 }

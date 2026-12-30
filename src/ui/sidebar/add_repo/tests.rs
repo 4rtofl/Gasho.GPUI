@@ -100,7 +100,7 @@ fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, sent: &Value, result:
 }
 
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| live(root).dialog.is_some())
+    root.update(cx, |root, cx| live(root).dialog(cx).is_some())
 }
 
 /// The commands `kinds` the window sends from now on.
@@ -235,9 +235,9 @@ fn a_path_typed_is_registered_and_why_it_could_not_be_shows_under_its_row() {
         .expect("its row stays");
     let why = cx.debug_bounds("repo-add-refused").expect("why it was refused");
     assert!(why.top() >= row.bottom(), "{why:?} under {row:?}");
-    root.read_with(cx, |root, _| {
+    root.read_with(cx, |root, cx| {
         assert_eq!(
-            root.sidebar.add_repo.refusal(),
+            root.sidebar_view.read(cx).add_repo.refusal(),
             Some("git のリポジトリではありません。")
         );
     });
@@ -287,8 +287,8 @@ fn the_clone_opens_from_the_panel_and_what_it_cloned_shows_lit_in_the_sidebar() 
     press(&root, cx, "repo-add");
     press(&root, cx, "repo-add-clone");
     assert!(!drawn(cx, "repo-add-panel"));
-    root.update(cx, |root, _| {
-        assert!(matches!(live(root).dialog, Some(Dialog::ClonePalette(_))))
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::ClonePalette(_))))
     });
 
     // The repository, the folder it goes in, and its name.
@@ -336,9 +336,9 @@ fn a_worktree_s_menu_takes_its_repository_off_where_no_heading_does() {
             continue;
         }
         press(&root, cx, "menu-worktree-unregister");
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             assert!(
-                matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/nakamaba"),
+                matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/nakamaba"),
                 "it asks before it takes it off"
             );
         });
@@ -357,8 +357,8 @@ fn the_keys_of_a_worktree_s_menu_reach_the_item_that_takes_its_repository_off() 
     press_with(&root, cx, &worktree_row("/r/nakamaba-wt"), MouseButton::Right);
     cx.simulate_keystrokes("down down enter");
     settle(&root, cx);
-    root.update(cx, |root, _| {
-        assert!(matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.path == "/r/nakamaba"));
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.path == "/r/nakamaba"));
     });
 }
 
@@ -385,9 +385,9 @@ fn a_repository_that_cannot_be_read_is_told_of_first_and_can_be_taken_off() {
 
     press(&root, cx, "repo-add-unregister-m1:/r/gone");
     assert!(!drawn(cx, "repo-add-panel"));
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         assert!(
-            matches!(&live(root).dialog, Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/gone")
+            matches!(live(root).dialog(cx), Some(Dialog::RepoUnregister(d)) if d.machine == "m1" && d.path == "/r/gone")
         );
     });
     root.update(cx, |root, cx| root.unregister_from_heading(cx));
@@ -430,7 +430,10 @@ fn the_panel_opens_beside_the_sidebar_or_below_its_button_and_closes() {
         press(&root, cx, "repo-add");
         assert!(drawn(cx, "repo-add-panel"), "{close}");
         cx.update(|window, cx| {
-            assert!(root.read(cx).sidebar.add_repo.focused(window, cx), "typed in at once");
+            assert!(
+                root.read(cx).sidebar_view.read(cx).add_repo.focused(window, cx),
+                "typed in at once"
+            );
         });
         match close {
             "button" => press(&root, cx, "repo-add"),
@@ -461,8 +464,8 @@ fn the_panel_opens_beside_the_sidebar_or_below_its_button_and_closes() {
     assert!(drawn(cx, "repo-add-panel"));
 }
 
-/// The panel goes with the sidebar's list it is in: the window narrowed, or another screen in the list's place, the keys
-/// go on elsewhere.
+/// The panel goes with the sidebar's list it is in: the window narrowed, or the settings opened over it, the keys go on
+/// elsewhere.
 #[test]
 fn the_panel_closes_with_the_list_it_is_in() {
     for narrowed in [true, false] {
@@ -477,7 +480,7 @@ fn the_panel_closes_with_the_list_it_is_in() {
         }
         settle(&root, cx);
         cx.update(|window, cx| {
-            let add = &root.read(cx).sidebar.add_repo;
+            let add = &root.read(cx).sidebar_view.read(cx).add_repo;
             assert!(!add.is_open(), "narrowed: {narrowed}");
             assert!(!add.focused(window, cx));
         });
@@ -485,7 +488,7 @@ fn the_panel_closes_with_the_list_it_is_in() {
     }
 }
 
-/// The command palette's item opens it however the sidebar is: folded, in the drawer, or the settings in its place.
+/// The command palette's item opens it however the sidebar is: folded, in the drawer, or behind the settings.
 #[test]
 fn the_command_palette_s_item_shows_the_panel_however_the_sidebar_is() {
     for (width, collapsed, route) in [

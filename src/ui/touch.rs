@@ -9,16 +9,16 @@
 //! and [`across`] for egpui's); and nothing is left lit where the finger was ([`unlight`]), but for what tells more where
 //! it was touched ([`stays`]).
 //!
-//! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here leaves the screens as they are,
-//! however narrow the window.
+//! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here but [`Fit::anywhere`] leaves the
+//! screens as they are, however narrow the window.
 
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId,
-    IsZero as _, LayoutId, LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Size, TouchDragEvent, TouchPhase, WeakFocusHandle,
-    Window, canvas, point, prelude::*, px,
+    AnyElement, App, Bounds, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, HorizontalMap,
+    InspectorElementId, IsZero as _, LayoutId, LongPressEvent, Modifiers, MouseMoveEvent, MouseUpEvent, OngoingScroll,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, Size, TouchDragEvent, TouchPhase,
+    WeakFocusHandle, Window, canvas, point, prelude::*, px,
 };
 
 pub(super) mod menu;
@@ -100,7 +100,7 @@ pub(super) fn visible(window: &Window) -> Bounds<Pixels> {
     if on() {
         window.fully_visible_bounds()
     } else {
-        Bounds::new(Point::default(), window.viewport_size())
+        window.layout_viewport()
     }
 }
 
@@ -196,6 +196,7 @@ pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
     Fit {
         child: child.into_any_element(),
         margin: px(margin),
+        anywhere: false,
     }
 }
 
@@ -203,6 +204,15 @@ pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
 pub(super) struct Fit {
     child: AnyElement,
     margin: Pixels,
+    anywhere: bool,
+}
+
+impl Fit {
+    /// Moved in on every device: for what is as wide as what it lies in, which it would not be in gpui's `anchored`.
+    pub(super) fn anywhere(mut self) -> Self {
+        self.anywhere = true;
+        self
+    }
 }
 
 impl Element for Fit {
@@ -236,7 +246,7 @@ impl Element for Fit {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let by = if on() {
+        let by = if self.anywhere || on() {
             shift(bounds, visible(window), self.margin)
         } else {
             Point::default()
@@ -523,6 +533,8 @@ impl Typed {
             within(field.center().x, seen.left(), seen.right()),
             within(field.top() - px(2.), seen.top(), seen.bottom()),
         );
+        // What is dispatched is told where it is in the window, whichever side the screens start from.
+        let at = (window.outer_horizontal_map()).point_in(HorizontalMap::default(), at);
         window.defer(cx, move |window, cx| {
             let moved = ScrollEvent {
                 position: at,
@@ -648,10 +660,11 @@ impl Element for TypedField {
         if (self.has_focus)(window, cx)
             && let Some(focus) = window.focused(cx)
         {
+            let (own, outer) = (window.horizontal_map(), window.outer_horizontal_map());
             let typed = Typed {
                 focus: focus.downgrade(),
-                bounds: (self.place)(bounds, cx),
-                clip: window.content_mask().bounds,
+                bounds: own.bounds_in(outer, (self.place)(bounds, cx)),
+                clip: own.bounds_in(outer, window.content_mask().bounds),
                 place: PLACE.get(),
             };
             TYPED.set(Some(typed));

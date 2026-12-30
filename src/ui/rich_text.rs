@@ -9,7 +9,7 @@
 //! request opens its card, as gasho-web's Peek Card opens, once the pointer rests on it or the keys bring the focus to
 //! it ([`RichText::peeks`], 4rtofl/Gasho.Epic#1156).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb, shadow};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -37,6 +37,21 @@ use super::tooltip;
 /// The room on each side of inline code (`px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size
 /// cannot change inside a text in GPUI, so its padding is spaces in the text.
 pub const CODE_ROOM: &str = "\u{2009}\u{2005}";
+
+/// [`CODE_ROOM`] before and after inline code in a text with letters read from the right, with the marks that keep the
+/// code from left to right in it: `f()` would have its brackets on the left. Where the code ends a line, its last mark
+/// but one keeps the room on its right: spaces at the end of a line go to where the line ends (rule L1 of UAX #9).
+pub const CODE_OPEN: &str = "\u{2066}\u{2009}\u{2005}";
+pub const CODE_CLOSE: &str = "\u{2009}\u{2005}\u{200e}\u{2069}";
+
+/// What is drawn before and after inline code in a text, `from_right` with letters read from the right.
+pub(super) fn code_rooms(from_right: bool) -> (&'static str, &'static str) {
+    if from_right {
+        (CODE_OPEN, CODE_CLOSE)
+    } else {
+        (CODE_ROOM, CODE_ROOM)
+    }
+}
 
 /// The room above and under inline code (`py-0.5`).
 const CODE_ROOM_Y: f32 = 2.;
@@ -88,6 +103,16 @@ pub struct Link {
 pub type PeekContent = Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyElement>;
 /// A card opened: the numbers to read, its own first, then the others of the text.
 pub type PeekOpened = Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>;
+
+/// Takes a link pressed, by its `href`, in place of its URL being opened: whether it does.
+pub type Follow = Rc<dyn Fn(&str, &mut App) -> bool>;
+
+/// Opens the link to `href`, unless `follow` takes it.
+fn open_link(href: &str, follow: Option<&Follow>, cx: &mut App) {
+    if !follow.is_some_and(|follow| follow(href, cx)) {
+        cx.open_url(href);
+    }
+}
 
 /// The cards of a text's links to issues and pull requests ([`Link::peek`]).
 #[derive(Clone)]
@@ -201,7 +226,8 @@ fn peek_keys(inlines: &Inlines, first: usize) -> Vec<GitHubRefKey> {
     keys
 }
 
-/// Opens the card of `link` now, and asks for its numbers.
+/// Opens the card of `link` now, and asks for its numbers: not once the Viewer lies over the text, which it would be drawn
+/// over.
 fn open_peek(
     state: &Rc<RefCell<PeekState>>,
     link: usize,
@@ -209,6 +235,9 @@ fn open_peek(
     (inlines, peeks, view): (&Inlines, &Peeks, EntityId),
     cx: &mut App,
 ) {
+    if tooltip::is_covered(cx) {
+        return;
+    }
     let now = cx.background_executor().now();
     state.borrow_mut().open_now(link, by_focus, now);
     cx.set_global(OpenCard(Some((Rc::downgrade(state), view))));
@@ -270,6 +299,7 @@ pub fn rich_text(id: impl Into<ElementId>, inlines: Rc<Inlines>) -> RichText {
         inlines,
         stops: Vec::new(),
         outline: false,
+        follow: None,
         peeks: None,
     }
 }
@@ -282,6 +312,7 @@ pub struct RichText {
     stops: Vec<Stop>,
     /// The links are ringed as Chromium rings an `<a>` ([`paint_link_ring`]).
     outline: bool,
+    follow: Option<Follow>,
     peeks: Option<Peeks>,
 }
 
@@ -306,6 +337,12 @@ impl RichText {
     pub(super) fn keys(mut self, stops: Vec<Stop>, outline: bool) -> Self {
         self.stops = stops;
         self.outline = outline;
+        self
+    }
+
+    /// Its links go to `follow` first.
+    pub(super) fn follow(mut self, follow: Option<Follow>) -> Self {
+        self.follow = follow;
         self
     }
 
@@ -344,12 +381,12 @@ impl RichText {
                 })
                 .collect();
                 let area = lines.iter().copied().reduce(|a, b| a.union(&b))?;
-                let href = link.href.clone();
+                let (href, follow) = (link.href.clone(), self.follow.clone());
                 let control = div().id(("link", i)).w(area.size.width).h(area.size.height);
                 let mut control = stop
                     .presses(control, LINK_KEYS, move |_, cx| {
                         if let Some(href) = &href {
-                            cx.open_url(href);
+                            open_link(href, follow.as_ref(), cx);
                         }
                     })
                     .into_any_element();
@@ -492,7 +529,7 @@ impl RichText {
                         .border_1()
                         .border_color(border())
                         .bg(SURFACE_RAISED())
-                        .shadow(vec![css_shadow(0., 16., 40., 0., rgba(0x00000099))]),
+                        .shadow(vec![css_shadow(0., 16., 40., 0., shadow(rgba(0x00000099)))]),
                 ),
             )
             .child(div().relative().child((peeks.content)(&key, window, cx)));
@@ -780,7 +817,7 @@ impl Element for RichText {
                         point(line.left, line.baseline - ascent),
                         point(line.right, line.baseline + descent),
                     );
-                    window.paint_quad(fill(ground, SURFACE_RAISED()).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(ground, HIGHLIGHT()).corner_radii(px(RADIUS_MD)));
                 }
             }
         }
@@ -928,7 +965,7 @@ impl Element for RichText {
                 }
             }
         });
-        let links = self.inlines.clone();
+        let (links, follow) = (self.inlines.clone(), self.follow.clone());
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
@@ -939,7 +976,7 @@ impl Element for RichText {
                 && link_at(event.position) == Some(i)
                 && let Some(href) = &links.links[i].href
             {
-                cx.open_url(href);
+                open_link(href, follow.as_ref(), cx);
             }
         });
     }
@@ -956,7 +993,8 @@ pub(super) struct LineStretch {
     descent: Pixels,
 }
 
-/// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines.
+/// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines, or more where
+/// the text has words read from right to left among others.
 pub(super) fn lines_of(
     layout: &TextLayout,
     text: &str,
@@ -965,6 +1003,7 @@ pub(super) fn lines_of(
     bounds: Bounds<Pixels>,
 ) -> Vec<LineStretch> {
     let line_height = layout.line_height();
+    let one_way = layout.is_left_to_right();
     let mut stretches = Vec::new();
     let mut line_start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
     loop {
@@ -986,7 +1025,18 @@ pub(super) fn lines_of(
             )
             .collect();
         let baseline = (line_height - laid.ascent - laid.descent) / 2. + laid.ascent;
-        for (row, &start) in starts.iter().enumerate() {
+        if !one_way {
+            // Where the words go both ways, a stretch of the text is in several places of a line.
+            let boxes = layout.bounds_for_range(from + line_start..to.max(from) + line_start, align);
+            stretches.extend(boxes.into_iter().map(|place| LineStretch {
+                left: place.left(),
+                right: place.right(),
+                top: place.top(),
+                baseline: place.top() + baseline,
+                descent: laid.descent,
+            }));
+        }
+        for (row, &start) in starts.iter().enumerate().take_while(|_| one_way) {
             let next = starts.get(row + 1).copied();
             let end = next.unwrap_or(line_end - line_start);
             let (a, b) = (from.max(start), to.min(end));
@@ -1032,6 +1082,9 @@ pub(super) fn index_at(
     bounds: Bounds<Pixels>,
     position: Point<Pixels>,
 ) -> (usize, bool) {
+    if !layout.is_left_to_right() {
+        return layout.closest_caret_index(position, align);
+    }
     let line_height = layout.line_height();
     let lines = layout.line_layouts();
     let last = lines.len().saturating_sub(1);

@@ -12,12 +12,12 @@ use std::rc::Rc;
 use egpui::{AnimatedNumber, WaveSlider};
 use g2rusl::tree::{Align, Callout, Direction, Gap, Look, NodeId, Part, Shown, Stack, Theme, TimeFormat, Tone};
 use g2rusl::{Format, Piece, Tree, format_number};
-use gasho_gpui::local_time;
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gasho_gpui::{i18n, local_time};
 use gpui::{
-    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, MouseButton, SharedString, Window, div, prelude::*,
-    px, relative,
+    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Rgba, SharedString, Svg,
+    Window, div, prelude::*, px, relative,
 };
 
 use super::card::Card;
@@ -30,9 +30,10 @@ use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::fonts::sans;
 use crate::ui::icons::{self, icon};
 use crate::ui::markdown_view::{Md, Reply};
+use crate::ui::reading;
 use crate::ui::reply_visuals::{self, figure, said};
 use crate::ui::tab_stops::{BUTTON_KEYS, LINK_KEYS};
-use crate::ui::theme::rgb;
+use crate::ui::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_700, RADIUS_XL, is_light, rgb};
 
 /// The colors of a card: its theme's five, and those made of them.
 #[derive(Clone, Copy)]
@@ -69,23 +70,36 @@ pub(super) fn number(n: f64) -> String {
 
 impl Palette {
     pub(super) fn of(theme: Theme) -> Self {
-        let [ground, ink, soft, faint, accent] = theme.colors();
-        let [r, g, b] = ground.map(f32::from);
-        let light = (r * 0.3 + g * 0.59 + b * 0.11) / 255.;
+        Self::made(theme, theme.colors().map(color))
+    }
+
+    /// Of a card that names no theme and has nothing drawn: what is around it.
+    pub(super) fn of_the_screen() -> Self {
+        // For what has a color of its own, and the accent, which no theme of Gasho's has.
+        let theme = if is_light() { Theme::Paper } else { Theme::Ink };
+        let accent = color(theme.colors()[4]);
+        let colors = [BACKGROUND(), FOREGROUND(), MUTED_FG(), NEUTRAL_700()].map(Hsla::from);
+        let [ground, ink, soft, faint] = colors;
+        Self::made(theme, [ground, ink, soft, faint, accent])
+    }
+
+    fn made(theme: Theme, [ground, ink, soft, faint, accent]: [Hsla; 5]) -> Self {
+        let on = Rgba::from(ground);
+        let light = on.r * 0.3 + on.g * 0.59 + on.b * 0.11;
         // On a colored ground, in light tints; on a light one, in dark ones.
         let (good, warn, bad) = match light {
             0.6.. => (0x04704f, 0x8f4a05, 0xb91c1c),
             0.12.. => (0xb9f6d8, 0xffe39a, 0xffc2c2),
             _ => (0x34d399, 0xfbbf24, 0xff6467),
         };
-        let mixed = |part: f32| mix_oklab(color(ground), color(ink), part);
+        let mixed = |part: f32| mix_oklab(ground, ink, part);
         Self {
             theme,
-            ground: color(ground),
-            ink: color(ink),
-            soft: color(soft),
-            faint: color(faint),
-            accent: color(accent),
+            ground,
+            ink,
+            soft,
+            faint,
+            accent,
             line: mixed(0.12),
             edge: mixed(0.26),
             fill: mixed(0.06),
@@ -132,6 +146,51 @@ impl Palette {
     }
 }
 
+/// The way a card goes: that its words are read, whichever way the screen is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    /// As the screen, from the left or from the right.
+    Screen,
+    /// From the left, on a screen that is read from the right.
+    FromLeft,
+}
+
+impl Way {
+    /// Of a card of these `words`: as a figure of a reply, one with none read from the right starts at the left.
+    pub(super) fn of(words: &str) -> Self {
+        if i18n::reads_right_to_left() && !reading::has_right_to_left(words) {
+            Self::FromLeft
+        } else {
+            Self::Screen
+        }
+    }
+
+    /// `child`, drawn this way. What is drawn over the conversation is out of the card, and told of its own.
+    pub(super) fn drawn(self, child: impl IntoElement) -> AnyElement {
+        match self {
+            Self::Screen => child.into_any_element(),
+            Self::FromLeft => reading::left_to_right(child),
+        }
+    }
+
+    /// The key that does in a card from left to right what `key` does in this one.
+    pub(super) fn key(self, key: &str) -> &str {
+        match self {
+            Self::Screen => reading::along(key),
+            Self::FromLeft => key,
+        }
+    }
+
+    /// The icon `name`, whose arrow goes with the card.
+    pub(super) fn icon(self, name: &'static str, size: f32, color: Hsla) -> Svg {
+        let icon = icon(name, size, color);
+        match self {
+            Self::Screen => icon,
+            Self::FromLeft => icon.path(format!("icons/{name}.svg")),
+        }
+    }
+}
+
 /// A card being drawn.
 pub(super) struct Ui<'a> {
     pub(super) card: &'a Rc<Card>,
@@ -151,6 +210,7 @@ pub(super) struct Ui<'a> {
     pub(super) columns: bool,
     pub(super) narrow: bool,
     pub(super) sent: bool,
+    pub(super) way: Way,
     /// What became of its message was said at a button: under the card, where none is drawn to say it.
     pub(super) answered: Cell<bool>,
     pub(super) ids: RefCell<HashSet<String>>,
@@ -220,7 +280,7 @@ impl Ui<'_> {
                         .text_size(px(12.))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(self.colors.warn)
-                        .child("仮の値"),
+                        .child(SharedString::from(i18n::text("g2rusl-guess"))),
                 )
             })
     }
@@ -233,7 +293,9 @@ impl Ui<'_> {
     /// pick.
     pub(super) fn held<E: InteractiveElement>(&self, control: E) -> E {
         let picks = self.md.picks.clone();
-        control.on_mouse_down(MouseButton::Left, move |event, _, _| picks.hold(event.position))
+        control.on_mouse_down(MouseButton::Left, move |event, window, _| {
+            picks.hold(in_window(event.position, window));
+        })
     }
 
     /// The part `id` of the card.
@@ -325,7 +387,7 @@ impl Ui<'_> {
                     .child(self.text(&row.title, 13., colors.ink).font_weight(FontWeight::MEDIUM))
                     .children(row.subtitle.as_ref().map(|text| self.text(text, 12., colors.soft)));
                 controls::row(self)
-                    .children(mark.map(|name| icon(name, 16., colors.soft)))
+                    .children(mark.map(|name| self.way.icon(name, 16., colors.soft)))
                     .child(row_words)
                     .when(!row.trailing.is_empty(), |line| {
                         line.child(
@@ -519,7 +581,7 @@ impl Ui<'_> {
             .line_height(relative(1.3))
             .font_weight(FontWeight::MEDIUM)
             .text_color(tint)
-            .children(mark.and_then(known_icon).map(|name| icon(name, 13., tint)))
+            .children(mark.and_then(known_icon).map(|name| self.way.icon(name, 13., tint)))
             .child(div().min_w_0().child(SharedString::from(label.to_owned())))
     }
 
@@ -590,10 +652,22 @@ impl Ui<'_> {
     fn figure(&self, spec: &serde_json::Value) -> AnyElement {
         let key = format!("{}-figure-{}", self.key, self.count("figure"));
         let read = (self.reply.detail.transcript_cache).visual(&spec.to_string(), self.reply.data_table);
-        match (&read.visual, &read.check.spec) {
+        let figure = match (&read.visual, &read.check.spec) {
             (Some(visual), Some(spec)) => figure(&key, visual, spec, self.md, self.reply, self.path),
             _ => reply_visuals::not_drawn(&key, &read, &spec.to_string(), self.md, self.reply, self.path),
+        };
+        if self.colors.dark != is_light() {
+            return figure;
         }
+        // It is in the colors of the screen, which are not read on this ground.
+        div()
+            .min_w_0()
+            .p(px(16.))
+            .rounded(px(RADIUS_XL))
+            .bg(BACKGROUND())
+            .text_color(FOREGROUND())
+            .child(figure)
+            .into_any_element()
     }
 
     /// The values `ids`, beside each other: the fewer they are, the larger.
@@ -637,14 +711,14 @@ impl Ui<'_> {
         };
         let theme = colors.egpui(tint);
         let (card, key) = (self.card.clone(), format!("{}-g2-value-{id}", self.key));
-        let first = Rc::new(shown.pieces.clone());
+        let (first, way) = (Rc::new(shown.pieces.clone()), self.way);
         let figures = Motion::new(SharedString::from(key.clone()), Animation::new(STILL), move |along| {
             // The one drawn over the conversation follows the card; the one that holds its place is as it was.
             let pieces = match card.tree().node(id).map(|node| &node.part) {
                 Some(Part::Value(shown)) if along > 0. => Rc::new(shown.pieces.clone()),
                 _ => first.clone(),
             };
-            Figures {
+            way.drawn(Figures {
                 key: key.clone().into(),
                 card: card.clone(),
                 pieces,
@@ -653,8 +727,7 @@ impl Ui<'_> {
                 soft,
                 theme: theme.clone(),
                 rolls: along > 0.,
-            }
-            .into_any_element()
+            })
         })
         .reduced_to(1.);
         self.mark(div(), format!("g2-value-{}", self.count("value")))
@@ -722,10 +795,9 @@ impl RenderOnce for Figures {
             match number_of(text).filter(|_| !still) {
                 Some((value, decimals, grouped)) => {
                     let id = ElementId::from(SharedString::from(format!("{}-{i}", self.key)));
-                    AnimatedNumber::new(id, value)
-                        .decimals(decimals)
-                        .use_grouping(grouped)
-                        .into_any_element()
+                    let number = AnimatedNumber::new(id, value).decimals(decimals).use_grouping(grouped);
+                    // Its digits are each a part of their own.
+                    reading::left_to_right(number)
                 }
                 None => SharedString::from(text.to_owned()).into_any_element(),
             }
@@ -780,6 +852,12 @@ fn known_icon(name: &str) -> Option<&'static str> {
         .find(|known| *known == name)
 }
 
+/// Where `position` in what is drawn now is in the conversation around it, whose text is picked by that: other than here
+/// where only one of them goes from right to left.
+pub(super) fn in_window(position: Point<Pixels>, window: &Window) -> Point<Pixels> {
+    (window.horizontal_map()).point_in(window.outer_horizontal_map(), position)
+}
+
 /// Whether a card's link opens: an https address alone.
 pub(super) fn opens(url: &str) -> bool {
     url.starts_with("https://") && url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.has_host())
@@ -787,12 +865,17 @@ pub(super) fn opens(url: &str) -> bool {
 
 /// A slider of egpui's in the card's colors.
 pub(super) fn wave(ui: &Ui, slider: WaveSlider) -> AnyElement {
-    themed(ui.colors.egpui(ui.colors.ink), slider).into_any_element()
+    let slider = themed(ui.colors.egpui(ui.colors.ink), slider);
+    match ui.way {
+        Way::Screen => reading::keys_along(slider),
+        Way::FromLeft => slider.into_any_element(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::{self, builtin::BuiltinTheme};
 
     #[test]
     fn a_value_is_rolled_only_where_it_is_written_as_it_is() {
@@ -810,6 +893,48 @@ mod tests {
         assert!(!Palette::of(Theme::Paper).dark && !Palette::of(Theme::Rose).dark);
         assert_eq!(Palette::of(Theme::Ink).tone(Tone::Success), rgb(0x34d399).into());
         assert_eq!(Palette::of(Theme::Paper).tone(Tone::Danger), rgb(0xb91c1c).into());
+    }
+
+    /// WCAG 2.1's contrast of `text` on `ground`.
+    fn contrast(text: Hsla, ground: Hsla) -> f32 {
+        let light = |color: Hsla| {
+            let color = gpui::Rgba::from(color);
+            let line = |part: f32| match part {
+                0.04045.. => ((part + 0.055) / 1.055).powf(2.4),
+                _ => part / 12.92,
+            };
+            0.2126 * line(color.r) + 0.7152 * line(color.g) + 0.0722 * line(color.b) + 0.05
+        };
+        let (text, ground) = (light(text), light(ground));
+        text.max(ground) / text.min(ground)
+    }
+
+    #[test]
+    fn the_colors_of_the_screen_are_read_in_each_theme_of_the_settings() {
+        let ink = Palette::of(Theme::Ink);
+        let own = Palette::of_the_screen();
+        for (own, ink) in [
+            (own.ground, ink.ground),
+            (own.ink, ink.ink),
+            (own.soft, ink.soft),
+            (own.accent, ink.accent),
+            (own.line, ink.line),
+            (own.fill, ink.fill),
+        ] {
+            assert_eq!(own, ink, "Gasho's own are those a card always had");
+        }
+        for theme in BuiltinTheme::ALL {
+            theme::set(&theme.values());
+            let own = Palette::of_the_screen();
+            assert_eq!(own.ground, BACKGROUND().into());
+            assert_eq!(own.dark, !is_light(), "{theme:?}");
+            let tones = [Tone::Neutral, Tone::Accent, Tone::Success, Tone::Warning, Tone::Danger];
+            for text in tones.map(|tone| own.tone(tone)) {
+                let ratio = contrast(text, own.ground);
+                assert!(ratio >= 4.5, "{theme:?}: {ratio:.2}");
+            }
+            assert_eq!(own.soft, MUTED_FG().into(), "{theme:?}");
+        }
     }
 
     #[test]

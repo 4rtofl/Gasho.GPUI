@@ -9,8 +9,11 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what its buttons switch under it. What became of the last
 //! input is said in one bubble over the box ([`bubble`]), or over the card in its place.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{
+    AMBER, AMBER_400, DESTRUCTIVE_ON_RED, NEUTRAL_700, RED_400, Shade, alpha, over_shadow, overlay, rgb, soft, well,
+};
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use egpui::{
@@ -19,6 +22,7 @@ use egpui::{
 };
 use gasho_gpui::attachment;
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
@@ -32,7 +36,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
-    UnderlineStyle, Window, div, prelude::*, px, rgba,
+    UnderlineStyle, Window, div, prelude::*, px,
 };
 
 use super::anim::{
@@ -40,13 +44,14 @@ use super::anim::{
     pinging_dot, spinner,
 };
 use super::conversation_pick::{Kind, TextPicks};
-use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::detail::{BoxView, COLUMN, FADE, RISE, SlashView, offline_over_box, render_markdown};
+use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
 use super::pickers::{self, Pickers};
 use super::plus_menu::{self, NO_FILES_IN_SHELL};
+use super::reading;
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
@@ -57,28 +62,32 @@ use super::tooltip;
 use super::touch;
 use super::touch::prompt;
 use super::touch::row::{Name, Row, Word};
+use super::trial::heard;
 use super::{
     Answer, Detail, Live, MAX_INPUT, Pending, PendingState, PermissionForm, Popover, Pressed, QuestionControls, Root,
     input_len, over_limit,
 };
 
 pub(super) mod bubble;
+#[cfg(feature = "canary")]
+pub(super) mod handoff;
 mod motion;
+pub(super) mod view;
 
-/// Claude Code's effort levels, lowest first, with its own names.
+/// Claude Code's effort levels, lowest first, with its own names, and the ids of the texts that say what each does.
 pub(super) const EFFORTS: &[(&str, &str, &str)] = &[
-    ("low", "Low", "速さを優先する"),
-    ("medium", "Medium", "標準"),
-    ("high", "High", "じっくり考える"),
-    ("xhigh", "xHigh", "さらにじっくり考える"),
-    ("max", "Max", "いちばんじっくり考える"),
+    ("low", "Low", "composer-effort-low"),
+    ("medium", "Medium", "composer-effort-medium"),
+    ("high", "High", "composer-effort-high"),
+    ("xhigh", "xHigh", "composer-effort-xhigh"),
+    ("max", "Max", "composer-effort-max"),
 ];
 
 pub fn render(
     live: &Live,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     detail.card_picks.forget_drawn();
@@ -93,14 +102,14 @@ pub fn render(
         .open_session()
         .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
     let body = match live.open_session() {
-        None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
+        None if detail.awaiting => note(i18n::text("composer-session-starting")).into_any_element(),
         None => div()
             .flex()
             .items_center()
             .gap_3()
-            .child(note("このセッションは終了しました"))
+            .child(note(i18n::text("composer-session-ended")))
             .child(
-                quiet_button("gone-close", "閉じる", true)
+                quiet_button("gone-close", i18n::text("common-close"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
             )
             .into_any_element(),
@@ -116,11 +125,13 @@ pub fn render(
             );
             let note = buttons.note();
             let background = offers_background(live, paged);
+            let subtasks = super::trial::subtasks_at_work(live);
             let queued = session.queued_inputs.as_ref().is_some_and(|queued| !queued.is_empty());
             prompt::set_lists([
                 !detail.attachments.is_empty(),
                 pages.is_some() && (queued || !view.pending.is_empty()),
                 background_over_box(session, detail, background),
+                super::trial::subtasks_over_box(live, background),
                 super::trial::scheduled_over_box(machine, session, detail),
             ]);
             let said = bubble::said(machine, session, detail, view.unsent, pages.is_some());
@@ -129,37 +140,32 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .when(background_over_box(session, detail, background), |b| {
-                    b.child(render_background(machine, session, detail, view.layers.root, cx))
-                })
+                .children(background_panel(
+                    background_over_box(session, detail, background)
+                        .then(|| render_background(machine, session, detail, view.layers.over, cx)),
+                    super::trial::render_subtasks_over_box(live, background, view.layers.over, cx),
+                ))
                 .children(render_hibernation(machine, session, detail, cx))
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
                 .map(|b| {
-                    let asking = session.permission_requests.first();
+                    let asking = asks(machine, session, detail);
                     let shell = session.allows_shell(machine) && is_shell_input(input.read(cx).text());
-                    let (over, top) = if asking.is_some() { (top, None) } else { (None, top) };
+                    let (over, top) = if asking { (top, None) } else { (None, top) };
                     let toolbar = Toolbar {
                         buttons,
                         background,
+                        subtasks,
                         top,
-                        asking: asking.is_some(),
+                        asking,
                     };
                     let prompt = render_prompt(machine, session, detail, input.clone(), view, toolbar, cx);
-                    let Some(asking) = asking else {
+                    if !asking {
                         return b.child(prompt);
-                    };
-                    let prefix = (pages.and_then(|p| p.prefix)).map_or_else(String::new, |n| format!("{n} 件目 · "));
-                    let queued = next_if_refused(session, asking).filter(|_| pages.is_some());
-                    let requests = render_requests(
-                        session,
-                        detail,
-                        &prefix,
-                        machine.connected,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    );
+                    }
+                    let turn = pages.and_then(|p| p.prefix);
+                    let queued = next_if_refused(session).filter(|_| pages.is_some());
+                    let requests = render_requests(machine, session, detail, turn, view.tall, screen_cards(live), cx);
                     let panel = div()
                         .min_h_0()
                         .flex()
@@ -188,7 +194,7 @@ pub fn render(
                 .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
-                    asks(session).then_some(&detail.permission_scroll),
+                    asks(machine, session, detail).then_some(&detail.permission_scroll),
                     // `pb-2`, and the 12px under a chat's.
                     if chat { 8. + 12. } else { 8. },
                 ))
@@ -252,11 +258,17 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(alpha(NEUTRAL_800(), 0xb3))
+        .bg(over_shadow(NEUTRAL_800(), 0xb3))
         .border_1()
-        .border_color(rgba(0xffffff26))
+        .border_color(overlay(0x26))
         .shadow(TwShadow::Lg.layers())
-        .hover_now(move |b| if shown { b.bg(alpha(NEUTRAL_700(), 0xcc)) } else { b })
+        .hover_now(move |b| {
+            if shown {
+                b.bg(over_shadow(NEUTRAL_700(), 0xcc))
+            } else {
+                b
+            }
+        })
         .when(shown, |b| b.cursor_pointer())
         .child(arrow);
     let button = stop
@@ -297,36 +309,41 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// What the agent asks, oldest first, with a line between two of them: the frame round them and the message box is
-/// [`render_asking`]'s. `prefix`: put before each heading (which turn asks, while the pages show another one). In a
-/// window `tall` high. `screens`: the working servers, while the trial feature senju is enabled, for the questions of
-/// screen tools to have cards of their own ([`screen_cards`]).
-fn render_requests(
+/// What the agent asks, oldest first, with a line between two of them, under the card of who goes on for the session
+/// ([`super::trial::handoff_card`]): the frame round them and the message box is [`render_asking`]'s. `turn`: which
+/// turn asks, while the pages show another one: each heading says it first ([`headed`]). In a window `tall` high.
+/// `screens`: the working servers, while the trial feature senju is enabled, for the questions of screen tools to have
+/// cards of their own ([`screen_cards`]).
+pub(super) fn render_requests(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    prefix: &str,
-    connected: bool,
+    turn: Option<usize>,
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
-    div()
+    let handoff = super::trial::handoff_card(machine, session, detail, tall, cx);
+    let under = handoff.is_some();
+    // Not all that is over the conversation's end: the effort menu's button keeps its ring after typing, as Radix's.
+    watch_pointer(div())
         .id("permissions")
         .min_h_0()
         .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
+        .children(handoff)
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
             // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
             // offline.
-            let held = held(detail, request) || !connected;
+            let held = held(detail, request) || !machine.connected;
             let agent = session.agent();
             let asked = match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
                     let app = card_stop("open-official-app", request, detail, cx);
-                    render_terminal_answer(i, request, reason, session, &detail.card_picks, prefix, tall, &app)
+                    render_terminal_answer(i, request, reason, session, &detail.card_picks, turn, tall, &app)
                         .into_any_element()
                 }
                 (PermissionCard::Questions(questions), Some(form)) => {
@@ -335,14 +352,14 @@ fn render_requests(
                         request,
                         questions,
                         agent,
-                        prefix,
+                        turn,
                         tall,
                         held,
                     };
                     render_questions(&asks, form, detail, cx).into_any_element()
                 }
                 (PermissionCard::Plan(plan), Some(form)) => {
-                    render_plan(i, request, plan, form, detail, agent, prefix, tall, held, cx).into_any_element()
+                    render_plan(i, request, plan, form, detail, agent, turn, tall, held, cx).into_any_element()
                 }
                 (PermissionCard::Screen(ask), Some(form)) => {
                     let asks = ScreenAsks {
@@ -351,22 +368,22 @@ fn render_requests(
                         ask,
                         machines: screens.unwrap_or_default(),
                         agent,
-                        prefix,
+                        turn,
                         held,
                     };
                     render_screen(&asks, form, detail, cx).into_any_element()
                 }
-                _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
+                _ => render_permission(i, request, detail, turn, agent, held, cx).into_any_element(),
             };
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
-                .when(i > 0, |b| b.border_t_1().border_color(border()))
+                .when(under || i > 0, |b| b.border_t_1().border_color(border()))
                 .child(asked)
         }))
-        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
-        .on_mouse_down_out(cx.listener(Root::press_out_of_card))
+        .on_mouse_down(MouseButton::Left, heard(cx, Root::press_card_text))
+        .on_mouse_down_out(heard(cx, Root::press_out_of_card))
         .child(detail.card_picks.over(detail.permission_scroll.clone()))
         .scrollbars()
         .handle(&detail.permission_scroll)
@@ -379,11 +396,11 @@ fn page_top(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     next_number: usize,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let layer = view.layers.root;
+    let layer = view.layers.over;
     div()
         .flex()
         .flex_col()
@@ -436,13 +453,11 @@ fn render_waiting(
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(rgba(0xffffff0f))
-            .child(
-                div()
-                    .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child(format!("送った指示 {} 件", rows.len())),
-            )
+            .border_color(overlay(0x0f))
+            .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text_with(
+                "composer-waiting-heading",
+                [("count", i18n::plain(rows.len()))],
+            )))
             .map(listed_in(
                 room,
                 rows.into_iter().enumerate().map(|(i, row)| {
@@ -459,8 +474,8 @@ fn render_waiting(
                         .rounded(px(RADIUS_LG))
                         .border_1()
                         .border_dashed()
-                        .border_color(rgb(0x3a3a42))
-                        .bg(rgb(0x17171b))
+                        .border_color(rgb(Shade::new(0x3a3a42, 0xd4d4d4)))
+                        .bg(rgb(Shade::new(0x17171b, 0xffffff)))
                         .child(
                             div()
                                 .flex_1()
@@ -490,7 +505,7 @@ fn render_waiting(
                                     // In the disabled button's half opacity, as `disabled:opacity-50` shows it.
                                     spinning("cancel-input-spinner", "loader-circle", 14., MUTED_FG(), 0.5, over)
                                 } else {
-                                    "取り消す".into_any_element()
+                                    i18n::text("composer-waiting-cancel").into_any_element()
                                 },
                                 Look::Quiet,
                                 enabled.then(|| act(cx, move |this, _, cx| this.cancel_input(&id, cx))),
@@ -549,7 +564,7 @@ pub(super) fn waiting_rows(
 ) -> Vec<WaitingRow> {
     let shown = |text: &str, files: &[String]| {
         if text.is_empty() {
-            files.join("、")
+            i18n::listed(files)
         } else {
             text.to_owned()
         }
@@ -559,14 +574,14 @@ pub(super) fn waiting_rows(
         .filter_map(|p| {
             let (note, uncancellable) = match p.state {
                 // One that begins a turn shows as its page meanwhile.
-                PendingState::Sending if !p.page => ("送っています…", false),
-                PendingState::Queued if queued.is_none() => ("作業が終わったら送ります", false),
-                PendingState::Sent if p.while_working => ("今の手順が終わったら届きます · 取り消せません", true),
+                PendingState::Sending if !p.page => ("composer-waiting-sending", false),
+                PendingState::Queued if queued.is_none() => ("composer-waiting-until-done", false),
+                PendingState::Sent if p.while_working => ("composer-waiting-for-step", true),
                 _ => return None,
             };
             Some(WaitingRow {
                 text: shown(&p.text, &p.files),
-                note: note.into(),
+                note: i18n::text(note).into(),
                 uncancellable,
                 id: None,
             })
@@ -575,18 +590,18 @@ pub(super) fn waiting_rows(
     // One not typed as an instruction of its own: Claude Code's goes into the work going on once it can take it, after
     // the confirmation where one is asked; Antigravity's (sent while it comes back from hibernation or switches its effort level) goes into the work the one before begins
     // (gasho-web's `joins`).
-    let joins = match (agent == CLAUDE, asking) {
-        (true, true) => "確認に答えたら届きます",
-        (true, false) => "今の手順が終わったら届きます",
-        (false, _) => "前の指示の作業に加わります",
-    };
+    let joins = i18n::text(match (agent == CLAUDE, asking) {
+        (true, true) => "composer-waiting-for-answer",
+        (true, false) => "composer-waiting-until-step",
+        (false, _) => "composer-waiting-to-join",
+    });
     let mut number = next_number;
     for input in queued.unwrap_or_default() {
         let note = if input.next {
             number += 1;
-            format!("作業が終わったら送ります · {} 件目になります", number - 1)
+            i18n::text_with("composer-waiting-until-done-turn", [("turn", i18n::plain(number - 1))])
         } else {
-            joins.into()
+            joins.clone().into()
         };
         rows.push(WaitingRow {
             text: shown(&input.text, &input.files),
@@ -598,7 +613,7 @@ pub(super) fn waiting_rows(
     rows
 }
 
-fn note(text: &'static str) -> impl IntoElement {
+fn note(text: Cow<'static, str>) -> impl IntoElement {
     div()
         .flex_1()
         .min_w_0()
@@ -640,16 +655,16 @@ fn card_button(
         .child(label);
     let b = match look {
         Look::Primary => b.bg(PRIMARY()).text_color(PRIMARY_FG()),
-        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
-        Look::Quiet => b.text_color(MUTED_FG()),
-        Look::Deny => b.text_color(DESTRUCTIVE()),
+        Look::Secondary => b.bg(overlay(0x14)).text_color(FOREGROUND()),
+        Look::Quiet => b.text_color(MUTED_ON_GRAY()),
+        Look::Deny => b.text_color(DESTRUCTIVE_ON_RED()),
         Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
         Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
-        Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
+        Look::Secondary => b.bg(overlay(0x24)),
+        Look::Quiet => b.bg(overlay(0x0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
         Look::Refuse => b.bg(alpha(RED_500, 0x40)),
     });
@@ -692,6 +707,18 @@ fn card_title(
         .child(title.into())
 }
 
+/// A card's `heading`, with the number of the turn that asks before it while the pages show another one.
+fn headed(turn: Option<usize>, heading: impl Into<String>) -> String {
+    let heading = heading.into();
+    match turn {
+        Some(turn) => i18n::text_with(
+            "composer-heading-of-turn",
+            [("turn", i18n::plain(turn)), ("heading", heading.into())],
+        ),
+        None => heading,
+    }
+}
+
 /// The control `name` of the card of `request`: of that request alone, so that the one that takes its place does not
 /// have the focus it had.
 fn card_stop(name: &str, request: &PermissionRequestInfo, detail: &Detail, cx: &Context<Root>) -> Stop {
@@ -711,7 +738,7 @@ fn sending_label(
     label: impl Into<SharedString>,
 ) -> SharedString {
     match detail.answers.get(&request.id) {
-        Some(Answer::Sending { pressed: sent, .. }) if *sent == pressed => "送信中…".into(),
+        Some(Answer::Sending { pressed: sent, .. }) if *sent == pressed => i18n::text("common-sending").into(),
         _ => label.into(),
     }
 }
@@ -725,7 +752,7 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
         div()
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
-            .text_color(DESTRUCTIVE())
+            .text_color(DESTRUCTIVE_ON_RED())
             // On lines of its own, where it is longer than the row of the buttons.
             .when(touch::on(), |b| b.max_w_full())
             .child(error.clone()),
@@ -767,27 +794,22 @@ fn render_terminal_answer(
     reason: &str,
     session: &SessionInfo,
     picks: &TextPicks,
-    prefix: &str,
+    turn: Option<usize>,
     tall: Pixels,
     app: &Stop,
 ) -> impl IntoElement + use<> {
-    let reason = match reason {
-        "expired" => "質問の待ち時間が切れたため、Gasho からは答えられなくなりました。ターミナルで答えてください。",
-        "undelivered" => {
-            "この質問は Gasho に届かなかったため、Gasho からは答えられません。ターミナルで答えてください。"
-        }
-        _ => "この質問は Gasho から答えられなくなりました。ターミナルで答えてください。",
-    };
+    let reason = i18n::text(match reason {
+        "expired" => "composer-terminal-expired",
+        "undelivered" => "composer-terminal-undelivered",
+        _ => "composer-terminal-unanswerable",
+    });
     let terminal = session.terminal.as_deref().filter(|name| !name.is_empty());
     let (command, instructions) = match terminal {
         Some(name) => (
             format!("gasho-daemon attach {name}"),
-            "working server で次のコマンドを実行すると、このセッションのターミナルが開きます（Ctrl+] で抜けます）。",
+            i18n::text("composer-terminal-attach"),
         ),
-        None => (
-            "gasho-daemon attach".into(),
-            "working server で次のコマンドを実行すると、セッションのターミナルの一覧が出ます。",
-        ),
+        None => ("gasho-daemon attach".into(), i18n::text("composer-terminal-list")),
     };
     let questions = request.questions.as_deref().unwrap_or_default();
     let heading = terminal_heading(request, session.agent());
@@ -802,7 +824,7 @@ fn render_terminal_answer(
                 .tw_text_xs()
                 .text_color(rgb(AMBER_300))
                 .child(icon("message-circle-question", 16., rgb(AMBER_400)))
-                .child(format!("{prefix}{heading}"))
+                .child(headed(turn, heading))
                 .child(
                     div()
                         .debug_selector(|| "terminal-badge".into())
@@ -813,7 +835,7 @@ fn render_terminal_answer(
                         .bg(alpha(AMBER, 0x26))
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("ターミナルで答える"),
+                        .child(i18n::text("composer-terminal-badge")),
                 ),
         )
         .child(div().px_3().pt_1().tw_text_xs().child(reason))
@@ -835,7 +857,7 @@ fn render_terminal_answer(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .bg(rgba(0x00000033))
+                    .bg(well(0x33))
                     .px_3()
                     .py_2()
                     .children(questions.iter().enumerate().map(|(q, question)| {
@@ -879,7 +901,7 @@ fn render_terminal_answer(
                                         .flex_col()
                                         .gap(px(2.))
                                         .tw_text_xs()
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .children(question.options.iter().map(|option| {
                                             div()
                                                 .flex()
@@ -918,10 +940,14 @@ fn render_terminal_answer(
                         .debug_selector(move || format!("copy-attach-{index}")),
                 )
                 .when(terminal.is_none(), |b| {
-                    let before = format!("一覧からこのセッションのフォルダー（{}）の名前を選び、", session.cwd);
-                    let attach = "gasho-daemon attach <名前>";
+                    let (before, after) = i18n::around(
+                        "composer-terminal-pick",
+                        "command",
+                        [("folder", session.cwd.as_str().into())],
+                    );
+                    let attach = i18n::text("composer-terminal-pick-command");
                     let inlines = Inlines {
-                        text: format!("{before}{attach} で開いてください（Ctrl+] で抜けます）。").into(),
+                        text: format!("{before}{attach}{after}").into(),
                         pieces: vec![Piece {
                             range: before.len()..before.len() + attach.len(),
                             style: HighlightStyle::default(),
@@ -949,7 +975,7 @@ fn render_terminal_answer(
                             .text_color(FOREGROUND())
                             .hover_now(|b| b.underline())
                             .child(icon("external-link", 14., FOREGROUND()))
-                            .child("公式アプリで開く");
+                            .child(i18n::text("composer-open-official-app"));
                         b.child(
                             app.presses(link, LINK_KEYS, move |_, cx| cx.open_url(&url))
                                 .focus_ring(Some(&app.focus))
@@ -960,17 +986,17 @@ fn render_terminal_answer(
         )
 }
 
-/// What the cards' buttons say of themselves under the pointer (gasho-web's `title`).
-const ANSWER_ALL: &str = "すべての質問に答えてください";
-const EDIT_BY_EDIT: &str = "ファイルの編集のたびに、権限の確認を出します";
-const STOP_PLAN: &str = "計画を承認せずに、Claude の作業を止めます。Claude は次の指示を待ちます";
+/// What a card of questions by `agent` is headed with.
+fn question_from(agent: &str) -> String {
+    i18n::text_with("composer-question-from", [("agent", agent_speaker(agent).into())])
+}
 
 /// A permission's card's heading, by its tool (gasho-web's `PermissionCard`).
 fn permission_heading(request: &PermissionRequestInfo, agent: &str) -> String {
     match request.tool_name.as_str() {
-        "AskUserQuestion" => format!("{} からの質問", agent_speaker(agent)),
-        "ExitPlanMode" => "計画の承認".into(),
-        _ => "権限の確認".into(),
+        "AskUserQuestion" => question_from(agent),
+        "ExitPlanMode" => i18n::text("composer-plan-heading").into(),
+        _ => i18n::text("composer-permission-heading").into(),
     }
 }
 
@@ -978,7 +1004,7 @@ fn permission_heading(request: &PermissionRequestInfo, agent: &str) -> String {
 /// `TerminalAnswerCard`).
 fn terminal_heading(request: &PermissionRequestInfo, agent: &str) -> String {
     if request.tool_name == "AskUserQuestion" || request.questions.is_some() {
-        format!("{} からの質問", agent_speaker(agent))
+        question_from(agent)
     } else {
         request.tool_name.clone()
     }
@@ -987,19 +1013,21 @@ fn terminal_heading(request: &PermissionRequestInfo, agent: &str) -> String {
 /// A permission's 拒否, by the agent that asks.
 fn deny_title(agent: &str) -> String {
     if agent == CLAUDE {
-        "Claude は作業を止めて、次の指示を待ちます".into()
+        i18n::text("composer-permission-deny-claude").into()
     } else {
-        let speaker = agent_speaker(agent);
-        format!("{speaker} に拒否を伝えます。{speaker} は、拒否されたことを受けて応答します")
+        i18n::text_with(
+            "composer-permission-deny-agent",
+            [("agent", agent_speaker(agent).into())],
+        )
     }
 }
 
 /// A card of questions' 答えずに止める, by the agent that asks.
 fn stop_questions_title(agent: &str) -> String {
     if agent == CLAUDE {
-        "質問に答えずに、Claude の作業を止めます。Claude は次の指示を待ちます".into()
+        i18n::text("composer-question-stop-claude").into()
     } else {
-        format!("質問に答えずに、{} に返します", agent_speaker(agent))
+        i18n::text_with("composer-question-stop-agent", [("agent", agent_speaker(agent).into())])
     }
 }
 
@@ -1008,7 +1036,7 @@ fn render_permission(
     index: usize,
     request: &PermissionRequestInfo,
     detail: &Detail,
-    prefix: &str,
+    turn: Option<usize>,
     agent: &str,
     held: bool,
     cx: &Context<Root>,
@@ -1016,13 +1044,13 @@ fn render_permission(
     let idle = !held;
     // An older daemon can show these tools without the data needed to answer them.
     let needs_response = matches!(request.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode");
-    let answer = |id: &'static str, label: String, decision: PermissionDecision, pressed: Pressed, look: Look| {
+    let answer = |id: &'static str, label: SharedString, decision: PermissionDecision, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
         let label = sending_label(detail, request, pressed, label);
         let act = idle.then(|| act(cx, move |this, _, cx| this.answer(&permission, decision, cx)));
         card_action(&card_stop(id, request, detail, cx), (id, index), label, look, act)
     };
-    let heading = format!("{prefix}{}", permission_heading(request, agent));
+    let heading = headed(turn, permission_heading(request, agent));
     let input_key = format!("perm-input-{}", request.id);
     let input_open = detail.toggled.contains(&input_key);
     let input_stop = card_stop("perm-input", request, detail, cx);
@@ -1032,7 +1060,7 @@ fn render_permission(
         .items_center()
         .gap_1()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(chevron(
@@ -1040,10 +1068,10 @@ fn render_permission(
             Turn::Quarter,
             input_open,
             14.,
-            MUTED_FG(),
+            MUTED_ON_GRAY(),
             Tween::TRANSITION,
         ))
-        .child("入力");
+        .child(i18n::text("composer-permission-input"));
     card()
         .debug_selector(|| "permission-card".into())
         .child(
@@ -1093,7 +1121,7 @@ fn render_permission(
                                             .flex_1()
                                             .truncate()
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
@@ -1108,7 +1136,10 @@ fn render_permission(
                     input_stop
                         .button(
                             input_toggle,
-                            Some(act(cx, move |this, _, cx| this.toggle_fold(&input_key, cx))),
+                            Some(act(cx, move |this, _, cx| {
+                                this.toggle_fold(&input_key, cx);
+                                this.composer_shows(cx);
+                            })),
                         )
                         .button_outline(),
                 )
@@ -1126,7 +1157,7 @@ fn render_permission(
                             .px(px(10.))
                             .py_2()
                             .rounded(px(RADIUS_SM))
-                            .bg(rgba(0x0000004d))
+                            .bg(well(0x4d))
                             .font_family(MONO)
                             .text_size(px(11.))
                             .leading_relaxed()
@@ -1143,8 +1174,8 @@ fn render_permission(
                     .px_3()
                     .pt_2()
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
-                    .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。"),
+                    .text_color(MUTED_ON_GRAY())
+                    .child(i18n::text("composer-permission-old-daemon")),
             )
         })
         .child(
@@ -1159,7 +1190,7 @@ fn render_permission(
                 .when(!needs_response, |b| {
                     b.child(answer(
                         "allow",
-                        "許可".into(),
+                        i18n::text("composer-permission-allow").into(),
                         PermissionDecision::Allow,
                         Pressed::Allow,
                         Look::Primary,
@@ -1170,42 +1201,47 @@ fn render_permission(
                     b.child(
                         answer(
                             "always",
-                            format!("今後も許可（{always}）"),
+                            i18n::text_with("composer-permission-always", [("what", always.as_str().into())]).into(),
                             PermissionDecision::Always,
                             Pressed::Always,
                             Look::Secondary,
                         )
                         .max_w_full()
                         .truncate()
-                        .tooltip(tooltip::text(format!("今後は確認せずに許可します：{always}"))),
+                        .tooltip(tooltip::text(i18n::text_with(
+                            "composer-permission-always-tip",
+                            [("what", always.as_str().into())],
+                        ))),
                     )
                 })
-                .child(answer(
-                    "deny",
-                    if request.tool_name == "AskUserQuestion" {
-                        "答えずに止める"
-                    } else {
-                        "拒否"
-                    }
-                    .into(),
-                    PermissionDecision::Deny,
-                    Pressed::Deny,
-                    Look::Deny,
+                .child(
+                    answer(
+                        "deny",
+                        i18n::text(if request.tool_name == "AskUserQuestion" {
+                            "composer-question-stop"
+                        } else {
+                            "composer-permission-deny"
+                        })
+                        .into(),
+                        PermissionDecision::Deny,
+                        Pressed::Deny,
+                        Look::Deny,
+                    )
+                    .tooltip(tooltip::text(deny_title(agent))),
                 )
-                .tooltip(tooltip::text(deny_title(agent))))
                 .children(answer_error_note(detail, request, index)),
         )
 }
 
 /// What a card of questions asks (gasho-web's `QuestionCard`): its place among the cards, the request and its
-/// questions, the agent that asks, what is put before its heading, the window's height, and whether it sends nothing
-/// now (`disabled`).
+/// questions, the agent that asks, the turn its heading says ([`headed`]), the window's height, and whether it sends
+/// nothing now (`disabled`).
 struct Asks<'a> {
     index: usize,
     request: &'a PermissionRequestInfo,
     questions: &'a [AskedQuestion],
     agent: &'a str,
-    prefix: &'a str,
+    turn: Option<usize>,
     tall: Pixels,
     held: bool,
 }
@@ -1219,9 +1255,6 @@ fn panel_face() -> Div {
         .border_color(border())
         .shadow(TwShadow::Xl.layers())
 }
-
-/// What a question's card says of an answer that Claude takes as a message (`answerAsMessage`).
-const AS_MESSAGE: &str = "この質問には、Gasho から直接は答えられません。答えると、ターミナルの質問を閉じてから、答えを次の発言として Claude に送ります。";
 
 /// A question's tile (`PANEL_TILE`, round for a question that takes one answer and square for one that takes several):
 /// quiet, or sky when what it stands for is chosen.
@@ -1249,15 +1282,15 @@ fn choice_tile(on: bool, round: bool) -> Div {
                     .text_color(rgb(SKY_300))
                     .border_color(alpha(SKY_400, 0x4d))
             } else {
-                tile.bg(rgba(0xffffff0d))
+                tile.bg(overlay(0x0d))
                     .text_color(NEUTRAL_400())
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(overlay(0x0f))
             }
         })
 }
 
 /// `bg-white/[0.06]`: a row chosen.
-const CHOSEN: u32 = 0xffffff0f;
+const CHOSEN: u8 = 0x0f;
 
 /// An AskUserQuestion, as gasho-web's `QuestionCard` draws it in a panel: its questions, each option in a row with its
 /// number in a tile, and a row to answer in one's own words; how many are answered, and its two buttons.
@@ -1272,7 +1305,7 @@ fn render_questions(
         request,
         questions,
         agent,
-        prefix,
+        turn,
         tall,
         held,
     } = *asks;
@@ -1310,8 +1343,10 @@ fn render_questions(
         .tooltip(tooltip::text(stop_questions_title(agent)))
         .when(can_stop, |b| {
             b.cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.answer(&stop_id, PermissionDecision::Deny, cx)))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                .on_click(heard(cx, move |this, _, _, cx| {
+                    this.answer(&stop_id, PermissionDecision::Deny, cx)
+                }))
+                .on_key_down(heard(cx, move |this, event: &KeyDownEvent, _, cx| {
                     if pressed(event) {
                         this.answer(&stop_key_id, PermissionDecision::Deny, cx);
                         cx.stop_propagation();
@@ -1319,17 +1354,22 @@ fn render_questions(
                 }))
         })
         .when(!can_stop, |b| b.opacity(0.4))
-        .child(sending_label(detail, request, Pressed::Deny, "答えずに止める"))
+        .child(sending_label(
+            detail,
+            request,
+            Pressed::Deny,
+            i18n::text("composer-question-stop"),
+        ))
         // `STOP text-neutral-500`: red under the pointer, unless it cannot be pressed.
         .hover_colors(if can_stop {
             HoverColors::default()
                 .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
-                .text(NEUTRAL_500(), rgb(RED_300))
+                .text(SUBTLE_ON_GRAY(), rgb(RED_300))
         } else {
-            HoverColors::default().text(NEUTRAL_500(), NEUTRAL_500())
+            HoverColors::default().text(SUBTLE_ON_GRAY(), SUBTLE_ON_GRAY())
         })
         .focus_ring(Some(&controls.stop.handle))
-        .ring_color(rgba(0xffffff66));
+        .ring_color(overlay(0x66));
     let send = div()
         .id(("answer-questions", index))
         .debug_selector(|| "answer-questions".into())
@@ -1347,18 +1387,25 @@ fn render_questions(
         .when(ready, |b| {
             b.track_focus(&controls.answer.handle)
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.answer_questions(&answer_id, cx)))
-                .on_key_down(cx.listener(move |this, event, _, cx| {
+                .on_click(heard(cx, move |this, _, _, cx| this.answer_questions(&answer_id, cx)))
+                .on_key_down(heard(cx, move |this, event, _, cx| {
                     this.question_answer_key(&answer_key_id, event, cx);
                 }))
         })
         .when(!ready, |b| b.opacity(0.4))
-        .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
-        .child(sending_label(detail, request, Pressed::Allow, "回答する"))
+        .when(!form.draft.is_complete(), |b| {
+            b.tooltip(tooltip::text(i18n::text("composer-question-answer-all")))
+        })
+        .child(sending_label(
+            detail,
+            request,
+            Pressed::Allow,
+            i18n::text("composer-question-answer"),
+        ))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
-        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), rgb(if ready { rgb(0xffffff) } else { NEUTRAL_100() })))
+        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), if ready { overlay(0xff) } else { NEUTRAL_100() }))
         .focus_ring(Some(&controls.answer.handle))
-        .ring_color(rgba(0xffffff66));
+        .ring_color(overlay(0x66));
     div()
         .flex()
         .flex_col()
@@ -1380,7 +1427,7 @@ fn render_questions(
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child(format!("{prefix}{} からの質問", agent_speaker(agent))),
+                        .child(headed(turn, question_from(agent))),
                 )
                 .child(
                     div()
@@ -1389,7 +1436,7 @@ fn render_questions(
                         .px(px(6.))
                         .py(px(1.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
@@ -1403,8 +1450,9 @@ fn render_questions(
                     .px(px(14.))
                     .pb_1()
                     .text_size(px(12.))
-                    .text_color(NEUTRAL_500())
-                    .child(AS_MESSAGE),
+                    .text_color(SUBTLE_ON_GRAY())
+                    // An answer that Claude takes as a message (`answerAsMessage`).
+                    .child(i18n::text("composer-question-as-message")),
             )
         })
         .child(
@@ -1434,7 +1482,7 @@ fn render_questions(
                 .items_center()
                 .gap_2()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .py(px(6.))
                 .pr(px(6.))
                 .pl(px(14.))
@@ -1446,12 +1494,16 @@ fn render_questions(
                         .when(!touch::on(), |b| b.truncate())
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
-                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
-                            Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(NEUTRAL_500()).child(format!(
-                                "{} / {} 問に答えました",
-                                form.draft.answered(),
-                                questions.len()
+                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE_ON_RED()).child(error.clone()),
+                            Some(Answer::Sent { .. }) => said
+                                .text_color(rgb(SKY_300))
+                                .child(i18n::text("composer-question-sent")),
+                            _ => said.text_color(SUBTLE_ON_GRAY()).child(i18n::text_with(
+                                "composer-question-answered",
+                                [
+                                    ("answered", i18n::plain(form.draft.answered())),
+                                    ("total", i18n::plain(questions.len())),
+                                ],
                             )),
                         }),
                 )
@@ -1498,10 +1550,10 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(rgba(CHOSEN)))
+            .when(on, |b| b.bg(overlay(CHOSEN)))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
-            .on_key_down(cx.listener(move |this, event, window, cx| {
+            .on_key_down(heard(cx, move |this, event, window, cx| {
                 this.question_option_key(
                     &keyboard_id,
                     (q, at, multi),
@@ -1512,8 +1564,9 @@ fn render_question(
             }))
             // `<fieldset disabled>` while the answer is sent, and once it was taken.
             .when(!held, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                b.cursor_pointer().on_click(heard(cx, move |this, _, _, cx| {
+                    this.toggle_option(&permission, q, at, cx)
+                }))
             })
     };
     let options = question.options.iter().enumerate().map(|(o, option)| {
@@ -1541,12 +1594,12 @@ fn render_question(
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(NEUTRAL_500()).child(description))
+                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
                     }),
             )
-            .hover_now(move |b| if on { b } else { b.bg(rgba(0xffffff0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
             .focus_ring(Some(&focus))
-            .ring_color(rgba(0xffffff4d))
+            .ring_color(overlay(0x4d))
     });
     // The answer written: its tile (`PenLine`), which chooses it, and its field, writing in which chooses it too.
     let own = field.map(|field| {
@@ -1564,14 +1617,14 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(other, |b| b.bg(rgba(CHOSEN)))
+            .when(other, |b| b.bg(overlay(CHOSEN)))
             .child(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
                     .debug_selector(move || format!("option-{q}-{at}"))
                     .track_focus(&focus.clone().tab_stop(stops_at(at)))
                     .track_scroll(&controls.others[q].layout)
-                    .on_key_down(cx.listener(move |this, event, window, cx| {
+                    .on_key_down(heard(cx, move |this, event, window, cx| {
                         this.question_option_key(
                             &keyboard_id,
                             (q, at, multi),
@@ -1581,8 +1634,9 @@ fn render_question(
                         );
                     }))
                     .when(!held, |b| {
-                        b.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_option(&permission, q, at, cx)))
+                        b.cursor_pointer().on_click(heard(cx, move |this, _, _, cx| {
+                            this.toggle_option(&permission, q, at, cx)
+                        }))
                     })
                     .child(icon(
                         "pen-line",
@@ -1590,7 +1644,7 @@ fn render_question(
                         rgb(if other { rgb(SKY_300) } else { NEUTRAL_400() }),
                     ))
                     .focus_ring(Some(&focus))
-                    .ring_color(rgba(0xffffff4d)),
+                    .ring_color(overlay(0x4d)),
             )
             .child(div().flex_1().min_w_0().max_h(px(160.)).child(field))
     });
@@ -1641,8 +1695,8 @@ fn render_question(
                     b.child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(NEUTRAL_500())
-                            .child("いくつでも選べます"),
+                            .text_color(SUBTLE_ON_GRAY())
+                            .child(i18n::text("composer-question-many")),
                     )
                 }),
         )
@@ -1652,7 +1706,7 @@ fn render_question(
             let key = format!("preview-{permission_id}-{q}");
             let scroll = picks.scroll_of(key.clone());
             let preview = picks.within(&scroll).mono_block(key, preview);
-            b.child(
+            b.child(reading::left_to_right(
                 div()
                     .id(SharedString::from(format!("preview-{index}-{q}")))
                     .debug_selector(move || format!("question-preview-{q}"))
@@ -1666,7 +1720,7 @@ fn render_question(
                     .px(px(10.))
                     .py_2()
                     .rounded(px(RADIUS_MD))
-                    .bg(rgba(0x0000004d))
+                    .bg(well(0x4d))
                     .font_family(MONO)
                     .text_size(px(11.))
                     .leading_relaxed()
@@ -1680,7 +1734,7 @@ fn render_question(
                     )
                     .scrollbars()
                     .handle(&scroll),
-            )
+            ))
         })
 }
 
@@ -1691,15 +1745,15 @@ pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
 }
 
 /// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
-/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, what is
-/// put before its heading, and whether it sends nothing now.
+/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, the turn
+/// its heading says ([`headed`]), and whether it sends nothing now.
 struct ScreenAsks<'a> {
     index: usize,
     request: &'a PermissionRequestInfo,
     ask: &'a ScreenAsk,
     machines: &'a [MachineInfo],
     agent: &'a str,
-    prefix: &'a str,
+    turn: Option<usize>,
     held: bool,
 }
 
@@ -1719,7 +1773,7 @@ fn render_screen(
         ask,
         machines,
         agent,
-        prefix,
+        turn,
         held,
     } = *asks;
     let idle = !held;
@@ -1727,13 +1781,12 @@ fn render_screen(
     let composing = field.as_ref().is_some_and(|f| f.read(cx).is_composing());
     let ready = idle && !composing;
     let refusing = detail.toggled.contains(&format!("revise-{}", request.id));
-    let level = senju::level_text(ask.level);
     let note = match &ask.holder {
-        Some(holder) => Some(format!(
-            "今は「{}」が操作しています。このセッションに移すと、あちらは操作できなくなります。",
-            senju::screen_session_name(holder, machines)
+        Some(holder) => Some(i18n::text_with(
+            "senju-ask-held",
+            [("session", senju::screen_session_name(holder, machines).into())],
         )),
-        None => (ask.level == ScreenLevel::Operate).then(|| "操作するには、見るのも含みます。".to_owned()),
+        None => (ask.level == ScreenLevel::Operate).then(|| i18n::text("senju-ask-operate-note").into()),
     };
     let head = div()
         .flex()
@@ -1757,7 +1810,7 @@ fn render_screen(
                     div()
                         .tw_text_xs()
                         .text_color(rgb(AMBER_300))
-                        .child(format!("{prefix}画面の許可")),
+                        .child(headed(turn, i18n::text("senju-ask-heading"))),
                 )
                 .child(
                     div()
@@ -1766,7 +1819,7 @@ fn render_screen(
                         .min_w_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .child(format!("{} の画面を{level}", ask.device_name)),
+                        .child(senju::ask_text(ask)),
                 )
                 .when_some(note, |b, note| {
                     b.child(
@@ -1779,15 +1832,14 @@ fn render_screen(
                     )
                 }),
         );
-    let speaker = agent_speaker(agent).to_owned();
     let (back, close, open) = (request.id.clone(), request.id.clone(), request.id.clone());
     // 断る sends "deny", with what was written or without it.
     let refused_label = match detail.answers.get(&request.id) {
         Some(Answer::Sending {
             pressed: Pressed::Deny | Pressed::Revise,
             ..
-        }) => SharedString::from("送信中…"),
-        _ => "断る".into(),
+        }) => i18n::text("common-sending"),
+        _ => i18n::text("senju-ask-refuse"),
     };
     let body = if refusing {
         div()
@@ -1814,7 +1866,7 @@ fn render_screen(
                     .child(card_action(
                         &card_stop("screen-back", request, detail, cx),
                         ("screen-back", index),
-                        "戻る",
+                        i18n::text("common-back"),
                         Look::Quiet,
                         idle.then(|| act(cx, move |this, window, cx| this.close_revise(&close, window, cx))),
                     ))
@@ -1860,8 +1912,9 @@ fn render_screen(
                     Look::Deny,
                     ready.then(|| act(cx, move |this, window, cx| this.open_revise(&open, window, cx))),
                 )
-                .tooltip(tooltip::text(format!(
-                    "断ります。このセッションでは聞き直しません。添えた文は {speaker} に伝わります"
+                .tooltip(tooltip::text(i18n::text_with(
+                    "senju-ask-refuse-tip",
+                    [("agent", agent_speaker(agent).into())],
                 ))),
             )
             .children(answer_error_note(detail, request, index))
@@ -1879,12 +1932,11 @@ fn render_plan(
     form: &PermissionForm,
     detail: &Detail,
     agent: &str,
-    prefix: &str,
+    turn: Option<usize>,
     tall: Pixels,
     held: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let speaker = agent_speaker(agent).to_owned();
     let idle = !held;
     let feedback = form.fields.first().cloned();
     let composing = feedback.as_ref().is_some_and(|f| f.read(cx).is_composing());
@@ -1892,7 +1944,7 @@ fn render_plan(
     let ready = idle && !composing;
     let revise_key = format!("revise-{}", request.id);
     let revising = detail.toggled.contains(&revise_key);
-    let approve = |id: &'static str, label: &'static str, mode: PlanMode, pressed: Pressed, look: Look| {
+    let approve = |id: &'static str, label: Cow<'static, str>, mode: PlanMode, pressed: Pressed, look: Look| {
         let permission = request.id.clone();
         card_action(
             &card_stop(id, request, detail, cx),
@@ -1912,15 +1964,18 @@ fn render_plan(
             "clipboard-list",
             VIOLET_400,
             VIOLET_300,
-            format!("{prefix}計画の承認"),
+            headed(turn, i18n::text("composer-plan-heading")),
         ))
         .child(
             div()
                 .px_3()
                 .pt_1()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
-                .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
+                .text_color(MUTED_ON_GRAY())
+                .child(i18n::text_with(
+                    "composer-plan-question",
+                    [("agent", agent_speaker(agent).into())],
+                )),
         )
         .child(
             div()
@@ -1936,7 +1991,7 @@ fn render_plan(
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
-                .bg(rgba(0x00000033))
+                .bg(well(0x33))
                 .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
                 .scrollbars()
                 .handle(&plan_scroll),
@@ -1961,7 +2016,7 @@ fn render_plan(
                                 .child(card_action(
                                     &card_stop("plan-send", request, detail, cx),
                                     ("plan-send", index),
-                                    sending_label(detail, request, Pressed::Revise, "送る"),
+                                    sending_label(detail, request, Pressed::Revise, i18n::text("composer-plan-send")),
                                     Look::Primary,
                                     (ready && written)
                                         .then(|| act(cx, move |this, _, cx| this.send_back_plan(&back, cx))),
@@ -1969,7 +2024,7 @@ fn render_plan(
                                 .child(card_action(
                                     &card_stop("plan-back", request, detail, cx),
                                     ("plan-back", index),
-                                    "戻る",
+                                    i18n::text("common-back"),
                                     Look::Quiet,
                                     idle.then(|| {
                                         act(cx, move |this, window, cx| {
@@ -1992,7 +2047,7 @@ fn render_plan(
                         .pb(px(10.))
                         .child(approve(
                             "plan-auto",
-                            "はい、auto モードで進める",
+                            i18n::text("composer-plan-auto"),
                             PlanMode::Auto,
                             Pressed::Auto,
                             Look::Primary,
@@ -2000,17 +2055,17 @@ fn render_plan(
                         .child(
                             approve(
                                 "plan-default",
-                                "はい、編集はその都度承認する",
+                                i18n::text("composer-plan-edits"),
                                 PlanMode::Default,
                                 Pressed::Default,
                                 Look::Secondary,
                             )
-                            .tooltip(tooltip::text(EDIT_BY_EDIT)),
+                            .tooltip(tooltip::text(i18n::text("composer-plan-edits-tip"))),
                         )
                         .child(card_action(
                             &detail.revise_stop(&request.id, cx),
                             ("plan-revise", index),
-                            "直してほしいところを伝える",
+                            i18n::text("composer-plan-revise"),
                             Look::Secondary,
                             ready.then(|| {
                                 act(cx, move |this, window, cx| {
@@ -2022,18 +2077,32 @@ fn render_plan(
                             card_action(
                                 &card_stop("plan-stop", request, detail, cx),
                                 ("plan-stop", index),
-                                sending_label(detail, request, Pressed::Deny, "止める"),
+                                sending_label(detail, request, Pressed::Deny, i18n::text("composer-plan-stop")),
                                 Look::Quiet,
                                 ready.then(|| {
                                     act(cx, move |this, _, cx| this.answer(&stop, PermissionDecision::Deny, cx))
                                 }),
                             )
-                            .tooltip(tooltip::text(STOP_PLAN)),
+                            .tooltip(tooltip::text(i18n::text("composer-plan-stop-tip"))),
                         )
                         .children(answer_error_note(detail, request, index)),
                 )
             }
         })
+}
+
+/// The panel over the message box of the work that goes on: what the session runs in the background, over the sessions it
+/// handed work to. None with neither.
+fn background_panel(background: Option<Div>, subtasks: Option<AnyElement>) -> Option<impl IntoElement + use<>> {
+    (background.is_some() || subtasks.is_some()).then(|| {
+        motion::panel(
+            "background-panel",
+            div().mb_2().flex().flex_col().p(px(1.)),
+            panel_face(),
+            RADIUS_2XL,
+            div().flex().flex_col().children(background).children(subtasks),
+        )
+    })
 }
 
 /// The work a session started from Gasho runs in the background, each to stop, and all at once when there are several.
@@ -2043,16 +2112,16 @@ fn render_background(
     detail: &Detail,
     layer: &Slots,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Div {
     let tasks = &session.background;
     let enabled = machine.connected && detail.stopping.is_none();
     let stopping_all = matches!(&detail.stopping, Some((_, None)));
     let now = now_ms();
     // `focus-visible:ring-white/40` of `STOP`.
-    let ring = rgba(0xffffff66);
+    let ring = overlay(0x66);
     // `STOP` (`panel.tsx`): quiet until pointed at, then red over `duration-150`. While it cannot be pressed
     // (`disabled:pointer-events-none`), the pointer finds nothing: no red, and nothing said of it.
-    let stop_button = |id: gpui::ElementId, label: &'static str, color: gpui::Rgba, title: &'static str| {
+    let stop_button = |id: gpui::ElementId, label: Cow<'static, str>, color: gpui::Rgba, title: Cow<'static, str>| {
         div()
             .id(id)
             .flex_none()
@@ -2081,7 +2150,7 @@ fn render_background(
             })
             .child(label)
     };
-    let body = div()
+    div()
         .flex()
         .flex_col()
         .child(
@@ -2101,14 +2170,14 @@ fn render_background(
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("バックグラウンドで実行中"),
+                        .child(i18n::text("composer-background-heading")),
                 )
                 .child(
                     div()
                         .flex_none()
                         .px(px(6.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .tabular_nums()
                         .font_weight(FontWeight::MEDIUM)
@@ -2119,13 +2188,13 @@ fn render_background(
                 .when(tasks.len() > 1, |b| {
                     let button = stop_button(
                         "stop-all".into(),
-                        if stopping_all {
-                            "止めています…"
+                        i18n::text(if stopping_all {
+                            "composer-background-stopping"
                         } else {
-                            "すべて止める"
-                        },
-                        NEUTRAL_500(),
-                        "バックグラウンドで動いているものを、すべて止めます",
+                            "composer-background-stop-all"
+                        }),
+                        SUBTLE_ON_GRAY(),
+                        i18n::text("composer-background-stop-all-tip"),
                     )
                     .debug_selector(|| "stop-all".into());
                     let act = enabled.then(|| act(cx, |this, _, cx| this.stop_task(None, None, cx)));
@@ -2150,13 +2219,17 @@ fn render_background(
                     let stop = (detail.over).stop_in(format!("stop-task-{id}"), &detail.background_scroll, cx);
                     let button = stop_button(
                         ("stop-task", i).into(),
-                        if stopping { "止めています…" } else { "止める" },
+                        i18n::text(if stopping {
+                            "composer-background-stopping"
+                        } else {
+                            "composer-background-stop"
+                        }),
                         NEUTRAL_300(),
-                        "Claude Code のタスクの一覧で止めます。止めたことは Claude に伝わります",
+                        i18n::text("composer-background-stop-tip"),
                     )
                     .debug_selector(move || format!("stop-task-{i}"))
                     .border_1()
-                    .border_color(rgba(0xffffff14));
+                    .border_color(overlay(0x14));
                     let act = enabled.then(|| act(cx, move |this, _, cx| this.stop_task(None, Some(id.clone()), cx)));
                     div()
                         .id(("background-task", i))
@@ -2169,7 +2242,7 @@ fn render_background(
                         .py(px(6.))
                         .rounded(px(RADIUS_XL))
                         // `hover:bg-white/[0.04]`, at once: `PANEL_ROW` has no transition.
-                        .hover_now(|b| b.bg(rgba(0xffffff0a)))
+                        .hover_now(|b| b.bg(overlay(0x0a)))
                         .child(
                             div()
                                 .flex_none()
@@ -2178,9 +2251,9 @@ fn render_background(
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(RADIUS_LG))
-                                .bg(rgba(0xffffff0d))
+                                .bg(overlay(0x0d))
                                 .border_1()
-                                .border_color(rgba(0xffffff0f))
+                                .border_color(overlay(0x0f))
                                 .child(icon(task_icon(task), 16., NEUTRAL_300())),
                         )
                         .child(
@@ -2203,7 +2276,7 @@ fn render_background(
                                     task_line(task, now)
                                         .id(("background-task-note", i))
                                         .tw_text_xs()
-                                        .text_color(NEUTRAL_500())
+                                        .text_color(SUBTLE_ON_GRAY())
                                         .when_some(command, |b, command| b.tooltip(tooltip::text(command))),
                                 ),
                         )
@@ -2216,20 +2289,13 @@ fn render_background(
         .children(detail.stop_said.as_ref().map(|(said, error)| {
             div()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .px(px(14.))
                 .py_2()
                 .tw_text_xs()
                 .text_color(rgb(if *error { RED_400 } else { AMBER_400 }))
                 .child(said.clone())
-        }));
-    motion::panel(
-        "background-panel",
-        div().mb_2().flex().flex_col().p(px(1.)),
-        panel_face(),
-        RADIUS_2XL,
-        body,
-    )
+        }))
 }
 
 fn task_icon(task: &BackgroundTask) -> &'static str {
@@ -2292,17 +2358,24 @@ fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<
         return None;
     }
     let (note, failed) = match (session.hibernation.as_deref(), &session.resume_error) {
-        (Some("resuming"), _) => (format!("{} を再開しています。", agent_name(session.agent())), false),
-        (Some("hibernated"), Some(error)) => (format!("再開できませんでした：{error}"), true),
+        (Some("resuming"), _) => (
+            i18n::text_with("composer-resuming", [("agent", agent_name(session.agent()).into())]),
+            false,
+        ),
+        (Some("hibernated"), Some(error)) => (
+            i18n::text_with("composer-not-resumed", [("error", error.as_str().into())]),
+            true,
+        ),
         _ => return None,
     };
     let text = asked.and_then(|asked| asked.of(session)).map_or(note, str::to_owned);
     Some((text, failed))
 }
 
-/// The agent waits for an answer that Gasho can give: what it asks is over the message box, in its frame.
-fn asks(session: &SessionInfo) -> bool {
-    !session.permission_requests.is_empty()
+/// The agent waits for an answer that Gasho can give, or the session for who goes on for it: what is asked is over the
+/// message box, in its frame.
+fn asks(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    !session.permission_requests.is_empty() || super::trial::asks_handoff(machine, session, detail)
 }
 
 /// The list of the work in the background is open over the message box, where it `offers` it.
@@ -2322,6 +2395,7 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     let offers = offers_background(live, true);
     machine.connected
         && !background_over_box(session, detail, offers)
+        && !super::trial::subtasks_over_box(live, offers)
         && hibernation_note(machine, session, None).is_none()
         && !super::trial::scheduled_over_box(machine, session, detail)
 }
@@ -2360,13 +2434,13 @@ fn render_hibernation(
                     .px_2()
                     .py_1()
                     .rounded(px(RADIUS_SM))
-                    .bg(rgba(0xffffff14))
+                    .bg(overlay(0x14))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .when(waking, |b| b.opacity(0.5))
-                    .hover_now(move |b| if waking { b } else { b.bg(rgba(0xffffff24)) })
+                    .hover_now(move |b| if waking { b } else { b.bg(overlay(0x24)) })
                     .when(!waking, |b| b.cursor_pointer())
-                    .child("もう一度再開");
+                    .child(i18n::text("composer-resume-again"));
                 let act = (!waking).then(|| act(cx, |this, _, cx| this.wake(cx)));
                 b.child(detail.over.stop("wake", cx).button(button, act).button_outline())
             })
@@ -2442,20 +2516,22 @@ struct Toolbar {
     buttons: Buttons,
     /// The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
     background: bool,
+    /// How many of the sessions it handed work to are at it.
+    subtasks: usize,
     /// The pages' parts at the top of the box ([`page_top`]): over what is asked, while something is.
     top: Option<AnyElement>,
     /// Something is asked over the box: the frame round both is [`render_asking`]'s.
     asking: bool,
 }
 
-/// What the message box says while it is empty, where the conversation is not shown in pages.
-pub(super) const PROMPT_PLACEHOLDER: &str = "Agent への指示を入力…";
+/// The text of what the message box says while it is empty, where the conversation is not shown in pages.
+pub(super) const PROMPT_PLACEHOLDER: &str = "composer-placeholder";
 
-/// What a chat's box says while it is empty (gasho-web's MessageInput).
-pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
+/// The text of what a chat's box says while it is empty (gasho-web's MessageInput).
+pub(super) const CHAT_PLACEHOLDER: &str = "composer-chat-placeholder";
 
-/// The `title` of the mark that what is written is a shell command.
-const SHELL_TITLE: &str = "「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します";
+/// The text of the `title` of the mark that what is written is a shell command.
+const SHELL_TITLE: &str = "composer-shell-tip";
 
 /// The ring round the message box, at rest and as it has the focus: `ring-1` in `ring-white/[0.09]
 /// focus-within:ring-white/25`, and in a shell command (`shell`) `ring-amber-400/40 focus-within:ring-amber-400/60`.
@@ -2463,7 +2539,7 @@ fn box_ring(shell: bool) -> (gpui::Rgba, gpui::Rgba) {
     if shell {
         (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
     } else {
-        (rgba(0xffffff17), rgba(0xffffff40))
+        (overlay(0x17), overlay(0x40))
     }
 }
 
@@ -2504,24 +2580,26 @@ fn render_asking(panel: impl IntoElement, prompt: impl IntoElement, ring: gpui::
         )
 }
 
-/// What becomes of the instructions sent meanwhile, as the first request (`asking`) is not answered: where the session
-/// has some.
-fn next_if_refused(session: &SessionInfo, asking: &PermissionRequestInfo) -> Option<&'static str> {
+/// What becomes of the instructions sent meanwhile, as the first request is not answered: where the session has some.
+fn next_if_refused(session: &SessionInfo) -> Option<Cow<'static, str>> {
+    let asking = session.permission_requests.first()?;
     let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
-    queued.then_some(if asking.questions.is_some() {
-        "答えずに止めると、送った指示の 1 件目が次の指示になります"
-    } else {
-        "拒否すると、送った指示の 1 件目が次の指示になります"
+    queued.then(|| {
+        i18n::text(if asking.questions.is_some() {
+            "composer-next-if-stopped"
+        } else {
+            "composer-next-if-denied"
+        })
     })
 }
 
 /// The colors of the buttons of the toolbar (gasho-web's `softBtn`): gray, and `bg-white/[0.07] text-neutral-100` under
 /// the pointer and while lit; the ring of a focus a key moved to is `focusRing`'s (`ring-white/40`).
 pub(super) fn tool_colors(c: &mut PromptToolButtonColors) {
-    c.ground = rgba(0xffffff12).into();
+    c.ground = overlay(0x12).into();
     c.ink = NEUTRAL_500().into();
     c.ink_active = NEUTRAL_100().into();
-    c.ring = alpha(0xffffff, 0x66).into();
+    c.ring = overlay(0x66).into();
     c.outline = None;
 }
 
@@ -2534,9 +2612,11 @@ pub(super) fn offers_background(live: &Live, paged: bool) -> bool {
     !chat && !reply_card::background_in_conversation(live, paged)
 }
 
-/// Whether the box has the background tasks' button (`views/session.tsx`), where it `offers` the work in the background.
-pub(super) fn background_toggle(machine: &MachineInfo, session: &SessionInfo, offers: bool) -> bool {
-    session.managed && machine.can_do(session.agent(), "background") && !session.background.is_empty() && offers
+/// Whether the box has the background tasks' button (`views/session.tsx`), where it `offers` the work in the background:
+/// the session runs some, or as many as `subtasks` it handed work to are at it.
+pub(super) fn background_toggle(machine: &MachineInfo, session: &SessionInfo, subtasks: usize, offers: bool) -> bool {
+    let runs = machine.can_do(session.agent(), "background") && !session.background.is_empty();
+    session.managed && (runs || subtasks > 0) && offers
 }
 
 /// Whether the send button stops the agent's work (`stopShown`), and whether it sends what the box holds, `text`
@@ -2557,7 +2637,7 @@ fn render_prompt(
     session: &SessionInfo,
     detail: &Detail,
     input: Entity<TextInput>,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     toolbar: Toolbar,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -2628,7 +2708,7 @@ fn render_prompt(
             .py_2()
             .text_size(px(15.))
             .text_color(NEUTRAL_500())
-            .child("Gasho からは入力できません")
+            .child(i18n::text("composer-read-only"))
             .into_any_element()
     };
     let shell_name = Name::default();
@@ -2661,7 +2741,7 @@ fn render_prompt(
                         div()
                             .id("shell-mark")
                             .debug_selector(|| "shell-mark".into())
-                            .tooltip(tooltip::text(SHELL_TITLE))
+                            .tooltip(tooltip::text(i18n::text(SHELL_TITLE)))
                             .flex_none()
                             .h(px(32.))
                             .flex()
@@ -2675,7 +2755,7 @@ fn render_prompt(
                             .text_color(rgb(AMBER_300))
                             .child(div().font_family(MONO).font_weight(FontWeight::SEMIBOLD).child("!"))
                             .child(Word {
-                                text: "シェル",
+                                text: i18n::text("composer-shell"),
                                 name: shell_name.clone(),
                                 whole: 40.,
                             }),
@@ -2694,11 +2774,7 @@ fn render_prompt(
                     ))
                 })
                 .when(allow_attachments && view.plus.is_empty(), |b| {
-                    let title = if shell {
-                        NO_FILES_IN_SHELL
-                    } else {
-                        "ファイルを添付"
-                    };
+                    let title = i18n::text(if shell { NO_FILES_IN_SHELL } else { "composer-attach" });
                     let holder = div().id("attach-files-tip").flex_none().tooltip(tooltip::text(title));
                     b.child(
                         holder.child(
@@ -2729,58 +2805,63 @@ fn render_prompt(
                     Buttons::Session(Some(of)) | Buttons::Chat(Some(of)) => pickers::in_row(b, of, pickers, &names),
                     _ => b,
                 })
-                .when(background_toggle(machine, session, toolbar.background), |b| {
-                    let background_spinner =
-                        spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.root);
-                    let background_count = session.background.len();
-                    let holder = div().id("toggle-background-tip").flex_none().tooltip(tooltip::text(
-                        if detail.background_open {
-                            "バックグラウンドで実行中の一覧を隠す"
+                .when(
+                    background_toggle(machine, session, toolbar.subtasks, toolbar.background),
+                    |b| {
+                        let background_spinner =
+                            spinner("background-spinner", "loader-circle", 16., rgb(SKY_400)).over(view.layers.over);
+                        let background_count = session.background.len() + toolbar.subtasks;
+                        let tip = i18n::text(if detail.background_open {
+                            "composer-background-hide"
                         } else {
-                            "バックグラウンドで実行中の一覧を出す"
-                        },
-                    ));
-                    b.child(
-                        act_on_key_down(
-                            holder,
-                            &view.toolbar.background,
-                            act(cx, |this, _, cx| this.toggle_background(cx)),
+                            "composer-background-show"
+                        });
+                        let holder = div()
+                            .id("toggle-background-tip")
+                            .flex_none()
+                            .tooltip(tooltip::text(tip));
+                        b.child(
+                            act_on_key_down(
+                                holder,
+                                &view.toolbar.background,
+                                act(cx, |this, _, cx| this.toggle_background(cx)),
+                            )
+                            // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
+                            // list is open. Tab comes to it, and Enter and Space press it as they go down
+                            // ([`act_on_key_down`]).
+                            .child(
+                                PromptToolButton::new("toggle-background")
+                                    .focus_handle(&view.toolbar.background)
+                                    .lit(detail.background_open)
+                                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                        if !event.is_keyboard() {
+                                            this.toggle_background(cx);
+                                        }
+                                    }))
+                                    .colors(tool_colors)
+                                    .metrics(|m| {
+                                        m.height = px(36.);
+                                        m.radius = Some(px(12.));
+                                        m.padding_left = px(10.);
+                                        m.padding_right = px(10.);
+                                        m.gap = px(6.);
+                                        m.text_size = Some(px(13.));
+                                        m.font_weight = Some(FontWeight::MEDIUM);
+                                    })
+                                    .selectors(|s| s.button = Some("toggle-background".into()))
+                                    .content(move |_| {
+                                        vec![
+                                            background_spinner.into_any_element(),
+                                            div()
+                                                .tabular_nums()
+                                                .child(format!("{background_count}"))
+                                                .into_any_element(),
+                                        ]
+                                    }),
+                            ),
                         )
-                        // The background tasks' button (`views/session.tsx`): it does not shrink. Lit while its
-                        // list is open. Tab comes to it, and Enter and Space press it as they go down
-                        // ([`act_on_key_down`]).
-                        .child(
-                            PromptToolButton::new("toggle-background")
-                                .focus_handle(&view.toolbar.background)
-                                .lit(detail.background_open)
-                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    if !event.is_keyboard() {
-                                        this.toggle_background(cx);
-                                    }
-                                }))
-                                .colors(tool_colors)
-                                .metrics(|m| {
-                                    m.height = px(36.);
-                                    m.radius = Some(px(12.));
-                                    m.padding_left = px(10.);
-                                    m.padding_right = px(10.);
-                                    m.gap = px(6.);
-                                    m.text_size = Some(px(13.));
-                                    m.font_weight = Some(FontWeight::MEDIUM);
-                                })
-                                .selectors(|s| s.button = Some("toggle-background".into()))
-                                .content(move |_| {
-                                    vec![
-                                        background_spinner.into_any_element(),
-                                        div()
-                                            .tabular_nums()
-                                            .child(format!("{background_count}"))
-                                            .into_any_element(),
-                                    ]
-                                }),
-                        ),
-                    )
-                }),
+                    },
+                ),
         )
         .child(
             div()
@@ -2810,7 +2891,7 @@ fn render_prompt(
                 this.back_in_box(cx);
             }
         }))
-        .drop_label("ドロップして添付")
+        .drop_label(i18n::text("composer-drop"))
         .drop_icon(|color| icon("paperclip", 18., color).into_any_element())
         .colors(move |c| {
             let (rest, focused) = box_ring(shell);
@@ -2818,9 +2899,9 @@ fn render_prompt(
             // Under what is asked, the ring goes round both.
             c.ring = (!asking).then(|| rest.into());
             c.ring_focused = (!asking).then(|| focused.into());
-            c.drop_background = rgba(0x000000bf).into();
+            c.drop_background = alpha(Shade::new(0x000000, 0xffffff), 0xbf).into();
             c.drop_text = NEUTRAL_200().into();
-            c.drop_outline = rgba(0xffffff66).into();
+            c.drop_outline = overlay(0x66).into();
         })
         .metrics(|m| {
             m.radius = RADIUS_COMPOSER;
@@ -2869,15 +2950,15 @@ fn send_button(
     stop: bool,
     ready: bool,
     streaming: bool,
-    title: &'static str,
+    title: Cow<'static, str>,
     detail: &Detail,
-    view: &View<'_>,
+    view: &BoxView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     // Neither grows nor shrinks where the OS asks for less motion (`!reduce`).
     let still = motion_reduced(cx);
     let hovered = stop && detail.send_hovered && !still;
-    let layer = view.layers.root.clone();
+    let layer = view.layers.over.clone();
     let ring = div()
         .id("send-ring-box")
         .absolute()
@@ -2929,12 +3010,12 @@ fn send_button(
                 }))
                 .colors(|c| {
                     // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
-                    c.focus_ring = alpha(0xffffff, 0x66).into();
+                    c.focus_ring = overlay(0x66).into();
                     // No outline around the ring: gasho-web draws the ring alone.
                     c.outline = None;
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
-                    c.ground_ready = rgb(0xffffff).into();
+                    c.ground_ready = overlay(0xff).into();
                     c.ink_ready = NEUTRAL_900().into();
                     c.ground_hot = Some(NEUTRAL_200().into());
                 })
@@ -2948,24 +3029,24 @@ fn send_button(
 
 /// `prompt-input.tsx`'s `title` of the send button: 停止（Esc） while it stops the agent (`stop`), else 予約 while a
 /// time is picked for the message (`scheduled`, its `sendLabel`), 実行 for a shell command (`shell`), or 送信.
-fn send_title(stop: bool, scheduled: bool, shell: bool) -> &'static str {
-    match (stop, scheduled, shell) {
-        (true, _, _) => "停止（Esc）",
-        (_, true, _) => "予約",
-        (_, _, true) => "実行",
-        _ => "送信",
-    }
+fn send_title(stop: bool, scheduled: bool, shell: bool) -> Cow<'static, str> {
+    i18n::text(match (stop, scheduled, shell) {
+        (true, _, _) => "composer-send-stop",
+        (_, true, _) => "composer-send-schedule",
+        (_, _, true) => "composer-send-run",
+        _ => "composer-send",
+    })
 }
 
-/// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the window's state
-/// again only where that changes it.
+/// Sets whether the pointer is over the send button of the open session's screen to `to`, drawing the message box again
+/// only where that changes it.
 fn point_at_send(root: &mut Root, to: bool, cx: &mut Context<Root>) {
     let Some(detail) = root.detail_mut() else {
         return;
     };
     if detail.send_hovered != to {
         detail.send_hovered = to;
-        cx.notify();
+        root.composer_shows(cx);
     }
 }
 
@@ -3059,7 +3140,7 @@ fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyEleme
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.5))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(description),
             )
         })
@@ -3157,7 +3238,7 @@ fn suggestions(
         .colors(|c| {
             c.background = CARD().into();
             c.border = border().into();
-            c.highlight = rgba(0xffffff12).into();
+            c.highlight = overlay(0x12).into();
         })
         .selectors(move |s| s.list = Some(id.into()))
 }
@@ -3199,13 +3280,28 @@ fn render_hints(
             .justify_center()
             .px_1()
             .rounded(px(5.))
-            .bg(rgba(0xffffff14))
+            .bg(overlay(0x14))
             .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(NEUTRAL_300())
             .child(label)
     };
     let left = if session.managed {
+        // The keys stand where the language has them in the sentence, the items' gap in place of the spaces about them.
+        let (before_send, after_send) = i18n::around(
+            if shell {
+                "composer-hint-run"
+            } else {
+                "composer-hint-send"
+            },
+            "keys",
+            [],
+        );
+        let (before_break, after_break) = i18n::around("composer-hint-break", "keys", []);
+        let words = |text: String| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| div().child(text.to_owned()))
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -3214,24 +3310,22 @@ fn render_hints(
             // gasho-web's on a desktop: `<Kbd>↵</Kbd> で送信<span class="ml-2" /><Kbd>⇧</Kbd><Kbd>↵</Kbd> で改行`, as
             // the items of `Hint`'s `flex items-center gap-1`.
             .gap_1()
+            .children(words(before_send).map(|b| b.flex_none().whitespace_nowrap()))
             .children(ctrl_enter_send.then(|| key(send_key).debug_selector(|| "hint-send-key".into())))
             .child(key("↵"))
-            .child(div().flex_none().whitespace_nowrap().child(if shell {
-                "でシェルのコマンドを実行"
-            } else {
-                "で送信"
-            }))
+            .children(words(after_send).map(|b| b.flex_none().whitespace_nowrap()))
             .child(div().flex_none().ml_2())
+            .children(words(before_break).map(|b| b.flex_none().whitespace_nowrap()))
             .children((!ctrl_enter_send).then(|| key("⇧")))
             .child(key("↵"))
-            .child(div().min_w_0().truncate().child("で改行"))
+            .children(words(after_break).map(|b| b.min_w_0().truncate()))
             .into_any_element()
     } else {
         div()
             .flex_1()
             .min_w_0()
             .when(!touch::on(), |b| b.truncate())
-            .child("Gasho から起動したセッションではないため、入力を送信できません")
+            .child(i18n::text("composer-hint-not-started-here"))
             .into_any_element()
     };
     let line = div()
@@ -3244,7 +3338,8 @@ fn render_hints(
         .px_3()
         .pt_2()
         .tw_text_xs()
-        .text_color(NEUTRAL_500())
+        // The box's glow, while Claude works, comes under it.
+        .text_color(SUBTLE_ON_GRAY())
         .child(left)
         .when(session.managed && !narrow, |b| {
             b.child(
@@ -3256,7 +3351,7 @@ fn render_hints(
                     .text_color(rgb(if count > MAX_INPUT {
                         rgb(ROSE_500)
                     } else {
-                        NEUTRAL_500()
+                        SUBTLE_ON_GRAY()
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
@@ -3287,7 +3382,7 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         .remove_button(|_, button| {
             button
                 .colors(|c| {
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
                     c.ink_active = NEUTRAL_500().into();
                     c.outline = None;
@@ -3301,13 +3396,13 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         })
         .remove_icon(|ink, scale| icon("x", 14. * scale, ink).into_any_element())
         .colors(|c| {
-            c.background = rgba(0xffffff0d).into();
+            c.background = overlay(0x0d).into();
             c.ring = None;
-            c.border = Some(rgba(0xffffff0f).into());
-            c.thumbnail_background = rgba(0xffffff12).into();
+            c.border = Some(overlay(0x0f).into());
+            c.thumbnail_background = overlay(0x12).into();
             c.icon = NEUTRAL_500().into();
             c.name = NEUTRAL_200().into();
-            c.size = NEUTRAL_500().into();
+            c.size = SUBTLE_ON_GRAY().into();
         })
         .metrics(|m| {
             m.radius = Some(12.);
@@ -3398,7 +3493,7 @@ mod send_tests {
         assert!(hovered(cx));
         cx.simulate_keystrokes("a");
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned()),
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned()),
             "a"
         );
         assert!(hovered(cx), "a key leaves it");
@@ -3410,7 +3505,7 @@ mod chat_box_tests {
     use std::time::Duration;
 
     use gasho_gpui::attachment::{AttachmentQueue, IncomingFile};
-    use gasho_gpui::state::{CommandResult, HubToClient, NOT_CONNECTED, RESULT_LOST};
+    use gasho_gpui::state::{CommandResult, HubToClient, not_connected, result_lost};
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
@@ -3418,7 +3513,7 @@ mod chat_box_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, Screen, Sending};
+    use super::super::{Screen, Sending};
     use super::answer_tests::titled;
     use super::*;
 
@@ -3467,7 +3562,7 @@ mod chat_box_tests {
 
     fn type_in(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
         });
     }
 
@@ -3550,7 +3645,10 @@ mod chat_box_tests {
                 serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"}))
                     .expect("a result");
             root.update(cx, |root, cx| {
-                root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
+                root.composer
+                    .as_mut(cx)
+                    .sending_inputs
+                    .push(Sending::for_test(("m1", "s1"), "r1", "hi"));
                 root.handle_input_result("r1", &failed, cx);
             });
             assert!(bounds(&root, "bubble-failed", cx).is_some(), "{width}");
@@ -3586,18 +3684,26 @@ mod chat_box_tests {
         let (root, cx) = window(&mut app, json!({}));
         assert!(cx.debug_bounds("bubble-unsent").is_none());
         root.update(cx, |root, cx| {
-            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
-            root.sending_inputs
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
+                .push(Sending::for_test(("m1", "s1"), "r1", "first"));
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(Sending::for_test(("m1", "s1"), "r2", "second"));
-            root.clear_inflight_inputs();
+            root.clear_inflight_inputs(cx);
             cx.notify();
         });
         assert!(bounds(&root, "bubble-unsent", cx).is_some());
         cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
         cx.run_until_parked();
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "first");
-            assert_eq!(root.unsent[&("m1".to_owned(), "s1".to_owned())].len(), 1);
+            assert_eq!(root.message_box(cx).read(cx).text(), "first");
+            assert_eq!(
+                root.composer.read(cx).unsent[&("m1".to_owned(), "s1".to_owned())].len(),
+                1
+            );
         });
         assert!(bounds(&root, "bubble-unsent", cx).is_some(), "the second");
         root.update(cx, |root, cx| root.dismiss_unsent(cx));
@@ -3624,19 +3730,24 @@ mod chat_box_tests {
         root.update(cx, |root, cx| {
             let mut sending = Sending::for_test(("m1", "s1"), "r1", "見て");
             sending.attachments = files(&["a", "b"]);
-            root.sending_inputs.push(sending);
-            root.clear_inflight_inputs();
+            root.composer.as_mut(cx).sending_inputs.push(sending);
+            root.clear_inflight_inputs(cx);
             root.detail_mut().expect("the session is open").attachments = files(&["1", "2", "3", "4"]);
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+            root.message_box(cx)
+                .update(cx, |input, cx| input.set_text("書きかけ", cx));
         });
         let put_back = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 root.update(cx, |root, cx| {
                     root.put_back_unsent(window, cx);
                     (
-                        root.inputs[INPUT].read(cx).text().to_owned(),
+                        root.message_box(cx).read(cx).text().to_owned(),
                         root.detail_ref().expect("the session is open").attachments.names(),
-                        root.unsent.get(&key).map(|list| list[0].attachments.names()),
+                        root.composer
+                            .read(cx)
+                            .unsent
+                            .get(&key)
+                            .map(|list| list[0].attachments.names()),
                     )
                 })
             })
@@ -3674,16 +3785,21 @@ mod chat_box_tests {
         assert_eq!(sent["text"], "one");
         assert_eq!(sent.get("via"), None, "the session screen's own, from no plugin");
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert_eq!(root.message_box(cx).read(cx).text(), "");
             let key = ("m1".to_owned(), "s1".to_owned());
-            assert_eq!(root.prompt_histories[&key].entries(), ["one".to_owned()]);
+            assert_eq!(
+                root.composer.read(cx).prompt_histories[&key].entries(),
+                ["one".to_owned()]
+            );
         });
         type_in(&root, "two", cx);
         let send = bounds(&root, "send", cx).expect("the send button is drawn");
         cx.simulate_click(send.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(next()["text"], "two", "sent while the first one's result is awaited");
-        root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(root.composer.read(cx).sending_inputs.len(), 2)
+        });
     }
 
     // gasho-web's `disabled={offline}`: while the working server is offline, the box is faded, takes nothing typed,
@@ -3696,7 +3812,7 @@ mod chat_box_tests {
             if let Some(detail) = root.detail_mut() {
                 detail.skills = Some(vec![serde_json::from_value(json!({"name": "review"})).unwrap()]);
             }
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/re", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("/re", cx));
         });
         assert!(root.read_with(cx, |root, cx| root.slash_matches(cx).is_some()));
         root.update(cx, |root, cx| {
@@ -3710,9 +3826,9 @@ mod chat_box_tests {
         });
         cx.run_until_parked();
         root.read_with(cx, |root, cx| {
-            assert!(root.inputs[INPUT].read(cx).is_read_only());
+            assert!(root.message_box(cx).read(cx).is_read_only());
             assert!(root.slash_matches(cx).is_none());
-            assert!(root.emoji_matches().is_none());
+            assert!(root.emoji_matches(cx).is_none());
         });
         assert!(
             cx.debug_bounds("composer-bubble").is_none(),
@@ -3737,7 +3853,7 @@ mod chat_box_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         let over = |cx: &mut VisualTestContext| {
-            let field = root.read_with(cx, |root, _| root.inputs[INPUT].clone());
+            let field = root.read_with(cx, |root, cx| root.message_box(cx));
             field.read_with(cx, |field, _| field.painted().expect("drawn").0) + point(px(4.), px(4.))
         };
         let connected = |connected: bool, cx: &mut VisualTestContext| {
@@ -3808,7 +3924,7 @@ mod chat_box_tests {
         });
         let typed = |root: &Entity<Root>, text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 root.sync_slash(cx);
             });
         };
@@ -3816,7 +3932,7 @@ mod chat_box_tests {
             root.read_with(cx, |root, _| root.detail_ref().unwrap().slash_active)
         };
         let text = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
         };
         typed(&root, "/re", cx);
         assert_eq!(chosen(&root, cx), None);
@@ -3909,7 +4025,7 @@ mod chat_box_tests {
                     root.detail_mut().expect("the session is open").skills = Some(vec![
                         serde_json::from_value(json!({"name": "review"})).expect("a skill"),
                     ]);
-                    root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                    root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                     assert_eq!(root.slash_matches(cx).is_some(), listed, "{profile}");
                 }
             });
@@ -3925,8 +4041,8 @@ mod chat_box_tests {
             let (root, cx) = window(&mut app, json!({"profile": profile}));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            let placeholder = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned());
-            assert_eq!(placeholder, asks, "{profile}");
+            let placeholder = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned());
+            assert_eq!(placeholder, &*i18n::text(asks), "{profile}");
         }
     }
 
@@ -3954,7 +4070,7 @@ mod chat_box_tests {
 
                 // Not connected: why it could not be sent.
                 root.wake(cx);
-                assert_eq!(said(root), (Some(NOT_CONNECTED.into()), None));
+                assert_eq!(said(root), (Some(not_connected().into()), None));
 
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
@@ -3978,7 +4094,7 @@ mod chat_box_tests {
     fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 set_session(
                     root,
                     &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
@@ -3987,13 +4103,13 @@ mod chat_box_tests {
                     unreachable!("the tests' window is connected")
                 };
                 live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
-                live.connection_lost();
+                live.connection_lost(cx);
                 let (machine, session) = live.open_session().expect("the session is open");
                 let detail = live.detail.as_ref().expect("the session is open");
                 assert_eq!(detail.waking, None, "no answer comes");
                 assert_eq!(
                     hibernation_note(machine, session, detail.wake_error.as_ref()),
-                    Some((RESULT_LOST.into(), true))
+                    Some((result_lost().into(), true))
                 );
                 assert_eq!(detail.error.clone().map(|e| e.to_string()), None, "not under the box");
             });
@@ -4908,7 +5024,7 @@ mod says_tests {
         );
         assert_eq!(said.put_back, None);
         // Something else waited as the connection was lost with them.
-        detail.error = Some(gasho_gpui::state::RESULT_LOST.into());
+        detail.error = Some(gasho_gpui::state::result_lost().into());
         assert_eq!(source(&detail, Some(unsent)), Some(Source::Unsent));
         assert_eq!(source(&detail, None), Some(Source::Failed));
         detail.error = None;
@@ -5039,7 +5155,7 @@ mod details_tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let note = |root: &Root, cx: &App| root.slash_matches(cx).and_then(|m| m.note.map(|n| n.to_string()));
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                 set_machine(root, &json!({}));
                 assert_eq!(
                     note(root, cx).as_deref(),
@@ -5063,14 +5179,14 @@ mod details_tests {
                 let detail = root.detail_mut().expect("the session is open");
                 detail.skills = skills(&["review", "impl-review", "preview"]);
                 detail.skills_error = Some("前に読めなかった".into());
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/rev", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/rev", cx));
                 let shown = root.slash_matches(cx).expect("the list shows");
                 assert_eq!(shown.note, None, "the skills read before are listed");
                 assert_eq!(shown.typed, 3);
                 let found: Vec<_> = shown.found.iter().map(|(s, at)| (s.name.as_str(), *at)).collect();
                 assert_eq!(found, [("review", 0), ("impl-review", 5)]);
                 // "view" is only in the middle of their names.
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/view", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/view", cx));
                 assert_eq!(root.slash_matches(cx), None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -5091,7 +5207,7 @@ mod details_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
         });
         let shown = |cx: &mut VisualTestContext| {
             cx.executor().advance_clock(Duration::from_secs(1));
@@ -5103,7 +5219,7 @@ mod details_tests {
             window.focus(&root.read(cx).focus(INPUT, cx), cx);
             // The tests' root is not told of what is typed, as `Root::new`'s is.
             root.update(cx, |root, cx| {
-                let input = root.inputs[INPUT].clone();
+                let input = root.message_box(cx);
                 cx.subscribe_in(&input, window, |root, _, event, window, cx| {
                     root.input_event(INPUT, event, window, cx)
                 })
@@ -5140,7 +5256,7 @@ mod details_tests {
         let (root, cx) = window(&mut app, json!({"features": ["files"]}));
         let typed = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -5172,7 +5288,7 @@ mod details_tests {
                 let skill = json!({"name": "review", "description": description});
                 root.detail_mut().expect("the session is open").skills =
                     Some(vec![serde_json::from_value(skill).expect("a skill")]);
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("/", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("/", cx));
                 cx.notify();
             });
         });
@@ -5194,7 +5310,7 @@ mod details_tests {
         let (root, cx) = window(&mut app, json!({}));
         let over = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -5273,7 +5389,7 @@ mod details_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"features": ["files"]}));
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("!ls", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("!ls", cx));
         });
         drop_files(&root, "shell", &[("a.txt", b"a".to_vec())], cx);
         root.update(cx, |root, cx| {
@@ -5284,7 +5400,7 @@ mod details_tests {
             root.read_with(cx, |root, cx| {
                 let detail = root.detail_ref().expect("the session is open");
                 let why = detail.attach_error.as_ref().map(|why| why.to_string());
-                let text = root.inputs[INPUT].read(cx).text().to_owned();
+                let text = root.message_box(cx).read(cx).text().to_owned();
                 (text, detail.attachments.names(), why)
             })
         };
@@ -5410,6 +5526,10 @@ mod details_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod bubble_tests;
 #[cfg(all(test, target_os = "linux"))]
+mod handoff_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;

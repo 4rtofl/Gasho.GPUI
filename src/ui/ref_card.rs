@@ -16,31 +16,32 @@ use egpui::motion::{Easing, keyframes};
 use gasho_gpui::github_refs::{self, Block, Card, ItemCard, Look, RefCache};
 use gasho_gpui::hub;
 use gasho_gpui::local_time;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefKey};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Styled,
-    Window, div, img, prelude::*, px, relative, rgba,
+    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Rgba, Styled,
+    Window, div, img, prelude::*, px, relative,
 };
 
 use super::anim::motion_reduced;
 use super::icons::icon;
+use super::media::decoded;
 use super::rich_text::Peeks;
 use super::theme::*;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root};
 
 /// The colors of a state's icon, and of its pill's ground and words.
-fn colors(look: Look) -> (u32, u32, Hsla) {
-    let gray = || rgb(MUTED_FG()).into();
+fn colors(look: Look) -> (Rgba, Rgba, Rgba) {
     match look {
-        Look::IssueOpen | Look::PrOpen => (EMERALD, 0x00bc7d24, rgb(EMERALD_300).into()),
-        Look::IssueDone | Look::PrMerged => (VIOLET_400, 0x8e51ff29, rgb(VIOLET_300).into()),
-        Look::PrClosed => (RED_400, 0xff646721, rgb(RED_300).into()),
-        Look::IssueNotPlanned | Look::PrDraft => (to_hex(SUBTLE_FG()), 0xffffff0f, gray()),
+        Look::IssueOpen | Look::PrOpen => (rgb(EMERALD), alpha(EMERALD, 0x24), rgb(EMERALD_300)),
+        Look::IssueDone | Look::PrMerged => (rgb(VIOLET_400), alpha(VIOLET, 0x29), rgb(VIOLET_300)),
+        Look::PrClosed => (rgb(RED_400), alpha(RED_400, 0x21), rgb(RED_300)),
+        Look::IssueNotPlanned | Look::PrDraft => (SUBTLE_FG(), overlay(0x0f), MUTED_ON_GRAY()),
     }
 }
 
 /// The colors the initial of an author without an icon is drawn on, by its name.
-const HUES: [u32; 6] = [SKY_300, EMERALD_300, AMBER_300, VIOLET_300, RED_300, CYAN_300];
+const HUES: [Shade; 6] = [SKY_300, EMERALD_300, AMBER_300, VIOLET_300, RED_300, CYAN_300];
 
 /// A row of the card's small words (`text-xs`, the muted color).
 fn row() -> Div {
@@ -120,7 +121,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
                 .text_size(px(9.))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0x0a0a0a))
+                .text_color(rgb(Shade::new(0x0a0a0a, 0xffffff)))
                 .child(
                     author
                         .name
@@ -140,7 +141,7 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
         .h(px(20.))
         .px(px(8.))
         .rounded_full()
-        .bg(rgba(ground))
+        .bg(ground)
         .text_color(words)
         .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
@@ -150,11 +151,11 @@ fn item(card: &ItemCard, avatar: Option<Arc<RenderImage>>) -> AnyElement {
         (Some(pr), _) => {
             let squares = div().flex().gap(px(2.)).children(pr.blocks.iter().map(|square| {
                 let color = match square {
-                    Block::Added => EMERALD,
-                    Block::Deleted => RED_400,
-                    Block::Empty => to_hex(NEUTRAL_700()),
+                    Block::Added => rgb(EMERALD),
+                    Block::Deleted => rgb(RED_400),
+                    Block::Empty => NEUTRAL_700(),
                 };
-                div().size(px(8.)).rounded(px(2.)).bg(rgb(color))
+                div().size(px(8.)).rounded(px(2.)).bg(color)
             }));
             let lines = pr.changed.then(|| {
                 div()
@@ -381,7 +382,7 @@ impl Root {
         if sent.is_err() {
             refs.connection_lost();
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// The answer to a `github.refs`: what it read is kept, and the icons of those who opened them are read.
@@ -399,7 +400,7 @@ impl Root {
         for url in wanted {
             self.read_ref_avatar(url, cx);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
@@ -413,23 +414,26 @@ impl Root {
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
             match hub::fetch_web_image(&agent, &url).await {
-                Ok(media) => super::decoded(&url, &media.mime, media.bytes, svg_renderer),
+                Ok(media) => {
+                    let icon = decoded(&url, &media.mime, media.bytes, svg_renderer);
+                    (url, icon)
+                }
                 Err(e) => {
                     eprintln!("GitHub のアイコンを読めませんでした（{url}）: {e}");
-                    (url, MediaEntry::Failed)
+                    (url, Outcome::Failed)
                 }
             }
         });
         cx.spawn(async move |this, cx| {
-            let (url, entry) = work.await;
+            let (url, icon) = work.await;
             this.update(cx, |this, cx| {
                 let Some(detail) = this.detail_mut().filter(|d| d.id == detail_id) else {
                     return;
                 };
-                if let MediaEntry::Loaded(image) = entry {
+                if let Outcome::Loaded(image) = icon {
                     Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
                     this.images.push(image);
-                    cx.notify();
+                    this.conversation_shows(cx);
                 }
             })
             .ok();

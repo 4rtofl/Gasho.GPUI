@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{Align, Column, Dropped, Part, Press, TextStyle, Tree};
+use gasho_gpui::plugin_tree::{Align, Column, Dropped, Part, TextStyle, Tree};
 use gpui::{AnyElement, App, Div, FontWeight, MouseButton, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -15,9 +15,10 @@ use super::super::icons::icon;
 use super::super::markdown_view::sideways_only;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::tooltip;
 use super::super::touch::ScrollsAcross as _;
 use super::long::{LONG, Long};
-use super::{Act, Drawing, NodeId, plugin_icon};
+use super::{Act, Drawing, NodeId, icon_color, plugin_icon};
 
 /// The room at each side of a table's cell.
 const CELL_X: f32 = 8.;
@@ -31,11 +32,13 @@ fn wide(text: &str, size: f32) -> f32 {
     text.split('\n').map(line).fold(0., f32::max) * size
 }
 
-/// How wide the node `id` of a table is about, to share the table's room among its columns by.
-fn extent(tree: &Tree, id: NodeId) -> f32 {
-    let all = |ids: &[NodeId]| ids.iter().map(|&id| extent(tree, id)).collect::<Vec<_>>();
+/// How wide the node `id` of a table is about, its text `scale` times the standard size ([`Drawing::scale`]), to share the
+/// table's room among its columns by.
+fn extent(tree: &Tree, id: NodeId, scale: f32) -> f32 {
+    let all = |ids: &[NodeId]| ids.iter().map(|&id| extent(tree, id, scale)).collect::<Vec<_>>();
+    let read = |text: &str, size: f32| wide(text, size * scale);
     match &tree.nodes[id].part {
-        Part::Text { text, style, .. } => wide(
+        Part::Text { text, style, .. } => read(
             text,
             match style {
                 TextStyle::Small => 12.,
@@ -43,13 +46,13 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
                 _ => 14.,
             },
         ),
-        Part::Markdown(text) | Part::Code { text, .. } => wide(text, 14.),
-        Part::Badge { label, icon, .. } => wide(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
+        Part::Markdown { text, .. } | Part::Code { text, .. } => read(text, 14.),
+        Part::Badge { label, icon, .. } => read(label, 11.) + 12. + if icon.is_some() { 16. } else { 0. },
         Part::Button { label, icon, .. } => wide(label, 14.) + 22. + if icon.is_some() { 20. } else { 0. },
         Part::Menu { label, .. } => wide(label, 14.) + 42.,
-        Part::Link { label, .. } => wide(label, 14.),
+        Part::Link { label, .. } => read(label, 14.),
         Part::Checkbox { label, .. } => wide(label, 14.) + 44.,
-        Part::Time { .. } => 72.,
+        Part::Time { .. } => 72. * scale,
         Part::Icon(_) => 16.,
         Part::Image { max_width, .. } => max_width.map_or(WIDEST, |width| width as f32),
         Part::Stack {
@@ -59,13 +62,15 @@ fn extent(tree: &Tree, id: NodeId) -> f32 {
     }
 }
 
-/// How wide the columns of a table are at least: as their widest cell, within limits. What is over is shared among
-/// them.
-fn widths(tree: &Tree, columns: &[Column], rows: &[Vec<NodeId>]) -> Vec<f32> {
-    let mut widest: Vec<f32> = columns.iter().map(|column| wide(&column.label, 12.)).collect();
+/// How wide the columns of a table are at least, its text `scale` times the standard size: as their widest cell, within
+/// limits. What is over is shared among them.
+fn widths(tree: &Tree, columns: &[Column], rows: &[Vec<NodeId>], scale: f32) -> Vec<f32> {
+    let mut widest: Vec<f32> = (columns.iter())
+        .map(|column| wide(&column.label, 12. * scale))
+        .collect();
     for row in rows {
         for (width, &cell) in widest.iter_mut().zip(row) {
-            *width = width.max(extent(tree, cell));
+            *width = width.max(extent(tree, cell, scale));
         }
     }
     (widest.into_iter())
@@ -90,7 +95,13 @@ fn table_row(drawing: &Rc<Drawing>, cells: &[NodeId], columns: &[Column], widths
     div()
         .w_full()
         .flex()
-        .items_start()
+        .map(|row| {
+            if drawing.tree.revision >= 2 {
+                row.items_center()
+            } else {
+                row.items_start()
+            }
+        })
         .border_b_1()
         .border_color(border_60())
         .children((columns.iter().zip(widths).enumerate()).map(|(i, (column, &width))| {
@@ -106,23 +117,28 @@ impl Drawing {
             Part::Row { .. } => self.row(id, part, cx),
             Part::Table { columns, rows } => self.table(id, columns, rows, cx),
             Part::Board { columns, on_move } => self.board(id, columns, on_move.is_some(), cx),
+            // Its 「＋」 is for the sidebar's lists alone.
             Part::Group {
                 title,
+                subtitle,
+                tooltip: says,
                 icon: named,
                 children,
                 on_drop,
                 ..
             } => {
                 let open = self.state.is_open(&self.tree, id);
+                let named_by = format!("plugin-group-{}", self.tree.state_key(id));
                 let heading = div()
                     .id(self.id("group", id))
+                    .debug_selector(move || named_by)
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .px(px(8.))
                     .py(px(4.))
                     .cursor_pointer()
-                    .tw_text_xs()
+                    .tw_text_xs_by(self.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .hover_now(|s| s.text_color(FOREGROUND()))
@@ -131,8 +147,21 @@ impl Drawing {
                         14.,
                         MUTED_FG(),
                     ))
-                    .children(named.as_deref().and_then(|named| plugin_icon(named, 14., MUTED_FG())))
-                    .child(div().min_w_0().truncate().child(title.clone()));
+                    .children(
+                        (named.as_ref())
+                            .and_then(|named| plugin_icon(self.icon_name(&named.name), 14., icon_color(named.tone))),
+                    )
+                    .child(div().min_w_0().truncate().child(title.clone()))
+                    .children(subtitle.clone().map(|subtitle| {
+                        div()
+                            .min_w_0()
+                            .flex_shrink(2.)
+                            .truncate()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(SUBTLE_FG())
+                            .child(subtitle)
+                    }))
+                    .when_some(says.clone(), |heading, says| heading.tooltip(tooltip::text(says)));
                 div()
                     .min_w_0()
                     .w_full()
@@ -140,7 +169,7 @@ impl Drawing {
                     .flex_col()
                     .child(self.changes(heading, ("group", id), move || Act::Toggle(id), cx))
                     .when(open, |b| b.child(self.column(id, children, 0., Align::Stretch, cx)))
-                    .when(on_drop.is_some() && !self.busy, |b| {
+                    .when(on_drop.is_some() && !self.waits(id), |b| {
                         let act = self.act.clone();
                         b.rounded(px(RADIUS_LG))
                             .drag_over::<Dropped>(|over, _, _, _| over.bg(SURFACE_RAISED()))
@@ -156,66 +185,95 @@ impl Drawing {
 
     fn row(self: &Rc<Self>, id: NodeId, part: &Part, cx: &App) -> AnyElement {
         let Part::Row {
+            icon: named,
             title,
+            wrap,
             subtitle,
-            icon,
+            meta,
             trailing,
+            children,
             press,
+            menu,
             selected,
+            tooltip: says,
         } = part
         else {
             return div().into_any_element();
         };
-        let pressed = press.is_some();
+        let opens = menu.filter(|&menu| self.is_usable(menu));
+        let does = press.as_ref().filter(|press| menu.is_none() && press.does());
+        let pressed = opens.is_some() || does.is_some();
+        let on = *selected || press.as_ref().is_some_and(|press| self.leads_here(press, cx));
+        let line = |line: Div| if *wrap { line } else { line.truncate() };
+        let words = div()
+            .id(self.id("words", id))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(line(div().tw_text_sm_by(self.scale).text_color(FOREGROUND())).child(title.clone()))
+            .children(
+                (subtitle.clone())
+                    .map(|subtitle| line(div().tw_text_xs_by(self.scale).text_color(MUTED_ON_GRAY())).child(subtitle)),
+            )
+            .when_some(says.clone(), |words, says| words.tooltip(tooltip::text(says)));
+        let in_line = || div().min_w_0().flex().items_center().gap(px(8.));
+        let padded = |head: Div| head.px(px(8.)).py(px(6.));
+        let named_words = in_line()
+            .children(named.as_ref().and_then(|icon| self.tone_icon(id, icon, 16.)))
+            .child(words);
+        let end = (!trailing.is_empty()).then(|| {
+            // A button in the row is pressed alone, and not the row with it.
+            self.at_the_end(trailing, cx).when(pressed, |end| {
+                end.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
+        });
+        let head = if self.tree.revision >= 2 {
+            // The room over and under the title is not that of what is at its right, which leaves the row as high.
+            (in_line().w_full().child(padded(named_words).flex_1())).children(end.map(|end| end.pr(px(8.))))
+        } else {
+            padded(in_line()).w_full().child(named_words.flex_1()).children(end)
+        };
+        // What is under the title starts where that does.
+        let left = px(if named.is_some() { 32. } else { 8. });
+        let under = |ids: &[NodeId]| {
+            (!ids.is_empty()).then(|| {
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .gap(px(6.))
+                    .pl(left)
+                    .pr(px(8.))
+                    .pb(px(6.))
+                    .children(self.children(ids, cx))
+            })
+        };
         let row = div()
             .id(self.id("row", id))
             .min_w_0()
             .w_full()
             .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(6.))
+            .flex_col()
             .rounded(px(RADIUS_LG))
-            .when(*selected, |row| row.bg(SURFACE_RAISED()))
-            .children(icon.as_deref().and_then(|icon| plugin_icon(icon, 16., MUTED_FG())))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .tw_text_sm()
-                            .text_color(FOREGROUND())
-                            .truncate()
-                            .child(title.clone()),
-                    )
-                    .children(
-                        subtitle
-                            .clone()
-                            .map(|subtitle| div().tw_text_xs().text_color(MUTED_FG()).truncate().child(subtitle)),
-                    ),
-            )
-            .when(!trailing.is_empty(), |row| {
-                // A button in the row is pressed alone, and not the row with it.
-                row.child(self.at_the_end(trailing, cx).when(pressed, |end| {
-                    end.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                }))
-            })
-            .when(pressed && !self.busy, |row| row.cursor_pointer())
-            .hover_now(move |s| if pressed { s.bg(SURFACE_RAISED()) } else { s });
-        match press {
-            Some(Press::Action(_)) => self.sends(row, ("row", id), move || Act::Press(id, None), cx),
-            Some(_) => self.changes(row, ("row", id), move || Act::Press(id, None), cx),
-            None => row.into_any_element(),
+            .when(on, |row| row.bg(SURFACE_RAISED()))
+            .child(head)
+            .children(under(meta).map(|meta| meta.flex_wrap().items_center()))
+            .children(under(children).map(|children| children.flex_col()))
+            .when(pressed && !self.waits(id), |row| row.cursor_pointer())
+            .hover_now(move |s| if pressed { s.bg(SURFACE_HOVER()) } else { s });
+        match (opens, does) {
+            (Some(menu), _) => self.opened_by(row, ("row", id), menu, cx),
+            (None, Some(press)) => self.pressing(row, ("row", id), press, cx),
+            (None, None) => row.into_any_element(),
         }
     }
 
     fn table(self: &Rc<Self>, id: NodeId, columns: &[Column], rows: &[Vec<NodeId>], cx: &App) -> AnyElement {
         let key = self.tree.state_key(id);
-        let widths = self.kept.widths_of(key, || widths(&self.tree, columns, rows));
+        let widths = self
+            .kept
+            .widths_of(key, || widths(&self.tree, columns, rows, self.scale));
         let scroll = self.kept.scroll_of(key, 0);
         let heads = (columns.iter().zip(widths.iter()))
             .map(|(column, &width)| cell(width, column.numeric).child(column.label.clone()));
@@ -224,14 +282,14 @@ impl Drawing {
             .w_full()
             .flex()
             .flex_col()
-            .tw_text_sm()
+            .tw_text_sm_by(self.scale)
             .child(
                 div()
                     .w_full()
                     .flex()
                     .border_b_1()
                     .border_color(border())
-                    .tw_text_xs()
+                    .tw_text_xs_by(self.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(MUTED_FG())
                     .children(heads),
@@ -287,9 +345,11 @@ mod tests {
         let Part::Table { columns, rows } = &tree.nodes[3].part else {
             panic!("a table");
         };
-        assert_eq!(
-            widths(&tree, columns, rows),
-            [NARROWEST, 4. * 14. + 2. * CELL_X, WIDEST]
-        );
+        for (scale, name) in [(1., 14.), (20. / 14., 20.)] {
+            assert_eq!(
+                widths(&tree, columns, rows, scale),
+                [NARROWEST, 4. * name + 2. * CELL_X, WIDEST]
+            );
+        }
     }
 }

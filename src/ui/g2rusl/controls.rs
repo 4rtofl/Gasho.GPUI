@@ -12,6 +12,7 @@ use std::sync::Arc;
 use egpui::WaveSlider;
 use g2rusl::tree::{Checkbox, Checklist, Choices, Choosable, Field, FieldKind, Play, Press, Slider, Step, Tone};
 use g2rusl::{Refused, Scalar, State, Value};
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::reply_visual::cards::ticks::snap;
 use gpui::{
@@ -26,7 +27,7 @@ use super::touch::{FINGER, touched};
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
-use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::input::{InputEvent, Placeholder, TextInput};
 use crate::ui::select::{OnPick, Select, SelectOption};
 use crate::ui::tab_stops::{BUTTON_KEYS, on_keys};
 
@@ -243,7 +244,7 @@ struct Writes {
     id: SharedString,
     name: Arc<str>,
     value: Arc<str>,
-    placeholder: SharedString,
+    placeholder: Placeholder,
     multiline: bool,
     of: Of,
     sent: bool,
@@ -302,7 +303,10 @@ fn writes(ui: &Ui, name: &str, of: Of, field: &Field) -> AnyElement {
             id,
             name: field.name.clone(),
             value: field.value.clone(),
-            placeholder: SharedString::from(field.placeholder.as_deref().unwrap_or_default().to_owned()),
+            placeholder: match of {
+                Of::State => field.placeholder.as_deref().unwrap_or_default().to_owned().into(),
+                Of::Other => Placeholder::Text("g2rusl-other-answer"),
+            },
             multiline: field.kind == FieldKind::Multiline,
             of,
             sent: ui.sent,
@@ -360,7 +364,10 @@ pub(super) fn select(ui: &Ui, choices: &Choices) -> AnyElement {
 
 /// How many more there are than are shown.
 pub(super) fn omitted(ui: &Ui, omitted: usize) -> Option<Div> {
-    (omitted > 0).then(|| ui.text(&format!("ほかに {omitted} 件"), 12., ui.colors.soft))
+    (omitted > 0).then(|| {
+        let more = i18n::text_with("g2rusl-omitted", [("count", omitted.into())]);
+        ui.text(&more, 12., ui.colors.soft)
+    })
 }
 
 type Set = Rc<dyn Fn(&mut State) -> Result<(), Refused>>;
@@ -376,13 +383,13 @@ impl Options {
         if ui.sent {
             return control;
         }
-        let (each, card) = (self.each.clone(), ui.card.clone());
+        let (each, card, way) = (self.each.clone(), ui.card.clone(), ui.way);
         control.on_key_down(move |event: &KeyDownEvent, window, cx| {
             if event.keystroke.modifiers.modified() {
                 return;
             }
             let last = each.len() - 1;
-            let to = match event.keystroke.key.as_str() {
+            let to = match way.key(&event.keystroke.key) {
                 "down" | "right" => {
                     if at == last {
                         0
@@ -554,8 +561,9 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
                 pick(ui, id, on, Says::of(option), set, Some((&options, i)))
             }
             None => {
+                let label = i18n::text("g2rusl-other");
                 let says = Says {
-                    label: "その他",
+                    label: &label,
                     badge: None,
                     note: None,
                 };
@@ -563,10 +571,10 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
                 let field = choices.other.as_ref().map(|text| {
                     let field = Field {
                         name: choices.name.clone(),
-                        label: "その他の中身".into(),
+                        label: (&*label).into(),
                         kind: FieldKind::Text,
                         value: text.clone(),
-                        placeholder: Some("自分の言葉で書く".into()),
+                        placeholder: None,
                         assumed: false,
                     };
                     div()
@@ -731,7 +739,7 @@ pub(super) fn segment(ui: &Ui, choices: &Choices) -> AnyElement {
 }
 
 pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
-    let colors = ui.colors;
+    let (colors, way) = (ui.colors, ui.way);
     let button = |name: &str, mark: &'static str, to: f64, can: bool| {
         let (id, selector) = ui.id(&format!("{}-{name}", step.name));
         let button = ui.mark(div().id(id.clone()), selector);
@@ -754,7 +762,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
             .hover_along(move |button, along| {
                 button
                     .bg(colors.fill.opacity(if can { along } else { 0. }))
-                    .child(icon(mark, 16., colors.ink))
+                    .child(way.icon(mark, 16., colors.ink))
             })
             .focus_ring((can && !ui.sent).then_some(&stop.focus))
             .ring_color(colors.accent)
@@ -788,7 +796,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
                 .gap_x(px(6.))
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(format!("{}　{value}", step.label)))
+                .child(SharedString::from(format!("{}\u{3000}{value}", step.label)))
                 .child(
                     div()
                         .text_size(px(12.))

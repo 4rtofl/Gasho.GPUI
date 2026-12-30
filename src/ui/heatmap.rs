@@ -5,7 +5,7 @@
 //! gasho-web's Activity Heatmap (`components/ui/activity-heatmap.tsx`): egpui's, a calendar with a cell for each day,
 //! colored by the quarter of the days with use it is in, which the pointer or the arrow keys point at.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, is_light, overlay, rgb};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,23 +13,26 @@ use std::rc::Rc;
 use egpui::motion::{Easing, Tween};
 use egpui::{ActivityHeatmapColors, HeatDay};
 use gasho_gpui::dashboard::compact;
+use gasho_gpui::i18n::{self, dates};
 use gasho_gpui::state::TokenDay;
 use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use web_time::Instant;
 
 use super::ScrollFocus;
-use super::theme::{BACKGROUND, NEUTRAL_100, NEUTRAL_500, alpha};
+use super::reading;
+use super::theme::{BACKGROUND, NEUTRAL_100, NEUTRAL_500};
 use super::touch;
 
 /// The colors of a cell with use, by the quarter of the days with use it is in.
-const LEVELS: [u32; 4] = [0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`).
+const LEVELS: [Shade; 4] = [
+    Shade::new(0x1c398e, 0xbedbff),
+    Shade::new(0x1447e6, 0x51a2ff),
+    Shade::new(0x2b7fff, 0x155dfc),
+    Shade::new(0x8ec5ff, 0x193cb8),
+];
+/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`): in Light, black.
 const EMPTY: f32 = 0.06;
 const WEEKS: usize = 53;
-const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
-const MONTHS: [&str; 12] = [
-    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
-];
 
 /// The tokens of each day of `days`, of all working servers together, in the weeks up to `end` (YYYY-MM-DD), still
 /// where the OS asks for less motion.
@@ -44,9 +47,16 @@ pub(super) fn activity_heatmap(
         .flatten()
         .map(|TokenDay(date, tokens)| HeatDay::new(date.clone(), *tokens as f64))
         .collect();
-    let heatmap = calendar("token-heatmap", days, end, WEEKS, "トークン".to_owned(), !reduced)
-        .format(|value| compact(value as u64))
-        .focus_handle(&focus.handle);
+    let heatmap = calendar(
+        "token-heatmap",
+        days,
+        end,
+        WEEKS,
+        i18n::text("home-heatmap-unit").into(),
+        !reduced,
+    )
+    .format(|value| compact(value as u64))
+    .focus_handle(&focus.handle);
     touch::stays(
         div()
             .id("heatmap")
@@ -54,9 +64,26 @@ pub(super) fn activity_heatmap(
             .w_full()
             .min_w_0()
             .track_scroll(&focus.layout)
-            .child(growing("token-heatmap-born", heatmap)),
+            .child(reading::keys_along(growing("token-heatmap-born", heatmap))),
     )
     .into_any_element()
+}
+
+/// The width of the names of the weekdays beside the cells: of one letter in Japanese, of three in English, of more in
+/// some languages, and whole in Arabic, which does not shorten them and joins its letters.
+pub(super) fn label_width() -> f32 {
+    let letters = dates::weekdays().iter().map(|name| name.chars().count()).max();
+    match letters {
+        None | Some(0 | 1) => 20.,
+        Some(4..) if i18n::reads_right_to_left() => 44.,
+        Some(letters) => 30. + 6. * letters.saturating_sub(3) as f32,
+    }
+}
+
+/// `names` as the heatmap takes them, as many as there are of them.
+fn named<const N: usize>(names: Vec<String>) -> [String; N] {
+    let mut names = names.into_iter();
+    std::array::from_fn(|_| names.next().unwrap_or_default())
 }
 
 pub(super) fn calendar(
@@ -71,14 +98,14 @@ pub(super) fn calendar(
         .data(days)
         .end_date(end)
         .weeks(weeks)
-        .label_width(20.)
+        .label_width(label_width())
         .unit(unit.clone())
-        .month_names(MONTHS)
-        .weekday_names(WEEKDAYS)
-        .legend_labels("少ない", "多い")
+        .month_names(named(dates::months()))
+        .weekday_names(named(dates::weekdays()))
+        .legend_labels(i18n::text("home-heatmap-less"), i18n::text("home-heatmap-more"))
         .summary(move |total, weeks| summary(total, weeks, &unit))
-        .best_prefix(|date| format!("最も多い日 {date} · "))
-        .day_title(|year, month, day, weekday| format!("{year}年{month}月{day}日({})", WEEKDAYS[weekday]))
+        .best_prefix(|date| i18n::text_with("home-heatmap-best", [("date", date.into())]))
+        .day_title(|year, month, day, weekday| dates::year_month_day_weekday(year, month.into(), day.into(), weekday))
         .skip_short_first_month(true)
         .cursor_motion(Tween::new(if animate { 0.12 } else { 0. }, Easing::EASE_OUT))
         .animated(animate)
@@ -113,23 +140,31 @@ impl RenderOnce for GrowingCells {
 
 /// What the line over the cells says of `total` in `weeks`.
 fn summary(total: &str, weeks: usize, unit: &str) -> String {
-    let span = if weeks >= 52 {
-        "過去1年".to_owned()
+    let (id, count) = if weeks >= 52 {
+        ("home-heatmap-year", 1)
     } else if weeks >= 8 {
-        format!("過去 {} か月", (weeks as f32 / 4.345).round())
+        ("home-heatmap-months", (weeks as f32 / 4.345).round() as usize)
     } else {
-        format!("過去 {weeks} 週間")
+        ("home-heatmap-weeks", weeks)
     };
-    format!("{span}で {total} {unit}")
+    i18n::text_with(
+        id,
+        [
+            ("count", i18n::plain(count)),
+            ("total", total.into()),
+            ("unit", unit.into()),
+        ],
+    )
 }
 
 fn colors(c: &mut ActivityHeatmapColors) {
     let [low, middle, high, top] = LEVELS.map(|color| Hsla::from(rgb(color)));
-    c.levels = [gpui::white().opacity(EMPTY), low, middle, high, top];
+    let empty = if is_light() { gpui::black() } else { gpui::white() };
+    c.levels = [empty.opacity(EMPTY), low, middle, high, top];
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
-    c.cursor = Hsla::from(rgb(0xffffff));
-    c.focus_ring = alpha(0xffffff, 0x4d).into();
+    c.cursor = overlay(0xff).into();
+    c.focus_ring = overlay(0x4d).into();
     c.focus_outline = gpui::transparent_black();
     c.edge = BACKGROUND().into();
 }

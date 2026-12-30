@@ -10,7 +10,7 @@
 // allow-unsigned-executable-memory, for the app parts of plugin API 2: scripts/gasho-gpui.entitlements). CI's launch
 // runs it on the program built for linux-x64, on Ubuntu 22.04 and 24.04, in Xvfb (4rtofl/Gasho.GPUI#775).
 //
-// gasho-gpui reads the file GASHO_GPUI_CONFIG names (src/config.rs): one with the stand-in's URL and a device it knows
+// gasho-gpui reads the file GASHO_GPUI_CONFIG names (crates/core/src/config.rs): one with the stand-in's URL and a device it knows
 // is written for the run, and removed afterwards. The window is looked for with CoreGraphics' list of the windows on
 // screen (a small Swift program built for the run), by the program's process, or in X11's tree of windows (xwininfo), by
 // its WM_CLASS.
@@ -24,7 +24,7 @@ import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-/** What gasho-gpui asks gasho-hub as it connects with a saved device (src/session.rs, src/ws.rs), in its order. */
+/** What gasho-gpui asks gasho-hub as it connects with a saved device (crates/core/src/session.rs, crates/core/src/ws.rs), in its order. */
 export const CONNECTS = ["GET /api/health", "GET /api/me", "GET /ws/client"] as const;
 
 /** RFC 6455's GUID, which the accept of a handshake is made with. */
@@ -105,7 +105,7 @@ print(list.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kC
 `;
 
 /** The ids of gasho-gpui's windows (Gasho's and Gasho Canary's) in what `xwininfo -root -tree` printed, by the WM_CLASS
- * src/edition.rs gives them (APP_ID). */
+ * crates/core/src/edition.rs gives them (APP_ID). */
 export function windowIds(tree: string): string[] {
   return [...tree.matchAll(/^\s*(0x[0-9a-f]+) .*: \("gasho-gpui(?:-canary)?" "[^"]*"\) /gm)].map((m) => m[1]);
 }

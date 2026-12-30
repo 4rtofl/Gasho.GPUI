@@ -11,12 +11,13 @@
 use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashSet;
 
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{CubicBezier, Tween};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    Anchor, AnyElement, Context, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
-    point, prelude::*, px, size,
+    Anchor, AnyElement, Context, Div, ElementId, MouseButton, Rgba, SharedString, Transformation, anchored, deferred,
+    div, point, prelude::*, px, size,
 };
 
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
@@ -25,7 +26,8 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE,
+    SURFACE_RAISED, TwShadow, TwText, border, is_light,
 };
 use super::super::{Root, tooltip, touch, trial};
 
@@ -65,14 +67,14 @@ pub(in crate::ui) enum FilterItem {
     Manage,
 }
 
-/// The groupings offered, with the ids and names of their items (gasho-web's `worktree-groupings.ts`). An older
-/// gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
+/// The groupings offered, with the ids of their items and of their names' texts (gasho-web's `worktree-groupings.ts`).
+/// An older gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
 fn groupings(manual_offered: bool) -> impl Iterator<Item = (Grouping, &'static str, &'static str)> {
     [
-        (Grouping::Flat, "group-flat", "分けない"),
-        (Grouping::Repo, "group-repo", "リポジトリごと"),
-        (Grouping::Status, "group-status", "作業中・待機中"),
-        (Grouping::Manual, "group-manual", "手で決めた状態"),
+        (Grouping::Flat, "group-flat", "sidebar-filter-flat"),
+        (Grouping::Repo, "group-repo", "sidebar-filter-by-repo"),
+        (Grouping::Status, "group-status", "sidebar-filter-by-status"),
+        (Grouping::Manual, "group-manual", "sidebar-filter-by-hand"),
     ]
     .into_iter()
     .filter(move |(grouping, ..)| *grouping != Grouping::Manual || manual_offered)
@@ -95,13 +97,14 @@ pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping
         .filter(|c| narrowed.contains(&c.key))
         .map(|c| c.name.as_str())
         .collect();
-    let picked = (!picked.is_empty()).then(|| format!("絞り込み：{}", picked.join("、")));
+    let picked = (!picked.is_empty())
+        .then(|| i18n::text_with("sidebar-filter-on-repos", [("repos", i18n::listed(picked).into())]));
     let grouped = groupings(true)
         .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
-        .map(|(.., name)| format!("分け方：{name}"));
-    match picked.into_iter().chain(grouped).collect::<Vec<_>>().join("、") {
-        states if states.is_empty() => "絞り込みと分け方".into(),
-        states => format!("絞り込みと分け方（{states}）"),
+        .map(|(.., name)| i18n::text_with("sidebar-filter-on-grouping", [("grouping", i18n::text(name).into())]));
+    match i18n::listed(picked.into_iter().chain(grouped)) {
+        states if states.is_empty() => i18n::text("sidebar-filter-button").into(),
+        states => i18n::text_with("sidebar-filter-button-on", [("states", states.into())]),
     }
 }
 
@@ -123,11 +126,13 @@ pub(super) fn button(
                 .when(open.is_none(), |b| b.tooltip(tooltip::text(label)))
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.
-                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.filter_pressed = true))
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = true)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.sidebar.filter_pressed = false;
+                        this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = false);
                         this.toggle_filter(cx);
                     }),
                 )
@@ -136,7 +141,7 @@ pub(super) fn button(
                     act(cx, |this, _, cx| {
                         this.toggle_filter(cx);
                         // Opened by a key, its first item is highlighted, as Radix's menu.
-                        this.sidebar.filter_highlight = Some(0);
+                        this.sidebar_view.as_mut(cx).filter_highlight = Some(0);
                     }),
                 ),
         )
@@ -154,7 +159,7 @@ pub(super) fn button(
 /// The menu, at its button's right, or below it.
 fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
     let still = anim::motion_reduced(cx);
-    let label = |text: &'static str| {
+    let label = |id: &str| {
         div()
             .flex_none()
             .px(px(10.))
@@ -162,15 +167,15 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .pb(px(6.))
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child(text)
+            .child(i18n::text(id))
     };
-    let section = |label_text: Option<&'static str>| {
+    let section = |label_id: Option<&str>| {
         div()
             .flex_none()
             .flex()
             .flex_col()
             .child(div().my_1().h(px(1.)).bg(border()))
-            .children(label_text.map(label))
+            .children(label_id.map(label))
     };
     let all_items = items(filter.choices, filter.manual_offered);
     let highlight = filter.highlight;
@@ -187,13 +192,12 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .when(at.is_some() && at == highlight, |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(at.is_some() && at == highlight, |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if at.is_some() && this.sidebar.filter_highlight != at {
-                    this.sidebar.filter_highlight = at;
-                    cx.notify();
+                if at.is_some() && this.sidebar_view.read(cx).filter_highlight != at {
+                    this.sidebar_view.as_mut(cx).filter_highlight = at;
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.run_filter_item(what.clone(), window, cx)))
@@ -221,8 +225,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                             div()
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(format!(" · {}", choice.machine_name)),
+                                .text_color(MUTED_ON_GRAY())
+                                .child(i18n::in_a_row(["", &choice.machine_name])),
                         )
                     })
                     .flex()
@@ -241,7 +245,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         item(
             id.into(),
             radio(SharedString::from(format!("{id}-mark")), filter.grouping == grouping).into_any_element(),
-            text.into_any_element(),
+            i18n::text(text).into_any_element(),
             FilterItem::Grouping(grouping),
         )
     });
@@ -260,36 +264,40 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .tw_text_sm()
         .text_color(FOREGROUND())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if !std::mem::take(&mut this.sidebar.filter_pressed) {
+            if !this.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.filter_pressed)) {
                 this.close_filter(cx);
             }
         }))
         // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            if !*hovered && this.sidebar.filter_highlight.take().is_some() {
-                cx.notify();
+            if !*hovered
+                && this
+                    .update_sidebar(cx, |sidebar| sidebar.filter_highlight.take())
+                    .is_some()
+            {
+                this.sidebar_shows(cx);
             }
         }))
-        .child(label("リポジトリで絞り込む"))
+        .child(label("sidebar-filter-repos"))
         .child(item(
             "repo-all".into(),
             checkbox("repo-check-all", all, still).into_any_element(),
-            "すべて".into_any_element(),
+            i18n::text("common-all").into_any_element(),
             FilterItem::Repo(None),
         ))
         .children(repos)
-        .child(section(Some("分け方")).children(groupings))
-        .child(section(Some("表示")).child(item(
+        .child(section(Some("sidebar-filter-grouping")).children(groupings))
+        .child(section(Some("sidebar-filter-view")).child(item(
             "nest".into(),
             checkbox("nest-check", filter.nested, still).into_any_element(),
-            "worktree を入れ子にする".into_any_element(),
+            i18n::text("sidebar-filter-nest").into_any_element(),
             FilterItem::Nest,
         )))
         .when(trial::registers_in_filter(), |b| {
             b.child(section(None).child(item(
                 "repo-manage".into(),
                 icon("folder-git-2", 16., MUTED_FG()).into_any_element(),
-                "リポジトリを登録・解除…".into_any_element(),
+                i18n::text("sidebar-filter-manage").into_any_element(),
                 FilterItem::Manage,
             )))
         })
@@ -352,13 +360,17 @@ impl Root {
         match key {
             "up" | "down" | "home" | "end" => {
                 let usable = vec![true; all.len()];
-                self.sidebar.filter_highlight =
-                    super::super::dialogs::menu_step(&usable, self.sidebar.filter_highlight, key);
-                cx.notify();
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                sidebar.filter_highlight = super::super::dialogs::menu_step(&usable, sidebar.filter_highlight, key);
                 true
             }
             "enter" | "space" => {
-                if let Some(item) = self.sidebar.filter_highlight.and_then(|i| all.get(i).cloned()) {
+                if let Some(item) = self
+                    .sidebar_view
+                    .read(cx)
+                    .filter_highlight
+                    .and_then(|i| all.get(i).cloned())
+                {
                     self.run_filter_item(item, window, cx);
                 }
                 true
@@ -441,7 +453,7 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
                 .size(px(side))
                 .rounded(px(4. * box_scale))
                 .border_1()
-                .border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+                .border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
                 .flex()
                 .items_center()
@@ -480,6 +492,12 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
     )
 }
 
+/// The edge of a box or a circle not picked (`border-border`); in Light, whose border is nearly as pale as the mark and
+/// the menu, a deeper gray.
+fn mark_edge() -> Rgba {
+    if is_light() { NEUTRAL_600() } else { border() }
+}
+
 /// gasho-web's `RadioMark`: round, and filled with a dot for the grouping in use.
 fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
     let on = if checked { 1. } else { 0. };
@@ -493,7 +511,7 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
         .justify_center()
         .when(checked, |b| b.child(div().size(px(6.)).rounded_full().bg(PRIMARY_FG())))
         .with_transition(id, on, Tween::TRANSITION, |mark, color| {
-            mark.border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+            mark.border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
         })
 }
