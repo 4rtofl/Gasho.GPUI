@@ -23,7 +23,8 @@ use super::says::Unsent;
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
-use crate::ui::{Root, Route, Screen};
+use crate::ui::tests::hub_event;
+use crate::ui::{Root, Route, Screen, SidePanel};
 
 mod scene;
 mod sound;
@@ -609,6 +610,46 @@ fn listed_turns() -> Value {
         {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
         {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
     ])
+}
+
+/// A window on a conversation of two turns, whose session handed work to the subtasks c1 and c2.
+fn with_subtasks(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = entries(app, two_turns(said("a1", "assistant", "分けます。")));
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let subtask = |id: &str| {
+            json!({
+                "sessionId": id, "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle",
+                "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": id}
+            })
+        };
+        live.machines.list = serde_json::from_value(json!([{
+            "id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle"},
+                subtask("c1"),
+                subtask("c2")
+            ]
+        }]))
+        .expect("a machine");
+        let transcript = &mut live.detail.as_mut().expect("open").transcript;
+        transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
+    });
+    (root, cx)
+}
+
+/// Opens the subtask `session` in the panel beside the conversation open, and has gasho-hub answer with its `entries`.
+fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &Value) {
+    let session_id = session.to_owned();
+    root.update(cx, |root, cx| root.open_panel(SidePanel::Subtask { session_id }, cx));
+    settle(root, cx);
+    let page = json!({
+        "type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": 4,
+        "entries": entries, "turns": listed_turns()
+    });
+    root.update(cx, |root, cx| root.ws_event(hub_event(page), cx));
+    settle(root, cx);
 }
 
 /// Shows the page `at`: the card is on the first alone.

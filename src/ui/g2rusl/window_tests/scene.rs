@@ -6,10 +6,12 @@
 //! (完了の条件). What they are made into and how they are drawn is tried in
 //! `crates/core/tests/suite/reply_visual_scene.rs`, and how finely in `reply_visual_pace.rs` beside it.
 
+use gasho_gpui::i18n::{self, ARABIC};
 use gasho_gpui::reply_visual::model::draw::View;
 use gpui::{ScrollDelta, ScrollEvent};
 
-use super::super::scene::{Stage, in_shape, inside};
+use super::super::parts::Way;
+use super::super::scene::{Rest, Stage, in_shape, inside, up_to_rest};
 use super::*;
 use crate::ui::touch::set_for_test;
 
@@ -859,4 +861,190 @@ fn a_picture_is_let_go_of_as_its_conversation_is_left() {
     cx.executor().advance_clock(Duration::from_secs(5));
     cx.run_until_parked();
     assert!(!stage(Stage::has_picture));
+}
+
+// 完了の条件 5: in the panel beside the conversation open, the solids of a subtask's card turn and stay held as long as the
+// panel shows it, and stop once it shows another or is closed: their picture is let go of.
+#[test]
+fn solids_in_the_panel_go_on_until_the_panel_shows_another_or_is_closed() {
+    let leaves: [fn(&mut Root, &mut gpui::Context<Root>); 2] = [
+        |root, cx| root.close_panel(cx),
+        |root, cx| {
+            let session_id = "c2".to_owned();
+            root.open_panel(SidePanel::Subtask { session_id }, cx);
+        },
+    ];
+    let go_on = |cx: &mut VisualTestContext, frames: usize| {
+        for _ in 0..frames {
+            frame(cx, 50);
+        }
+        seen().yaw
+    };
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+    };
+    for leave in leaves {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_subtasks(&mut app);
+        let _next = hub(&root, cx, &["transcript.get"]);
+        wide(&root, cx, 1600.);
+        open_beside(&root, cx, "c1", &two_turns(reply("a1", HELIX)));
+        let at = shown(cx, "g2-scene-0").center();
+        assert!(shown(cx, "subtask-panel").contains(&at));
+        let before = go_on(cx, 4);
+        assert!(go_on(cx, 4) > before, "they turn");
+        // With no frame that would have it drawn again.
+        wait(cx);
+        assert!(stage(Stage::has_picture), "while the panel shows it");
+
+        let by = point(px(50.), px(0.));
+        drag(cx, at, by);
+        let held = go_on(cx, 4);
+        assert!(near(go_on(cx, 100), held), "held for long");
+        let_go(cx, at + by);
+        let after = go_on(cx, 4);
+        assert!(after > held && after < held + 0.3, "{held} to {after}");
+
+        root.update(cx, leave);
+        settle(&root, cx);
+        let stopped = clock("t");
+        for _ in 0..4 {
+            frame(cx, 50);
+        }
+        assert_eq!(clock("t"), stopped);
+        wait(cx);
+        assert!(!stage(Stage::has_picture));
+
+        open_beside(&root, cx, "c1", &two_turns(reply("a1", HELIX)));
+        let back = go_on(cx, 4);
+        assert!(go_on(cx, 4) > back, "they turn again");
+    }
+}
+
+// 完了の条件 5: nor do they go on where the panel is scrolled past them.
+#[test]
+fn solids_scrolled_out_of_sight_in_the_panel_stand() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_subtasks(&mut app);
+    let _next = hub(&root, cx, &["transcript.get"]);
+    wide(&root, cx, 1600.);
+    let much = "一つの段落。\n\n".repeat(120);
+    let talk = json!([
+        asked(),
+        reply("a1", HELIX),
+        said("u2", "user", "続けて"),
+        said("a2", "assistant", &much)
+    ]);
+    open_beside(&root, cx, "c1", &talk);
+    let scroll_to = |cx: &mut VisualTestContext, down: Pixels| {
+        root.read_with(cx, |root, _| {
+            let beside = root.details().nth(1).expect("the panel's conversation");
+            beside.scroll.set_offset(point(px(0.), -down));
+        });
+        settle(&root, cx);
+    };
+    let goes = |cx: &mut VisualTestContext| {
+        let before = clock("t");
+        for _ in 0..4 {
+            frame(cx, 50);
+        }
+        clock("t") > before
+    };
+    scroll_to(cx, px(0.));
+    assert!(goes(cx), "in sight");
+    scroll_to(cx, px(2500.));
+    assert!(!goes(cx), "scrolled away");
+    scroll_to(cx, px(0.));
+    assert!(goes(cx), "scrolled back to");
+}
+
+/// Two balls beside each other, in a card of the language of its `title`.
+fn left_and_right(title: &str) -> String {
+    r#"state on = "none"
+<Card title="TITLE">
+  <Scene width={400} height={300} size={10} yaw={0} pitch={0} label="TITLE">
+    <Sphere x={-3} y={0} z={0} r={1} bind={on} value="left" />
+    <Sphere x={3} y={0} z={0} r={1} bind={on} value="right" />
+  </Scene>
+  <Text>{`(${on})`}</Text>
+</Card>"#
+        .replace("TITLE", title)
+}
+
+// The solids are from left to right for every reader, and go with the pointer, the finger and the keys: whichever way the
+// screen and the card go. In a card that goes as the screen, the rest of it is at the left of them.
+#[test]
+fn solids_are_from_left_to_right_and_turn_with_the_hand_on_screens_read_from_right_to_left() {
+    i18n::use_language_on_this_thread(&ARABIC);
+    for (title, way) in [("Start", Way::FromLeft), ("البدء", Way::Screen)] {
+        for width in [500., 1400.] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &left_and_right(title));
+            wide(&root, cx, width);
+            until_still(cx);
+            let of = format!("{title}, {width}");
+            let (left, right) = (shown(cx, "g2-press-on-0"), shown(cx, "g2-press-on-1"));
+            assert!(left.right() < right.left(), "{of}: {left:?} {right:?}");
+            for (at, value) in [(left, "(left)"), (right, "(right)")] {
+                cx.simulate_click(at.center(), Modifiers::none());
+                settle(&root, cx);
+                assert!(words().contains(value), "{of}: {}", words());
+            }
+
+            let (scene, by) = (shown(cx, "g2-scene-0"), point(px(40.), px(0.)));
+            drag(cx, scene.center(), by);
+            let_go(cx, scene.center() + by);
+            until_still(cx);
+            assert!(near(seen().yaw, 0.4), "{of}: with the mouse: {:?}", seen());
+            finger(&root, cx, scene.center(), by, TouchPhase::Ended);
+            until_still(cx);
+            assert!(near(seen().yaw, 0.8), "{of}: with a finger: {:?}", seen());
+            tab_until(&root, cx, |at| at.ends_with("g2-scene-0"));
+            cx.simulate_keystrokes("right");
+            until_still(cx);
+            assert!(near(seen().yaw, 0.8 + 0.1745), "{of}: with the keys: {:?}", seen());
+
+            if width > 1000. {
+                let rest = shown(cx, "g2-rest");
+                let side = if rest.right() <= scene.left() {
+                    Rest::Left
+                } else {
+                    assert!(rest.left() >= scene.right(), "{of}: {rest:?} beside {scene:?}");
+                    Rest::Right
+                };
+                assert_eq!(Rest::of(true, way), Some(side), "{of}");
+            }
+        }
+    }
+    assert_eq!(Rest::of(false, Way::Screen), None);
+}
+
+// Out of their frame, they are drawn up to the edges of the card, but not over the rest of it.
+#[test]
+fn solids_beside_the_rest_of_a_card_are_not_drawn_over_it() {
+    let frame = Bounds::new(point(px(100.), px(20.)), size(px(300.), px(200.)));
+    let drawn = frame.dilate(px(20.));
+    let sides = |rest| {
+        let drawn = up_to_rest(drawn, frame, rest);
+        assert_eq!((drawn.top(), drawn.bottom()), (px(0.), px(240.)));
+        (drawn.left(), drawn.right())
+    };
+    assert_eq!(sides(None), (px(80.), px(420.)));
+    assert_eq!(sides(Some(Rest::Right)), (px(80.), px(400.)));
+    assert_eq!(sides(Some(Rest::Left)), (px(100.), px(420.)));
+}
+
+// The places of the text are the conversation's, which goes the other way than the solids.
+#[test]
+fn a_drag_from_the_solids_picks_no_text_on_screens_read_from_right_to_left() {
+    i18n::use_language_on_this_thread(&ARABIC);
+    for title in ["Start", "البدء"] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &left_and_right(title));
+        cx.simulate_resize(size(px(1400.), px(2000.)));
+        settle(&root, cx);
+        until_still(cx);
+        assert_eq!(picked_from(&root, cx, "g2-scene-0", 1), None, "{title}");
+    }
 }

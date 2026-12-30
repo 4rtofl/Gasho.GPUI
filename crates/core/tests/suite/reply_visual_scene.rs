@@ -162,6 +162,45 @@ fn what_is_seen_through_shows_what_is_behind_it() {
     }
 }
 
+// 完了の条件 1: what is seen through is drawn from the farthest, by each piece of a solid and not by its middle: a slope
+// goes on in front of the box, and is behind it all the same where it is seen.
+#[test]
+fn what_is_seen_through_is_drawn_from_the_farthest_piece() {
+    let slope = r##"<Surface heights={[[4, 4], [-4, -4], [-4, -4]]} w={8} d={8} color="#ff0000" color2="#ff0000" opacity={0.7} />"##;
+    let front_of_it = r##"<Box x={0} y={0} z={-1} w={2} h={2} d={0.2} color="#0000ff" opacity={0.7} />"##;
+    for solids in [format!("{slope}{front_of_it}"), format!("{front_of_it}{slope}")] {
+        let scene = scene(&solids);
+        let [r, _, b, _] = drawn(&scene, front(&scene)).at(100, 100);
+        assert!(b > r && r > 0, "the box is over the slope: {r}, {b}");
+        let [r, _, b, _] = drawn(&scene, view(&scene, [PI as f32, 0.])).at(100, 100);
+        assert!(r > b && b > 0, "and from the back, under it: {r}, {b}");
+    }
+}
+
+// 完了の条件 1 と 4: of two that are as near, as one laid on the other, the later is seen and pressed.
+#[test]
+fn of_two_as_near_the_later_is_seen_and_pressed() {
+    let solid = |more: &str| format!("<Box x={{0}} y={{0}} z={{0}} w={{4}} h={{4}} d={{4}} {more} />");
+    let (red, blue) = (solid(r##"color="#ff0000""##), solid(r##"color="#0000ff""##));
+    let seen = |solids: &str| {
+        let scene = scene(solids);
+        let [r, _, b, _] = drawn(&scene, front(&scene)).at(100, 100);
+        (r > 0, b > 0)
+    };
+    assert_eq!(seen(&format!("{red}{blue}")), (false, true));
+    assert_eq!(seen(&format!("{blue}{red}")), (true, false));
+    let tint = solid(r##"color="#0000ff" opacity={0.5}"##);
+    assert_eq!(seen(&format!("{red}{tint}")), (true, true), "seen through");
+
+    let both = scene(
+        &["first", "second"]
+            .map(|value| solid(&format!(r#"bind={{on}} value="{value}""#)))
+            .concat(),
+    );
+    let second = format!("{:?}", g2rusl::Scalar::Text("second".into()));
+    assert_eq!(pressed(&both, front(&both), [100., 100.]), Some(Some(second)));
+}
+
 // 完了の条件 1: each solid is as large as it says, and shut ones have their fronts out, in a mirror too.
 #[test]
 fn each_solid_is_where_and_as_large_as_it_says() {
