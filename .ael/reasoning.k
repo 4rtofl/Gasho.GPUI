@@ -127,12 +127,13 @@ ael.Decision("primitives_below_core") {
 
 ael.Decision("ui_kit_without_core") {
     title = "画面の見た目の土台は core を知らない crate に"
-    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）と、入力欄（input・md_input）、Markdown の表示と文字の選択（markdown_view・rich_text・text_picks）、キーで回る部品の枠とスクロールバーと説明の吹き出し（tab_stops・focus_ring・scrollbar・tooltip）、ダイアログの枠と確認ダイアログとその出方（modal・confirm・enter）、指で使う端末でのふるまい（touch）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
-    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向きと画面の文（src/ui/reading.rs が渡す）。入力欄と、入力欄が使う touch は 4rtofl/Gasho.GPUI#984 で動かし（4rtofl/Gasho.Epic#1882）、端末の見分け（src/ui/touch/device.rs）と、メッセージの入力欄の高さとボタンの行（src/ui/touch/prompt.rs・row.rs）を ui に残した。Markdown の表示と、それが使う部品は 4rtofl/Gasho.GPUI#985 で動かし（4rtofl/Gasho.Epic#1882）、読んだ Markdown を表示の値に変えるところと返信だけのもの（src/ui/markdown_view/shown.rs）、会話のどこで文字を選べるか（src/ui/conversation_pick.rs）、画面ごとの Tab の順（src/ui/tab_stops.rs）を ui に残した。ダイアログの部品は 4rtofl/Gasho.GPUI#1001 で作り（4rtofl/Gasho.Epic#1888）、今の画面のダイアログ（src/ui/dialogs.rs）は、置き換えるまで ui に残す。"
+    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）と、入力欄（input・md_input）、Markdown の表示と文字の選択（markdown_view・rich_text・text_picks）、キーで回る部品の枠とスクロールバーと説明の吹き出し（tab_stops・focus_ring・scrollbar・tooltip）、ダイアログの枠と確認ダイアログとその出方（modal・confirm・enter）、キーで選ぶ一覧（selectable_list）、指で使う端末でのふるまい（touch）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
+    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向きと画面の文（src/ui/reading.rs が渡す）。入力欄と、入力欄が使う touch は 4rtofl/Gasho.GPUI#984 で動かし（4rtofl/Gasho.Epic#1882）、端末の見分け（src/ui/touch/device.rs）と、メッセージの入力欄の高さとボタンの行（src/ui/touch/prompt.rs・row.rs）を ui に残した。Markdown の表示と、それが使う部品は 4rtofl/Gasho.GPUI#985 で動かし（4rtofl/Gasho.Epic#1882）、読んだ Markdown を表示の値に変えるところと返信だけのもの（src/ui/markdown_view/shown.rs）、会話のどこで文字を選べるか（src/ui/conversation_pick.rs）、画面ごとの Tab の順（src/ui/tab_stops.rs）を ui に残した。ダイアログの部品は 4rtofl/Gasho.GPUI#1001 で作り（4rtofl/Gasho.Epic#1888）、今の画面のダイアログ（src/ui/dialogs.rs）は、置き換えるまで ui に残す。キーで選ぶ一覧の表示は 4rtofl/Gasho.GPUI#1002 で作り（4rtofl/Gasho.Epic#1888）、今の画面の一覧は、置き換えるまで ui に残す。"
     rationale = "どの画面も使う見た目を、アプリの状態や通信を知らない層として独立させ、画面と別に組めるようにする。"
     governs = [ref.component("ui_kit")]
     rejected_alternatives = {
         reads_plugins_and_os_itself = "ui_kit が、使うテーマ・言語や OS の設定を core から自分で読むと、見た目の土台が、通信と状態を持つ core のすべてに依ることになる。"
+        list_state_in_primitives = "一覧の強調の動き（4rtofl/Gasho.GPUI#981 の SelectableList）を、ui_kit から使えるように primitives に移すと、primitives を使わない core（core_without_gpui）から使えなくなる。core に置いたまま、画面が値と出来事でつなぐ。"
     }
 }
 
