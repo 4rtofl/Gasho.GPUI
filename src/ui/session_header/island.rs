@@ -507,7 +507,7 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
         Some(List::Group) => match root.open_group() {
             Some(group) => {
                 let on = Listeners::of(cx);
-                let active = root.list_keys.active;
+                let active = root.lit_list_row(cx);
                 let rows = (group.panels.iter().enumerate())
                     .map(|(i, panel)| group::row(panel, i, active == Some(i), 12., &on).into_any_element());
                 let list = div()
@@ -516,7 +516,7 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
                     .flex_col()
                     .max_h(touch::at_most(360., 120.))
                     .scroll_down()
-                    .track_scroll(&root.list_keys.scroll)
+                    .track_scroll(&root.composer.read(cx).list_keys.scroll)
                     .children(rows);
                 island
                     .list_title(title(group.icon, group.label.clone().into()))

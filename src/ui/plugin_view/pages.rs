@@ -339,11 +339,11 @@ impl Pages {
 }
 
 /// What is open at `at`, as the screen says.
-fn open_at(live: &Live, at: At) -> Option<Of> {
+fn open_at(live: &Live, at: At, cx: &App) -> Option<Of> {
     if let At::Tile(id) = at {
         return super::tiles::open_at(live, id);
     }
-    let detail = live.dialog.as_ref().and_then(detail_in);
+    let detail = live.dialog(cx).and_then(detail_in);
     match (at, &live.route, detail) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
@@ -443,7 +443,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if At::ALL.into_iter().any(|at| stale(live, at)) {
+        if At::ALL.into_iter().any(|at| stale(live, at, cx)) {
             let root = cx.weak_entity();
             cx.defer(move |cx| {
                 root.update(cx, |root, cx| root.sync_plugin_pages(cx)).ok();
@@ -462,7 +462,7 @@ impl Root {
         let mut changed = false;
         for at in places {
             let Some(live) = self.live_mut() else { return };
-            if stale(live, at) {
+            if stale(live, at, cx) {
                 self.sync_plugin_place(at, cx);
                 changed = true;
             }
@@ -495,14 +495,14 @@ impl Root {
     }
 
     fn sync_plugin_place(&mut self, at: At, cx: &mut Context<Self>) {
-        let home = self.home_scroll.clone();
+        let home = self.home.read(cx).scroll.clone();
         let Some(live) = self.live_mut() else { return };
         let before = live.plugin_views.pages.slot(at).take();
         let old: Vec<_> = (before.iter().flat_map(|placed| &placed.views))
             .map(|(_, view)| view.clone())
             .collect();
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
-        if let Some(of) = open_at(live, at) {
+        if let Some(of) = open_at(live, at, cx) {
             // The same place with other params goes on, but for one of the first parts, which is made anew.
             let goes_on = |placed: &Placed| {
                 (&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
@@ -567,7 +567,7 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         // One gone back to, whose plugin was gone already, says so.
         let gone = (live.plugin_views.pages.page.as_ref())
-            .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page).as_ref() == Some(&placed.of))
+            .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page, cx).as_ref() == Some(&placed.of))
             .is_some_and(|placed| plan(live, At::Page, &placed.of, [None; 2]).why.is_some());
         if gone {
             self.replacing(cx, |root, cx| root.go(Route::Home, cx));
@@ -589,8 +589,8 @@ impl Root {
 }
 
 /// Whether what is kept of `at` is not what the screen has open there, as the plugins and the working servers stand.
-fn stale(live: &Live, at: At) -> bool {
-    match (open_at(live, at), live.plugin_views.pages.at(at)) {
+fn stale(live: &Live, at: At, cx: &App) -> bool {
+    match (open_at(live, at, cx), live.plugin_views.pages.at(at)) {
         (None, None) => false,
         (Some(of), Some(placed)) if placed.of == of => plan(live, at, &of, placed.stays()) != placed.plan,
         _ => true,
@@ -609,7 +609,10 @@ impl Root {
     ) {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
-        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
+        live.overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|dialog| detail_in(dialog).is_some());
         if live.has_chat() && plugin == gasho_gpui::just_chat::JustChat::ID {
             self.open_chat(cx);
             return;
@@ -975,9 +978,9 @@ pub(in crate::ui) fn detail_in(dialog: &Dialog) -> Option<&str> {
 /// What the views of the settings ask over the detail of their plugin.
 impl Root {
     /// The detail a view asks in, if one is open.
-    pub(super) fn over_plugin_detail(&mut self) -> Option<OverDetail> {
+    pub(super) fn over_plugin_detail(&self, cx: &App) -> Option<OverDetail> {
         let opener = self.dialog_opener.clone();
-        match &self.live_mut()?.dialog {
+        match &self.overlay.read(cx).dialog {
             Some(Dialog::PluginDetail(id)) => Some(OverDetail {
                 plugin: id.clone(),
                 opener,
@@ -990,11 +993,11 @@ impl Root {
     /// The question over the detail of a plugin closes, which goes on: whether there was one.
     pub(in crate::ui) fn back_to_plugin_detail(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(live) = self.live_mut() else { return false };
-        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = &live.dialog else {
+        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = live.dialog(cx) else {
             return false;
         };
         let OverDetail { plugin, opener } = over.clone();
-        live.dialog = Some(Dialog::PluginDetail(plugin));
+        live.show_dialog(Dialog::PluginDetail(plugin), cx);
         let pressed = std::mem::replace(&mut self.dialog_opener, opener);
         if let Some(live) = self.live_mut() {
             live.plugin_views.pages.back = pressed;
@@ -1030,9 +1033,10 @@ pub(in crate::ui) fn settings(live: &Live, cx: &Context<Root>) -> Option<AnyElem
 }
 
 /// The text fields of [`settings`], which the keys go to while the detail is open over the screen.
-pub(in crate::ui) fn settings_fields(live: &Live) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn settings_fields<'a>(live: &'a Live, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
     let views = &live.plugin_views;
-    let placed = (views.pages.settings.iter()).filter(move |_| matches!(live.dialog, Some(Dialog::PluginDetail(_))));
+    let placed =
+        (views.pages.settings.iter()).filter(move |_| matches!(live.dialog(cx), Some(Dialog::PluginDetail(_))));
     placed
         .flat_map(|placed| &placed.views)
         .flat_map(move |(_, view)| views.open.values().filter(move |held| held.view == *view))

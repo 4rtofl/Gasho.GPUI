@@ -28,8 +28,9 @@ use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch, trial};
+use super::super::{LaunchPlacement, Live, Root, Screen, tooltip, touch, trial};
 use super::sorting::SortList;
+use super::view::SidebarView;
 use super::{Look, item_row, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
@@ -64,7 +65,7 @@ pub(super) fn render(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
-    state: &SidebarState,
+    state: &SidebarView,
     cx: &Context<Root>,
 ) -> AnyElement {
     let id = group.id.clone();
@@ -194,12 +195,12 @@ pub(super) fn render(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.press_sorted(SortList::Groups, &press, event.position);
+                this.press_sorted(SortList::Groups, &press, event.position, cx);
                 this.keep_from_drawer(cx);
             }),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.sidebar.sort.swallows_click() {
+            if !this.sidebar_view.read(cx).sort.swallows_click() {
                 this.toggle_fold_group(&fold, cx)
             }
         }))
@@ -251,7 +252,7 @@ fn launch_button(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
-    state: &SidebarState,
+    state: &SidebarView,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let target = entries.iter().find(|e| Some(&e.key) == group.launch.as_ref())?;
@@ -464,17 +465,16 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         self.open_launcher(&launch.machine, &launch.cwd, LaunchPlacement::Modal, cx);
-        let Some(launcher) = self.launcher_mut() else {
-            return;
-        };
-        launcher.agent = std::iter::once(CLAUDE)
-            .chain(OTHER_AGENTS)
-            .find(|&agent| launch.agent.as_deref() == Some(agent));
-        launcher.account = launch.account.clone();
-        match error {
-            Some(error) => launcher.error = Some(error.into()),
-            None => launcher.flow = LaunchFlow::NeedsTrust { launch, warnings },
-        }
+        self.change_launcher(cx, |launcher| {
+            launcher.agent = std::iter::once(CLAUDE)
+                .chain(OTHER_AGENTS)
+                .find(|&agent| launch.agent.as_deref() == Some(agent));
+            launcher.account = launch.account.clone();
+            match error {
+                Some(error) => launcher.error = Some(error.into()),
+                None => launcher.flow = LaunchFlow::NeedsTrust { launch, warnings },
+            }
+        });
     }
 
     /// The dialog that takes the repository at `path` off `machine`, from its heading's menu (gasho-web's
@@ -584,11 +584,12 @@ pub(in crate::ui) mod tests {
                 }
             }
         });
+        let device = root.connection.connected_for_test().device.clone();
         let live = live(root);
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {
@@ -697,7 +698,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             answered(root, &wire, failed, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
+            let launcher = root.launcher(cx).expect("the launcher opens");
             assert_eq!(launcher.error.as_deref(), Some("起動できない理由"));
             assert_eq!(
                 (launcher.agent, launcher.account.as_deref()),
@@ -705,7 +706,7 @@ pub(in crate::ui) mod tests {
             );
             assert_eq!(root.value(FOLDER, cx), "/app");
 
-            live(root).launcher = None;
+            root.close_launcher(cx);
             root.launch_in(&key, Some(CODEX), None, cx);
             let wire = sent().expect("session.launch");
             assert_eq!(wire["agent"], "codex");
@@ -716,7 +717,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             answered(root, &wire, trust, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
+            let launcher = root.launcher(cx).expect("the launcher opens");
             assert_eq!(launcher.agent, Some(CODEX));
             assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
                 if launch.cwd == "/app" && warnings == &["hooks".to_owned()]));
@@ -763,11 +764,11 @@ pub(in crate::ui) mod tests {
                 cx,
             );
             assert!(live(root).tab_launch.is_none());
-            let launcher = live(root).launcher.as_ref().expect("the launcher asks to trust the folder");
+            let launcher = root.launcher(cx).expect("the launcher asks to trust the folder");
             assert_eq!((launcher.agent, launcher.error.as_ref()), (Some(CODEX), None));
             assert!(matches!(&launcher.flow, LaunchFlow::NeedsTrust { launch, warnings }
                 if launch.cwd == "/app-wt" && launch.agent.as_deref() == Some(CODEX) && warnings == &["hooks".to_owned()]));
-            live(root).launcher = None;
+            root.close_launcher(cx);
 
             root.launch_in_worktree_as(Some(CLAUDE), Some("a1".into()), cx);
             let wire = sent().expect("session.launch");
@@ -945,7 +946,7 @@ pub(in crate::ui) mod tests {
             live(root).machines.list = vec![machine()].into();
             let sent = connect(root, "repo.unregister", cx);
             root.open_repo_unregister("m1", "/app", "app", cx);
-            let Some(Dialog::RepoUnregister(d)) = &live(root).dialog else {
+            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
                 panic!("the dialog opens");
             };
             let plan = (d.plan.staying, d.plan.sessions, d.plan.leaving);
@@ -959,14 +960,14 @@ pub(in crate::ui) mod tests {
             let wire = sent().expect("repo.unregister");
             assert_eq!((&wire["machine"], &wire["path"]), (&json!("m1"), &json!("/app")));
             let request_id = wire["requestId"].as_str().unwrap().to_owned();
-            assert!(live(root).dialog.as_ref().is_some_and(Dialog::busy));
+            assert!(live(root).dialog(cx).is_some_and(Dialog::busy));
             let failed = CommandResult {
                 ok: false,
                 error: Some("外せない理由".into()),
                 ..CommandResult::default()
             };
             root.dialog_result(&request_id, &failed, cx);
-            let Some(Dialog::RepoUnregister(d)) = &live(root).dialog else {
+            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
                 panic!("it stays open");
             };
             assert_eq!(d.error.as_deref(), Some("外せない理由"));
@@ -978,7 +979,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             root.dialog_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-            assert!(live(root).dialog.is_none());
+            assert!(live(root).dialog(cx).is_none());
 
             // Offline, it does not open.
             live(root).machines.list = vec![MachineInfo {
@@ -987,7 +988,7 @@ pub(in crate::ui) mod tests {
             }]
             .into();
             root.open_repo_unregister("m1", "/app", "app", cx);
-            assert!(live(root).dialog.is_none());
+            assert!(live(root).dialog(cx).is_none());
         });
     }
 }

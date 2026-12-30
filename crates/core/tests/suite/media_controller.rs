@@ -215,3 +215,33 @@ fn a_read_is_finished_once() {
     assert!(!controller.finish(&read, Outcome::Failed));
     assert_eq!(controller.media("/a.png"), Some(&loaded("a")));
 }
+
+// 4rtofl/Gasho.GPUI#1107: Gasho Canary shows a session beside the open one, each conversation with its own images.
+#[test]
+fn an_answer_to_another_controller_is_not_taken_for_the_image_at_the_same_path() {
+    let mut open = opened();
+    let mut beside = Controller::default();
+    assert!(beside.open(conversation("s2")).is_empty());
+    let of_open = ask(&mut open, sent("/a.png"));
+    let of_beside = ask(&mut beside, sent("/a.png"));
+
+    assert!(!beside.finish(&of_open, Outcome::Loaded("of s1")));
+    assert!(!open.finish(&of_beside, Outcome::Failed));
+    assert_eq!(beside.media("/a.png"), Some(&Media::Reading(of_beside.clone())));
+    assert!(beside.finish(&of_beside, Outcome::Loaded("of s2")));
+    assert!(open.finish(&of_open, Outcome::Loaded("of s1")));
+    assert_eq!(open.media("/a.png"), Some(&loaded("of s1")));
+    assert_eq!(beside.media("/a.png"), Some(&loaded("of s2")));
+}
+
+#[test]
+fn a_controller_made_anew_takes_no_answer_of_the_one_before() {
+    let late = ask(&mut opened(), sent("/a.png"));
+    let mut controller = opened();
+    let read = ask(&mut controller, sent("/a.png"));
+    assert_eq!(read.conversation(), late.conversation());
+
+    assert!(!controller.finish(&late, Outcome::Loaded("late")));
+    assert_eq!(controller.media("/a.png"), Some(&Media::Reading(read.clone())));
+    assert!(controller.finish(&read, Outcome::Loaded("a")));
+}

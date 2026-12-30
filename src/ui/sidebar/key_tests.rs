@@ -42,7 +42,7 @@ fn listing(app: &mut TestAppContext, grouping: Grouping, sessions: Value) -> (En
         let paired = json!({"server": "http://127.0.0.1:7742", "deviceId": "dev", "token": "tok", "name": "test"});
         std::fs::write(&path, paired.to_string()).unwrap();
         root.path = Ok(path);
-        root.sidebar.grouping = grouping;
+        root.sidebar_view.as_mut(cx).grouping = grouping;
         let Screen::Connected(live) = &mut root.screen else {
             panic!("expected connected screen");
         };
@@ -76,16 +76,16 @@ fn opened(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
 
 /// The ids of the headings, from the top.
 fn headings(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-    root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => root.lists(live).groups.iter().map(|g| g.id.clone()).collect(),
+    root.read_with(cx, |root, cx| match &root.screen {
+        Screen::Connected(live) => root.lists(live, cx).groups.iter().map(|g| g.id.clone()).collect(),
         _ => panic!("expected connected screen"),
     })
 }
 
 /// The paths of the worktrees, as the list ungrouped has them.
 fn paths(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-    root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => root.arranged(live).into_iter().map(|e| e.path).collect(),
+    root.read_with(cx, |root, cx| match &root.screen {
+        Screen::Connected(live) => root.arranged(live, cx).into_iter().map(|e| e.path).collect(),
         _ => panic!("expected connected screen"),
     })
 }
@@ -178,8 +178,9 @@ fn enter_folds_a_heading_and_what_is_nested_and_starts_a_session_from_the_button
     let launched = hub(&root, cx, &["session.launch"]);
     let groups = headings(&root, cx);
     let folded = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            root.sidebar
+        root.read_with(cx, |root, cx| {
+            root.sidebar_view
+                .read(cx)
                 .folded_groups
                 .get(&Grouping::Repo)
                 .cloned()
@@ -197,8 +198,9 @@ fn enter_folds_a_heading_and_what_is_nested_and_starts_a_session_from_the_button
     let fold = format!("sidebar:fold-{}", worktree::key("m1", "/r1"));
     tab_to(&root, cx, &fold);
     press_and_let_go(&root, cx, "enter");
-    let nested =
-        |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.folded.len());
+    let nested = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| root.sidebar_view.read(cx).folded.len())
+    };
     assert_eq!(nested(&root, cx), 1);
     assert_eq!(opened(&root, cx), "s1", "its row is not opened with it");
     press_and_let_go(&root, cx, "enter");
@@ -215,7 +217,12 @@ fn enter_folds_a_heading_and_what_is_nested_and_starts_a_session_from_the_button
 fn enter_opens_the_filter_s_menu_and_esc_gives_its_button_the_keys_back(app: &mut TestAppContext) {
     let (root, cx) = window(app, Grouping::Repo);
     let menu = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| (root.sidebar.filter_open, root.sidebar.filter_highlight))
+        root.read_with(cx, |root, cx| {
+            (
+                root.sidebar_view.read(cx).filter_open,
+                root.sidebar_view.read(cx).filter_highlight,
+            )
+        })
     };
     tab_to(&root, cx, "sidebar:repo-filter");
     press_and_let_go(&root, cx, "enter");
@@ -234,10 +241,13 @@ fn enter_opens_the_filter_s_menu_and_esc_gives_its_button_the_keys_back(app: &mu
 fn enter_and_space_press_no_button_of_the_sidebar_without_the_focus(app: &mut TestAppContext) {
     let (root, cx) = window(app, Grouping::Repo);
     let left = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             (
-                root.sidebar.folded_groups.is_empty() && root.sidebar.folded.is_empty(),
-                root.sidebar.menu_open() || root.accounts.open || root.modal_open() || root.popover.is_some(),
+                root.sidebar_view.read(cx).folded_groups.is_empty() && root.sidebar_view.read(cx).folded.is_empty(),
+                root.sidebar_view.read(cx).menu_open()
+                    || root.accounts_page(cx).open
+                    || root.modal_open(cx)
+                    || root.popover.is_some(),
             )
         })
     };

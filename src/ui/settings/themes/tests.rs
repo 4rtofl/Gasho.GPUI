@@ -317,7 +317,7 @@ fn the_card_tells_why_a_theme_could_not_be_kept(app: &mut TestAppContext) {
     let (root, path, cx) = display(app, &[]);
     let error = |cx: &mut VisualTestContext| {
         let said = cx.debug_bounds("settings-notes").is_some();
-        let error = root.read_with(cx, |root, _| root.settings.theme_error.clone());
+        let error = root.read_with(cx, |root, cx| root.settings_page(cx).theme_error.clone());
         assert_eq!(said, error.is_some());
         error
     };
@@ -363,7 +363,7 @@ fn picking_a_theme_tells_gasho_hub_nothing(app: &mut TestAppContext) {
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &root.connection.connected_for_test().device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {

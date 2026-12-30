@@ -83,3 +83,27 @@ test("gasho-gpui-primitives has nothing of gasho-gpui-core", () => {
     for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!primitives.has(name), `gasho-gpui-primitives has ${name}`);
   }
 });
+
+// 4rtofl/Gasho.Epic#1876: gasho-gpui-ui-kit (crates/ui-kit) is above gasho-gpui-primitives and apart from gasho-gpui-core.
+test("gasho-gpui-ui-kit has nothing of gasho-gpui-core", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    assert.ok(linked(features).has("gasho-gpui-ui-kit"));
+    const uiKit = linked(features, "gasho-gpui-ui-kit", true);
+    assert.ok(uiKit.has("gasho-gpui-primitives"));
+    for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!uiKit.has(name), `gasho-gpui-ui-kit has ${name}`);
+  }
+});
+
+// Its feature test-support keeps what the tests read of what was drawn, and gives each thread colors of its own.
+test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    const tree = (edges: string) =>
+      execFileSync("cargo", ["tree", "--locked", "-p", "gasho-gpui", "-e", edges, "--prefix", "none", "-f", "{p} [{f}]", ...features], { cwd: ROOT, encoding: "utf8" })
+        .split("\n")
+        .filter((line) => line.startsWith("gasho-gpui-ui-kit "));
+    const app = tree("normal");
+    assert.ok(app.length > 0);
+    for (const line of app) assert.ok(!line.includes("test-support"), line);
+    assert.ok(tree("normal,dev").some((line) => line.includes("test-support")), "the app's tests have it");
+  }
+});

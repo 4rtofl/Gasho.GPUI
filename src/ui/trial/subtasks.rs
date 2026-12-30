@@ -81,6 +81,14 @@ impl Conversation {
         Self(Some(detail.id))
     }
 
+    /// The one that `is` what is looked for, of an event of gasho-hub's: none is drawn or acted on meanwhile.
+    pub(in crate::ui) fn find(root: &Root, is: impl Fn(&Detail) -> bool) -> Option<Self> {
+        if root.detail_ref().is_some_and(&is) {
+            return Some(Self(None));
+        }
+        root.details().find(|detail| is(detail)).map(Self::of)
+    }
+
     pub(in crate::ui) fn in_panel(self) -> bool {
         self.0.is_some()
     }
@@ -188,12 +196,6 @@ pub(in crate::ui) fn subtask_message(root: &mut Root, message: &HubToClient, cx:
         | HubToClient::TranscriptAppend {
             machine, session_id, ..
         } => detail.transcript.is_for(machine, session_id),
-        HubToClient::File {
-            machine,
-            session_id,
-            path,
-            ..
-        } => detail.transcript.is_for(machine, session_id) && detail.asked_files.contains_key(path),
         HubToClient::CommandResult { request_id, .. } => {
             let answers = |a: &Answer| matches!(a, Answer::Sending { request_id: sent, .. } if sent == request_id);
             detail.answers.values().any(answers) || detail.stopping.as_ref().is_some_and(|(sent, _)| sent == request_id)
@@ -271,10 +273,6 @@ impl Live {
 impl Root {
     /// Takes `message` on the conversation in the panel, which is the open one meanwhile.
     fn take_of_subtask(&mut self, message: &HubToClient, cx: &mut Context<Self>) {
-        if matches!(message, HubToClient::File { .. }) {
-            self.reply_file_received(message, cx);
-            return;
-        }
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -282,7 +280,7 @@ impl Root {
         live.message_for_open_detail(message.clone());
         if let Some(detail) = &mut live.detail {
             for path in resent {
-                detail.media.make_mut().remove(&path);
+                detail.media.forget(&path);
             }
         }
         match message {

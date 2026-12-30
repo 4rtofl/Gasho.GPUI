@@ -13,7 +13,7 @@
 //! It is pressed from the left button's press on it until the button is let go anywhere, as Chromium keeps `:active` on
 //! a button the pointer has left while the button is held.
 //!
-//! ```ignore
+//! ```text
 //! div().id("copy").size(px(32.)).rounded(px(RADIUS_LG)).press(0.94, Tween::TRANSITION).hover_now(…)
 //!     .child(pressed_icon(icon("copy", 15., color)))
 //! ```
@@ -34,7 +34,7 @@ use gpui::{
 use super::{Course, Timing};
 
 /// An element drawn at a smaller scale while it is pressed ([`PressExt::press`]).
-pub(in crate::ui) struct Pressed<E> {
+pub struct Pressed<E> {
     /// The element's own id, under which it keeps whether it is pressed and where its scale is.
     id: Option<ElementId>,
     element: Option<E>,
@@ -43,9 +43,9 @@ pub(in crate::ui) struct Pressed<E> {
     timing: Timing,
 }
 
-pub(in crate::ui) trait PressExt: Element + Styled + Sized {
+pub trait PressExt: Element + Styled + Sized {
     /// The element, drawn at `scale` of its size while it is pressed and back at its own once let go, moving there by
-    /// `timing`: a [`gasho_gpui::motion::Tween`] for `active:scale-[…]`, a spring for `whileTap`. It keeps under its
+    /// `timing`: a [`gasho_gpui_primitives::motion::Tween`] for `active:scale-[…]`, a spring for `whileTap`. It keeps under its
     /// id whether it is pressed.
     fn press(self, scale: f32, timing: impl Into<Timing>) -> Pressed<Self> {
         Pressed {
@@ -95,7 +95,7 @@ struct PressState {
 }
 
 /// What [`Pressed`] keeps from its layout to its paint.
-pub(in crate::ui) struct Laid {
+pub struct Laid {
     element: AnyElement,
     pressed: Rc<Cell<bool>>,
     scale: f32,
@@ -257,12 +257,12 @@ fn face_at(
 }
 
 /// `icon`, drawn at the scale of the pressed element it is in ([`PressExt::press`]).
-pub(in crate::ui) fn pressed_icon(icon: Svg) -> PressedIcon {
+pub fn pressed_icon(icon: Svg) -> PressedIcon {
     PressedIcon { icon: Some(icon) }
 }
 
 /// An icon drawn at the scale of the pressed element it is in ([`pressed_icon`]).
-pub(in crate::ui) struct PressedIcon {
+pub struct PressedIcon {
     icon: Option<Svg>,
 }
 
@@ -345,14 +345,14 @@ mod scales {
 
 /// Where each pressed element's face was last drawn, and at what scale, by its id: what the tests see of it.
 #[cfg(test)]
-pub(in crate::ui) mod seen {
+pub mod seen {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
     use gpui::{Background, Bounds, ElementId, Pixels};
 
     /// Where a face was drawn, at what scale, and in what color.
-    pub(in crate::ui) type Face = (Bounds<Pixels>, f32, Option<Background>);
+    pub type Face = (Bounds<Pixels>, f32, Option<Background>);
 
     thread_local! {
         static SEEN: RefCell<HashMap<String, Face>> = RefCell::default();
@@ -368,12 +368,12 @@ pub(in crate::ui) mod seen {
     }
 
     /// Where the face of the pressed element of `id` was last drawn, at what scale, and in what color.
-    pub(in crate::ui) fn get(id: &str) -> Option<Face> {
+    pub fn get(id: &str) -> Option<Face> {
         SEEN.with_borrow(|seen| seen.get(id).copied())
     }
 
     /// The scale the last icon in a pressed element was laid out at.
-    pub(in crate::ui) fn icon_scale() -> Option<f32> {
+    pub fn icon_scale() -> Option<f32> {
         ICON.with_borrow(|icon| *icon)
     }
 }
@@ -382,7 +382,7 @@ pub(in crate::ui) mod seen {
 mod tests {
     use std::time::Duration;
 
-    use gasho_gpui::motion::Tween;
+    use gasho_gpui_primitives::motion::Tween;
     use gpui::{
         Background, Context, EntityId, Modifiers, Render, TestAppContext, VisualTestContext, div, point, prelude::*,
         px, rgb,
@@ -390,7 +390,7 @@ mod tests {
 
     use super::super::HoverColorsExt;
     use super::*;
-    use crate::ui::icons::icon;
+    use crate::icons::icon;
 
     /// A button 40 by 20 at (40, 40), lit under the pointer, which shrinks to 90% while pressed; at half its opacity
     /// where `faded`.

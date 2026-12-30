@@ -9,6 +9,7 @@
 mod api_account;
 mod app_icon;
 mod attachment;
+mod auth_session;
 mod bulk_update;
 mod cloneable;
 mod config;
@@ -56,6 +57,9 @@ mod session;
 mod session_list;
 mod slash;
 mod state;
+mod store;
+mod store_conversation;
+mod store_machines;
 mod terminal_controller;
 mod transcript_group;
 mod unified_diff;

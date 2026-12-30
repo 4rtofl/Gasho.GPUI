@@ -17,6 +17,7 @@ use std::mem;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::auth_session::AuthenticatedSession;
 use crate::hub::{Agent, Error};
 use crate::session::{self, Connected};
 use crate::ws;
@@ -108,7 +109,7 @@ pub enum Link {
 }
 
 /// Where the app is with its gasho-hub.
-// No Debug: `Connected` would print the token.
+#[derive(Debug)]
 pub enum Phase {
     /// The device is to register: because of `why`, or as it never has or has logged out.
     SignedOut {
@@ -125,12 +126,12 @@ pub enum Phase {
     },
     /// gasho-hub knows the device, which stays signed in however `link` goes.
     Connected {
-        connected: Connected,
+        session: AuthenticatedSession,
         link: Link,
     },
     /// Still signed in, should the logout fail.
     SigningOut {
-        connected: Connected,
+        session: AuthenticatedSession,
     },
 }
 
@@ -162,12 +163,18 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
         &self.provider
     }
 
-    /// Who is signed in, and where.
-    pub fn connected(&self) -> Option<&Connected> {
+    /// The sign-in that lasts, for [`crate::auth_session::accept`]. It is the same one however often `/ws/client` is
+    /// opened again, and after a logout that failed.
+    pub fn session(&self) -> Option<&AuthenticatedSession> {
         match &self.phase {
-            Phase::Connected { connected, .. } | Phase::SigningOut { connected } => Some(connected),
+            Phase::Connected { session, .. } | Phase::SigningOut { session } => Some(session),
             _ => None,
         }
+    }
+
+    /// Who is signed in, and where.
+    pub fn connected(&self) -> Option<&Connected> {
+        self.session().map(AuthenticatedSession::connected)
     }
 
     /// What [`check`] answered.
@@ -185,7 +192,7 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
             return None;
         }
         match answer {
-            Ok(Some(connected)) => Some(self.open(connected)),
+            Ok(Some(connected)) => Some(self.open(AuthenticatedSession::new(connected))),
             Ok(None) => {
                 self.end_sign_in(None);
                 None
@@ -253,7 +260,7 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
             return None;
         }
         match answer {
-            Ok(connected) => Some(self.open(connected)),
+            Ok(connected) => Some(self.open(AuthenticatedSession::new(connected))),
             Err(why) => {
                 self.end_sign_in(Some(why));
                 None
@@ -303,8 +310,8 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
     #[must_use = "the connection goes no further until the step is done"]
     pub fn sign_out(&mut self) -> Option<Step> {
         match mem::replace(&mut self.phase, Phase::SignedOut { why: None }) {
-            Phase::Connected { connected, .. } => {
-                self.phase = Phase::SigningOut { connected };
+            Phase::Connected { session, .. } => {
+                self.phase = Phase::SigningOut { session };
                 Some(Step::SignOut(self.next()))
             }
             other => {
@@ -321,7 +328,7 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
             return None;
         }
         match mem::replace(&mut self.phase, Phase::SignedOut { why: None }) {
-            Phase::SigningOut { connected } if answer.is_err() => Some(self.open(connected)),
+            Phase::SigningOut { session } if answer.is_err() => Some(self.open(session)),
             Phase::SigningOut { .. } => {
                 self.end_sign_in(None);
                 None
@@ -339,9 +346,9 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
         self.attempt
     }
 
-    fn open(&mut self, connected: Connected) -> Step {
+    fn open(&mut self, session: AuthenticatedSession) -> Step {
         self.phase = Phase::Connected {
-            connected,
+            session,
             link: Link::Connecting,
         };
         Step::Open(self.next())

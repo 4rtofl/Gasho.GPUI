@@ -26,25 +26,25 @@ use gpui::{Hsla, point};
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
 /// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-pub(super) const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
-    include_bytes!("../../assets/fonts/GenInterfaceJP-Regular.ttf"),
-    include_bytes!("../../assets/fonts/GenInterfaceJP-Medium.ttf"),
-    include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
+pub const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
 ];
 
 /// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
 /// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
 #[cfg(any(target_family = "wasm", test))]
 const LIBERATION_MONO_FILES: [&[u8]; 2] = [
-    include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
-    include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/LiberationMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/LiberationMono-Bold.ttf"),
 ];
 
 /// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web alone: the text system looks
 /// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
 /// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
 #[cfg(any(target_family = "wasm", test))]
-const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
+const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
 const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];
@@ -88,7 +88,7 @@ fn stand_in(installed: &[String]) -> &'static str {
 
 /// Kana, kanji, CJK punctuation and full-width forms: what a monospaced font lacks and gasho-web shows in Gen
 /// Interface JP. GPUI's fallback fonts cannot name a font added to the app, so a run has to be given it.
-pub(super) fn is_cjk(c: char) -> bool {
+pub fn is_cjk(c: char) -> bool {
     matches!(
         c,
         '\u{2E80}'..='\u{9FFF}'
@@ -228,7 +228,7 @@ impl MonoText {
             let line = SharedString::from(line.to_owned());
             let own = colors(before + i);
             let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
-            #[cfg(all(test, target_os = "linux"))]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
                 laid_out::add_painted(&line, origin);
@@ -276,7 +276,7 @@ impl Element for MonoText {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let runs = self.runs(window);
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(any(test, feature = "test-support"))]
         laid_out::add(&self.text, runs.as_deref());
         if let Some(runs) = runs {
             self.styled = StyledText::new(self.text.clone()).with_runs(runs);
@@ -317,8 +317,8 @@ impl Element for MonoText {
 }
 
 /// The texts laid out, with the colors of each, for the tests to tell what is drawn in which.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) mod laid_out {
+#[cfg(any(test, feature = "test-support"))]
+pub mod laid_out {
     use std::cell::RefCell;
 
     use gpui::{Hsla, SharedString, TextRun};
@@ -326,14 +326,14 @@ pub(super) mod laid_out {
     use gpui::{Pixels, Point};
 
     /// A text's pieces, each with its color; none where it is all in the window's.
-    pub(in crate::ui) type Pieces = Vec<(String, Hsla)>;
+    pub type Pieces = Vec<(String, Hsla)>;
 
     thread_local! {
         static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
     }
     /// Lines, with the top left of each.
     #[cfg(feature = "canary")]
-    type Painted = Vec<(SharedString, Point<Pixels>)>;
+    pub type Painted = Vec<(SharedString, Point<Pixels>)>;
     #[cfg(feature = "canary")]
     thread_local! {
         static PAINTED: RefCell<Option<Painted>> = const { RefCell::new(None) };
@@ -355,7 +355,7 @@ pub(super) mod laid_out {
     }
 
     /// What was laid out since the last call, in order; nothing the first time, from which on it is kept.
-    pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
+    pub fn take() -> Vec<(SharedString, Pieces)> {
         SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
             .unwrap_or_default()
     }
@@ -371,14 +371,14 @@ pub(super) mod laid_out {
 
     /// The lines painted a line at a time since the last call; kept as [`take`]'s are.
     #[cfg(feature = "canary")]
-    pub(in crate::ui) fn take_painted() -> Painted {
+    pub fn take_painted() -> Painted {
         PAINTED
             .with_borrow_mut(|painted| painted.replace(Vec::new()))
             .unwrap_or_default()
     }
 
     /// How `text`, laid out whole or a line at a time, was drawn last since the last look.
-    pub(in crate::ui) fn drawn(text: &str) -> Option<Pieces> {
+    pub fn drawn(text: &str) -> Option<Pieces> {
         let seen = take();
         let whole = seen.iter().rposition(|(laid, _)| laid.as_ref() == text);
         let lines: Vec<&str> = text.split('\n').collect();
@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn the_fonts_of_the_web_have_every_symbol_the_app_draws() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
         assert_eq!(undrawable(root), std::collections::BTreeMap::new());
     }
 

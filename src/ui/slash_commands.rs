@@ -132,9 +132,7 @@ pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
         detail.error = Some(refused.into());
     }
     if let Some(key) = root.open_key() {
-        let history = root.prompt_histories.entry(key).or_default();
-        history.on_edit();
-        history.push(&text);
+        root.update_composer(cx, |composer| composer.remember(key, &text));
     }
     root.set_value(INPUT, "", cx);
     cx.notify();

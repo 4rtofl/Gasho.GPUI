@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, root_for_test};
-use super::super::{INPUT, Root, Screen};
+use super::super::{Root, Screen};
 
 fn bash() -> Value {
     json!({"id": "p1", "toolName": "Bash", "input": "{\"command\":\"ls\"}", "summary": "ls", "always": "Bash(ls:*)"})
@@ -117,7 +117,7 @@ fn press_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 fn written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 fn answers(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {

@@ -12,6 +12,8 @@ use std::time::Duration;
 use gasho_gpui::i18n::ENGLISH;
 use gasho_gpui::i18n::JAPANESE;
 #[cfg(not(feature = "canary"))]
+use gasho_gpui::reply_image::reply_image;
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
@@ -93,13 +95,15 @@ fn gasho_asks_for_a_file_in_no_encoding() {
         file.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
         let event =
             hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
-        root.update(cx, |root, cx| root.ws_event(event, cx));
+        root.update(cx, |root, cx| root.answered_for_test(event, cx));
         cx.run_until_parked();
         assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
         assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
     }
     root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+        let image = reply_image("a.svg", Some("/repo")).unwrap();
+        let read = root.detail_mut().unwrap().media.want(image).unwrap();
+        root.read_image(read, cx);
     });
     assert_eq!(
         next(),
@@ -258,11 +262,11 @@ fn gasho_has_no_discord_theme() {
 fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Route, bool) {
     cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
     cx.simulate_keystrokes(key);
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal).is_some())
+        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal, cx))
     })
 }
 
@@ -404,7 +408,7 @@ fn gasho_opens_no_viewer_of_a_file() {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.connected.server = url;
+        root.connection.move_for_test(url);
         let detail = live.detail.as_mut().expect("the session is open");
         detail.transcript.entries = [
             json!({"uuid": "u", "role": "user", "blocks": [
@@ -487,7 +491,10 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     root.update(cx, |root, cx| {
-        root.restore_sidebar(serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"));
+        root.restore_sidebar(
+            serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"),
+            cx,
+        );
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
@@ -503,7 +510,7 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
 
     root.update(cx, |root, cx| {
         root.go(Route::Settings, cx);
-        root.settings.show_sidebar();
+        root.change_settings(cx, |settings| settings.show_sidebar());
     });
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
@@ -524,15 +531,15 @@ fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
         let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
         live.machines.server = Some(serde_json::from_value(server).expect("a server"));
         root.go(Route::Settings, cx);
-        root.settings.nav.show(Category::Claude);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Claude));
     });
     cx.run_until_parked();
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            (live.route.clone(), root.modal_open())
+            (live.route.clone(), root.modal_open(cx))
         })
     };
     assert_eq!(shown(&root, cx), (Route::Settings, false));
@@ -598,7 +605,7 @@ fn closes_dialog(root: &Entity<Root>, cx: &mut VisualTestContext, is: fn(&Dialog
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        let was = live.dialog.as_ref().is_some_and(is);
+        let was = live.dialog(cx).is_some_and(is);
         root.close_modal(cx);
         was
     });

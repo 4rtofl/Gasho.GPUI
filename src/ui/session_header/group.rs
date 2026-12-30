@@ -161,7 +161,7 @@ impl Root {
             return false;
         };
         let n = group.panels.len();
-        let at = self.list_keys.active.map(|at| at.min(n - 1));
+        let at = self.lit_list_row(cx).map(|at| at.min(n - 1));
         let to = match key {
             "down" => at.map_or(0, |at| (at + 1) % n),
             "up" => at.map_or(n - 1, |at| (at + n - 1) % n),
@@ -184,8 +184,7 @@ impl Root {
             }
             _ => return false,
         };
-        self.list_keys.active = Some(to);
-        cx.notify();
+        self.light_list_row(Some(to), cx);
         true
     }
 }

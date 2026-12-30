@@ -22,19 +22,23 @@ use super::anim::{HoverColorsExt, Hovered};
 use super::tab_stops::Stops;
 use super::theme::TwText;
 use super::{
-    DEVICE_NAME, Link, Live, Root, Route, Screen,
+    Link, Live, Root, Route, Screen,
     clock::Clock,
     dialogs::{Control, Dialog, DialogFocus, danger, error_text, field_label, pressable_button, primary, secondary},
     icons::icon,
-    input::TextInput,
+    input::{InputEvent, TextInput},
     theme::{BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_XL, border},
     tooltip,
 };
 
 pub(super) mod cards;
 pub(super) mod register;
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
-pub(super) use cards::{AppUpdate, render};
+pub(super) use cards::AppUpdate;
+pub(super) use view::DevicesView;
 
 /// What the dialog of an update asks before it starts (gasho-web's `ConfirmUpdate`, `ConfirmServerUpdate` and
 /// `ConfirmUpdateEverything`), and this app's own.
@@ -86,11 +90,22 @@ impl DeviceDialog {
             error: None,
         }
     }
+
+    /// Its request was sent.
+    fn waits(&mut self) {
+        self.busy = true;
+        self.error = None;
+    }
+
+    pub(super) fn refused(&mut self, error: SharedString) {
+        self.busy = false;
+        self.error = Some(error);
+    }
 }
 
 /// Whether 「変更する」 renames the device to the name written: another name than it has.
-pub(super) fn rename_ready(d: &DeviceDialog, inputs: &[Entity<TextInput>], cx: &App) -> bool {
-    let input = inputs[DEVICE_NAME].read(cx);
+pub(super) fn rename_ready(d: &DeviceDialog, name: &Entity<TextInput>, cx: &App) -> bool {
+    let input = name.read(cx);
     let typed = input.text().trim();
     !d.busy && !typed.is_empty() && typed != d.name && !input.is_composing()
 }
@@ -148,6 +163,7 @@ fn refusal(names_device: bool, error: hub::Error) -> Refusal {
     }
 }
 
+/// What the 端末 screen keeps and shows ([`DevicesView`]).
 pub(super) struct Devices {
     /// The devices registered, as gasho-hub listed them.
     rows: Option<Vec<DeviceInfo>>,
@@ -229,78 +245,87 @@ impl Root {
         matches!(&self.screen, Screen::Connected(live) if live.route == Route::Devices)
     }
 
-    pub(super) fn devices_reset(&mut self) {
-        self.devices = Devices::new();
+    pub(super) fn devices_reset(&mut self, cx: &mut Context<Self>) {
+        self.devices.update(cx, |devices, cx| devices.reset(cx));
     }
 
     pub(super) fn devices_reload(&mut self, cx: &mut Context<Self>) {
         if !self.devices_open() || self.task.is_some() {
             return;
         }
-        if self.devices.clock.is_none() {
+        if self.devices.read(cx).page.clock.is_none() {
             let executor = cx.background_executor().clone();
-            self.devices.clock = Some(cx.spawn(async move |this, cx| {
+            let clock = cx.spawn(async move |this, cx| {
                 loop {
                     executor.timer(Duration::from_secs(1)).await;
                     let keep = this.update(cx, |this, cx| {
-                        if !this.devices_open() && this.devices.pending.is_empty() {
-                            this.devices.clock = None;
+                        if !this.devices_open() && this.devices.read(cx).page.pending.is_empty() {
+                            this.devices.update(cx, |devices, _| devices.page.clock = None);
                             return false;
                         }
-                        if this.devices_tick(now_ms()) {
-                            cx.notify();
-                        }
+                        this.devices_tick(now_ms(), cx);
                         true
                     });
                     if !matches!(keep, Ok(true)) {
                         break;
                     }
                 }
-            }));
+            });
+            self.devices.update(cx, |devices, _| devices.page.clock = Some(clock));
         }
-        if self.devices.http.is_some() {
-            self.devices.reload = true;
-        } else {
+        let waits = self.devices.update(cx, |devices, _| {
+            let waits = devices.page.http.is_some();
+            devices.page.reload |= waits;
+            waits
+        });
+        if !waits {
             self.device_request(DeviceRequest::List, cx);
         }
     }
 
-    /// What a second's passing does: an update not started in time is given up. Whether the screen reads otherwise.
-    fn devices_tick(&mut self, now: f64) -> bool {
-        let pending = self.devices.pending.len();
-        self.devices.pending.retain(|_, (_, at)| now - *at < 20_000.);
-        let given_up = self.devices.pending.len() != pending;
+    /// What a second's passing does: an update not started in time is given up. Draws again what reads otherwise, and
+    /// says whether any does.
+    fn devices_tick(&mut self, now: f64, cx: &mut Context<Self>) -> bool {
+        let open = self.devices_open();
+        let (given_up, waiting, due) = self.devices.update(cx, |devices, _| {
+            let page = &mut devices.page;
+            let pending = page.pending.len();
+            page.pending.retain(|_, (_, at)| now - *at < 20_000.);
+            let waiting: Vec<String> = page.pending.keys().cloned().collect();
+            (waiting.len() != pending, waiting, open && now >= page.redraw_at.get())
+        });
         if given_up {
-            let waiting: Vec<String> = self.devices.pending.keys().cloned().collect();
-            let open = self.devices_open();
-            match self
-                .update_dialog()
-                .filter(|d| d.request.as_ref().is_some_and(|r| !waiting.contains(r)))
-            {
+            let asked = self.change_update_dialog(cx, |d| {
+                d.request.take_if(|request| !waiting.contains(request))?;
                 // As gasho-web's `sendCommand` that is not answered.
-                Some(d) => {
-                    d.request = None;
-                    d.error = Some(i18n::text("common-no-reply").into());
-                }
-                None if open => self.notice = Some(i18n::text("devices-start-unconfirmed").into()),
-                // Of 「すべて更新」 left with the screen, which gasho-web does not tell of.
-                None => {}
+                d.error = Some(i18n::text("common-no-reply").into());
+                Some(())
+            });
+            // Of 「すべて更新」 left with the screen, gasho-web does not tell.
+            if asked.flatten().is_none() && open {
+                self.notice = Some(i18n::text("devices-start-unconfirmed").into());
             }
         }
-        given_up || (self.devices_open() && now >= self.devices.redraw_at.get())
+        if given_up {
+            cx.notify();
+        } else if due {
+            // The registration over the screen counts down by the same clock.
+            if self.registering(cx) {
+                self.overlay.update(cx, |_, cx| cx.notify());
+            }
+            self.devices.update(cx, |_, cx| cx.notify());
+        }
+        given_up || due
     }
 
     /// Sends `request` unless another waits for its answer: whether it was sent.
     fn device_request(&mut self, request: DeviceRequest, cx: &mut Context<Self>) -> bool {
-        let Screen::Connected(live) = &self.screen else {
+        let Some(connected) = self.connection.connected() else {
             return false;
         };
-        if self.task.is_some() || self.devices.http.as_ref().is_some_and(|http| http.blocks(&request)) {
+        let http = self.devices.read(cx).page.http.as_ref();
+        if self.task.is_some() || http.is_some_and(|http| http.blocks(&request)) {
             return false;
-        }
-        // The GET can still finish, but its result could be stale after this action.
-        if self.devices.http.take().is_some() {
-            self.devices.reload = true;
         }
         let listing = matches!(request, DeviceRequest::List);
         let in_dialog = matches!(
@@ -308,10 +333,9 @@ impl Root {
             DeviceRequest::Pairing | DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_)
         );
         let names_device = matches!(request, DeviceRequest::Rename { .. } | DeviceRequest::Revoke(_));
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
+        let server = connected.server.clone();
+        let device = connected.device.clone();
         let agent = self.agent.clone();
-        self.devices.error = None;
         let work = cx.background_executor().spawn(async move {
             match request {
                 DeviceRequest::List => hub::list_devices(&agent, &server, &device).await.map(DeviceReply::List),
@@ -329,52 +353,74 @@ impl Root {
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                this.devices.http = None;
+                this.devices.update(cx, |devices, _| devices.page.http = None);
                 this.device_answered(in_dialog, result.map_err(|error| refusal(names_device, error)), cx);
             })
             .ok();
         });
-        self.devices.http = Some(DeviceHttp { listing, _task: task });
-        cx.notify();
+        self.devices.update(cx, |devices, cx| {
+            let page = &mut devices.page;
+            page.error = None;
+            let before = page.http.replace(DeviceHttp { listing, _task: task });
+            // The GET can still finish, but its result could be stale after this action.
+            page.reload |= before.is_some();
+            cx.notify();
+        });
         true
     }
 
     /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog, unless
-    /// the device is gone.
+    /// the device is gone. The list, or why it was not read, shows in the screen alone.
     fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, Refusal>, cx: &mut Context<Self>) {
         let changed = matches!(result, Ok(DeviceReply::Renamed { .. } | DeviceReply::Revoked(_)));
-        if std::mem::take(&mut self.devices.reload) || changed {
+        let reload = (self.devices).update(cx, |devices, _| std::mem::take(&mut devices.page.reload));
+        if reload || changed {
             self.devices_reload(cx);
         }
         match result {
-            Ok(DeviceReply::List(rows)) => self.devices.rows = Some(rows),
-            Ok(DeviceReply::Pairing(code)) => self.code_issued(Ok(code)),
+            Ok(DeviceReply::List(rows)) => {
+                self.devices.update(cx, |devices, cx| {
+                    devices.page.rows = Some(rows);
+                    cx.notify();
+                });
+                return;
+            }
+            Ok(DeviceReply::Pairing(code)) => self.code_issued(Ok(code), cx),
             Ok(DeviceReply::Renamed { id, name }) => {
-                if let Some(row) = self.devices.rows.iter_mut().flatten().find(|d| d.id == id) {
-                    row.name = name;
-                }
-                self.close_device_dialog();
+                self.devices.update(cx, |devices, _| {
+                    if let Some(row) = devices.page.rows.iter_mut().flatten().find(|d| d.id == id) {
+                        row.name = name;
+                    }
+                });
+                self.close_device_dialog(cx);
             }
             Ok(DeviceReply::Revoked(id)) => {
-                if let Some(rows) = &mut self.devices.rows {
-                    rows.retain(|d| d.id != id);
-                }
-                self.close_device_dialog();
+                self.devices.update(cx, |devices, _| {
+                    if let Some(rows) = &mut devices.page.rows {
+                        rows.retain(|d| d.id != id);
+                    }
+                });
+                self.close_device_dialog(cx);
             }
             Err(Refusal::Gone) => {
-                self.close_device_dialog();
+                self.close_device_dialog(cx);
                 self.notice = Some(device_gone().into());
             }
-            Err(Refusal::Said(error)) if in_dialog && register::open_in(&self.screen) => self.code_issued(Err(error)),
-            Err(Refusal::Said(error)) => match self.device_dialog().filter(|_| in_dialog) {
-                Some(dialog) => {
-                    dialog.busy = false;
-                    dialog.error = Some(error.into());
-                }
+            Err(Refusal::Said(error)) if in_dialog && self.registering(cx) => self.code_issued(Err(error), cx),
+            Err(Refusal::Said(error)) if in_dialog => {
+                let told = self.change_device_dialog(cx, |dialog| dialog.refused(error.clone().into()));
                 // Its dialog went with the screen it was over.
-                None if in_dialog => self.notice = Some(error.into()),
-                None => self.devices.error = Some(error),
-            },
+                if told.is_none() {
+                    self.notice = Some(error.into());
+                }
+            }
+            Err(Refusal::Said(error)) => {
+                self.devices.update(cx, |devices, cx| {
+                    devices.page.error = Some(error);
+                    cx.notify();
+                });
+                return;
+            }
         }
         cx.notify();
     }
@@ -391,39 +437,40 @@ impl Root {
     }
 
     /// The device dialog open over the screen.
-    pub(super) fn device_dialog(&mut self) -> Option<&mut DeviceDialog> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::DeviceRename(d) | Dialog::DeviceRevoke(d)) => Some(d),
-                _ => None,
-            },
+    pub(super) fn change_device_dialog<T>(
+        &self,
+        cx: &mut App,
+        change: impl FnOnce(&mut DeviceDialog) -> T,
+    ) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::DeviceRename(d, _) | Dialog::DeviceRevoke(d)) => Some(change(d)),
             _ => None,
         }
     }
 
-    fn close_device_dialog(&mut self) {
-        if self.device_dialog().is_some()
-            && let Screen::Connected(live) = &mut self.screen
-        {
-            live.dialog = None;
-        }
+    fn close_device_dialog(&mut self, cx: &mut App) {
+        (self.overlay.as_mut(cx).dialog)
+            .take_if(|dialog| matches!(dialog, Dialog::DeviceRename(..) | Dialog::DeviceRevoke(_)));
     }
 
     /// Opens the dialog that renames `device`, with its name written: whether it opened.
     fn open_device_rename(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
         // As gasho-web's: the name written, selected.
-        self.set_value(DEVICE_NAME, &device.name, cx);
-        // The whole name selected, to be typed over (gasho-web's `input.select()`).
-        self.inputs[DEVICE_NAME].update(cx, |input, cx| input.select_all(cx));
-        self.open_dialog(Dialog::DeviceRename(DeviceDialog::new(device)), cx);
+        let name = self.devices.read(cx).name.clone();
+        name.update(cx, |input, cx| {
+            input.set_text(&device.name, cx);
+            // The whole name selected, to be typed over (gasho-web's `input.select()`).
+            input.select_all(cx);
+        });
+        self.open_dialog(Dialog::DeviceRename(DeviceDialog::new(device), name), cx);
         true
     }
 
     fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy()) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
         self.open_dialog(Dialog::DeviceRevoke(DeviceDialog::new(device)), cx);
@@ -432,16 +479,17 @@ impl Root {
 
     /// Renames the device to the name written, unless it is empty or the same.
     pub(super) fn save_device_name(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[DEVICE_NAME], cx) {
-            return;
-        }
-        let name = self.value(DEVICE_NAME, cx);
-        let Some(Dialog::DeviceRename(d)) = (match &self.screen {
-            Screen::Connected(live) => live.dialog.as_ref(),
+        let Some(Dialog::DeviceRename(d, name)) = (match &self.screen {
+            Screen::Connected(live) => live.dialog(cx),
             _ => None,
         }) else {
             return;
         };
+        let name = name.read(cx);
+        if name.is_composing() {
+            return;
+        }
+        let name = name.text().trim().to_owned();
         if d.busy || name.is_empty() || name == d.name {
             return;
         }
@@ -451,7 +499,7 @@ impl Root {
 
     fn revoke_device(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::DeviceRevoke(d)) = (match &self.screen {
-            Screen::Connected(live) => live.dialog.as_ref(),
+            Screen::Connected(live) => live.dialog(cx),
             _ => None,
         }) else {
             return;
@@ -461,11 +509,8 @@ impl Root {
         }
         if d.current {
             // This one's own registration: taken back by signing out, which shows the pairing screen.
-            if self.task.is_none()
-                && let Some(d) = self.device_dialog()
-            {
-                d.busy = true;
-                d.error = None;
+            if self.task.is_none() {
+                self.change_device_dialog(cx, DeviceDialog::waits);
                 self.logout(true, cx);
             }
             return;
@@ -475,21 +520,46 @@ impl Root {
     }
 
     fn send_from_device_dialog(&mut self, request: DeviceRequest, cx: &mut Context<Self>) {
-        if self.device_request(request, cx)
-            && let Some(d) = self.device_dialog()
-        {
-            d.busy = true;
-            d.error = None;
+        if self.device_request(request, cx) {
+            self.change_device_dialog(cx, DeviceDialog::waits);
         }
         cx.notify();
     }
 
+    /// The field a registered device's new name is typed in, while it can be: its dialog is open, with nothing over it,
+    /// and the name sent does not wait for its answer (gasho-web's `disabled={busy}`).
+    pub(super) fn device_name_field<'a>(&self, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+        match &self.screen {
+            Screen::Connected(live) if !self.palette_open(cx) => match live.dialog(cx) {
+                Some(Dialog::DeviceRename(d, name)) if !d.busy => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What the field of a device's new name says, as [`Root::input_event`] takes it from the window's own fields.
+    pub(super) fn device_name_event(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.device_name_field(cx).is_none() {
+            return;
+        }
+        match event {
+            InputEvent::Submit => self.save_device_name(cx),
+            InputEvent::Edited => self.device_name_edited(cx),
+            InputEvent::Tab { back } => {
+                self.tab_dialog(*back, window, cx);
+            }
+            _ => {}
+        }
+    }
+
     /// The name is written again: what was refused for the last one no longer stands.
     pub(super) fn device_name_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.device_dialog().filter(|d| !d.busy && d.error.is_some()) {
-            d.error = None;
-            cx.notify();
-        }
+        self.change_device_dialog(cx, |d| {
+            if !d.busy {
+                d.error = None;
+            }
+        });
     }
 
     pub(super) fn confirm_device_action(&mut self, ask: UpdateAsk, window: &Window, cx: &mut Context<Self>) {
@@ -512,17 +582,21 @@ impl Root {
             return;
         };
         let targets = bulk_update::targets(&live.machines);
-        if !targets.is_empty() && !self.devices.updating_all() {
+        if !targets.is_empty() && !self.devices.read(cx).page.updating_all() {
             self.confirm_device_action(UpdateAsk::All(targets), window, cx);
         }
     }
 
-    fn update_dialog(&mut self) -> Option<&mut UpdateDialog> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::DeviceUpdate(d)) => Some(d),
-                _ => None,
-            },
+    fn update_dialog<'a>(&self, cx: &'a App) -> Option<&'a UpdateDialog> {
+        match &self.overlay.read(cx).dialog {
+            Some(Dialog::DeviceUpdate(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    fn change_update_dialog<T>(&self, cx: &mut App, change: impl FnOnce(&mut UpdateDialog) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::DeviceUpdate(d)) => Some(change(d)),
             _ => None,
         }
     }
@@ -530,41 +604,38 @@ impl Root {
     /// 「更新する」 of the dialog: one update starts and the dialog waits for its answer; 「すべて更新」 closes it and
     /// its run starts, and so does this app's download, which its card tells of.
     pub(super) fn run_device_update(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.update_dialog().filter(|d| !d.busy()) else {
+        let Some(d) = self.update_dialog(cx).filter(|d| !d.busy()) else {
             return;
         };
         match &d.ask {
             UpdateAsk::All(targets) => {
                 let targets = targets.clone();
-                if let Screen::Connected(live) = &mut self.screen {
-                    live.dialog = None;
-                }
+                self.overlay.as_mut(cx).dialog = None;
                 self.start_update_all(targets, cx);
             }
             UpdateAsk::App(_) => {
-                if let Screen::Connected(live) = &mut self.screen {
-                    live.dialog = None;
-                }
+                self.overlay.as_mut(cx).dialog = None;
                 self.start_update(cx);
             }
             UpdateAsk::One(target) => {
                 let target = target.clone();
-                if self.devices.update_pending(target.machine.as_deref()) || self.devices.updating_all() {
+                let page = &self.devices.read(cx).page;
+                if page.update_pending(target.machine.as_deref()) || page.updating_all() {
                     return;
                 }
-                if let Some(all) = &mut self.devices.all {
-                    all.failures.remove(&target.machine);
-                }
-                let sent = self.send_update(target);
-                if let Some(d) = self.update_dialog() {
-                    match sent {
-                        Ok(request_id) => {
-                            d.request = Some(request_id);
-                            d.error = None;
-                        }
-                        Err(error) => d.error = Some(error.into()),
+                self.devices.update(cx, |devices, _| {
+                    if let Some(all) = &mut devices.page.all {
+                        all.failures.remove(&target.machine);
                     }
-                }
+                });
+                let sent = self.send_update(target, cx);
+                self.change_update_dialog(cx, |d| match sent {
+                    Ok(request_id) => {
+                        d.request = Some(request_id);
+                        d.error = None;
+                    }
+                    Err(error) => d.error = Some(error.into()),
+                });
             }
         }
         cx.notify();
@@ -581,8 +652,8 @@ impl Root {
     }
 
     /// Sends the command that updates `target`, and waits for its answer (`devices_result`).
-    fn send_update(&mut self, target: UpdateTarget) -> Result<String, String> {
-        if self.devices.update_pending(target.machine.as_deref()) {
+    fn send_update(&mut self, target: UpdateTarget, cx: &mut Context<Self>) -> Result<String, String> {
+        if self.devices.read(cx).page.update_pending(target.machine.as_deref()) {
             return Err(i18n::text("devices-already-starting").into());
         }
         let request_id = self.request_id();
@@ -604,93 +675,99 @@ impl Root {
             },
         };
         live.send(&message).map_err(|error| error.to_string())?;
-        self.devices.pending.insert(request_id.clone(), (target, now_ms()));
+        self.devices.update(cx, |devices, _| {
+            let pending = &mut devices.page.pending;
+            pending.insert(request_id.clone(), (target, now_ms()));
+        });
         Ok(request_id)
     }
 
     fn start_update_all(&mut self, targets: Vec<UpdateTarget>, cx: &mut Context<Self>) {
-        if targets.is_empty() || self.devices.updating_all() {
+        if targets.is_empty() || self.devices.read(cx).page.updating_all() {
             return;
         }
-        self.devices.all = Some(UpdateAll::new(targets));
+        self.devices
+            .update(cx, |devices, _| devices.page.all = Some(UpdateAll::new(targets)));
         self.update_all_step(cx);
     }
 
     /// Goes on with 「すべて更新」: looks at the update being waited for, and starts the next once it is done.
     pub(super) fn update_all_step(&mut self, cx: &mut Context<Self>) {
-        if !self.devices.updating_all() {
+        if !self.devices.read(cx).page.updating_all() {
             return;
         }
         loop {
             let Screen::Connected(live) = &self.screen else {
                 return;
             };
-            let Some(all) = &mut self.devices.all else {
-                return;
-            };
             let now = Instant::now();
             let online = matches!(live.link, Link::Online);
-            all.observe(&live.machines, online, now);
-            // The next waits for the connection.
-            if !online {
-                break;
-            }
-            let Some(target) = all.begin_next(&live.machines, now) else {
+            let next = self.devices.update(cx, |devices, _| {
+                let all = devices.page.all.as_mut()?;
+                all.observe(&live.machines, online, now);
+                // The next waits for the connection.
+                online.then(|| all.begin_next(&live.machines, now)).flatten()
+            });
+            let Some(target) = next else {
                 break;
             };
-            let sent = self.send_update(target);
-            let Some(all) = &mut self.devices.all else {
-                return;
-            };
-            match sent {
-                Ok(request_id) => {
-                    all.sent(request_id);
-                    // Looked at again when the wait is over, though no message comes.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(bulk_update::WAIT + Duration::from_secs(1))
-                            .await;
-                        this.update(cx, |this, cx| this.update_all_step(cx)).ok();
-                    })
-                    .detach();
+            let sent = self.send_update(target, cx);
+            let started = sent.is_ok();
+            self.devices.update(cx, |devices, _| {
+                if let Some(all) = &mut devices.page.all {
+                    match sent {
+                        Ok(request_id) => all.sent(request_id),
+                        Err(error) => all.send_failed(&error),
+                    }
                 }
-                Err(error) => all.send_failed(&error),
+            });
+            if started {
+                // Looked at again when the wait is over, though no message comes.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(bulk_update::WAIT + Duration::from_secs(1))
+                        .await;
+                    this.update(cx, |this, cx| this.update_all_step(cx)).ok();
+                })
+                .detach();
             }
         }
         cx.notify();
     }
 
     pub(super) fn devices_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some((target, _)) = self.devices.pending.remove(request_id) else {
+        let answered = self.devices.update(cx, |devices, _| {
+            let page = &mut devices.page;
+            let (target, _) = page.pending.remove(request_id)?;
+            let in_all =
+                (page.all.as_mut()).is_some_and(|all| all.answered(request_id, result.ok, result.error.as_deref()));
+            if result.ok {
+                page.started.insert(target.machine, target.version);
+            }
+            Some(in_all)
+        });
+        let Some(in_all) = answered else {
             return;
         };
-        let in_all = self
-            .devices
-            .all
-            .as_mut()
-            .is_some_and(|all| all.answered(request_id, result.ok, result.error.as_deref()));
-        let asked = self
-            .update_dialog()
-            .filter(|d| d.request.as_deref() == Some(request_id));
-        if let Some(d) = asked {
-            d.request = None;
+        let asked = self.change_update_dialog(cx, |d| {
+            d.request.take_if(|request| request == request_id)?;
             if !result.ok {
+                let error = result.error.clone();
                 d.error = Some(
-                    result
-                        .error
-                        .clone()
+                    error
                         .unwrap_or_else(|| i18n::text("devices-start-failed").into())
                         .into(),
                 );
-            } else if let Screen::Connected(live) = &mut self.screen {
-                live.dialog = None;
+            }
+            Some(())
+        });
+        if asked.flatten().is_some() {
+            if result.ok {
+                self.overlay.as_mut(cx).dialog = None;
             }
         } else if !result.ok && !in_all && self.devices_open() {
             // Off the screen, as `devices_tick`.
             self.notice = Some(super::failed(&i18n::text("devices-start-failed-why"), result));
-        }
-        if result.ok {
-            self.devices.started.insert(target.machine, target.version);
         }
         self.update_all_step(cx);
         cx.notify();
@@ -714,11 +791,11 @@ const UPDATES_ITEM: usize = 1;
 /// Renaming another device: its name written over, as gasho-web's `RenameDialog`.
 pub(super) fn render_rename(
     d: &DeviceDialog,
-    inputs: &[Entity<TextInput>],
+    name: &Entity<TextInput>,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
-    let ready = rename_ready(d, inputs, cx);
+    let ready = rename_ready(d, name, cx);
     div()
         .flex()
         .flex_col()
@@ -735,11 +812,8 @@ pub(super) fn render_rename(
                 .mt_4()
                 // `disabled:opacity-60`, while the name sent waits.
                 .child(
-                    field_label(i18n::text("common-name")).child(
-                        div()
-                            .when(d.busy, |b| b.opacity(0.6))
-                            .child(inputs[DEVICE_NAME].clone()),
-                    ),
+                    field_label(i18n::text("common-name"))
+                        .child(div().when(d.busy, |b| b.opacity(0.6)).child(name.clone())),
                 ),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -1158,14 +1232,14 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod dialog_tests {
-    use super::cards::app_version;
+    use super::cards::{app_version, render};
     use super::register::{RegisterDialog, RegisterTab};
     use super::*;
     use crate::ui::anim::{Layer, Slots};
     use crate::ui::tests::root_for_test;
     use gasho_gpui::state::{LatestVersions, MachineInfo, UpdateInfo};
 
-    fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
+    pub(super) fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
         DeviceInfo {
             id: id.into(),
             kind: kind.into(),
@@ -1176,29 +1250,44 @@ mod dialog_tests {
         }
     }
 
-    fn dialog(root: &Root) -> Option<&Dialog> {
+    fn dialog<'a>(root: &Root, cx: &'a App) -> Option<&'a Dialog> {
         match &root.screen {
-            Screen::Connected(live) => live.dialog.as_ref(),
+            Screen::Connected(live) => live.dialog(cx),
             _ => None,
         }
     }
 
-    fn open_rename(root: &Root) -> &DeviceDialog {
-        match dialog(root) {
-            Some(Dialog::DeviceRename(d)) => d,
+    fn open_rename<'a>(root: &Root, cx: &'a App) -> &'a DeviceDialog {
+        match dialog(root, cx) {
+            Some(Dialog::DeviceRename(d, _)) => d,
             _ => panic!("the rename dialog must be open"),
         }
     }
 
-    fn open_revoke(root: &Root) -> &DeviceDialog {
-        match dialog(root) {
+    fn open_revoke<'a>(root: &Root, cx: &'a App) -> &'a DeviceDialog {
+        match dialog(root, cx) {
             Some(Dialog::DeviceRevoke(d)) => d,
             _ => panic!("the revoke dialog must be open"),
         }
     }
 
-    fn names(root: &Root) -> Vec<&str> {
-        root.devices.rows.iter().flatten().map(|d| d.name.as_str()).collect()
+    fn names<'a>(root: &Root, cx: &'a App) -> Vec<&'a str> {
+        let rows = page(root, cx).rows.iter().flatten();
+        rows.map(|d| d.name.as_str()).collect()
+    }
+
+    fn page<'a>(root: &Root, cx: &'a App) -> &'a Devices {
+        &root.devices.read(cx).page
+    }
+
+    /// Changes what the screen keeps, as what it waits for does.
+    fn change<R>(root: &Root, cx: &mut Context<Root>, change: impl FnOnce(&mut Devices) -> R) -> R {
+        root.devices.update(cx, |devices, _| change(&mut devices.page))
+    }
+
+    fn write_name(root: &Root, name: &str, cx: &mut Context<Root>) {
+        let field = root.devices.read(cx).name.clone();
+        field.update(cx, |field, cx| field.set_text(name, cx));
     }
 
     /// The devices' screen listing this device and a working server named "build".
@@ -1209,16 +1298,18 @@ mod dialog_tests {
             live.detail = None;
             live.machines.received = true;
         }
-        root.devices.rows = Some(vec![
+        let rows = Some(vec![
             device("dev", "この Mac", "browser", true),
             device("dev2", "build", "machine", false),
         ]);
+        change(&root, cx, |page| page.rows = rows);
         root
     }
 
     /// gasho-hub's answer to the request sent, in place of the one that would come over HTTP.
     fn answer(root: &mut Root, result: Result<DeviceReply, Refusal>, cx: &mut Context<Root>) {
-        assert!(root.devices.http.take().is_some(), "a request must have been sent");
+        let sent = change(root, cx, |page| page.http.take().is_some());
+        assert!(sent, "a request must have been sent");
         root.device_answered(true, result, cx);
     }
 
@@ -1232,7 +1323,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
+                    let _ = render(live, page(root, cx), AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1279,7 +1370,7 @@ mod dialog_tests {
                         unreachable!();
                     };
                     let over = Slots::default();
-                    let _ = render(live, &root.devices, AppUpdate::default(), 800., 800., &over, cx);
+                    let _ = render(live, page(root, cx), AppUpdate::default(), 800., 800., &over, cx);
                     Layer::new(over).laid_out_ids()
                 };
                 let Screen::Connected(live) = &mut root.screen else {
@@ -1305,12 +1396,15 @@ mod dialog_tests {
                 }]);
                 assert!(all.begin_next(&live.machines, Instant::now()).is_some());
                 all.sent("r1".into());
-                root.devices.all = Some(all);
+                change(root, cx, |page| page.all = Some(all));
                 assert_eq!(moving(root, cx), ["devices-summary-busy"]);
 
                 // gasho-hub restarts once it is told to: the run waits until it runs the new version past its trial.
-                let all = root.devices.all.as_mut().expect("the run goes on");
-                assert!(all.answered("r1", true, None));
+                let answered = change(root, cx, |page| {
+                    let all = page.all.as_mut().expect("the run goes on");
+                    all.answered("r1", true, None)
+                });
+                assert!(answered);
                 assert_eq!(moving(root, cx), ["devices-summary-busy"]);
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!();
@@ -1323,8 +1417,11 @@ mod dialog_tests {
                     }),
                     ..Default::default()
                 });
-                let all = root.devices.all.as_mut().expect("the run goes on");
-                all.observe(&live.machines, true, Instant::now());
+                let machines = &live.machines;
+                root.devices.update(cx, |devices, _| {
+                    let all = devices.page.all.as_mut().expect("the run goes on");
+                    all.observe(machines, true, Instant::now());
+                });
                 assert_eq!(moving(root, cx), Vec::<String>::new());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1372,14 +1469,14 @@ mod dialog_tests {
                 };
                 live.machines.list[0].daemon_version = Some("1.5.0".into());
                 root.update_all_step(cx);
-                let all = root.devices.all.as_ref().expect("the run is kept");
+                let all = page(root, cx).all.as_ref().expect("the run is kept");
                 assert_eq!(all.progress(), None, "m2 waits for the connection");
                 assert!(!all.is_finished());
 
                 root.ws_event(ws::Event::Connected, cx);
                 root.ws_event(event(snapshot("1.5.0")), cx);
                 assert_eq!(next()["machine"], "m2");
-                let all = root.devices.all.as_ref().expect("the run goes on");
+                let all = page(root, cx).all.as_ref().expect("the run goes on");
                 assert_eq!(all.progress().map(|p| p.0), Some(2));
                 assert!(all.failures.is_empty());
             });
@@ -1398,7 +1495,8 @@ mod dialog_tests {
                     version: "1.61.0".into(),
                     back: false,
                 };
-                let dialog = |root: &mut Root| root.update_dialog().map(|d| (d.request.clone(), d.error.clone()));
+                let dialog =
+                    |root: &Root, cx: &App| root.update_dialog(cx).map(|d| (d.request.clone(), d.error.clone()));
                 root.open_dialog(
                     Dialog::DeviceUpdate(UpdateDialog {
                         ask: UpdateAsk::One(target.clone()),
@@ -1407,25 +1505,29 @@ mod dialog_tests {
                     }),
                     cx,
                 );
-                assert_eq!(dialog(root), Some((None, None)));
+                assert_eq!(dialog(root, cx), Some((None, None)));
                 // Not connected: it says so in the dialog, which stays open.
                 root.run_device_update(cx);
-                assert_eq!(dialog(root), Some((None, Some(not_connected().into()))));
+                assert_eq!(dialog(root, cx), Some((None, Some(not_connected().into()))));
 
                 // Sent: 「始めています…」 until the answer comes; a refusal shows in the dialog.
-                root.devices.pending.insert("r1".into(), (target.clone(), now_ms()));
-                root.update_dialog().unwrap().request = Some("r1".into());
+                change(root, cx, |page| {
+                    page.pending.insert("r1".into(), (target.clone(), now_ms()))
+                });
+                root.change_update_dialog(cx, |d| d.request = Some("r1".into()))
+                    .unwrap();
                 let refused = CommandResult {
                     error: Some("処理中の命令があります".into()),
                     ..Default::default()
                 };
                 root.devices_result("r1", &refused, cx);
-                assert_eq!(dialog(root), Some((None, Some("処理中の命令があります".into()))));
-                assert!(root.devices.error.is_none(), "said in the dialog, not on the screen");
+                assert_eq!(dialog(root, cx), Some((None, Some("処理中の命令があります".into()))));
+                assert!(page(root, cx).error.is_none(), "said in the dialog, not on the screen");
 
                 // Started: the dialog closes.
-                root.devices.pending.insert("r2".into(), (target, now_ms()));
-                root.update_dialog().unwrap().request = Some("r2".into());
+                change(root, cx, |page| page.pending.insert("r2".into(), (target, now_ms())));
+                root.change_update_dialog(cx, |d| d.request = Some("r2".into()))
+                    .unwrap();
                 root.devices_result(
                     "r2",
                     &CommandResult {
@@ -1434,7 +1536,7 @@ mod dialog_tests {
                     },
                     cx,
                 );
-                assert!(root.update_dialog().is_none());
+                assert!(root.update_dialog(cx).is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1549,73 +1651,74 @@ mod dialog_tests {
                     };
                     let _ = render(
                         live,
-                        &root.devices,
+                        page(root, cx),
                         AppUpdate::default(),
                         800.,
                         800.,
                         &root.parts.root_motion,
                         cx,
                     );
-                    root.devices.redraw_at.get()
+                    page(root, cx).redraw_at.get()
                 };
-                root.devices.rows = Some(vec![DeviceInfo {
+                let rows = Some(vec![DeviceInfo {
                     last_seen_at: Some(now - 30_000.),
                     ..device("dev2", "build", "machine", false)
                 }]);
+                change(root, cx, |page| page.rows = rows);
                 // 「たった今」 until 45 seconds have passed since (gasho-web's `relativeTime`).
                 assert_eq!(drawn(root, cx), now + 15_000.);
-                assert!(!root.devices_tick(now + 14_000.));
-                assert!(root.devices_tick(now + 15_000.));
+                assert!(!root.devices_tick(now + 14_000., cx));
+                assert!(root.devices_tick(now + 15_000., cx));
 
                 // The seconds left of the code of the registration over the screen: drawn again as the next is to be
                 // shown, and once the copy button's check is to go.
-                let register = |root: &mut Root, expires_at: f64, copied_at: Option<f64>| {
+                let register = |root: &mut Root, cx: &mut App, expires_at: f64, copied_at: Option<f64>| {
                     if let Screen::Connected(live) = &mut root.screen {
-                        live.dialog = Some(Dialog::DeviceRegister(RegisterDialog {
-                            tab: RegisterTab::Browser,
-                            code: Some(PairingCode {
-                                code: "ABCD-EFGH".into(),
-                                expires_at,
+                        live.show_dialog(
+                            Dialog::DeviceRegister(RegisterDialog {
+                                tab: RegisterTab::Browser,
+                                code: Some(PairingCode {
+                                    code: "ABCD-EFGH".into(),
+                                    expires_at,
+                                }),
+                                error: None,
+                                copied_at,
                             }),
-                            error: None,
-                            copied_at,
-                        }));
+                            cx,
+                        );
                     }
                 };
-                register(root, now + 10_400., None);
+                register(root, cx, now + 10_400., None);
                 assert_eq!(drawn(root, cx), now + 900.);
-                register(root, now - 1., Some(now - 500.));
+                register(root, cx, now - 1., Some(now - 500.));
                 assert_eq!(drawn(root, cx), now + 1_500.);
-                register(root, now - 1., None);
+                register(root, cx, now - 1., None);
                 assert_eq!(drawn(root, cx), now + 15_000., "nothing more once it has expired");
                 if let Screen::Connected(live) = &mut root.screen {
-                    live.dialog = None;
+                    live.drop_dialog(cx);
                 }
 
                 // An update not started in time is given up, and said to be.
-                root.devices.pending.insert(
-                    "r1".into(),
-                    (
-                        UpdateTarget {
-                            machine: Some("m1".into()),
-                            name: "m1".into(),
-                            version: "1.0.0".into(),
-                            back: false,
-                        },
-                        // Asked 10 seconds ago, so that it is given up before the time shown reads otherwise.
-                        now - 10_000.,
-                    ),
-                );
-                assert!(!root.devices_tick(now + 9_000.));
-                assert!(root.devices_tick(now + 10_000.));
-                assert!(root.devices.pending.is_empty());
+                let target = UpdateTarget {
+                    machine: Some("m1".into()),
+                    name: "m1".into(),
+                    version: "1.0.0".into(),
+                    back: false,
+                };
+                // Asked 10 seconds ago, so that it is given up before the time shown reads otherwise.
+                change(root, cx, |page| {
+                    page.pending.insert("r1".into(), (target, now - 10_000.))
+                });
+                assert!(!root.devices_tick(now + 9_000., cx));
+                assert!(root.devices_tick(now + 10_000., cx));
+                assert!(page(root, cx).pending.is_empty());
                 assert_eq!(root.notice.as_deref(), Some("更新の開始を確認できませんでした。"));
 
                 // Off the screen, nothing it shows is drawn.
                 if let Screen::Connected(live) = &mut root.screen {
                     live.route = Route::Home;
                 }
-                assert!(!root.devices_tick(now + 60_000.));
+                assert!(!root.devices_tick(now + 60_000., cx));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1630,43 +1733,43 @@ mod dialog_tests {
 
                 // Cancelling changes nothing.
                 assert!(root.open_device_rename(&build, cx));
-                let d = open_rename(root);
+                let d = open_rename(root, cx);
                 assert_eq!(target_label(d), "working server「build」");
-                assert_eq!(root.value(DEVICE_NAME, cx), "build");
+                assert_eq!(root.devices.read(cx).name.read(cx).text(), "build");
                 root.close_modal(cx);
-                assert!(dialog(root).is_none());
-                assert!(root.devices.http.is_none());
-                assert_eq!(names(root), ["この Mac", "build"]);
+                assert!(dialog(root, cx).is_none());
+                assert!(page(root, cx).http.is_none());
+                assert_eq!(names(root, cx), ["この Mac", "build"]);
 
                 // The same name, or none, is not sent.
                 assert!(root.open_device_rename(&build, cx));
                 for name in ["build", "   "] {
-                    root.set_value(DEVICE_NAME, name, cx);
+                    write_name(root, name, cx);
                     root.save_device_name(cx);
-                    assert!(!open_rename(root).busy);
-                    assert!(root.devices.http.is_none());
+                    assert!(!open_rename(root, cx).busy);
+                    assert!(page(root, cx).http.is_none());
                 }
 
                 // While the answer is awaited, the dialog cannot be closed.
-                root.set_value(DEVICE_NAME, " ci ", cx);
+                write_name(root, " ci ", cx);
                 root.save_device_name(cx);
-                assert!(open_rename(root).busy);
+                assert!(open_rename(root, cx).busy);
                 root.close_modal(cx);
-                assert!(open_rename(root).busy);
+                assert!(open_rename(root, cx).busy);
 
                 // gasho-hub refuses: the dialog stays, saying why, and the name can be sent again.
                 let refusal = "Gasho サーバーが 400 を返しました: 名前が長すぎます";
                 answer(root, Err(refusal.into()), cx);
-                let d = open_rename(root);
+                let d = open_rename(root, cx);
                 assert!(!d.busy);
                 assert_eq!(d.error.as_ref().map(|e| e.as_ref()), Some(refusal));
-                assert!(root.devices.error.is_none());
-                assert_eq!(names(root), ["この Mac", "build"]);
+                assert!(page(root, cx).error.is_none());
+                assert_eq!(names(root, cx), ["この Mac", "build"]);
                 root.device_name_edited(cx);
-                assert!(open_rename(root).error.is_none());
+                assert!(open_rename(root, cx).error.is_none());
 
                 root.save_device_name(cx);
-                assert!(open_rename(root).busy);
+                assert!(open_rename(root, cx).busy);
                 answer(
                     root,
                     Ok(DeviceReply::Renamed {
@@ -1675,8 +1778,8 @@ mod dialog_tests {
                     }),
                     cx,
                 );
-                assert!(dialog(root).is_none());
-                assert_eq!(names(root), ["この Mac", "ci"]);
+                assert!(dialog(root, cx).is_none());
+                assert_eq!(names(root, cx), ["この Mac", "ci"]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1691,32 +1794,32 @@ mod dialog_tests {
 
                 root.open_device_revoke(&build, cx);
                 assert_eq!(
-                    revoke_title(open_revoke(root)),
+                    revoke_title(open_revoke(root, cx)),
                     "working server「build」の登録を取り消しますか？"
                 );
                 root.close_modal(cx);
-                assert!(dialog(root).is_none());
-                assert!(root.devices.http.is_none());
-                assert_eq!(names(root), ["この Mac", "build"]);
+                assert!(dialog(root, cx).is_none());
+                assert!(page(root, cx).http.is_none());
+                assert_eq!(names(root, cx), ["この Mac", "build"]);
 
                 root.open_device_revoke(&build, cx);
                 root.revoke_device(cx);
-                assert!(open_revoke(root).busy);
+                assert!(open_revoke(root, cx).busy);
                 root.close_modal(cx);
-                assert!(open_revoke(root).busy);
+                assert!(open_revoke(root, cx).busy);
 
                 let refusal = "Gasho サーバーが 403 を返しました: 取り消せません";
                 answer(root, Err(refusal.into()), cx);
-                let d = open_revoke(root);
+                let d = open_revoke(root, cx);
                 assert!(!d.busy);
                 assert_eq!(d.error.as_ref().map(|e| e.as_ref()), Some(refusal));
-                assert_eq!(names(root), ["この Mac", "build"]);
+                assert_eq!(names(root, cx), ["この Mac", "build"]);
 
                 root.revoke_device(cx);
-                assert!(open_revoke(root).error.is_none());
+                assert!(open_revoke(root, cx).error.is_none());
                 answer(root, Ok(DeviceReply::Revoked("dev2".into())), cx);
-                assert!(dialog(root).is_none());
-                assert_eq!(names(root), ["この Mac"]);
+                assert!(dialog(root, cx).is_none());
+                assert_eq!(names(root, cx), ["この Mac"]);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1729,7 +1832,7 @@ mod dialog_tests {
             root.update(cx, |root, cx| {
                 let this = device("dev", "この Mac", "browser", true);
                 root.open_device_revoke(&this, cx);
-                let d = open_revoke(root);
+                let d = open_revoke(root, cx);
                 assert!(d.current);
                 // This app, where gasho-web's says this browser: 「この端末」, as its row's badge.
                 assert_eq!(revoke_title(d), "この端末の登録を取り消しますか？");
@@ -1752,7 +1855,7 @@ mod dialog_tests {
     /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the
     /// working server m1 ("box"), one registered that never connected ("build"), and the browsers alpha (this one),
     /// beta and gamma.
-    fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    pub(super) fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = devices_root(cx);
             if let Screen::Connected(live) = &mut root.screen {
@@ -1777,12 +1880,13 @@ mod dialog_tests {
                 }]
                 .into();
             }
-            root.devices.rows = Some(vec![
+            let rows = Some(vec![
                 device("alpha", "alpha", "browser", true),
                 device("beta", "beta", "browser", false),
                 device("gamma", "gamma", "browser", false),
                 device("build", "build", "machine", false),
             ]);
+            change(&root, cx, |page| page.rows = rows);
             root
         });
         cx.update(|window, _| window.activate_window());
@@ -1791,18 +1895,18 @@ mod dialog_tests {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
-    fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    pub(super) fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     }
 
-    fn registration(root: &Root) -> &RegisterDialog {
-        match dialog(root) {
+    fn registration<'a>(root: &Root, cx: &'a App) -> &'a RegisterDialog {
+        match dialog(root, cx) {
             Some(Dialog::DeviceRegister(d)) => d,
             _ => panic!("the registration must be open"),
         }
@@ -2002,13 +2106,17 @@ mod dialog_tests {
             (
                 "更新を始められませんでした: 処理中の命令があります",
                 |root, cx| {
-                    root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+                    change(root, cx, |page| {
+                        page.pending.insert("r1".into(), (hub_target(), now_ms()))
+                    });
                     root.devices_result("r1", &refused(), cx);
                 },
             ),
-            ("更新の開始を確認できませんでした。", |root, _| {
-                (root.devices.pending).insert("r2".into(), (hub_target(), now_ms() - 20_000.));
-                assert!(root.devices_tick(now_ms()));
+            ("更新の開始を確認できませんでした。", |root, cx| {
+                change(root, cx, |page| {
+                    page.pending.insert("r2".into(), (hub_target(), now_ms() - 20_000.))
+                });
+                assert!(root.devices_tick(now_ms(), cx));
             }),
         ];
         for (why, fail) in failures {
@@ -2016,7 +2124,7 @@ mod dialog_tests {
                 root.notice = None;
                 fail(root, cx);
                 assert_eq!(root.notice.as_deref(), Some(why));
-                assert_eq!(root.devices.error, None, "{why}");
+                assert_eq!(page(root, cx).error, None, "{why}");
             });
             redraw(&root, cx);
             redraw(&root, cx);
@@ -2025,7 +2133,7 @@ mod dialog_tests {
         }
         root.update(cx, |root, cx| {
             root.device_answered(false, Err("読めませんでした".into()), cx);
-            assert_eq!(root.devices.error.as_deref(), Some("読めませんでした"));
+            assert_eq!(page(root, cx).error.as_deref(), Some("読めませんでした"));
         });
         redraw(&root, cx);
         redraw(&root, cx);
@@ -2052,29 +2160,27 @@ mod dialog_tests {
         let opened: [Open; 2] = [Root::open_device_rename, Root::open_device_revoke];
         for open in opened {
             root.update(cx, |root, cx| {
-                let device = root.devices.rows.as_ref().expect("listed")[0].clone();
+                let device = page(root, cx).rows.as_ref().expect("listed")[0].clone();
                 assert!(open(root, &device, cx));
                 root.device_answered(true, Err(Refusal::Gone), cx);
-                assert!(root.device_dialog().is_none());
+                assert!(root.change_device_dialog(cx, |_| ()).is_none());
                 assert_eq!(
                     root.notice.as_deref(),
                     Some("端末が見つかりません。ほかの画面で登録を取り消したかもしれません。")
                 );
-                root.devices.http = None;
-                root.devices.error = None;
+                change(root, cx, |page| (page.http, page.error) = (None, None));
             });
             redraw(&root, cx);
             redraw(&root, cx);
             let action = bounds(cx, "notice-action");
             cx.simulate_click(action.center(), gpui::Modifiers::none());
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 assert_eq!(root.notice, None);
                 // Asked, or already answered that nothing is there to ask.
-                assert!(root.devices.http.is_some() || root.devices.error.is_some());
+                assert!(page(root, cx).http.is_some() || page(root, cx).error.is_some());
             });
-            root.update(cx, |root, _| {
-                root.devices.http = None;
-                root.devices.error = None;
+            root.update(cx, |root, cx| {
+                change(root, cx, |page| (page.http, page.error) = (None, None));
             });
         }
         // Another notice has only its ×.
@@ -2123,7 +2229,7 @@ mod dialog_tests {
     fn leaving_the_screen_forgets_what_update_all_could_not_do(app: &mut gpui::TestAppContext) {
         let (root, cx) = screen(app);
         offer_updates(&root, cx, 1000.);
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("connected")
             };
@@ -2132,8 +2238,10 @@ mod dialog_tests {
             all.send_failed("つながっていません");
             assert!(all.begin_next(&live.machines, Instant::now()).is_some());
             all.sent("r1".into());
-            root.devices.all = Some(all);
-            root.devices.pending.insert("r1".into(), (hub_target(), now_ms()));
+            change(root, cx, |page| {
+                page.all = Some(all);
+                page.pending.insert("r1".into(), (hub_target(), now_ms()));
+            });
         });
         redraw(&root, cx);
         redraw(&root, cx);
@@ -2144,7 +2252,7 @@ mod dialog_tests {
             assert_eq!(root.notice, None);
             root.go(Route::Devices, cx);
             // Its list is not read again here.
-            root.devices.http = None;
+            change(root, cx, |page| page.http = None);
         });
         redraw(&root, cx);
         redraw(&root, cx);
@@ -2205,15 +2313,18 @@ mod dialog_tests {
         let (root, cx) = screen(app);
         for width in [560., 1600.] {
             offer_updates(&root, cx, width);
-            let changes = root.read_with(cx, |root, cx| root.devices.stops.get("changes", cx));
+            let changes = root.read_with(cx, |root, cx| page(root, cx).stops.get("changes", cx));
             cx.update(|window, cx| window.focus(&changes, cx));
             let mut gone = vec!["changes".to_owned()];
             for _ in 0..2 {
                 cx.simulate_keystrokes("tab");
                 redraw(&root, cx);
-                gone.extend(
-                    cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string())),
-                );
+                gone.extend(cx.update(|window, cx| {
+                    page(root.read(cx), cx)
+                        .stops
+                        .focused_id(window)
+                        .map(|id| id.to_string())
+                }));
             }
             assert_eq!(gone, ["changes", "update-all", "latest"], "{width}px wide");
         }
@@ -2241,11 +2352,11 @@ mod dialog_tests {
         let plus = bounds(cx, "devices-register-browser");
         cx.simulate_click(plus.center(), gpui::Modifiers::none());
         assert_eq!(
-            root.read_with(cx, |root, _| registration(root).tab),
+            root.read_with(cx, |root, cx| registration(root, cx).tab),
             RegisterTab::Browser
         );
         root.update(cx, |root, cx| root.close_modal(cx));
-        root.update(cx, |root, _| root.devices.http = None);
+        root.update(cx, |root, cx| change(root, cx, |page| page.http = None));
         redraw(&root, cx);
 
         cx.update(|window, cx| {
@@ -2254,7 +2365,7 @@ mod dialog_tests {
             })
         });
         root.update(cx, |root, cx| {
-            let d = registration(root);
+            let d = registration(root, cx);
             assert_eq!((d.tab, d.code.as_ref()), (RegisterTab::Machine, None));
             let code = PairingCode {
                 code: "ABCD-EFGH".into(),
@@ -2264,12 +2375,12 @@ mod dialog_tests {
         });
         redraw(&root, cx);
         redraw(&root, cx);
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert_eq!(
-                registration(root).code.as_ref().map(|c| c.code.as_str()),
+                registration(root, cx).code.as_ref().map(|c| c.code.as_str()),
                 Some("ABCD-EFGH")
             );
-            assert!(root.devices.http.is_none(), "no other code is asked for");
+            assert!(page(root, cx).http.is_none(), "no other code is asked for");
         });
         assert!(cx.debug_bounds("register-left").is_some());
 
@@ -2282,9 +2393,9 @@ mod dialog_tests {
         );
         assert!(cx.debug_bounds("register-copy-check").is_some());
         let copied = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext, ago: f64| {
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 if let Screen::Connected(live) = &mut root.screen
-                    && let Some(Dialog::DeviceRegister(d)) = &mut live.dialog
+                    && let Some(Dialog::DeviceRegister(d)) = &mut live.overlay.as_mut(cx).dialog
                 {
                     d.copied_at = Some(now_ms() - ago);
                 }
@@ -2334,7 +2445,7 @@ mod dialog_tests {
         cx.simulate_keystrokes("left");
         redraw(&root, cx);
         assert_eq!(
-            root.read_with(cx, |root, _| registration(root).tab),
+            root.read_with(cx, |root, cx| registration(root, cx).tab),
             RegisterTab::Browser
         );
         assert!(has_focus(&root, cx, Control::RegisterTab));
@@ -2345,7 +2456,7 @@ mod dialog_tests {
         cx.simulate_keystrokes("shift-tab right");
         redraw(&root, cx);
         assert_eq!(
-            root.read_with(cx, |root, _| registration(root).tab),
+            root.read_with(cx, |root, cx| registration(root, cx).tab),
             RegisterTab::Machine
         );
         assert_eq!(bounds(cx, "register-tab-machine").size.height, px(32.));
@@ -2357,9 +2468,14 @@ mod dialog_tests {
     fn tab_goes_through_the_cards_and_their_menus_ask_by_the_keys(app: &mut gpui::TestAppContext) {
         let (root, cx) = screen(app);
         let on = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| root.read(cx).devices.stops.focused_id(window).map(|id| id.to_string()))
+            cx.update(|window, cx| {
+                page(root.read(cx), cx)
+                    .stops
+                    .focused_id(window)
+                    .map(|id| id.to_string())
+            })
         };
-        let plus = root.read_with(cx, |root, cx| root.devices.stops.get("register-machine", cx));
+        let plus = root.read_with(cx, |root, cx| page(root, cx).stops.get("register-machine", cx));
         cx.update(|window, cx| window.focus(&plus, cx));
         let mut gone = vec!["register-machine".to_owned()];
         for _ in 0..6 {
@@ -2381,7 +2497,7 @@ mod dialog_tests {
             ],
             "now on {described}"
         );
-        let beta = root.read_with(cx, |root, cx| root.devices.stops.get("menu-beta", cx));
+        let beta = root.read_with(cx, |root, cx| page(root, cx).stops.get("menu-beta", cx));
         cx.update(|window, cx| window.focus(&beta, cx));
         cx.simulate_keystrokes("enter");
         cx.simulate_event(gpui::KeyUpEvent {
@@ -2391,10 +2507,10 @@ mod dialog_tests {
         assert!(root.read_with(cx, |root, _| root.menu.is_some()), "the 「…」 is open");
         cx.simulate_keystrokes("down down enter");
         redraw(&root, cx);
-        assert_eq!(root.read_with(cx, |root, _| open_revoke(root).id.clone()), "beta");
+        assert_eq!(root.read_with(cx, |root, cx| open_revoke(root, cx).id.clone()), "beta");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
-        assert!(root.read_with(cx, |root, _| dialog(root).is_none()));
+        assert!(root.read_with(cx, |root, cx| dialog(root, cx).is_none()));
         assert_eq!(on(&root, cx).as_deref(), Some("menu-beta"));
     }
 
@@ -2471,24 +2587,27 @@ mod dialog_tests {
             assert!(root.open_device_rename(&device("dev2", "build", "machine", false), cx));
         });
         redraw(&root, cx);
-        let field = root.read_with(cx, |root, _| root.inputs[DEVICE_NAME].clone());
+        let field = root.read_with(cx, |root, cx| root.devices.read(cx).name.clone());
         let waits = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.is_read_only());
         let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
         let tab_stop = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
                 let stops = root.dialog_stops(cx).expect("the dialog's stops");
-                stops.contains(&(Stop::Field(DEVICE_NAME), true))
+                stops.contains(&(Stop::DeviceName, true))
             })
         };
         cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
         root.update(cx, |root, cx| {
-            root.set_value(DEVICE_NAME, "ci", cx);
+            write_name(root, "ci", cx);
             root.save_device_name(cx);
             // Answered below, in place of gasho-hub.
-            assert!(root.devices.http.take().is_some(), "a request must have been sent");
+            let sent = change(root, cx, |page| page.http.take().is_some());
+            assert!(sent, "a request must have been sent");
         });
         redraw(&root, cx);
-        root.read_with(cx, |root, _| assert!(open_rename(root).busy, "it waits for gasho-hub"));
+        root.read_with(cx, |root, cx| {
+            assert!(open_rename(root, cx).busy, "it waits for gasho-hub")
+        });
         assert!(waits(cx), "nothing is typed in it");
         assert!(!focused(cx), "it lets the focus go");
         assert!(!tab_stop(cx), "Tab passes it over");

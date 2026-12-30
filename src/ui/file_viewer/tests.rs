@@ -1786,6 +1786,7 @@ mod pages {
 #[cfg(target_os = "linux")]
 pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1796,12 +1797,13 @@ pub(in crate::ui) mod window {
     use gpui::{
         Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
         MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
+    use super::super::super::media_tests::freed_since;
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
@@ -1812,7 +1814,7 @@ pub(in crate::ui) mod window {
     use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::formats::Contents;
     use super::super::output::DEVICE;
     use super::super::playback::{Shared, lock};
@@ -1833,7 +1835,18 @@ pub(in crate::ui) mod window {
     /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
     /// others, as an older gasho-daemon does.
     fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::ZERO, files)
+    }
+
+    /// [`hub`], each of whose answers comes well after the window has nothing left to do: what is read of the window
+    /// before the answer came is seen to be.
+    fn slow_hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::from_millis(100), files)
+    }
+
+    fn hub_that_takes(time: Duration, files: &'static [(&'static str, &'static str)]) -> Server {
         Server::start(move |request| {
+            std::thread::sleep(time);
             match files.iter().find(|(name, _)| {
                 request.path.starts_with("/media/m1/s1?path=")
                     && request.path.trim_end_matches("&download=1").ends_with(name)
@@ -1880,7 +1893,7 @@ pub(in crate::ui) mod window {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = url;
+            root.connection.move_for_test(url);
             live.machines.list = vec![machine(true)].into();
             root
         });
@@ -1906,6 +1919,15 @@ pub(in crate::ui) mod window {
 
     pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
         run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// The file being saved is told to go to `to`, and is there or is said not to be.
+    fn save_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: PathBuf) {
+        cx.simulate_new_path_selection(move |_| Some(to));
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().saving_file.is_none())
+        });
+        redraw(root, cx);
     }
 
     /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
@@ -2154,7 +2176,7 @@ pub(in crate::ui) mod window {
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
-        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -2170,8 +2192,7 @@ pub(in crate::ui) mod window {
         assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
-        cx.simulate_new_path_selection(|_| Some(saved.clone()));
-        redraw(&root, cx);
+        save_to(&root, cx, saved.clone());
         let said = format!("保存しました: {}", saved.display());
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(said.as_str()));
@@ -2187,6 +2208,11 @@ pub(in crate::ui) mod window {
             root.open_viewed_file_elsewhere(cx);
             root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
         });
+        // The Viewer of a.zip, which `redraw` would wait for, is gone.
+        run_until(cx, |cx| {
+            cx.opened_path()
+                .is_some_and(|file| file.file_name().unwrap() == "a.zip")
+        });
         redraw(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2198,15 +2224,14 @@ pub(in crate::ui) mod window {
     // One hid the other, and what the conversation says of anything else took their place.
     #[test]
     fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
-        let hub = hub(&[("a.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-save");
         let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
-        redraw(&root, cx);
+        save_to(&root, cx, nowhere.join("a.zip"));
         let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
         let failed = outcome(error.expect("there is no such folder").to_string());
         assert!(drawn(cx, failed), "{failed}");
@@ -2242,10 +2267,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
         // Kept down, it is told of on X11 as pressed again.
@@ -2544,10 +2566,10 @@ pub(in crate::ui) mod window {
         let palette = |cx: &mut VisualTestContext| {
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
@@ -2564,9 +2586,8 @@ pub(in crate::ui) mod window {
 
         click(&root, cx, "file-viewer-text");
         palette(cx);
-        let focused = |root: &Root, window: &Window| text_focused(root, window);
         assert!(
-            cx.update(|window, cx| focused(root.read(cx), window)),
+            cx.update(|window, cx| text_focused(root.read(cx), window, cx)),
             "the text pressed"
         );
         cx.simulate_keystrokes("escape");
@@ -2589,7 +2610,7 @@ pub(in crate::ui) mod window {
         let beside = point(palette.left() - px(20.), palette.center().y);
         cx.simulate_click(beside, Modifiers::none());
         settle(&root, cx);
-        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
         assert_eq!(at(&root, cx), "viewer:close");
         let ringed = cx.update(|window, cx| {
             let focus = window.focused(cx).expect("the button has the focus");
@@ -3550,16 +3571,18 @@ pub(in crate::ui) mod window {
                 let detail = root.detail_ref().unwrap();
                 (
                     detail.attached.as_ref().map(|image| image.name.clone()),
-                    detail.media.len(),
+                    detail.media.asked().len(),
                 )
             })
         };
         click(&root, cx, "file-viewer-entry shot.png");
         assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
         assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(freed_since(), []);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert_eq!(freed_since().len(), 1);
         assert!(drawn(cx, "file-viewer-archive"), "the list is back");
 
         click(&root, cx, "file-viewer-entry notes.txt");
@@ -3661,10 +3684,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         click(&root, cx, "attachment-chip");
         assert_eq!(at(&root, cx), "the window's");
@@ -4056,7 +4076,9 @@ pub(in crate::ui) mod window {
                 "{image}"
             );
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
-            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.detail_ref().unwrap().media.asked().len(), 0)
+            });
             click(&root, cx, "file-viewer-close");
         }
     }
@@ -4418,8 +4440,10 @@ pub(in crate::ui) mod window {
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
         // Once a mail is written in it, as a save leaves it, it can be opened.
         root.update(cx, |root, cx| {
-            root.files.file.as_mut().expect("a file").text = Some("From".into());
-            root.files.shown = Some(Shown::new("From"));
+            root.dock.update(cx, |dock, _| {
+                dock.files.file.as_mut().expect("a file").text = Some("From".into());
+                dock.files.shown = Some(Shown::new("From"));
+            });
             cx.notify();
         });
         redraw(&root, cx);
@@ -4665,7 +4689,7 @@ pub(in crate::ui) mod window {
         for wrap in [false, true] {
             let mut app = TestAppContext::single();
             let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
-            root.update(cx, |root, _| root.files.wrap = wrap);
+            root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = wrap));
             redraw(&root, cx);
             let (_, end) = list_scrolled(&root, cx);
             assert!(end > px(1000.), "{end:?}");
@@ -4905,7 +4929,7 @@ pub(in crate::ui) mod window {
         cx.simulate_keystrokes("pagedown pagedown down");
         redraw(&root, cx);
         let row = 1 + root.read_with(cx, |root, cx| {
-            root.viewed_table().expect("the table is read").read(cx).place().0.0
+            root.viewed_table(cx).expect("the table is read").read(cx).place().0.0
         });
         assert!((20..200).contains(&row), "two pages down: {row}");
         for shown in ["cell", "picked"] {
@@ -4917,10 +4941,11 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
-        let place =
-            |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.viewed_table().unwrap().read(cx).place().1);
+        let place = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
+        };
         let before = place(cx);
         assert!(before.y < px(-24. * 50_000.), "{before:?}");
         for _ in 0..40 {
@@ -5392,10 +5417,7 @@ pub(in crate::ui) mod window {
         READER.set(Some(no_text));
         let (root, cx) = session(app, true, json!([]), json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         (root, cx)
     }
@@ -5827,7 +5849,7 @@ pub(in crate::ui) mod window {
         let hub = Server::start(|_| reply(200, &"a,b\n".repeat(300_000)));
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
-        root.update(cx, |root, _| root.files.source = true);
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
         sent(&root, cx, "/repo/a.csv");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "file-viewer-table"));
@@ -6089,10 +6111,10 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = hub.url.clone();
             // On its pages, a question's card over the message box takes the keys.
             live.detail.as_mut().unwrap().transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
@@ -6270,7 +6292,9 @@ pub(in crate::ui) mod window {
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
         }
         let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| (root.files.source, root.files.wrap))
+            root.read_with(cx, |root, cx| {
+                (root.dock.read(cx).files.source, root.dock.read(cx).files.wrap)
+            })
         };
         let before = shown(&root, cx);
         assert!(!before.0, "its Markdown is drawn");
@@ -6415,7 +6439,7 @@ pub(in crate::ui) mod window {
                 "a key" => cx.simulate_keystrokes("down"),
                 // It changes what is in the field with no key told of.
                 "an IME" => cx.update(|window, cx| {
-                    let field = root.read(cx).inputs[INPUT].clone();
+                    let field = root.read(cx).message_box(cx);
                     field.update(cx, |field, cx| {
                         field.replace_text_in_range(None, "書きかけ", window, cx)
                     });
@@ -6423,7 +6447,7 @@ pub(in crate::ui) mod window {
                 "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
                 "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
                 "files over the window" => cx.simulate_event(over()),
-                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+                _ => root.update(cx, |root, cx| root.sidebar_view.as_mut(cx).filter_open = true),
             }
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "{to}");
@@ -6600,7 +6624,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });
@@ -6836,20 +6860,18 @@ pub(in crate::ui) mod window {
 
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             READER.set(Some(|| drawer("keys", 1, 0)));
             let text = format!("見て\n@{ATTACHED}a.PDF");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
             let mut app = TestAppContext::single();
             let (root, cx) = session(&mut app, true, entries, json!([]));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.connected.server = hub.url.clone();
+                root.connection.move_for_test(hub.url.clone());
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-zoom 100%"));
             assert_eq!(at(&root, cx), "viewer:close");
@@ -6966,7 +6988,7 @@ pub(in crate::ui) mod window {
                 cx.notify();
             }
 
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
@@ -6983,6 +7005,7 @@ pub(in crate::ui) mod window {
             cx.update(|window, _| window.activate_window());
             tab_until(&root, cx, |at| at == "files:panel-file-viewer");
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
@@ -6995,7 +7018,7 @@ pub(in crate::ui) mod window {
                 root.edit_panel_file(cx);
             });
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(root.read_with(cx, |root, cx| root.panel_file_input(cx).is_some()));
             assert!(!drawn(cx, "file-viewer"));
         }
 

@@ -39,7 +39,7 @@ fn window(app: &mut TestAppContext, server: Value, defaults: bool) -> (Entity<Ro
         live.machines.server = Some(serde_json::from_value(server).unwrap());
         live.machines.list = serde_json::from_value(json!([machine])).unwrap();
         root.go(Route::Settings, cx);
-        root.settings.nav.show(Category::Orchestration);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
         root
     });
     cx.update(|_, cx| set_motion_reduced(cx, true));
@@ -123,7 +123,7 @@ mod canary {
     /// What is in the category is pressed, scrolled to first: the settings are not as high as all it holds.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
         let bounds = place(cx, selector);
-        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        root.update(cx, |root, cx| reveal(bounds, [&root.settings_page(cx).scroll]));
         settle(root, cx);
         press_in_view(root, cx, selector);
     }
@@ -188,7 +188,7 @@ mod canary {
 
     fn type_in(root: &Entity<Root>, cx: &mut VisualTestContext, field: usize, text: &str) {
         root.update(cx, |root, cx| {
-            let field = (root.settings.orchestration.fields().nth(field)).expect("a field to type in");
+            let field = (root.settings_page(cx).orchestration.fields().nth(field)).expect("a field to type in");
             field.clone().update(cx, |field, cx| field.set_text(text, cx));
         });
         settle(root, cx);
@@ -481,8 +481,8 @@ mod canary {
         let sent = next();
         answer(&root, cx, &sent, json!({"ok": false, "error": "役割が多すぎます。"}));
         let error = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
-                root.settings
+            root.read_with(cx, |root, cx| {
+                root.settings_page(cx)
                     .orchestration
                     .error
                     .clone()
@@ -500,7 +500,7 @@ mod canary {
 
         // The connection goes before the answer, and what is changed without one is not sent.
         root.update(cx, |root, cx| {
-            root.settings.connection_lost();
+            root.change_settings(cx, |settings| settings.connection_lost());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
@@ -733,14 +733,22 @@ mod canary {
             settle(&root, cx);
         };
         let focused = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(String::from))
+            cx.update(|window, cx| {
+                root.read(cx)
+                    .settings_page(cx)
+                    .stops
+                    .focused_id(window)
+                    .map(String::from)
+            })
         };
         for (opens, form) in [
             ("orchestration-new-role", "orchestration-new-role-add"),
             ("orchestration-edit-claude//opus", "orchestration-model-save"),
         ] {
             press(&root, cx, opens);
-            let field = root.read_with(cx, |root, _| root.settings.orchestration.fields().next().cloned());
+            let field = root.read_with(cx, |root, cx| {
+                root.settings_page(cx).orchestration.fields().next().cloned()
+            });
             let field = field.expect("a field");
             cx.update(|window, cx| {
                 field.update(cx, |field, cx| {
@@ -780,8 +788,8 @@ mod canary {
         // From the role's name, not round to it: the search field on the way says its Tab as an event, which the tests'
         // window does not hear.
         cx.update(|window, cx| {
-            let name =
-                (root.read(cx).settings.orchestration.fields().next()).map(|name| name.read(cx).focus_handle(cx));
+            let name = (root.read(cx).settings_page(cx).orchestration.fields().next())
+                .map(|name| name.read(cx).focus_handle(cx));
             window.focus(&name.expect("the role's name"), cx);
         });
         redraw(&root, cx);
@@ -790,7 +798,7 @@ mod canary {
                 cx.simulate_keystrokes("tab");
                 redraw(&root, cx);
                 cx.update(|window, cx| {
-                    let mut fields = root.read(cx).settings.orchestration.fields();
+                    let mut fields = root.read(cx).settings_page(cx).orchestration.fields();
                     fields.position(|field| field.read(cx).focus_handle(cx).is_focused(window))
                 })
             })
@@ -817,7 +825,7 @@ mod canary {
         });
         root.update(cx, |root, cx| {
             root.go(Route::Settings, cx);
-            root.settings.nav.show(Category::Orchestration);
+            root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
         });
         settle(&root, cx);
         press(&root, cx, "orchestration-new-role");
@@ -825,7 +833,12 @@ mod canary {
         cx.simulate_input("翻訳");
         settle(&root, cx);
         let written = root.read_with(cx, |root, cx| {
-            let name = root.settings.orchestration.fields().next().expect("the role's name");
+            let name = root
+                .settings_page(cx)
+                .orchestration
+                .fields()
+                .next()
+                .expect("the role's name");
             name.read(cx).text().to_owned()
         });
         assert_eq!(written, "翻訳");
@@ -847,7 +860,7 @@ mod canary {
             press(&root, cx, opens);
         }
         cx.update(|window, cx| {
-            let settings = &root.read(cx).settings;
+            let settings = root.read(cx).settings_page(cx);
             settings.scroll.set_offset(Point::default());
             let first = settings.stops.get("orchestration-commander", cx);
             window.focus(&first, cx);
@@ -865,7 +878,7 @@ mod canary {
             redraw(&root, cx);
             redraw(&root, cx);
             let at = cx.update(|window, cx| {
-                let settings = &root.read(cx).settings;
+                let settings = root.read(cx).settings_page(cx);
                 let field = (settings.orchestration.fields())
                     .position(|field| field.read(cx).focus_handle(cx).is_focused(window));
                 (field.map(|i| fields[i].to_owned())).or_else(|| settings.stops.focused_id(window).map(String::from))
@@ -902,7 +915,7 @@ mod canary {
             assert!(!drawn(cx, "settings-modal"), "after {after}");
             root.update(cx, |root, cx| {
                 root.go(Route::Settings, cx);
-                root.settings.nav.show(Category::Orchestration);
+                root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
             });
             settle(&root, cx);
         };

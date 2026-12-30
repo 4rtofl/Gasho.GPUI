@@ -28,9 +28,12 @@ use super::*;
 mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod lost_tests;
+mod page;
 mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
-pub(super) use view::render;
+pub(super) use view::JustChatView;
 
 #[derive(Default)]
 pub(super) struct ChatPage {
@@ -97,6 +100,32 @@ enum Page {
 enum Outbound {
     Plugin(PluginCall),
     Session(ClientToHub),
+}
+
+/// What an answer leaves to be asked for next.
+enum Then {
+    Launch(Key, Chat),
+    Attach(Key, String),
+    Remove(Key),
+}
+
+/// What [`Root::chat_sync`] does for the page, once the lists are asked for.
+enum Step {
+    /// Nothing, until what is waited for comes.
+    Wait,
+    /// The page as it is now, drawn again.
+    Draw,
+    Select(Key),
+    /// No conversation shows.
+    Hide,
+    /// The conversation of the session `id`: `open`, unless it is open already; `attach`, to be kept with the chat.
+    Show {
+        key: Key,
+        id: String,
+        open: bool,
+        attach: bool,
+    },
+    Resume(Key, String),
 }
 
 enum Operation {
@@ -214,11 +243,6 @@ impl ChatPage {
         self.calls.connection_lost();
     }
 
-    pub(super) fn conversation_visible(&self, live: &Live) -> bool {
-        JUST_CHAT.installed(&live.machines.plugins).is_some()
-            && live.open_session().is_some_and(|(m, s)| m.connected && s.managed)
-    }
-
     fn selected(&self) -> Option<&Key> {
         match &self.page {
             Page::Chat(key) => Some(key),
@@ -242,10 +266,198 @@ impl ChatPage {
         }
     }
 
+    /// The answer `result` to the request `id`, which asked for `operation`.
+    fn answered(
+        &mut self,
+        id: &str,
+        operation: Operation,
+        result: Result<Value, String>,
+        now: Instant,
+    ) -> Option<Then> {
+        match operation {
+            Operation::List(machine) => {
+                let list = decode::<ChatList>(result).map(|list| list.chats);
+                self.lists.insert(machine, list);
+            }
+            // Made, its session starts at once, as the first screen waits.
+            Operation::Create(machine) => match decode::<Chat>(result) {
+                Ok(chat) => {
+                    let key = Key::new(&machine, &chat.id);
+                    self.put(&machine, chat.clone());
+                    if let Some(starting) = self.starting.as_mut().filter(|s| s.request == id) {
+                        starting.chat = Some(key.clone());
+                    }
+                    return Some(Then::Launch(key, chat));
+                }
+                Err(error) => {
+                    if self.starting.take_if(|s| s.request == id).is_some() {
+                        self.error = Some(error);
+                    }
+                }
+            },
+            Operation::Open(key) => match decode::<Chat>(result) {
+                Ok(chat) => self.put(&key.machine, chat),
+                // Its session came to be listed meanwhile: its conversation shows already.
+                Err(_) if *self.phase(&key) == Phase::Open => {}
+                Err(error) => self.opened(&key).conversation.phase = Phase::OpenFailed(Some(error)),
+            },
+            Operation::Launch(key) => return self.session_started(key, Given::Launched, result, now),
+            Operation::Resume(key) => return self.session_started(key, Given::Resumed, result, now),
+            Operation::Attach(key, session_id) => {
+                self.open_started(&key);
+                match decode::<Chat>(result) {
+                    Ok(chat) => {
+                        self.unattached.remove(&key);
+                        self.put(&key.machine, chat);
+                    }
+                    Err(error) => {
+                        let opened = self.opened(&key);
+                        let not_kept = match opened.given {
+                            Given::Launched => "chat-launched-not-kept",
+                            Given::Resumed => "chat-resumed-not-kept",
+                            Given::Renewed => "chat-session-not-kept",
+                        };
+                        opened.error = Some(i18n::text_with(not_kept, [("error", error.into())]));
+                        self.unattached.insert(key, session_id);
+                    }
+                }
+            }
+            Operation::Rename(key) => match decode::<Chat>(result) {
+                Ok(chat) => {
+                    if self.selected() == Some(&key) {
+                        self.editing = false;
+                    }
+                    self.put(&key.machine, chat);
+                }
+                Err(error) => self.opened(&key).error = Some(error),
+            },
+            Operation::End(key) => match result {
+                Ok(_) => {
+                    let ended = i18n::text("chat-session-ended").into();
+                    self.opened(&key).conversation.phase = Phase::OpenFailed(Some(ended));
+                    return Some(Then::Remove(key));
+                }
+                Err(error) => {
+                    let why = i18n::text_with("chat-session-not-ended", [("error", error.into())]);
+                    self.not_removed(&key, why);
+                }
+            },
+            Operation::Remove(key) => match result {
+                Ok(_) => {
+                    if let Some(Ok(chats)) = self.lists.get_mut(&key.machine) {
+                        chats.retain(|chat| chat.id != key.chat);
+                    }
+                    self.start_errors.remove(&key);
+                    self.unattached.remove(&key);
+                    self.chats.remove(&key);
+                    if self.selected() == Some(&key) {
+                        self.select(Page::Latest);
+                    }
+                }
+                Err(error) => self.not_removed(&key, error),
+            },
+        }
+        None
+    }
+
+    /// The chat's session started (`given`: launched or resumed), or could not.
+    fn session_started(&mut self, key: Key, given: Given, result: Result<Value, String>, now: Instant) -> Option<Then> {
+        let started = result.and_then(|value| {
+            value
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| i18n::text("chat-no-session-id").into())
+        });
+        match started {
+            Ok(session_id) => {
+                self.start_errors.remove(&key);
+                self.fresh
+                    .insert((key.machine.clone(), session_id.clone()), now + FRESH_FOR);
+                let opened = self.opened(&key);
+                opened.conversation.started(Ok(()), now);
+                opened.given = given;
+                Some(Then::Attach(key, session_id))
+            }
+            Err(error) => {
+                self.open_started(&key);
+                self.opened(&key).conversation.started(Err(error.clone()), now);
+                if matches!(given, Given::Launched) {
+                    self.start_errors.insert(key, error);
+                }
+                None
+            }
+        }
+    }
+
+    /// What the page does next, once every list it is made of is asked for.
+    fn step(&mut self, live: &Live, now: Instant) -> Step {
+        if self.page == Page::Latest && self.starting.is_none() {
+            let read = |id: &String| self.lists.contains_key(id) && !self.listing(id);
+            if !self.requested.iter().all(read) {
+                return Step::Wait;
+            }
+            if let Some((machine, chat, _)) = listed(live, self).first() {
+                return Step::Select(Key::new(&machine.id, &chat.id));
+            }
+        }
+        let Some(key) = self.selected().cloned() else {
+            return Step::Hide;
+        };
+        let Some(chat) = self.chat(&key).cloned() else {
+            return Step::Hide;
+        };
+        let Some(machine) = machine(live, &key.machine) else {
+            return Step::Hide;
+        };
+        let current = chat_session(live, self, &key, &chat).map(|s| s.session_id.clone());
+        let busy = self.busy(&key);
+        let starts = (self.pending.values())
+            .any(|o| matches!(o, Operation::Launch(chat) | Operation::Resume(chat) if *chat == key));
+        // One listed shows without waiting for the chat to be read. One that is not may have another id in what is read.
+        if starts || (current.is_none() && (busy || self.listing(&key.machine))) {
+            return Step::Wait;
+        }
+        self.fresh.retain(|_, until| *until > now);
+        if current.is_none()
+            && let Some(id) = self.unattached.get(&key).or(chat.session_id.as_ref())
+            && self.fresh.contains_key(&(key.machine.clone(), id.clone()))
+        {
+            return Step::Wait;
+        }
+        let unattached = self.unattached.contains_key(&key);
+        if current.is_none() && unattached {
+            return Step::Hide;
+        }
+        let opened = self.opened(&key);
+        match (opened.conversation).next(&chat, machine.connected, current.is_some(), now) {
+            Next::Show => {
+                let Some(id) = current else { return Step::Draw };
+                let attach = !busy && chat.session_id.as_deref() != Some(&id) && !unattached;
+                if attach {
+                    opened.given = Given::Renewed;
+                }
+                let open = live
+                    .detail
+                    .as_ref()
+                    .is_none_or(|d| !d.transcript.is_for(&key.machine, &id));
+                Step::Show { key, id, open, attach }
+            }
+            Next::Resume(id) => Step::Resume(key, id.to_owned()),
+            Next::Launch | Next::Hold | Next::Waiting | Next::Offline => Step::Hide,
+        }
+    }
+
     /// Whether the right shows the first screen of a new chat: asked for, or while no chat is open.
     fn on_first_screen(&self) -> bool {
         matches!(self.page, Page::New | Page::Latest | Page::List)
     }
+}
+
+/// Whether the page shows a conversation with its message box.
+pub(super) fn conversation_visible(live: &Live) -> bool {
+    JUST_CHAT.installed(&live.machines.plugins).is_some()
+        && live.open_session().is_some_and(|(m, s)| m.connected && s.managed)
 }
 
 fn machine<'a>(live: &'a Live, id: &str) -> Option<&'a MachineInfo> {
@@ -344,9 +556,8 @@ fn session<'a>(machine: &'a MachineInfo, id: Option<&str>) -> Option<&'a Session
         .or_else(|| chats().find(|s| s.previous_session_ids.iter().any(|old| old == id)))
 }
 
-fn chat_session<'a>(live: &'a Live, key: &Key, chat: &Chat) -> Option<&'a SessionInfo> {
-    let id = live
-        .chat
+fn chat_session<'a>(live: &'a Live, page: &ChatPage, key: &Key, chat: &Chat) -> Option<&'a SessionInfo> {
+    let id = page
         .unattached
         .get(key)
         .map(String::as_str)
@@ -370,13 +581,13 @@ fn last_used(chat: &Chat, session: Option<&SessionInfo>) -> f64 {
     })
 }
 
-fn listed(live: &Live) -> Vec<(&MachineInfo, &Chat, Option<&SessionInfo>)> {
+fn listed<'a>(live: &'a Live, page: &'a ChatPage) -> Vec<(&'a MachineInfo, &'a Chat, Option<&'a SessionInfo>)> {
     let mut chats = Vec::new();
     for machine in live.machines.list.iter().filter(|m| source_problem(live, m).is_none()) {
-        if let Some(Ok(list)) = live.chat.lists.get(&machine.id) {
+        if let Some(Ok(list)) = page.lists.get(&machine.id) {
             chats.extend(list.iter().map(|chat| {
                 let key = Key::new(&machine.id, &chat.id);
-                (machine, chat, chat_session(live, &key, chat))
+                (machine, chat, chat_session(live, page, &key, chat))
             }));
         }
     }
@@ -421,43 +632,68 @@ impl Root {
         }
     }
 
+    /// What the page keeps.
+    pub(super) fn chat_page_kept<'a>(&self, cx: &'a App) -> &'a ChatPage {
+        &self.just_chat.read(cx).page
+    }
+
+    /// The window's state and what the page keeps; none while not connected.
+    fn chat_shown<'a>(&'a self, cx: &'a App) -> Option<(&'a Live, &'a ChatPage)> {
+        match &self.screen {
+            Screen::Connected(live) => Some((live, self.chat_page_kept(cx))),
+            _ => None,
+        }
+    }
+
+    /// `change` of what the page keeps, with the window's state beside it; none while not connected. By itself it draws
+    /// nothing again.
+    fn change_chat<T>(&mut self, cx: &mut App, change: impl FnOnce(&mut Live, &mut ChatPage) -> T) -> Option<T> {
+        let Screen::Connected(live) = &mut self.screen else {
+            return None;
+        };
+        Some(self.just_chat.update(cx, |view, _| change(live, &mut view.page)))
+    }
+
     pub(super) fn chat_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.route == Route::JustChat)
     }
 
     fn chat_send(&mut self, operation: Operation, request_id: String, outbound: Outbound, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        let message = match outbound {
-            Outbound::Plugin(call) => live.chat.calls.start(&request_id, &call, Instant::now()),
-            Outbound::Session(command) => command,
-        };
-        match &operation {
-            Operation::List(_) | Operation::Open(_) => {}
-            Operation::Create(_) => live.chat.error = None,
-            operation => {
-                if let Some(key) = operation.chat() {
-                    live.chat.opened(key).error = None;
+        let sent = self.change_chat(cx, |live, page| {
+            let message = match outbound {
+                Outbound::Plugin(call) => page.calls.start(&request_id, &call, Instant::now()),
+                Outbound::Session(command) => command,
+            };
+            match &operation {
+                Operation::List(_) | Operation::Open(_) => {}
+                Operation::Create(_) => page.error = None,
+                operation => {
+                    if let Some(key) = operation.chat() {
+                        page.opened(key).error = None;
+                    }
                 }
             }
-        }
-        let sent = live.send(&message);
-        live.chat.pending.insert(request_id.clone(), operation);
-        if let Err(error) = sent {
-            live.chat.calls.forget(&request_id);
-            self.chat_result(&request_id, Err(error.to_string()), cx);
-        } else {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CALL_TIMEOUT).await;
-                this.update(cx, |this, cx| {
-                    if let Some(live) = this.chat_live() {
-                        live.chat.calls.forget(&request_id);
-                    }
-                    this.chat_result(&request_id, Err(i18n::text("common-no-reply").into()), cx);
-                    this.chat_sync(cx);
+            let sent = live.send(&message);
+            page.pending.insert(request_id.clone(), operation);
+            if sent.is_err() {
+                page.calls.forget(&request_id);
+            }
+            sent
+        });
+        match sent {
+            None => return,
+            Some(Err(error)) => self.chat_result(&request_id, Err(error.to_string()), cx),
+            Some(Ok(())) => cx
+                .spawn(async move |this, cx| {
+                    cx.background_executor().timer(CALL_TIMEOUT).await;
+                    this.update(cx, |this, cx| {
+                        this.change_chat(cx, |_, page| page.calls.forget(&request_id));
+                        this.chat_result(&request_id, Err(i18n::text("common-no-reply").into()), cx);
+                        this.chat_sync(cx);
+                    })
+                    .ok();
                 })
-                .ok();
-            })
-            .detach();
+                .detach(),
         }
         cx.notify();
     }
@@ -482,15 +718,19 @@ impl Root {
     }
 
     pub(super) fn chat_command_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        if let Some(live) = self.chat_live() {
-            let Some(Operation::Launch(key) | Operation::Resume(key) | Operation::End(key)) = live.chat.pending.get(id)
+        let asked = self.change_chat(cx, |_, page| {
+            let Some(Operation::Launch(key) | Operation::Resume(key) | Operation::End(key)) = page.pending.get(id)
             else {
-                return;
+                return false;
             };
             if result.ok {
                 let key = key.clone();
-                live.chat.opened(&key).warning.clone_from(&result.warning);
+                page.opened(&key).warning.clone_from(&result.warning);
             }
+            true
+        });
+        if asked != Some(true) {
+            return;
         }
         self.chat_result(
             id,
@@ -507,147 +747,36 @@ impl Root {
     }
 
     fn chat_result(&mut self, id: &str, result: Result<Value, String>, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        let Some(operation) = live.chat.pending.remove(id) else {
-            return;
-        };
-        if let Operation::List(machine) = operation {
-            let list = decode::<ChatList>(result).map(|list| list.chats);
-            live.chat.lists.insert(machine, list);
-            cx.notify();
-            return;
-        }
-        let state = &mut live.chat;
-        match operation {
-            Operation::List(_) => unreachable!(),
-            // Made, its session starts at once, as the first screen waits.
-            Operation::Create(machine) => match decode::<Chat>(result) {
-                Ok(chat) => {
-                    let key = Key::new(&machine, &chat.id);
-                    state.put(&machine, chat.clone());
-                    if let Some(starting) = state.starting.as_mut().filter(|s| s.request == id) {
-                        starting.chat = Some(key.clone());
-                    }
-                    self.chat_launch(key, chat, cx);
-                }
-                Err(error) => {
-                    if state.starting.take_if(|s| s.request == id).is_some() {
-                        state.error = Some(error);
-                    }
-                }
-            },
-            Operation::Open(key) => match decode::<Chat>(result) {
-                Ok(chat) => state.put(&key.machine, chat),
-                // Its session came to be listed meanwhile: its conversation shows already.
-                Err(_) if *state.phase(&key) == Phase::Open => {}
-                Err(error) => state.opened(&key).conversation.phase = Phase::OpenFailed(Some(error)),
-            },
-            operation @ (Operation::Launch(_) | Operation::Resume(_)) => {
-                let (key, starting) = match operation {
-                    Operation::Launch(key) => (key, true),
-                    Operation::Resume(key) => (key, false),
-                    _ => unreachable!(),
-                };
-                match result.and_then(|value| {
-                    value
-                        .as_str()
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned)
-                        .ok_or_else(|| i18n::text("chat-no-session-id").into())
-                }) {
-                    Ok(session_id) => {
-                        state.start_errors.remove(&key);
-                        state
-                            .fresh
-                            .insert((key.machine.clone(), session_id.clone()), Instant::now() + FRESH_FOR);
-                        let opened = state.opened(&key);
-                        opened.conversation.started(Ok(()), Instant::now());
-                        opened.given = if starting { Given::Launched } else { Given::Resumed };
-                        self.chat_attach(key, session_id, cx);
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(FRESH_FOR).await;
-                            this.update(cx, |this, cx| this.chat_sync(cx)).ok();
-                        })
-                        .detach();
-                    }
-                    Err(error) => {
-                        state.open_started(&key);
-                        state
-                            .opened(&key)
-                            .conversation
-                            .started(Err(error.clone()), Instant::now());
-                        if starting {
-                            state.start_errors.insert(key, error);
-                        }
-                    }
-                }
+        let answered = self.change_chat(cx, |_, page| {
+            let operation = page.pending.remove(id)?;
+            Some(page.answered(id, operation, result, Instant::now()))
+        });
+        let Some(then) = answered.flatten() else { return };
+        match then {
+            Some(Then::Launch(key, chat)) => self.chat_launch(key, chat, cx),
+            Some(Then::Attach(key, session_id)) => {
+                self.chat_attach(key, session_id, cx);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(FRESH_FOR).await;
+                    this.update(cx, |this, cx| this.chat_sync(cx)).ok();
+                })
+                .detach();
             }
-            Operation::Attach(key, session_id) => {
-                state.open_started(&key);
-                match decode::<Chat>(result) {
-                    Ok(chat) => {
-                        state.unattached.remove(&key);
-                        state.put(&key.machine, chat);
-                    }
-                    Err(error) => {
-                        let opened = state.opened(&key);
-                        let not_kept = match opened.given {
-                            Given::Launched => "chat-launched-not-kept",
-                            Given::Resumed => "chat-resumed-not-kept",
-                            Given::Renewed => "chat-session-not-kept",
-                        };
-                        opened.error = Some(i18n::text_with(not_kept, [("error", error.into())]));
-                        state.unattached.insert(key, session_id);
-                    }
-                }
-            }
-            Operation::Rename(key) => match decode::<Chat>(result) {
-                Ok(chat) => {
-                    if state.selected() == Some(&key) {
-                        state.editing = false;
-                    }
-                    state.put(&key.machine, chat);
-                }
-                Err(error) => state.opened(&key).error = Some(error),
-            },
-            Operation::End(key) => match result {
-                Ok(_) => {
-                    let ended = i18n::text("chat-session-ended").into();
-                    state.opened(&key).conversation.phase = Phase::OpenFailed(Some(ended));
-                    self.chat_remove(key, cx);
-                }
-                Err(error) => {
-                    let why = i18n::text_with("chat-session-not-ended", [("error", error.into())]);
-                    state.not_removed(&key, why);
-                }
-            },
-            Operation::Remove(key) => match result {
-                Ok(_) => {
-                    if let Some(Ok(chats)) = state.lists.get_mut(&key.machine) {
-                        chats.retain(|chat| chat.id != key.chat);
-                    }
-                    state.start_errors.remove(&key);
-                    state.unattached.remove(&key);
-                    state.chats.remove(&key);
-                    if state.selected() == Some(&key) {
-                        state.select(Page::Latest);
-                    }
-                }
-                Err(error) => state.not_removed(&key, error),
-            },
+            Some(Then::Remove(key)) => self.chat_remove(key, cx),
+            None => {}
         }
         cx.notify();
     }
 
     pub(super) fn chat_disconnected(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        live.chat.reset_requests();
-        // Reads: asked again on the next connection.
-        live.chat
-            .pending
-            .retain(|_, operation| !matches!(operation, Operation::List(_) | Operation::Open(_)));
-        let ids: Vec<_> = live.chat.pending.keys().cloned().collect();
-        for id in ids {
+        let waiting = self.change_chat(cx, |_, page| {
+            page.reset_requests();
+            // Reads: asked again on the next connection.
+            page.pending
+                .retain(|_, operation| !matches!(operation, Operation::List(_) | Operation::Open(_)));
+            page.pending.keys().cloned().collect::<Vec<_>>()
+        });
+        for id in waiting.unwrap_or_default() {
             self.chat_result(&id, Err(result_lost().into()), cx);
         }
     }
@@ -660,109 +789,52 @@ fn decode<T: serde::de::DeserializeOwned>(result: Result<Value, String>) -> Resu
 
 impl Root {
     pub(super) fn chat_sync(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if live.route != Route::JustChat || !live.chat.snapshot || !matches!(live.link, Link::Online) {
+        let Some((live, page)) = self.chat_shown(cx) else {
+            return;
+        };
+        if live.route != Route::JustChat || !page.snapshot || !matches!(live.link, Link::Online) {
             return;
         }
         if JUST_CHAT.installed(&live.machines.plugins).is_none() {
-            live.chat.requested.clear();
+            self.change_chat(cx, |_, page| page.requested.clear());
             self.chat_hide_detail(cx);
             return;
         }
-        let ready: HashSet<_> = live
-            .machines
-            .list
-            .iter()
-            .filter(|m| source_problem(live, m).is_none())
-            .map(|m| m.id.clone())
-            .collect();
-        live.chat.requested.retain(|m| ready.contains(m));
-        let mut read = Vec::new();
-        for machine in ready {
+        let read = self.change_chat(cx, |live, page| {
+            let ready: HashSet<_> = live
+                .machines
+                .list
+                .iter()
+                .filter(|m| source_problem(live, m).is_none())
+                .map(|m| m.id.clone())
+                .collect();
+            page.requested.retain(|m| ready.contains(m));
             // The list known shows until the new one takes its place.
-            if live.chat.requested.insert(machine.clone()) {
-                read.push(machine);
-            }
-        }
-        for machine in read {
+            let read = ready.into_iter().filter(|m| page.requested.insert(m.clone()));
+            read.collect::<Vec<_>>()
+        });
+        for machine in read.unwrap_or_default() {
             self.chat_call(
                 Operation::List(machine.clone()),
                 call(&machine, "list", Value::Null, None),
                 cx,
             );
         }
-        let Some(live) = self.chat_live() else { return };
-        if live.chat.page == Page::Latest && live.chat.starting.is_none() {
-            let read = |id: &String| live.chat.lists.contains_key(id) && !live.chat.listing(id);
-            if !live.chat.requested.iter().all(read) {
-                return;
-            }
-            if let Some((machine, chat, _)) = listed(live).first() {
-                let key = Key::new(&machine.id, &chat.id);
-                self.chat_select(key, cx);
-                return;
-            }
-        }
-        let Some(key) = live.chat.selected().cloned() else {
-            self.chat_hide_detail(cx);
-            return;
-        };
-        let Some(chat) = live.chat.chat(&key).cloned() else {
-            self.chat_hide_detail(cx);
-            return;
-        };
-        let Some(machine) = machine(live, &key.machine) else {
-            self.chat_hide_detail(cx);
-            return;
-        };
-        let current = chat_session(live, &key, &chat).map(|s| s.session_id.clone());
-        let online = machine.connected;
-        let now = Instant::now();
-        let chat_state = &mut live.chat;
-        let busy = chat_state.busy(&key);
-        let starts = (chat_state.pending.values())
-            .any(|o| matches!(o, Operation::Launch(chat) | Operation::Resume(chat) if *chat == key));
-        // One listed shows without waiting for the chat to be read. One that is not may have another id in what is read.
-        if starts || (current.is_none() && (busy || chat_state.listing(&key.machine))) {
-            return;
-        }
-        chat_state.fresh.retain(|_, until| *until > now);
-        if current.is_none()
-            && let Some(id) = chat_state.unattached.get(&key).or(chat.session_id.as_ref())
-            && chat_state.fresh.contains_key(&(key.machine.clone(), id.clone()))
-        {
-            return;
-        }
-        if current.is_none() && chat_state.unattached.contains_key(&key) {
-            self.chat_hide_detail(cx);
-            return;
-        }
-        match chat_state
-            .opened(&key)
-            .conversation
-            .next(&chat, online, current.is_some(), now)
-        {
-            Next::Show => {
-                if let Some(id) = current {
-                    let attach =
-                        !busy && chat.session_id.as_deref() != Some(&id) && !chat_state.unattached.contains_key(&key);
-                    let need_detail = live
-                        .detail
-                        .as_ref()
-                        .is_none_or(|d| !d.transcript.is_for(&key.machine, &id));
-                    if need_detail {
-                        self.show_session(&key.machine, &id, Route::JustChat, cx);
-                    }
-                    if attach {
-                        if let Some(live) = self.chat_live() {
-                            live.chat.opened(&key).given = Given::Renewed;
-                        }
-                        self.chat_attach(key, id, cx);
-                    }
+        let step = self.change_chat(cx, |live, page| page.step(live, Instant::now()));
+        match step {
+            None | Some(Step::Wait) => return,
+            Some(Step::Draw) => {}
+            Some(Step::Select(key)) => self.chat_select(key, cx),
+            Some(Step::Hide) => self.chat_hide_detail(cx),
+            Some(Step::Show { key, id, open, attach }) => {
+                if open {
+                    self.show_session(&key.machine, &id, Route::JustChat, cx);
+                }
+                if attach {
+                    self.chat_attach(key, id, cx);
                 }
             }
-            Next::Resume(id) => {
-                let id = id.to_owned();
+            Some(Step::Resume(key, id)) => {
                 self.chat_hide_detail(cx);
                 self.chat_command(
                     Operation::Resume(key.clone()),
@@ -775,7 +847,6 @@ impl Root {
                     cx,
                 );
             }
-            Next::Launch | Next::Hold | Next::Waiting | Next::Offline => self.chat_hide_detail(cx),
         }
         cx.notify();
     }
@@ -796,15 +867,17 @@ impl Root {
     }
 
     fn chat_select(&mut self, key: Key, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        let again = live.chat.selected() == Some(&key);
-        live.chat.select(Page::Chat(key.clone()));
-        let listed = live
-            .chat
-            .chat(&key)
-            .is_some_and(|chat| chat_session(live, &key, chat).is_some());
-        // Not connected, it opens once connected again.
-        let read = matches!(live.link, Link::Online) && !listed && !live.chat.busy(&key);
+        let selected = self.change_chat(cx, |live, page| {
+            let again = page.selected() == Some(&key);
+            page.select(Page::Chat(key.clone()));
+            let listed = page
+                .chat(&key)
+                .is_some_and(|chat| chat_session(live, page, &key, chat).is_some());
+            // Not connected, it opens once connected again.
+            let read = matches!(live.link, Link::Online) && !listed && !page.busy(&key);
+            (again, read)
+        });
+        let Some((again, read)) = selected else { return };
         if !again {
             self.chat_hide_detail(cx);
         }
@@ -820,8 +893,9 @@ impl Root {
     }
 
     fn chat_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        live.chat.select(page);
+        if self.change_chat(cx, |_, kept| kept.select(page)).is_none() {
+            return;
+        }
         self.chat_hide_detail(cx);
         self.chat_sync(cx);
         cx.notify();
@@ -830,8 +904,10 @@ impl Root {
     /// The first screen's button of `agent`: makes a chat of it on the working server of the settings, and starts its
     /// session there.
     fn chat_start(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if live.chat.starting.is_some() || !live.chat.on_first_screen() || !matches!(live.link, Link::Online) {
+        let Some((live, page)) = self.chat_shown(cx) else {
+            return;
+        };
+        if page.starting.is_some() || !page.on_first_screen() || !matches!(live.link, Link::Online) {
             return;
         }
         let Some(machine) = live_chat_machine(live)
@@ -841,11 +917,12 @@ impl Root {
             return;
         };
         let request = self.request_id();
-        let Some(live) = self.chat_live() else { return };
-        live.chat.starting = Some(Starting {
-            agent,
-            request: request.clone(),
-            chat: None,
+        self.change_chat(cx, |_, page| {
+            page.starting = Some(Starting {
+                agent,
+                request: request.clone(),
+                chat: None,
+            });
         });
         let create = call(
             &machine,
@@ -867,17 +944,21 @@ impl Root {
     }
 
     fn chat_launch(&mut self, key: Key, chat: Chat, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if !matches!(live.link, Link::Online)
-            || machine(live, &key.machine)
-                .is_none_or(|m| machine_problem(live, m).is_some() || agent_problem(m, chat.options.agent).is_some())
-        {
-            live.chat.open_started(&key);
-            live.chat.opened(&key).error = Some(i18n::text("chat-server-cannot").into());
-            return;
-        }
-        live.chat.opened(&key).conversation.phase = Phase::Starting;
-        let tables = gasho_gpui::trial::asks_for_tables(machine(live, &key.machine));
+        let tables = self.change_chat(cx, |live, page| {
+            let machine = machine(live, &key.machine).filter(|m| {
+                matches!(live.link, Link::Online)
+                    && machine_problem(live, m).is_none()
+                    && agent_problem(m, chat.options.agent).is_none()
+            });
+            if machine.is_none() {
+                page.open_started(&key);
+                page.opened(&key).error = Some(i18n::text("chat-server-cannot").into());
+                return None;
+            }
+            page.opened(&key).conversation.phase = Phase::Starting;
+            Some(gasho_gpui::trial::asks_for_tables(machine))
+        });
+        let Some(tables) = tables.flatten() else { return };
         self.chat_command(
             Operation::Launch(key.clone()),
             |id| launch_command(id, &key, &chat, tables),
@@ -899,42 +980,73 @@ impl Root {
     }
 
     fn chat_retry_launch(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if let Some(key) = live.chat.selected().cloned()
-            && !live.chat.busy(&key)
-            && !live.chat.unattached.contains_key(&key)
-            && let Some(chat) = live.chat.chat(&key).filter(|chat| chat.session_id.is_none()).cloned()
+        let page = self.chat_page_kept(cx);
+        if let Some(key) = page.selected().cloned()
+            && !page.busy(&key)
+            && !page.unattached.contains_key(&key)
+            && let Some(chat) = page.chat(&key).filter(|chat| chat.session_id.is_none()).cloned()
         {
             self.chat_launch(key, chat, cx);
         }
     }
 
     fn chat_retry_open(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.chat_live().and_then(|live| live.chat.selected().cloned()) {
+        if let Some(key) = self.chat_page_kept(cx).selected().cloned() {
             self.chat_select(key, cx);
         }
     }
 
     fn chat_retry_attach(&mut self, cx: &mut Context<Self>) {
-        if let Some(live) = self.chat_live()
-            && let Some(key) = live.chat.selected().cloned()
-            && !live.chat.busy(&key)
-            && let Some(id) = live.chat.unattached.get(&key).cloned()
+        let page = self.chat_page_kept(cx);
+        if let Some(key) = page.selected().cloned()
+            && !page.busy(&key)
+            && let Some(id) = page.unattached.get(&key).cloned()
         {
             self.chat_attach(key, id, cx);
         }
     }
 
     fn chat_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if let Some(key) = live.chat.selected()
-            && !live.chat.busy(key)
-            && let Some(chat) = live.chat.chat(key)
-        {
-            let title = chat.title.clone().unwrap_or_default();
-            live.chat.editing = true;
-            self.set_value(RENAME, &title, cx);
+        let title = self.change_chat(cx, |_, page| {
+            let key = page.selected().filter(|key| !page.busy(key))?;
+            let title = page.chat(key)?.title.clone().unwrap_or_default();
+            page.editing = true;
+            Some(title)
+        });
+        if let Some(title) = title.flatten() {
+            let name = self.just_chat.read(cx).name.clone();
+            name.update(cx, |input, cx| input.set_text(&title, cx));
             cx.notify();
+        }
+    }
+
+    /// The field of the open chat's new name, while it is being written with nothing over the page.
+    pub(super) fn chat_name_field<'a>(&self, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let shown = live.route == Route::JustChat
+            && !self.palette_open(cx)
+            && live.dialog(cx).is_none()
+            && live.launcher_open(cx).is_none()
+            // Unlike under an image, the Viewer has the keys.
+            && !live.detail.as_ref().is_some_and(trial::viewing_file)
+            && !trial::settings_modal_open(self);
+        let view = self.just_chat.read(cx);
+        (shown && view.page.editing).then_some(&view.name)
+    }
+
+    /// What the field of the chat's new name says, as [`Root::input_event`] takes it from the window's own fields.
+    pub(super) fn chat_name_event(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat_name_field(cx).is_none() {
+            return;
+        }
+        match event {
+            InputEvent::Submit => self.chat_save_name(cx),
+            InputEvent::Tab { back } if !self.tab_over_screen(*back, window, cx) => {
+                self.tab_session(*back, window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -942,43 +1054,52 @@ impl Root {
     /// `placeholder={title} disabled={busy}`). It keeps the focus then, which a browser takes from what is disabled: the
     /// next field here is the message box, and Enter pressed once more would send what is written there.
     pub(super) fn sync_chat_name(&mut self, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &self.screen else { return };
-        if !live.chat.editing {
+        let Some((live, page)) = self.chat_shown(cx) else {
+            return;
+        };
+        if !page.editing {
             return;
         }
-        let Some(key) = live.chat.selected() else { return };
-        let Some(chat) = live.chat.chat(key) else { return };
-        let name = title(chat, chat_session(live, key, chat)).into_owned();
-        let saving = (live.chat.pending.values()).any(|o| matches!(o, Operation::Rename(of) if of == key));
-        self.inputs[RENAME].update(cx, |input, cx| {
-            input.set_placeholder(name, cx);
+        let Some(key) = page.selected() else { return };
+        let Some(chat) = page.chat(key) else { return };
+        let has = title(chat, chat_session(live, page, key, chat)).into_owned();
+        let saving = (page.pending.values()).any(|o| matches!(o, Operation::Rename(of) if of == key));
+        let name = self.just_chat.read(cx).name.clone();
+        name.update(cx, |input, cx| {
+            input.set_placeholder(has, cx);
             input.set_read_only(saving);
         });
     }
 
     pub(super) fn chat_cancel_rename(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.chat_open()
-            && let Some(live) = self.chat_live()
-            && live.chat.editing
-            && !live.chat.selected().is_some_and(|key| live.chat.busy(key))
-        {
-            live.chat.editing = false;
-            cx.notify();
-            return true;
+        if !self.chat_open() {
+            return false;
         }
-        false
+        let page = self.chat_page_kept(cx);
+        if !page.editing || page.selected().is_some_and(|key| page.busy(key)) {
+            return false;
+        }
+        self.change_chat(cx, |_, page| page.editing = false);
+        cx.notify();
+        true
     }
 
     pub(super) fn chat_save_name(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if live.chat.editing
-            && let Some(key) = live.chat.selected().cloned()
-            && !live.chat.busy(&key)
+        let Some((live, page)) = self.chat_shown(cx) else {
+            return;
+        };
+        if page.editing
+            && let Some(key) = page.selected().cloned()
+            && !page.busy(&key)
             && matches!(live.link, Link::Online)
             && machine(live, &key.machine).is_some_and(|m| source_problem(live, m).is_none())
         {
             let title: String = self
-                .value(RENAME, cx)
+                .just_chat
+                .read(cx)
+                .name
+                .read(cx)
+                .text()
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -999,33 +1120,33 @@ impl Root {
     }
 
     fn chat_confirm_remove(&mut self, confirm: bool, cx: &mut Context<Self>) {
-        if let Some(live) = self.chat_live()
-            && !live.chat.selected().is_some_and(|key| live.chat.busy(key))
-        {
-            live.chat.confirm_remove = confirm;
+        let page = self.chat_page_kept(cx);
+        if !page.selected().is_some_and(|key| page.busy(key)) {
+            self.change_chat(cx, |_, page| page.confirm_remove = confirm);
             cx.notify();
         }
     }
 
     fn chat_end(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.chat_live() else { return };
-        if !live.chat.confirm_remove || !matches!(live.link, Link::Online) {
-            return;
-        }
-        let Some(key) = live.chat.selected().filter(|key| !live.chat.busy(key)).cloned() else {
+        let Some((live, page)) = self.chat_shown(cx) else {
             return;
         };
-        let Some(chat) = live.chat.chat(&key) else { return };
+        if !page.confirm_remove || !matches!(live.link, Link::Online) {
+            return;
+        }
+        let Some(key) = page.selected().filter(|key| !page.busy(key)).cloned() else {
+            return;
+        };
+        let Some(chat) = page.chat(&key) else { return };
         let Some(machine) = machine(live, &key.machine).filter(|m| source_problem(live, m).is_none()) else {
             return;
         };
-        let current = chat_session(live, &key, chat).map(|s| s.session_id.clone());
-        let pending = live
-            .chat
+        let current = chat_session(live, page, &key, chat).map(|s| s.session_id.clone());
+        let pending = page
             .unattached
             .get(&key)
             .or(chat.session_id.as_ref())
-            .filter(|id| live.chat.fresh.contains_key(&(machine.id.clone(), (*id).clone())))
+            .filter(|id| page.fresh.contains_key(&(machine.id.clone(), (*id).clone())))
             .cloned();
         if let Some(session_id) = current.or(pending) {
             self.chat_command(
@@ -1152,11 +1273,11 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    fn prepare(root: &mut Root) -> &mut Live {
+    fn prepare<'a>(root: &'a mut Root, cx: &mut App) -> &'a mut Live {
+        root.just_chat.as_mut(cx).page.snapshot = true;
         let live = root.chat_live().unwrap();
         live.route = Route::JustChat;
         live.detail = None;
-        live.chat.snapshot = true;
         live.machines.list = vec![
             serde_json::from_value(json!({
                 "id": "machine", "name": "Working server", "connected": true, "profiles": ["chat"],
@@ -1181,37 +1302,41 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let live = prepare(root);
+                let live = prepare(root, cx);
                 live.route = Route::Home;
-                live.chat.snapshot = false;
+                root.just_chat.as_mut(cx).page.snapshot = false;
                 root.open_chat(cx);
 
                 let live = root.chat_live().unwrap();
                 assert_eq!(live.route, Route::JustChat);
-                assert!(live.chat.page == Page::Latest);
-                live.chat.snapshot = true;
-                live.chat.requested.insert("machine".into());
+                assert!(root.chat_page_kept(cx).page == Page::Latest);
+                root.just_chat.as_mut(cx).page.snapshot = true;
+                root.just_chat.as_mut(cx).page.requested.insert("machine".into());
                 let latest: Chat = serde_json::from_value(chat()).unwrap();
                 let mut older = latest.clone();
                 older.id = "older".into();
                 older.created_at -= 1.;
-                live.chat.lists.insert("machine".into(), Ok(vec![older, latest]));
+                root.just_chat
+                    .as_mut(cx)
+                    .page
+                    .lists
+                    .insert("machine".into(), Ok(vec![older, latest]));
                 root.chat_sync(cx);
-                assert_eq!(
-                    root.chat_live().unwrap().chat.selected(),
-                    Some(&Key::new("machine", "chat"))
-                );
+                assert_eq!(root.chat_page_kept(cx).selected(), Some(&Key::new("machine", "chat")));
 
-                root.chat_live().unwrap().chat.snapshot = false;
+                root.just_chat.as_mut(cx).page.snapshot = false;
                 root.open_chat(cx);
-                let live = root.chat_live().unwrap();
-                assert!(live.chat.page == Page::Latest);
-                live.chat.snapshot = true;
-                live.chat.requested.insert("machine".into());
-                live.chat.lists.insert("machine".into(), Ok(Vec::new()));
+                assert!(root.chat_page_kept(cx).page == Page::Latest);
+                root.just_chat.as_mut(cx).page.snapshot = true;
+                root.just_chat.as_mut(cx).page.requested.insert("machine".into());
+                root.just_chat
+                    .as_mut(cx)
+                    .page
+                    .lists
+                    .insert("machine".into(), Ok(Vec::new()));
                 root.chat_sync(cx);
                 // As gasho-web's without a chat: none is open, the first screen on the right of the list.
-                let chat = &root.chat_live().unwrap().chat;
+                let chat = root.chat_page_kept(cx);
                 assert!(chat.page == Page::Latest);
                 assert!(chat.on_first_screen());
             });
@@ -1224,13 +1349,13 @@ mod tests {
     fn one_palette_entry_while_just_chat_of_api_1_30_is_enabled() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
-            root.update(cx, |root, _| {
-                prepare(root);
+            root.update(cx, |root, cx| {
+                prepare(root, cx);
                 let has_chat = |root: &Root| {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    let entries = root.palette_entries(live, &root.lists(live));
+                    let entries = root.palette_entries(live, &root.lists(live, cx), cx);
                     let chat: Vec<_> = entries
                         .iter()
                         .filter(|entry| entry.item.label.contains("Chat"))
@@ -1326,8 +1451,8 @@ mod tests {
     fn a_working_server_that_cannot_start_chats_says_why_as_gasho_web_does() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
-            root.update(cx, |root, _| {
-                let live = prepare(root);
+            root.update(cx, |root, cx| {
+                let live = prepare(root, cx);
                 let problem = |live: &Live| machine_problem(live, &live.machines.list[0]);
                 assert_eq!(problem(live), None);
                 live.machines.plugins[0].daemon.clear();
@@ -1371,7 +1496,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 super::super::tests::connect_for_test(root, &url, cx);
 
-                let live = prepare(root);
+                let live = prepare(root, cx);
                 live.machines.list[0].agents = serde_json::from_value(json!({
                     "claude": { "status": "available", "canLaunch": true }
                 }))
@@ -1381,9 +1506,9 @@ mod tests {
                 live.machines.list.insert(0, other);
                 let running = live.machines.plugins[0].daemon["machine"].clone();
                 live.machines.plugins[0].daemon.insert("other".into(), running);
-                live.chat.select(Page::New);
-                live.chat.lists.insert("machine".into(), Ok(Vec::new()));
-                live.chat.lists.insert("other".into(), Ok(Vec::new()));
+                root.just_chat.as_mut(cx).page.select(Page::New);
+                root.just_chat.as_mut(cx).page.lists.insert("machine".into(), Ok(Vec::new()));
+                root.just_chat.as_mut(cx).page.lists.insert("other".into(), Ok(Vec::new()));
 
                 // Kept on the Gasho server, where gasho-web's Just Chat keeps it.
                 root.set_chat_machine("machine", cx);
@@ -1404,9 +1529,8 @@ mod tests {
                     (&json!("machine"), &json!("create"), &json!({ "agent": "claude", "model": "opus" }))
                 );
                 // The first screen waits, saying so on the button, while the chat is made and its session starts.
-                let live = root.chat_live().unwrap();
-                assert!(live.chat.page == Page::New);
-                assert_eq!(live.chat.starting.as_ref().map(|s| s.agent), Some(Agent::Claude));
+                assert!(root.chat_page_kept(cx).page == Page::New);
+                assert_eq!(root.chat_page_kept(cx).starting.as_ref().map(|s| s.agent), Some(Agent::Claude));
                 let mut made = chat();
                 made["agent"] = json!("claude");
                 made["model"] = json!("opus");
@@ -1418,7 +1542,7 @@ mod tests {
                     (&launch["machine"], &launch["agent"], &launch["model"], &launch["profile"]),
                     (&json!("machine"), &json!("claude"), &json!("opus"), &json!("chat"))
                 );
-                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                assert!(root.chat_page_kept(cx).page == Page::New);
                 let launched = CommandResult {
                     ok: true,
                     session_id: Some("session".into()),
@@ -1431,16 +1555,15 @@ mod tests {
                     (&attach["method"], &attach["params"]),
                     (&json!("attach"), &json!({ "id": "chat", "sessionId": "session" }))
                 );
-                assert!(root.chat_live().unwrap().chat.page == Page::New);
+                assert!(root.chat_page_kept(cx).page == Page::New);
                 made["sessionId"] = json!("session");
                 root.chat_result(attach["requestId"].as_str().unwrap(), Ok(made), cx);
 
-                let live = root.chat_live().unwrap();
                 let key = Key::new("machine", "chat");
-                assert!(live.chat.page == Page::Chat(key.clone()));
-                assert!(live.chat.starting.is_none());
-                assert_eq!(live.chat.chat(&key).unwrap().session_id.as_deref(), Some("session"));
-                assert!(matches!(live.chat.phase(&key), Phase::Waiting(_)));
+                assert!(root.chat_page_kept(cx).page == Page::Chat(key.clone()));
+                assert!(root.chat_page_kept(cx).starting.is_none());
+                assert_eq!(root.chat_page_kept(cx).chat(&key).unwrap().session_id.as_deref(), Some("session"));
+                assert!(matches!(root.chat_page_kept(cx).phase(&key), Phase::Waiting(_)));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1452,8 +1575,9 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let live = prepare(root);
-                live.chat.select(Page::New);
+                prepare(root, cx);
+                root.just_chat.as_mut(cx).page.select(Page::New);
+                let live = root.chat_live().unwrap();
                 let (mut info, machines) = (live.machines.plugins[0].clone(), live.machines.list.clone());
                 let (errors, stops) = (HashMap::new(), super::super::tab_stops::Stops::default());
                 assert!(settings(&info, &machines, true, &errors, &stops, cx).is_some());
@@ -1463,11 +1587,11 @@ mod tests {
 
                 root.chat_settings(cx);
                 assert!(trial::settings_shown(root));
-                assert!(root.settings.plugin_shown(JustChat::ID));
+                assert!(root.settings_page(cx).plugin_shown(JustChat::ID));
                 // Pressed again, its section stays open.
                 root.go(Route::JustChat, cx);
                 root.chat_settings(cx);
-                assert!(root.settings.plugin_shown(JustChat::ID));
+                assert!(root.settings_page(cx).plugin_shown(JustChat::ID));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1475,7 +1599,7 @@ mod tests {
 
     #[test]
     fn chats_are_grouped_by_the_day_they_were_last_used_where_the_app_runs() {
-        use view::{Day, by_day, day_of};
+        use page::{Day, by_day, day_of};
 
         const HOUR: f64 = 3_600_000.;
         const JST: i64 = 9 * 3600;
@@ -1513,7 +1637,7 @@ mod tests {
     ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = super::super::tests::root_for_test("", "", cx);
-            let live = prepare(&mut root);
+            prepare(&mut root, cx);
             let now = now_ms();
             let chats = [("new", now), ("old", now - 3. * 86_400_000.), ("named", now - 1000.)].map(|(id, at)| {
                 let mut chat: Chat = serde_json::from_value(chat()).unwrap();
@@ -1521,8 +1645,12 @@ mod tests {
                 chat.created_at = at;
                 chat
             });
-            live.chat.lists.insert("machine".into(), Ok(chats.into()));
-            live.chat.select(page);
+            root.just_chat
+                .as_mut(cx)
+                .page
+                .lists
+                .insert("machine".into(), Ok(chats.into()));
+            root.just_chat.as_mut(cx).page.select(page);
             root
         });
         cx.simulate_resize(gpui::size(px(width), px(900.)));
@@ -1581,21 +1709,29 @@ mod tests {
     ) {
         let key = Key::new("machine", "new");
         let (root, cx) = chat_window(app, 1200., Page::Chat(key.clone()));
-        let typed = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |root, cx| root.value(RENAME, cx));
+        let typed = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |root, cx| root.just_chat.read(cx).name.read(cx).text().to_owned())
+        };
         root.update(cx, |root, cx| root.chat_rename(cx));
         redraw(&root, cx);
         root.update(cx, |root, cx| {
-            let chat = root.chat_live().unwrap().chat.chat(&key).unwrap().clone();
+            let chat = root.chat_page_kept(cx).chat(&key).unwrap().clone();
             let has = title(&chat, None);
             assert!(!has.is_empty());
-            assert_eq!(root.inputs[RENAME].read(cx).placeholder(), *has);
+            assert_eq!(root.just_chat.read(cx).name.read(cx).placeholder(), *has);
         });
 
         cx.simulate_input("abc");
         redraw(&root, cx);
         assert_eq!(typed(cx), "abc");
         let at = root.read_with(cx, |root, cx| {
-            root.inputs[RENAME].read(cx).painted().expect("its text is painted").0
+            root.just_chat
+                .read(cx)
+                .name
+                .read(cx)
+                .painted()
+                .expect("its text is painted")
+                .0
         });
         let boxes: Vec<_> = crate::ui::parts::painted_boxes(cx)
             .into_iter()
@@ -1605,8 +1741,8 @@ mod tests {
         assert_eq!(boxes[0].bounds.size.height, px(28.));
         assert_eq!(at.x - boxes[0].bounds.left(), px(1. + 8.));
 
-        root.update(cx, |root, _| {
-            let pending = &mut root.chat_live().unwrap().chat.pending;
+        root.update(cx, |root, cx| {
+            let pending = &mut root.just_chat.as_mut(cx).page.pending;
             pending.insert("rename".into(), Operation::Rename(key.clone()));
         });
         redraw(&root, cx);
@@ -1626,16 +1762,17 @@ mod tests {
     fn a_chat_that_was_not_removed_says_why_and_asks_no_more(app: &mut gpui::TestAppContext) {
         let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
         root.update(app, |root, cx| {
-            open_chat_taking_files(root);
+            open_chat_taking_files(root, cx);
             let (open, other) = (Key::new("machine", "chat"), Key::new("machine", "other"));
             let ends: [fn(Key) -> Operation; 2] = [Operation::End, Operation::Remove];
             for end in ends {
                 for (key, asks) in [(&other, true), (&open, false)] {
-                    let chat = &mut root.chat_live().unwrap().chat;
-                    chat.confirm_remove = true;
-                    chat.pending.insert("end".into(), end(key.clone()));
+                    root.change_chat(cx, |_, page| {
+                        page.confirm_remove = true;
+                        page.pending.insert("end".into(), end(key.clone()));
+                    });
                     root.chat_result("end", Err("断られました。".into()), cx);
-                    let chat = &root.chat_live().unwrap().chat;
+                    let chat = root.chat_page_kept(cx);
                     assert_eq!(chat.confirm_remove, asks, "only the one asked about");
                     let why = chat.chats[key].error.as_deref();
                     assert!(why.is_some_and(|why| why.ends_with("断られました。")), "{why:?}");
@@ -1651,8 +1788,8 @@ mod tests {
     fn a_session_not_kept_in_the_list_is_told_by_how_it_came(app: &mut gpui::TestAppContext) {
         const WHY: &str = "チャットの一覧に覚えられませんでした：Gasho サーバーにつながっていません。";
         let key = Key::new("machine", "chat");
-        let told = |root: &mut Root| {
-            let chats = &root.chat_live().unwrap().chat.chats;
+        let told = |root: &Root, cx: &App| {
+            let chats = &root.chat_page_kept(cx).chats;
             chats[&key].error.clone().expect("it is told")
         };
         let starts = [
@@ -1662,28 +1799,27 @@ mod tests {
         for (start, before) in starts {
             let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(app, |root, cx| {
-                open_chat_taking_files(root);
-                let pending = &mut root.chat_live().unwrap().chat.pending;
-                pending.insert("start".into(), start);
+                open_chat_taking_files(root, cx);
+                root.change_chat(cx, |_, page| page.pending.insert("start".into(), start));
                 // Nothing is connected: what would keep it cannot be asked.
                 root.chat_result("start", Ok(json!("started")), cx);
-                assert_eq!(told(root), format!("{before}{WHY}"));
+                assert_eq!(told(root, cx), format!("{before}{WHY}"));
                 root.chat_retry_attach(cx);
-                assert_eq!(told(root), format!("{before}{WHY}"), "tried again");
-                root.chat_live().unwrap().chat.select(Page::Chat(key.clone()));
+                assert_eq!(told(root, cx), format!("{before}{WHY}"), "tried again");
+                root.just_chat.as_mut(cx).page.select(Page::Chat(key.clone()));
                 root.chat_retry_attach(cx);
-                assert_eq!(told(root), format!("{before}{WHY}"), "opened again");
+                assert_eq!(told(root, cx), format!("{before}{WHY}"), "opened again");
             });
         }
 
         let root = app.new(|cx| super::super::tests::root_for_test("", "", cx));
         root.update(app, |root, cx| {
-            open_chat_taking_files(root);
+            open_chat_taking_files(root, cx);
             let session = &mut root.chat_live().unwrap().machines.list[0].sessions[0];
             session.session_id = "cleared".into();
             session.previous_session_ids = vec!["session".into()];
             root.chat_sync(cx);
-            assert_eq!(told(root), format!("セッションを{WHY}"));
+            assert_eq!(told(root, cx), format!("セッションを{WHY}"));
         });
     }
 
@@ -1710,9 +1846,9 @@ mod tests {
                 "覚えられませんでした：値を保存できませんでした。",
             ),
         ] {
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let at = (JustChat::ID.to_owned(), WORKING_SERVER.to_owned());
-                root.plugins.setting_errors.insert(at, error.into());
+                root.change_plugins(cx, |page| page.setting_errors.insert(at, error.into()));
             });
             redraw(&root, cx);
             assert!(written.drew(said), "{said}");
@@ -1740,11 +1876,10 @@ mod tests {
             let mut app =
                 gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
             let (root, cx) = chat_window(&mut app, 1200., page);
-            root.update(cx, |root, _| {
-                let live = root.chat_live().unwrap();
-                live.link = Link::Online;
+            root.update(cx, |root, cx| {
+                root.chat_live().unwrap().link = Link::Online;
                 if !read {
-                    live.chat.lists.clear();
+                    root.just_chat.as_mut(cx).page.lists.clear();
                 }
             });
             redraw(&root, cx);
@@ -1781,9 +1916,13 @@ mod tests {
     fn the_first_screen_is_laid_out_as_gasho_webs(app: &mut gpui::TestAppContext) {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = super::super::tests::root_for_test("", "", cx);
-            let live = prepare(&mut root);
-            live.chat.select(Page::New);
-            live.chat.lists.insert("machine".into(), Ok(Vec::new()));
+            prepare(&mut root, cx);
+            root.just_chat.as_mut(cx).page.select(Page::New);
+            root.just_chat
+                .as_mut(cx)
+                .page
+                .lists
+                .insert("machine".into(), Ok(Vec::new()));
             root
         });
         root.update(cx, |_, cx| cx.notify());
@@ -1848,24 +1987,27 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let live = prepare(root);
-                live.chat.page = Page::New;
-                live.chat.starting = Some(Starting {
+                prepare(root, cx);
+                root.just_chat.as_mut(cx).page.page = Page::New;
+                root.just_chat.as_mut(cx).page.starting = Some(Starting {
                     agent: Agent::Codex,
                     request: "create".into(),
                     chat: None,
                 });
-                live.chat
+                root.just_chat
+                    .as_mut(cx)
+                    .page
                     .pending
                     .insert("create".into(), Operation::Create("machine".into()));
                 root.chat_result("create", Ok(chat()), cx);
 
-                let live = root.chat_live().unwrap();
                 let key = Key::new("machine", "chat");
-                assert!(live.chat.page == Page::Chat(key.clone()));
-                let retained = live.chat.chat(&key).unwrap();
+                assert!(root.chat_page_kept(cx).page == Page::Chat(key.clone()));
+                let retained = root.chat_page_kept(cx).chat(&key).unwrap();
                 assert!(retained.session_id.is_none());
-                assert!(matches!(live.chat.phase(&key), Phase::StartFailed(reason) if !reason.is_empty()));
+                assert!(
+                    matches!(root.chat_page_kept(cx).phase(&key), Phase::StartFailed(reason) if !reason.is_empty())
+                );
                 assert_eq!(
                     serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
                     json!({
@@ -1878,9 +2020,8 @@ mod tests {
                 let before = root.next_request;
                 root.chat_retry_launch(cx);
                 assert_eq!(root.next_request, before + 1);
-                let live = root.chat_live().unwrap();
-                assert_eq!(live.chat.lists["machine"].as_ref().unwrap().len(), 1);
-                assert!(live.chat.chat(&key).unwrap().session_id.is_none());
+                assert_eq!(root.chat_page_kept(cx).lists["machine"].as_ref().unwrap().len(), 1);
+                assert!(root.chat_page_kept(cx).chat(&key).unwrap().session_id.is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1892,34 +2033,33 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let live = prepare(root);
+                prepare(root, cx).machines.list[0].connected = false;
                 let key = Key::new("machine", "chat");
                 let mut saved: Chat = serde_json::from_value(chat()).unwrap();
                 saved.session_id = Some("old".into());
-                live.chat.requested.insert(key.machine.clone());
-                live.chat.put(&key.machine, saved);
-                live.chat.select(Page::Chat(key.clone()));
-                live.machines.list[0].connected = false;
+                root.just_chat.as_mut(cx).page.requested.insert(key.machine.clone());
+                root.just_chat.as_mut(cx).page.put(&key.machine, saved);
+                root.just_chat.as_mut(cx).page.select(Page::Chat(key.clone()));
 
                 let before = root.next_request;
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before);
                 let live = root.chat_live().unwrap();
                 live.machines.list[0].connected = true;
-                live.chat.requested.insert(key.machine.clone());
+                root.just_chat.as_mut(cx).page.requested.insert(key.machine.clone());
 
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before + 1);
-                assert!(matches!(
-                    root.chat_live().unwrap().chat.phase(&key),
-                    Phase::OpenFailed(_)
-                ));
+                assert!(matches!(root.chat_page_kept(cx).phase(&key), Phase::OpenFailed(_)));
                 root.chat_sync(cx);
                 assert_eq!(root.next_request, before + 1);
-                let live = root.chat_live().unwrap();
-                assert!(live.chat.chat(&key).is_some());
-                live.chat.select(Page::Chat(key.clone()));
-                live.chat.pending.insert("open".into(), Operation::Open(key));
+                assert!(root.chat_page_kept(cx).chat(&key).is_some());
+                root.just_chat.as_mut(cx).page.select(Page::Chat(key.clone()));
+                root.just_chat
+                    .as_mut(cx)
+                    .page
+                    .pending
+                    .insert("open".into(), Operation::Open(key));
                 let mut opened = chat();
                 opened["sessionId"] = json!("old");
                 root.chat_result("open", Ok(opened), cx);
@@ -1985,7 +2125,7 @@ mod tests {
         // Lost before the first frame: gpui keeps the bounds of what it drew before.
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = super::super::tests::root_for_test("", "", cx);
-            open_chat_taking_files(&mut root);
+            open_chat_taking_files(&mut root, cx);
             root.chat_sync(cx);
             root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
             root
@@ -2005,11 +2145,11 @@ mod tests {
         // The list is pressed all the same, as gasho-web's.
         let new = cx.debug_bounds("chat-new").expect("drawn").center();
         cx.simulate_click(new, gpui::Modifiers::none());
-        root.update(cx, |root, _| assert!(root.chat_live().unwrap().chat.page == Page::New));
+        root.update(cx, |root, cx| assert!(root.chat_page_kept(cx).page == Page::New));
         let row = cx.debug_bounds("chat-row/machine/chat").expect("drawn").center();
         cx.simulate_click(row, gpui::Modifiers::none());
-        root.update(cx, |root, _| {
-            let chat = &root.chat_live().unwrap().chat;
+        root.update(cx, |root, cx| {
+            let chat = root.chat_page_kept(cx);
             assert!(chat.page == Page::Chat(Key::new("machine", "chat")) && chat.pending.is_empty());
         });
     }
@@ -2022,29 +2162,29 @@ mod tests {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 super::super::tests::connect_for_test(root, &url, cx);
-                open_chat_taking_files(root);
+                open_chat_taking_files(root, cx);
                 root.chat_sync(cx);
                 // A conversation opened anew has it as the app does, true.
                 root.detail_mut().unwrap().background_open = false;
-                let kept = |root: &mut Root| {
+                let kept = |root: &Root, cx: &App| {
                     let key = Key::new("machine", "chat");
                     let detail = root.detail_ref().expect("the conversation is open");
                     assert_eq!(
                         (detail.transcript.session_id.as_str(), detail.background_open),
                         ("session", false)
                     );
-                    let live = root.chat_live().unwrap();
-                    assert!(live.chat.page == Page::Chat(key.clone()));
-                    assert_eq!(listed(live).len(), 1);
+                    let (live, page) = root.chat_shown(cx).unwrap();
+                    assert!(page.page == Page::Chat(key.clone()));
+                    assert_eq!(listed(live, page).len(), 1);
                 };
 
                 root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
-                kept(root);
+                kept(root, cx);
                 root.ws_event(ws::Event::Connected, cx);
                 root.ws_event(snapshot_again(), cx);
                 let list = next();
                 assert_eq!(list["method"], json!("list"));
-                kept(root);
+                kept(root, cx);
 
                 let mut read = chat();
                 read["agent"] = json!("claude");
@@ -2052,9 +2192,8 @@ mod tests {
                 read["title"] = json!("renamed meanwhile");
                 root.chat_result(list["requestId"].as_str().unwrap(), Ok(json!({ "chats": [read] })), cx);
                 root.chat_sync(cx);
-                kept(root);
-                let live = root.chat_live().unwrap();
-                let read = live.chat.chat(&Key::new("machine", "chat")).unwrap();
+                kept(root, cx);
+                let read = root.chat_page_kept(cx).chat(&Key::new("machine", "chat")).unwrap();
                 assert_eq!(read.title.as_deref(), Some("renamed meanwhile"));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -2063,14 +2202,13 @@ mod tests {
 
     /// [`open_chat_taking_files`] with another chat, "ended", whose session is no longer listed. None is open.
     #[cfg(target_os = "linux")]
-    fn with_an_ended_chat(root: &mut Root) -> (Key, Key) {
-        open_chat_taking_files(root);
-        let live = root.chat_live().unwrap();
+    fn with_an_ended_chat(root: &mut Root, cx: &mut App) -> (Key, Key) {
+        open_chat_taking_files(root, cx);
         let mut ended: Chat = serde_json::from_value(chat()).unwrap();
         ended.id = "ended".into();
         ended.session_id = Some("gone".into());
-        live.chat.put("machine", ended);
-        live.chat.select(Page::New);
+        root.just_chat.as_mut(cx).page.put("machine", ended);
+        root.just_chat.as_mut(cx).page.select(Page::New);
         (Key::new("machine", "chat"), Key::new("machine", "ended"))
     }
 
@@ -2083,10 +2221,10 @@ mod tests {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
                 super::super::tests::connect_for_test(root, &url, cx);
-                let (running, ended) = with_an_ended_chat(root);
-                let shows_running = |root: &mut Root| {
+                let (running, ended) = with_an_ended_chat(root, cx);
+                let shows_running = |root: &Root, cx: &App| {
                     assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
-                    let chat = &root.chat_live().unwrap().chat;
+                    let chat = root.chat_page_kept(cx);
                     assert!(chat.page == Page::Chat(running.clone()));
                     assert_eq!(*chat.phase(&running), Phase::Open);
                     assert!(chat.chats[&running].error.is_none());
@@ -2097,30 +2235,29 @@ mod tests {
                 let open = next();
                 assert_eq!(open["method"], json!("open"));
                 root.chat_select(running.clone(), cx);
-                shows_running(root);
+                shows_running(root, cx);
                 root.chat_result(open["requestId"].as_str().unwrap(), Err("cannot be read".into()), cx);
                 root.chat_sync(cx);
-                shows_running(root);
+                shows_running(root, cx);
                 root.chat_select(ended, cx);
                 let open = next();
                 root.chat_page(Page::New, cx);
                 root.chat_result(open["requestId"].as_str().unwrap(), Err("cannot be read".into()), cx);
                 root.chat_sync(cx);
-                let live = root.chat_live().unwrap();
-                assert!(live.chat.page == Page::New && live.chat.error.is_none());
+                assert!(root.chat_page_kept(cx).page == Page::New && root.chat_page_kept(cx).error.is_none());
                 assert!(root.detail_ref().is_none());
 
                 // One that starts.
                 root.chat_start(Agent::Claude, cx);
                 let create = next();
                 root.chat_select(running.clone(), cx);
-                shows_running(root);
+                shows_running(root, cx);
                 let mut made = chat();
                 made["id"] = json!("made");
                 made["agent"] = json!("claude");
                 root.chat_result(create["requestId"].as_str().unwrap(), Ok(made.clone()), cx);
                 let launch = next();
-                shows_running(root);
+                shows_running(root, cx);
                 let launched = CommandResult {
                     ok: true,
                     session_id: Some("started".into()),
@@ -2131,9 +2268,10 @@ mod tests {
                 made["sessionId"] = json!("started");
                 root.chat_result(attach["requestId"].as_str().unwrap(), Ok(made), cx);
                 root.chat_sync(cx);
-                shows_running(root);
+                shows_running(root, cx);
                 // It is in the list all the same.
-                assert_eq!(listed(root.chat_live().unwrap()).len(), 3);
+                let (live, page) = root.chat_shown(cx).unwrap();
+                assert_eq!(listed(live, page).len(), 3);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -2149,16 +2287,19 @@ mod tests {
             ("chat-new", Page::New),
         ] {
             root.update(cx, |root, cx| {
-                let live = root.chat_live().unwrap();
-                live.chat.select(Page::Chat(open.clone()));
-                live.chat.pending.insert("open".into(), Operation::Open(open.clone()));
+                root.just_chat.as_mut(cx).page.select(Page::Chat(open.clone()));
+                root.just_chat
+                    .as_mut(cx)
+                    .page
+                    .pending
+                    .insert("open".into(), Operation::Open(open.clone()));
                 cx.notify();
             });
             cx.run_until_parked();
             let at = cx.debug_bounds(pressed).expect("drawn").center();
             cx.simulate_click(at, gpui::Modifiers::none());
-            root.update(cx, |root, _| {
-                assert!(root.chat_live().unwrap().chat.page == page, "{pressed}")
+            root.update(cx, |root, cx| {
+                assert!(root.chat_page_kept(cx).page == page, "{pressed}")
             });
         }
     }
@@ -2169,10 +2310,10 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| super::super::tests::root_for_test("", "", cx));
             root.update(cx, |root, cx| {
-                let (running, _) = with_an_ended_chat(root);
+                let (running, _) = with_an_ended_chat(root, cx);
                 root.chat_select(running.clone(), cx);
                 assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
-                let chat = &root.chat_live().unwrap().chat;
+                let chat = root.chat_page_kept(cx);
                 assert_eq!(*chat.phase(&running), Phase::Open);
                 assert!(chat.pending.is_empty());
             });
@@ -2183,8 +2324,8 @@ mod tests {
     /// Just Chat with its chat open on the session of Claude Code, on a working server that takes files.
     /// [`Root::chat_sync`] shows the session.
     #[cfg(target_os = "linux")]
-    fn open_chat_taking_files(root: &mut Root) {
-        let live = prepare(root);
+    fn open_chat_taking_files(root: &mut Root, cx: &mut App) {
+        let live = prepare(root, cx);
         live.link = Link::Online;
         live.machines.list = vec![
             serde_json::from_value(json!({
@@ -2202,11 +2343,16 @@ mod tests {
         let mut chat = chat();
         chat["agent"] = json!("claude");
         chat["sessionId"] = json!("session");
-        live.chat.requested.insert("machine".into());
-        live.chat
+        root.just_chat.as_mut(cx).page.requested.insert("machine".into());
+        root.just_chat
+            .as_mut(cx)
+            .page
             .lists
             .insert("machine".into(), Ok(vec![serde_json::from_value(chat).unwrap()]));
-        live.chat.select(Page::Chat(Key::new("machine", "chat")));
+        root.just_chat
+            .as_mut(cx)
+            .page
+            .select(Page::Chat(Key::new("machine", "chat")));
     }
 
     /// A file of its own to attach, in a folder of its own.
@@ -2228,7 +2374,7 @@ mod tests {
 
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = super::super::tests::root_for_test("", "", cx);
-            open_chat_taking_files(&mut root);
+            open_chat_taking_files(&mut root, cx);
             root
         });
         root.update(cx, |root, cx| root.chat_sync(cx));
@@ -2270,13 +2416,13 @@ mod tests {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
         root.update(cx, |root, cx| {
             super::super::tests::connect_for_test(root, &url, cx);
-            open_chat_taking_files(root);
+            open_chat_taking_files(root, cx);
             root.chat_sync(cx);
             cx.notify();
         });
         cx.run_until_parked();
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("hi", cx));
             root.send_input(cx);
         });
         let sent = next();
@@ -2293,7 +2439,7 @@ mod tests {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| super::super::tests::root_for_test("", "", cx));
         root.update(cx, |root, cx| {
             super::super::tests::connect_for_test(root, &url, cx);
-            open_chat_taking_files(root);
+            open_chat_taking_files(root, cx);
             root.chat_sync(cx);
             cx.notify();
         });
@@ -2302,7 +2448,7 @@ mod tests {
         root.update(cx, |root, cx| root.drop_paths(vec![note.clone()], cx));
         cx.run_until_parked();
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("hi", cx));
             root.send_input(cx);
         });
         let sent = next();
@@ -2317,7 +2463,7 @@ mod tests {
         );
         let key = ("machine".to_owned(), "session".to_owned());
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "");
+            assert_eq!(root.message_box(cx).read(cx).text(), "");
             assert!(root.detail_ref().unwrap().attachments.is_empty());
             let pending = &root.pending_inputs[&key];
             assert_eq!(pending[0].files, ["note.txt"]);
@@ -2329,7 +2475,7 @@ mod tests {
             root.handle_input_result(sent["requestId"].as_str().unwrap(), &refused, cx);
         });
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
+            assert_eq!(root.message_box(cx).read(cx).text(), "hi");
             let detail = root.detail_ref().unwrap();
             assert_eq!(detail.attachments.names(), ["note.txt"]);
             assert_eq!(detail.error.as_deref(), Some(why));

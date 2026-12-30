@@ -27,12 +27,11 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::parts::{run_until, window_for_test};
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
-use super::super::settings::Category;
+use super::super::settings::{Category, SettingsField};
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{
-    FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool,
-    URL, WORKTREE_NAME,
+    FOLDER_NAME, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool, URL, WORKTREE_NAME,
 };
 use super::{asked_for_test, set_for_test};
 
@@ -78,7 +77,7 @@ fn window_saying(app: &mut TestAppContext, touch: bool, entries: Vec<Value>) -> 
     }]);
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        root.sidebar.grouping = worktree::grouping::Grouping::Repo;
+        root.sidebar_view.as_mut(cx).grouping = worktree::grouping::Grouping::Repo;
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
@@ -164,7 +163,7 @@ fn press_long(cx: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn input(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
-    root.read_with(cx, |root, _| root.inputs[INPUT].clone())
+    root.read_with(cx, |root, cx| root.message_box(cx))
 }
 
 /// Whether the platform has the keyboard up: the field with the focus takes text.
@@ -768,13 +767,14 @@ fn a_new_folder_is_named_over_the_keyboard_on_the_home() {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.launcher = Some(Launcher {
+        let launcher = Launcher {
             // The new one is made in the one picked.
             folder: ("m1".into(), Some("/r1".into())),
             tool: Some(Tool::Folder),
             ..Launcher::new("m1", LaunchPlacement::Home)
-        });
-        (root.inputs[FOLDER_NAME].clone(), root.home_scroll.clone())
+        };
+        live.open_launcher(launcher, "", cx);
+        (root.field(FOLDER_NAME, cx).clone(), root.home.read(cx).scroll.clone())
     });
     settle(&root, cx);
     assert_brought_over(&root, cx, &field, &scroll);
@@ -795,8 +795,11 @@ fn a_heading_of_the_sidebar_is_named_over_the_keyboard_in_the_settings() {
             .collect();
         let server = json!({"version": "1.60.0", "headings": headings});
         live.machines.server = Some(serde_json::from_value(server).expect("a server"));
-        root.settings.nav.show(Category::Sidebar);
-        (root.inputs[HEADING_NEW].clone(), root.settings.scroll.clone())
+        root.change_settings(cx, |settings| settings.nav.show(Category::Sidebar));
+        (
+            root.settings.read(cx).fields[SettingsField::HeadingNew].clone(),
+            root.settings_page(cx).scroll.clone(),
+        )
     });
     settle(&root, cx);
     to_end(&root, cx, &scroll);
@@ -1015,7 +1018,7 @@ fn the_keyboard_comes_as_a_field_is_touched_and_not_as_a_screen_opens() {
         })
     });
     settle(&root, cx);
-    let name = root.read_with(cx, |root, _| root.inputs[WORKTREE_NAME].clone());
+    let name = root.read_with(cx, |root, cx| root.field(WORKTREE_NAME, cx).clone());
     assert!(
         cx.update(|window, cx| name.focus_handle(cx).is_focused(window)),
         "it takes the keys of a keyboard"
@@ -1030,7 +1033,7 @@ fn the_registration_s_code_takes_the_keys_as_it_is_touched_and_its_fields_are_ty
     let (root, cx) = window(&mut app, true, 0);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.code = Some(code_input(window, cx));
         })
     });
@@ -1103,7 +1106,7 @@ fn registering<'a>(
     let (root, cx) = window(app, touch, 0);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            root.screen = Screen::Pair;
+            root.signed_out_for_test();
             root.inputs[URL] = cx.new(|cx| server_field(saved, cx));
             root.show_server = asks_server(saved);
             root.code = Some(code_input(window, cx));

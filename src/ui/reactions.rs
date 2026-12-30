@@ -26,11 +26,11 @@ mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
-mod screen_tests;
+pub(super) mod screen_tests;
 
 pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
-pub(super) use screen::{intro, render};
+pub(super) use screen::{intro, render, runs_pane, transcript};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -607,9 +607,10 @@ impl Root {
 
     /// The ▸／▾ beside 「Reactions」: folds their stack, or unfolds it, as the app opens it next time too.
     pub(super) fn toggle_fold_reactions(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.reactions_folded = !self.sidebar.reactions_folded;
-        self.keep_sidebar();
-        cx.notify();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.reactions_folded = !sidebar.reactions_folded;
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// The records of the runs.

@@ -35,7 +35,9 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
 
 /// Whether the dialog that makes or changes a Reaction is open.
 fn dialog(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| matches!(live(root).dialog, Some(Dialog::Reaction(_))))
+    root.update(cx, |root, cx| {
+        matches!(live(root).dialog(cx), Some(Dialog::Reaction(_)))
+    })
 }
 
 /// The screen's own controls among those `gone` through.

@@ -553,7 +553,7 @@ impl SpringRun {
 }
 
 /// These curves and springs as egpui's motion (`egpui::motion`) takes them, which works them out as these are: the
-/// parts of `src/ui/anim/` that egpui moves (its `Course`, `Hovered`, `layout_motion`) are given them in egpui's types.
+/// parts of `crates/ui-kit/src/anim/` that egpui moves (its `Course`, `Hovered`, `layout_motion`) are given them in egpui's types.
 impl From<Tween> for egpui::motion::Tween {
     fn from(tween: Tween) -> Self {
         let [x1, y1, x2, y2] = tween.ease.points.map(|point| point as f32);
