@@ -235,22 +235,30 @@ fn the_keys_go_over_the_tabs_as_they_show_with_a_subtask_s_among_them() {
     done(&path);
 }
 
-// 4rtofl/Gasho.GPUI#1133 の「やること」の 3 つめ: the tab after it as they show, else the one before it.
+// 4rtofl/Gasho.GPUI#1133 の「やること」の 3 つめ: the tab after it as they show, else the one before it; but a subtask
+// beside its orchestrator goes to that one, whichever tab is after it.
 #[test]
 fn the_page_of_a_session_removed_goes_to_the_tab_beside_it_as_they_show() {
-    let path = config_file(BTreeMap::from([(repo(), ids(&["s3", "s2", "s1"]))]));
-    let mut app = TestAppContext::single();
-    let (root, cx) = window_of(&mut app, &path, &three_and_subtask(), 1400.);
-    for (removed, to) in [("s3", "s2"), ("s2", "s1"), ("s1", "s2"), ("c1", "s1")] {
-        open(&root, cx, removed);
-        let after = root.read_with(cx, |root, cx| trial::route_after_removal(root, "m1", removed, cx));
-        let to = Route::Session {
-            machine: "m1".into(),
-            session_id: to.into(),
-        };
-        assert_eq!(after, Some(to), "{removed}");
+    for (is_pinned, removed) in [
+        (false, [("s3", "s1"), ("s1", "s2"), ("s2", "s1"), ("c1", "s1")]),
+        (true, [("s3", "s1"), ("s1", "s2"), ("s2", "s1"), ("c1", "s3")]),
+    ] {
+        let path = config_file(BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
+        let mut sessions = three_and_subtask();
+        sessions[1] = subtask(json!({"pinned": is_pinned}));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
+        for (removed, to) in removed {
+            open(&root, cx, removed);
+            let after = root.read_with(cx, |root, cx| trial::route_after_removal(root, "m1", removed, cx));
+            let to = Route::Session {
+                machine: "m1".into(),
+                session_id: to.into(),
+            };
+            assert_eq!(after, Some(to), "{removed}, c1 pinned: {is_pinned}");
+        }
+        done(&path);
     }
-    done(&path);
 }
 
 // 完了の条件 8: as before (4rtofl/Gasho.Epic#1941).
