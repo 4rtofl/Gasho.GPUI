@@ -37,7 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::SpotlightCard;
-use g2rusl::tree::{NodeId, Part};
+use g2rusl::tree::{NodeId, Part, Theme};
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
@@ -47,7 +47,7 @@ use gpui::{Animation, AnyElement, Context, FontWeight, SharedString, canvas, div
 
 use self::aside::Aside;
 use self::card::{Card, Key};
-use self::parts::{Palette, Ui};
+use self::parts::{Palette, Ui, Way};
 use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
@@ -154,7 +154,7 @@ fn words_only(md: &Md, key: &str, card: &ReplyCard, path: &Path) -> AnyElement {
         .rounded(px(RADIUS_2XL))
         .bg(BACKGROUND())
         .shadow(super::reply_visuals::tile_shadow())
-        .child(lines(md, key, &card.words, &path))
+        .child(Way::of(&card.words).drawn(lines(md, key, &card.words, &path)))
         .into_any_element()
 }
 
@@ -182,6 +182,17 @@ fn lines(md: &Md, key: &str, words: &str, path: &Path) -> AnyElement {
         .into_any_element()
 }
 
+/// The colors of a card: its theme's, where it names one. What is drawn is, without one, on the ink its text was checked
+/// for (g2rusl's `look`), and what has nothing drawn is as the screen it is on.
+fn palette(tree: &g2rusl::Tree, root: &g2rusl::tree::Card) -> Palette {
+    let draws = |part: &Part| matches!(part, Part::Canvas(_) | Part::Plot(_) | Part::Scene(_) | Part::Sound(_));
+    match root.theme {
+        Some(theme) => Palette::of(theme),
+        None if tree.nodes.iter().any(|node| draws(&node.part)) => Palette::of(Theme::Ink),
+        None => Palette::of_the_screen(),
+    }
+}
+
 /// A card in its frame, with what is under it.
 fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     let tree = card.draw();
@@ -205,7 +216,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         reply,
         key,
         path: &path,
-        colors: Palette::of(root.theme.unwrap_or(g2rusl::tree::Theme::Ink)),
+        colors: palette(&tree, root),
         tree: tree.clone(),
         room: Cell::new(sides.1),
         pad: if beside { 0. } else { pad },
@@ -213,6 +224,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         columns: wide && !beside,
         narrow: width <= 400.,
         sent,
+        way: Way::of(&card.source()),
         answered: Cell::default(),
         ids: RefCell::default(),
         counts: RefCell::default(),
@@ -317,7 +329,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         .min_w_0()
         .flex()
         .flex_col()
-        .child(shell)
+        .child(ui.way.drawn(shell))
         .child(under(&ui, root))
         .when(reply.detail.toggled.contains(&words_key(key)), |card| {
             card.child(
@@ -327,7 +339,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
                     .p(px(16.))
                     .rounded(px(RADIUS_XL))
                     .bg(BACKGROUND())
-                    .child(lines(md, key, &ui.card.words(), &path)),
+                    .child(ui.way.drawn(lines(md, key, &ui.card.words(), &path))),
             )
         })
         .into_any_element()
@@ -435,7 +447,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(4.))
-            .text_color(rgb(EMERALD))
+            .text_color(rgb(EMERALD_TEXT))
             .child(icon("check", 14., rgb(EMERALD)))
             .child(send::sent())
     });
@@ -447,7 +459,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
             .debug_selector(move || selector.into())
             .w_full()
             .min_w_0()
-            .text_color(rgb(AMBER))
+            .text_color(rgb(AMBER_TEXT))
             .child(said(md, ui.path, Kind::Block, format!("{key}-{selector}"), why))
     });
     div()

@@ -105,6 +105,7 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
             sent,
             enabled: enabled || sent,
             colors,
+            way: ui.way,
             act: move |card: &Card, node: NodeId, text: &Arc<str>, cx: &mut App| {
                 send_words(&root, card, node, text, cx)
             },
