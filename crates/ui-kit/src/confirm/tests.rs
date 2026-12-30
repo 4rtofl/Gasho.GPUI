@@ -171,7 +171,7 @@ impl Asked<'_> {
     }
 
     fn busy(&self) -> bool {
-        self.dialog.read_with(self.cx, |dialog, _| dialog.busy())
+        self.dialog.read_with(self.cx, |dialog, cx| dialog.busy(cx))
     }
 
     fn error(&self) -> Option<SharedString> {
@@ -352,7 +352,7 @@ fn what_is_over_already_is_not_said_to_be_being_done(app: &mut TestAppContext) {
         asked.cx.update(|window, cx| {
             dialog.update(cx, |dialog, cx| {
                 dialog.confirm(window, cx);
-                assert!(!dialog.busy());
+                assert!(!dialog.busy(cx));
             })
         });
     };

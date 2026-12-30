@@ -356,6 +356,49 @@ pub fn button_marked(
         .hover_now(move |b| if enabled { b.opacity(0.9) } else { b })
 }
 
+/// [`button`], as high as the buttons of a dialog.
+pub fn large_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
+}
+
+/// The button beside a [`large_button`], in a line with nothing on its ground: the one that leaves things as they are.
+pub fn outline_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    // Not on `quiet_button`, which has its own hover colors.
+    let id = id.into();
+    div()
+        .debug_selector(|| id.to_string())
+        .id(id)
+        .h(px(36.))
+        .px(px(14.))
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tw_text_sm()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(FOREGROUND())
+        .child(label.into())
+        .when(!enabled, |b| b.opacity(0.5))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(
+            alpha(HIGHLIGHT(), 0),
+            alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 }),
+        ))
+}
+
 /// A secondary button, for what is less often pressed.
 pub fn quiet_button(
     id: impl Into<ElementId>,

@@ -328,7 +328,7 @@ mod tests {
             root.update(cx, |root, cx| root.open_dialog(Dialog::SessionRename(dialog), cx));
             cx.run_until_parked();
             let notice = cx.debug_bounds("session-rename-notice").expect("the box is drawn");
-            let dialog = cx.debug_bounds("session-rename-dialog").expect("the dialog is drawn");
+            let dialog = cx.debug_bounds("modal-panel").expect("the dialog is drawn");
             let title = cx.debug_bounds("dialog-title").expect("its title is drawn");
             // `p-5` and the dialog's line.
             assert_eq!(notice.left() - dialog.left(), px(21.));

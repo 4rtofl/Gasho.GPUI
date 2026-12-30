@@ -18,9 +18,7 @@ use super::anim::{HoverColors, HoverColorsExt, Hovered};
 use super::modal::{DEFAULT_WIDTH, Modal, ModalStop};
 use super::tab_stops::{BUTTON_KEYS, Stop, pressable};
 use super::texts;
-use super::theme::{
-    DESTRUCTIVE, FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RED_600, Shade, TwText as _, alpha, border, button, rgb,
-};
+use super::theme::{DESTRUCTIVE, MUTED_FG, RADIUS_LG, RED_600, Shade, TwText as _, large_button, outline_button, rgb};
 
 /// red-500, the ground of the button that removes under the pointer: in Light a deeper one than red-600, for its white
 /// words to be read as well.
@@ -183,7 +181,7 @@ impl AsyncConfirmDialog {
 
     /// Does what it asks to confirm, as its button does, unless it is being done or cannot be.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.is_shut(cx) || !(self.now)(cx).ready {
+        if self.working() || self.is_shut(cx) || !(self.now)(cx).ready {
             return;
         }
         let Confirmed::Started(mut run) = (self.run)(window, cx) else {
@@ -223,6 +221,10 @@ impl AsyncConfirmDialog {
         cx.notify();
     }
 
+    fn working(&self) -> bool {
+        matches!(self.progress, Progress::Working { .. })
+    }
+
     fn is_shut(&self, cx: &App) -> bool {
         self.shut_until
             .is_some_and(|then| cx.background_executor().now() < then)
@@ -231,7 +233,7 @@ impl AsyncConfirmDialog {
 
 impl Modal for AsyncConfirmDialog {
     fn stops(&self, cx: &App) -> Vec<ModalStop> {
-        let free = !self.busy();
+        let free = !self.working();
         let ready = free && (self.now)(cx).ready;
         self.controls
             .iter()
@@ -246,8 +248,8 @@ impl Modal for AsyncConfirmDialog {
         self.cancel.focus.clone()
     }
 
-    fn busy(&self) -> bool {
-        matches!(self.progress, Progress::Working { .. })
+    fn busy(&self, _: &App) -> bool {
+        self.working()
     }
 
     fn width(&self) -> Pixels {
@@ -257,16 +259,6 @@ impl Modal for AsyncConfirmDialog {
     fn named(&self) -> Option<SharedString> {
         self.frame.as_ref().map(|(what, _)| what.clone())
     }
-}
-
-/// The button that leaves things as they are.
-fn cancel_button(label: SharedString, enabled: bool) -> Hovered<Stateful<gpui::Div>> {
-    let hovered = alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 });
-    confirm_base("confirm-cancel", label, enabled)
-        .border_1()
-        .border_color(border())
-        .text_color(FOREGROUND())
-        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), hovered))
 }
 
 /// The button that removes, in red.
@@ -296,17 +288,14 @@ fn confirm_base(id: &'static str, label: SharedString, enabled: bool) -> Statefu
 
 impl Render for AsyncConfirmDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let free = !self.busy();
+        let free = !self.working();
         let ConfirmNow { text, ready } = (self.now)(cx);
         let ready = free && ready;
         let label = if free { text.confirm } else { text.working };
         let confirm = if self.danger {
             danger_button(label, ready)
         } else {
-            button("confirm-run", label, ready)
-                .h(px(36.))
-                .px(px(14.))
-                .rounded(px(RADIUS_LG))
+            large_button("confirm-run", label, ready)
         };
         let body = self.body.as_ref().map(|body| body(window, cx));
         let error = self.error().cloned();
@@ -349,9 +338,7 @@ impl Render for AsyncConfirmDialog {
                     .justify_end()
                     .gap_2()
                     .child(pressable(
-                        self.cancel
-                            .drawn(cancel_button(cancel, free))
-                            .debug_selector(|| "confirm-cancel".into()),
+                        self.cancel.drawn(outline_button("confirm-cancel", cancel, free)),
                         &self.cancel.focus,
                         BUTTON_KEYS,
                         act(free, |_, _, cx| cx.emit(DismissEvent)),

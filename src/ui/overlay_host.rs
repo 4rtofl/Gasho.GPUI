@@ -4,16 +4,17 @@
 
 //! What opens over the whole window as a view of its own, as the 端末 screen is ([`super::devices::DevicesView`]): the
 //! command palette, the clone palette and the dialogs, with what is typed and picked in them. It stays as long as the
-//! window, and [`super::parts::Shell`] draws it while something of it is open. The launch form's dialog is a view of its
-//! own ([`super::launcher::LaunchFormView`]), and a plugin's detail is drawn by [`super::parts::Parts`]. What had the
-//! focus as they opened, and the focus of the controls, which the launch forms have too, are [`Root`]'s.
+//! window, and [`super::parts::Shell`] draws it while something of it is open. It draws the dialog the launch form is in,
+//! but the form is a view of its own ([`super::launcher::LaunchFormView`]), and a plugin's detail is drawn by
+//! [`super::parts::Parts`]. What had the focus as they opened, and the focus of the controls, which the launch forms have
+//! too, are [`Root`]'s.
 
 use std::ops::Index;
 
 use gasho_gpui::selectable_list::{SelectableList, Start};
 use gpui::{AnyElement, App, Context, Empty, Entity, ListState, Render, WeakEntity, Window, div, prelude::*};
 
-use super::dialogs::{self, Confirming, Dialog};
+use super::dialogs::{self, Dialog, Hosted};
 use super::input::{Placeholder, TextInput};
 use super::{
     CLONE_QUERY, FORK_NAME, Live, NAMES_REPLACE, NAMES_SEARCH, PALETTE, REACTION_NAME, Root, SESSION_NAME, Screen,
@@ -62,8 +63,8 @@ pub(super) struct OverlayHost {
     pub(super) dialog: Option<Dialog>,
     /// How many dialogs were opened: which of them `dialog` is.
     pub(super) opened: usize,
-    /// What draws `dialog` where it asks to confirm, once one has.
-    pub(super) confirming: Option<Confirming>,
+    /// What draws `dialog`, or the launch form's, once there has been one.
+    pub(super) hosted: Option<Hosted>,
     /// The rows of the open command palette, by what is searched for.
     pub(super) palette: Option<SelectableList<String>>,
     pub(super) palette_scroll: ListState,
@@ -78,7 +79,7 @@ impl OverlayHost {
             root,
             dialog: None,
             opened: 0,
-            confirming: None,
+            hosted: None,
             palette: None,
             palette_scroll: palette::scroll(),
             palette_follow: false,
@@ -131,7 +132,7 @@ impl OverlayHost {
             root.sync_controls_of(dialog, &self.fields, cx);
         }
         let follow = std::mem::take(&mut self.palette_follow);
-        let (Screen::Connected(live), Some(connected)) = (&root.screen, root.connection.connected()) else {
+        let Screen::Connected(live) = &root.screen else {
             return Empty.into_any_element();
         };
         let room = touch::room(window);
@@ -145,19 +146,8 @@ impl OverlayHost {
                 cx,
             )),
             // [`super::parts::Shell`] draws it over the screen ([`super::parts::Parts::plugin_detail`]).
-            Some(Dialog::PluginDetail(_)) | None => None,
-            Some(dialog) if dialog.confirms() => {
-                (self.confirming.as_ref()).map(|confirming| confirming.host.clone().into_any_element())
-            }
-            Some(dialog) => Some(dialogs::render(
-                live,
-                &connected.server,
-                dialog,
-                &self.fields,
-                &root.dialog_focus,
-                &root.parts.modal_motion,
-                cx,
-            )),
+            Some(Dialog::PluginDetail(_)) => None,
+            Some(_) | None => (self.hosted.as_ref()).map(|hosted| hosted.host.clone().into_any_element()),
         };
         let palette = self.palette.is_some().then(|| {
             let lists = root.lists(live, cx);

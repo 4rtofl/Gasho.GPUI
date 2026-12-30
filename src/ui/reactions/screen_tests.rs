@@ -686,7 +686,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
     root.update_in(cx, |root, window, cx| root.open_reaction_dialog(None, window, cx));
     redraw(&root, cx);
     for drawn in [
-        "reaction-dialog",
+        "modal-panel",
         "reaction-dialog-glyph",
         "reaction-emoji-none",
         "reaction-emoji-22",

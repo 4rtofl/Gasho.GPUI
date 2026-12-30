@@ -16,6 +16,10 @@ struct Form {
     busy: bool,
     named: Option<SharedString>,
     tall: f32,
+    /// It has something of its own open.
+    inner: bool,
+    /// The focus of a field that is not the crate's, last of its stops, and whether its IME converts.
+    other: Option<(FocusHandle, bool)>,
 }
 
 impl EventEmitter<DismissEvent> for Form {}
@@ -28,6 +32,8 @@ impl Form {
             busy: false,
             named: None,
             tall: 100.,
+            inner: false,
+            other: None,
         }
     }
 }
@@ -35,20 +41,27 @@ impl Form {
 impl Modal for Form {
     fn stops(&self, _: &App) -> Vec<ModalStop> {
         let [disabled, first, last] = &self.controls;
-        vec![
+        let mut stops = vec![
             ModalStop::field(&self.field),
             ModalStop::control(disabled).usable_if(false),
             ModalStop::control(first),
-            ModalStop::control(last),
-        ]
+            ModalStop::control_at(&last.focus, last.scroll()),
+        ];
+        let other = self.other.clone();
+        stops.extend(other.map(|(focus, composing)| ModalStop::other_field(focus, composing)));
+        stops
     }
 
     fn opens_on(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
     }
 
-    fn busy(&self) -> bool {
+    fn busy(&self, _: &App) -> bool {
         self.busy
+    }
+
+    fn close_inner(&mut self, _: &mut Context<Self>) -> bool {
+        std::mem::take(&mut self.inner)
     }
 
     fn named(&self) -> Option<SharedString> {
@@ -71,6 +84,7 @@ impl Render for Form {
             .child(control("first", first))
             .child(div().flex_none().h(px(self.tall)))
             .child(control("last", last))
+            .children((self.other.as_ref()).map(|(focus, _)| div().size(px(20.)).track_focus(focus)))
     }
 }
 
@@ -175,7 +189,7 @@ fn tab_goes_round_the_dialog_past_what_cannot_be_used_and_never_out_of_it(app: &
 
 #[gpui::test]
 fn tab_brings_what_it_comes_to_into_view(app: &mut TestAppContext) {
-    let (_, form, cx) = opened(app);
+    let (screen, form, cx) = opened(app);
     form.update(cx, |form, cx| {
         form.tall = 2000.;
         cx.notify();
@@ -184,9 +198,16 @@ fn tab_brings_what_it_comes_to_into_view(app: &mut TestAppContext) {
     let panel = cx.debug_bounds("modal-panel").expect("the panel");
     assert!(panel.bottom() <= px(600. - 16.), "it stays in the window: {panel:?}");
     assert!(cx.debug_bounds("last").expect("the last").top() > panel.bottom());
+    let scrolled = |cx: &VisualTestContext| {
+        screen.read_with(cx, |screen, cx| {
+            screen.host.read(cx).scroll().expect("it is open").offset().y
+        })
+    };
+    assert_eq!(scrolled(cx), px(0.));
     cx.simulate_keystrokes("shift-tab");
     settle(cx);
     assert_eq!(at(&form, cx), Some(3));
+    assert!(scrolled(cx) < px(0.), "the screen can tell");
     let last = cx.debug_bounds("last").expect("the last");
     assert!(last.bottom() <= panel.bottom(), "{last:?} in {panel:?}");
 }
@@ -249,6 +270,64 @@ fn a_press_beside_it_closes_it_and_one_in_it_does_not(app: &mut TestAppContext) 
     assert_eq!(at(&form, cx), Some(0), "the focus stays where it was");
     cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
     cx.run_until_parked();
+    assert!(!is_open(&screen, cx));
+}
+
+#[gpui::test]
+fn tab_pressed_outside_comes_into_it_and_moves_nothing_in_it(app: &mut TestAppContext) {
+    let (screen, form, cx) = opened(app);
+    let (outside, host) = screen.read_with(cx, |screen, _| (screen.button.clone(), screen.host.clone()));
+    let told = |back: bool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| host.update(cx, |host, cx| host.tab_from_outside(back, window, cx)));
+        at(&form, cx)
+    };
+    for (back, comes_to) in [(false, 0), (true, 3)] {
+        cx.update(|window, cx| window.focus(&outside, cx));
+        assert_eq!(told(back, cx), Some(comes_to));
+        assert_eq!(told(back, cx), Some(comes_to), "it is in it now");
+    }
+}
+
+#[gpui::test]
+fn what_is_open_in_it_closes_before_it(app: &mut TestAppContext) {
+    let (screen, form, cx) = opened(app);
+    let opens = |cx: &mut VisualTestContext| form.update(cx, |form, _| form.inner = true);
+    opens(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(is_open(&screen, cx), "Esc closed what is in it");
+    opens(cx);
+    cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(is_open(&screen, cx), "so did a press beside it");
+    assert!(screen.read_with(cx, |screen, _| screen.keys.is_empty()));
+
+    opens(cx);
+    form.update(cx, |_, cx| cx.emit(DismissEvent));
+    cx.run_until_parked();
+    assert!(!is_open(&screen, cx), "its own cancel closes it");
+}
+
+#[gpui::test]
+fn a_field_that_is_not_the_crate_s_is_a_stop_whose_ime_keeps_escape_and_tab(app: &mut TestAppContext) {
+    let (screen, form, cx) = opened(app);
+    let other = cx.update(|_, cx| cx.focus_handle());
+    let converts = |composing: bool, cx: &mut VisualTestContext| {
+        form.update(cx, |form, cx| {
+            form.other = Some((other.clone(), composing));
+            cx.notify();
+        });
+        settle(cx);
+    };
+    converts(true, cx);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), Some(other.clone()));
+    cx.simulate_keystrokes("tab escape");
+    assert_eq!(focused(cx), Some(other.clone()));
+    assert!(is_open(&screen, cx));
+    converts(false, cx);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(at(&form, cx), Some(0));
+    cx.simulate_keystrokes("shift-tab escape");
     assert!(!is_open(&screen, cx));
 }
 

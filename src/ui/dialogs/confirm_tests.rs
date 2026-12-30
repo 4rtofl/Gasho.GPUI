@@ -209,7 +209,7 @@ fn lose_the_connection(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// How dark each backdrop over the window is, of 0 to 1: one for each dialog and palette.
-fn backdrops(cx: &mut VisualTestContext) -> Vec<f32> {
+pub(super) fn backdrops(cx: &mut VisualTestContext) -> Vec<f32> {
     let (width, scale, quads) = cx.update(|window, _| {
         let width = window.viewport_size().width;
         (width, window.scale_factor(), window.painted_quads())
@@ -792,8 +792,8 @@ fn one_opened_as_another_closes_stays_open() {
     let (first, then) = (&ASKS[0], &ASKS[1]);
     open(&root, cx, first.open);
     let host = root.read_with(cx, |root, cx| {
-        let confirming = root.overlay.read(cx).confirming.as_ref();
-        confirming.expect("it asks to confirm").host.clone()
+        let hosted = root.overlay.read(cx).hosted.as_ref();
+        hosted.expect("it asks to confirm").host.clone()
     });
     cx.update(|window, cx| {
         host.update(cx, |host, cx| host.close(window, cx));

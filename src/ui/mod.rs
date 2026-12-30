@@ -5145,7 +5145,7 @@ impl Render for Root {
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
-        self.sync_confirming(window, cx);
+        self.sync_hosted(window, cx);
         if let Some(opener) = self.closed_opener(cx) {
             self.focus_back(&opener, window, cx);
         }
@@ -5262,7 +5262,9 @@ impl Render for Root {
                 Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
                     window.focus(&self.focus(first, cx), cx)
                 }
-                // No field: the window's keys come here, for the shortcuts.
+                // No field: the dialog's keys come to it still.
+                _ if let Some(rest) = self.dialog_rest(cx) => window.focus(&rest, cx),
+                // The window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
             }
