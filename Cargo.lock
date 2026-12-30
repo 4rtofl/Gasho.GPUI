@@ -2502,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "g2rusl"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=952bf08ecfcd32b87c58be0228773654b8b11ed9#952bf08ecfcd32b87c58be0228773654b8b11ed9"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=784d55121b09483a94cf3588eadfbffc754ddd3c#784d55121b09483a94cf3588eadfbffc754ddd3c"
 dependencies = [
  "serde",
  "serde_json",
