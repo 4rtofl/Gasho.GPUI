@@ -179,9 +179,6 @@ dialogs-menu-account-add = { $server } に追加
 dialogs-menu-account-add-old = gasho-daemon を更新すると使えます
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = { $provider } の既定にする
-# Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = CVP が有効
-dialogs-menu-account-cvp-note = Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す
 # Of an API connection.
 dialogs-menu-account-remove = 消す…
 dialogs-menu-account-logout = ログアウト…
