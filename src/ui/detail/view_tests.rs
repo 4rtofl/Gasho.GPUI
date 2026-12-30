@@ -416,10 +416,18 @@ fn tab_goes_by_the_bar_over_the_page_to_the_tabs_the_header_and_the_conversation
     act(&root, cx, |root, _, cx| root.scroll_to_latest(cx));
     settle(&root, cx);
     let narrow = parts(&round_from_the_box(&root, cx, false));
-    assert_eq!(
-        wide,
-        ["toolbar", "sidebar", "tabs:tab", "tabs:tabs-header", "session", "over"]
-    );
+    let expected = [
+        "toolbar",
+        "sidebar",
+        "tabs:tab",
+        "tabs:tabs-header",
+        // The header's own, in Gasho Canary alone.
+        #[cfg(feature = "canary")]
+        "tabs:header-browser",
+        "session",
+        "over",
+    ];
+    assert_eq!(wide, expected);
     assert_eq!(
         narrow,
         [
