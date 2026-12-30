@@ -154,8 +154,6 @@ dialogs-menu-unpin = Sabitlemeyi kaldır
 dialogs-menu-account-add = { $server } üzerine ekle
 dialogs-menu-account-add-old = Bunun için gasho-daemon’u güncelleyin
 dialogs-menu-account-default = { $provider } için varsayılan yap
-dialogs-menu-account-cvp = CVP etkin
-dialogs-menu-account-cvp-note = Opus, Sonnet ve Mythos oturumlarında model adının yanında “CVP” göster
 dialogs-menu-account-remove = Kaldır…
 dialogs-menu-account-logout = Çıkış yap…
 

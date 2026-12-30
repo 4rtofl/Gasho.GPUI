@@ -196,8 +196,6 @@ dialogs-menu-unpin = Løsne fane
 dialogs-menu-account-add = Legg til på { $server }
 dialogs-menu-account-add-old = Oppdater gasho-daemon for å bruke dette
 dialogs-menu-account-default = Gjør til standard for { $provider }
-dialogs-menu-account-cvp = CVP aktivert
-dialogs-menu-account-cvp-note = Vis «CVP» ved modellnavnet i økter med Opus, Sonnet og Mythos
 dialogs-menu-account-remove = Fjern …
 dialogs-menu-account-logout = Logg ut …
 

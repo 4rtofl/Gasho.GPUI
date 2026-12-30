@@ -196,8 +196,6 @@ dialogs-menu-unpin = Tab lösen
 dialogs-menu-account-add = Zu { $server } hinzufügen
 dialogs-menu-account-add-old = Zur Nutzung gasho-daemon aktualisieren
 dialogs-menu-account-default = Als Standard für { $provider }
-dialogs-menu-account-cvp = CVP aktiviert
-dialogs-menu-account-cvp-note = „CVP“ neben dem Modellnamen in Sitzungen mit Opus, Sonnet und Mythos anzeigen
 dialogs-menu-account-remove = Entfernen …
 dialogs-menu-account-logout = Abmelden …
 

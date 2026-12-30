@@ -210,8 +210,6 @@ dialogs-menu-unpin = Anulează fixarea filei
 dialogs-menu-account-add = Adaugă pe { $server }
 dialogs-menu-account-add-old = Necesită un gasho-daemon mai nou
 dialogs-menu-account-default = Fă-l implicit pentru { $provider }
-dialogs-menu-account-cvp = CVP activat
-dialogs-menu-account-cvp-note = Afișează „CVP” lângă numele modelului în sesiunile Opus, Sonnet și Mythos
 dialogs-menu-account-remove = Elimină…
 dialogs-menu-account-logout = Ieși din cont…
 
