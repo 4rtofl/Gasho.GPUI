@@ -90,6 +90,8 @@ test("gasho-gpui-ui-kit has nothing of gasho-gpui-core", () => {
     assert.ok(linked(features).has("gasho-gpui-ui-kit"));
     const uiKit = linked(features, "gasho-gpui-ui-kit", true);
     assert.ok(uiKit.has("gasho-gpui-primitives"));
+    // The fields are in it (4rtofl/Gasho.Epic#1882): the message box reads its Markdown with nothing of gasho-gpui-core.
+    assert.ok(uiKit.has("markdown"), "gasho-gpui-ui-kit reads the message box's Markdown");
     for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!uiKit.has(name), `gasho-gpui-ui-kit has ${name}`);
   }
 });

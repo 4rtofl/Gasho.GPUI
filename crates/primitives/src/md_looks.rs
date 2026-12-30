@@ -11,8 +11,6 @@ use std::ops::Range;
 
 use ::markdown::{ParseOptions, mdast::Node};
 
-use crate::markdown::caught;
-
 /// How a part of the text looks. Offsets are UTF-8 bytes of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Look {
@@ -62,9 +60,11 @@ impl LineStyle {
 }
 
 /// Parses `text` as gasho-web's editor does (GFM). `None` where markdown-rs panics on it, and where MDX's syntax fails,
-/// which GFM has none of.
+/// which GFM has none of. The panic is caught as gasho-gpui-core's `markdown` catches it, for the same reason.
 pub fn parse(text: &str) -> Option<Node> {
-    caught(|| ::markdown::to_mdast(text, &ParseOptions::gfm()))?.ok()
+    std::panic::catch_unwind(|| ::markdown::to_mdast(text, &ParseOptions::gfm()))
+        .ok()?
+        .ok()
 }
 
 /// How `text` looks while the selection (its ranges) is in it: the marks of what a range touches are shown. Without

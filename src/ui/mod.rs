@@ -41,7 +41,6 @@ mod file_reads_tests;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod file_viewer;
 mod files_panel;
-mod focus_ring;
 mod footer;
 mod gauge;
 mod graph_panel;
@@ -53,7 +52,6 @@ mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
-mod input;
 mod just_chat;
 mod key_actions;
 mod key_bindings;
@@ -62,7 +60,6 @@ mod key_tests;
 mod launcher;
 mod lazy_rows;
 mod markdown_view;
-mod md_input;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
@@ -130,7 +127,6 @@ mod terminals;
 mod terminals_tests;
 mod toolbar_keys;
 mod tooltip;
-mod touch;
 pub mod traffic_lights;
 mod trail;
 mod trial;
@@ -144,6 +140,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
+use gasho_gpui_ui_kit::{focus_ring, input};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
@@ -177,6 +174,28 @@ mod theme {
     // In Gasho Canary, the tests of 設定 › 表示 alone take it, on Linux.
     #[cfg(any(all(test, target_os = "linux"), not(feature = "canary")))]
     pub(super) use plugins::of_plugins;
+}
+
+/// gasho-gpui-ui-kit's screens used by touch, with what tells it of the device, the message box's room and its buttons.
+pub mod touch {
+    #[cfg(target_family = "wasm")]
+    mod device;
+    pub(super) mod prompt;
+    pub(super) mod row;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    mod tests;
+
+    #[cfg(target_family = "wasm")]
+    pub use device::tell;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) use gasho_gpui_ui_kit::touch::set_on as set_for_test;
+    pub(super) use gasho_gpui_ui_kit::touch::*;
+
+    // gasho-gpui-ui-kit does not know what the app draws a field in.
+    const _: () = assert!(
+        menu::PRIORITY > super::palette::PRIORITY,
+        "a field's menu is drawn over the palette"
+    );
 }
 
 use std::borrow::Cow;
@@ -11359,6 +11378,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_launcher_s_name_takes_60_characters_and_says_who_names_it() {
+        // As the app's window does (`reading::turn`): there is none here.
+        gasho_gpui_ui_kit::texts::find_with(i18n::text);
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| restoring_root(None, cx));
             let sync = |root: &Root, cx: &mut Context<Root>| {

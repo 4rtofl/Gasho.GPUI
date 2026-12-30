@@ -71,9 +71,9 @@ ael.Decision("state_without_io") {
 ael.Decision("pure_logic_apart") {
     title = "gasho-web と同じ計算を切り離す"
     statement = "gasho-web の lib の関数を写した計算は、状態・通信・OS・gpui に依らない関数として、画面に依らない crate の別のファイルに置く。"
-    description = "1 つの Issue で決めたのではない。reply_visual（4rtofl/Gasho.Epic#647）、image_view（#222）、reply_image（#576）、api_account（#777）などが、gasho-web の lib/*.ts の写しとして同じ形をとってきた。理由は Epic の PR のレビューで確かめる。"
+    description = "1 つの Issue で決めたのではない。reply_visual（4rtofl/Gasho.Epic#647）、image_view（#222）、reply_image（#576）、api_account（#777）などが、gasho-web の lib/*.ts の写しとして同じ形をとってきた。理由は Epic の PR のレビューで確かめる。打った Markdown の見え方（component.typed_markdown）だけは、入力欄が core に依らずに使えるように、crates/primitives に置く（4rtofl/Gasho.Epic#1882）。"
     rationale = "gasho-web と同じ入力と答えを、crates/core/tests/ の試験でそのまま比べられる。画面や状態の作りを変えても、写しの答えは変わらない。"
-    governs = [ref.component("pure_logic")]
+    governs = [ref.component("pure_logic"), ref.component("typed_markdown")]
     motivated_by = [ref.requirement("same_answers_as_gasho_web")]
     rejected_alternatives = {
         compute_in_the_view = "画面の中で計算すると、答えを確かめるのに窓が要り、gasho-web の試験と比べにくい。"
@@ -105,8 +105,8 @@ ael.Decision("core_without_gpui") {
 
 ael.Decision("primitives_below_core") {
     title = "画面の部品の土台は core も知らない crate に"
-    statement = "動きの曲線（motion）と入力欄の編集（text_edit）は、gasho-gpui-core に依らない crate gasho-gpui-primitives（crates/primitives）に置き、根の crate が元の名前のまま再輸出する。"
-    description = "4rtofl/Gasho.Epic#1867 で決め、4rtofl/Gasho.GPUI#957 で動かした。"
+    statement = "動きの曲線（motion）、入力欄の編集（text_edit）、打った Markdown の見え方（md_looks）は、gasho-gpui-core に依らない crate gasho-gpui-primitives（crates/primitives）に置き、根の crate が元の名前のまま再輸出する。"
+    description = "4rtofl/Gasho.Epic#1867 で決め、4rtofl/Gasho.GPUI#957 で動かした。md_looks は、入力欄を ui_kit に移すために 4rtofl/Gasho.GPUI#984 で core から動かした（4rtofl/Gasho.Epic#1882）。"
     rationale = "画面の部品の crate（ui-kit）を分ける前に、部品が使う土台を、アプリの状態や通信を知らない、いちばん下の層として独立させる。"
     governs = [ref.component("primitives")]
     rejected_alternatives = {
@@ -116,8 +116,8 @@ ael.Decision("primitives_below_core") {
 
 ael.Decision("ui_kit_without_core") {
     title = "画面の見た目の土台は core を知らない crate に"
-    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
-    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向き（src/ui/reading.rs が値で渡す）。"
+    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）と、入力欄（input・md_input）、指で使う端末でのふるまい（touch）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
+    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向きと画面の文（src/ui/reading.rs が渡す）。入力欄と、入力欄が使う touch は 4rtofl/Gasho.GPUI#984 で動かし（4rtofl/Gasho.Epic#1882）、端末の見分け（src/ui/touch/device.rs）と、メッセージの入力欄の高さとボタンの行（src/ui/touch/prompt.rs・row.rs）を ui に残した。"
     rationale = "どの画面も使う見た目を、アプリの状態や通信を知らない層として独立させ、画面と別に組めるようにする。"
     governs = [ref.component("ui_kit")]
     rejected_alternatives = {

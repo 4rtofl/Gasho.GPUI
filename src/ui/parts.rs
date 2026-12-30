@@ -724,12 +724,12 @@ impl Shell {
     /// The window's view, opened after the update `back`, if one did not go through.
     pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.new(|cx| Root::new(back, window, cx));
-        Self::over(root, window)
+        Self::over(root, window, cx)
     }
 
     /// The view of `window` over `root`, from the side that the language in use is read from.
-    fn over(root: Entity<Root>, window: &mut Window) -> Self {
-        reading::turn(window);
+    fn over(root: Entity<Root>, window: &mut Window, cx: &mut App) -> Self {
+        reading::turn(window, cx);
         Self { root, typed: None }
     }
 }
@@ -1322,7 +1322,10 @@ pub(super) fn window_for_test(
         app.executor().allow_parking();
         app.executor().forbid_parking();
     }
-    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
+    let (shell, cx) = app.add_window_view(|window, cx| {
+        let root = cx.new(root);
+        Shell::over(root, window, cx)
+    });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {

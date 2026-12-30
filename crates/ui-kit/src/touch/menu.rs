@@ -4,31 +4,30 @@
 
 //! The menu a long press on a field opens on a device used by touch (4rtofl/Gasho.GPUI#829), in place of the browser's
 //! own, which a field drawn by the app has not: 「貼り付け」「コピー」「切り取り」「すべて選択」. The app's own field has it
-//! in itself ([`super::super::input`]); one of egpui's, in [`field`].
+//! in itself ([`crate::input`]); one of egpui's, in [`field`].
 
 use std::rc::Rc;
 
-use gasho_gpui::i18n;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Entity, MouseButton, MouseDownEvent, Pixels, Point, RenderOnce,
     SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
-use super::super::palette;
-use super::super::theme::{FOREGROUND, RADIUS_LG, RADIUS_XL, SURFACE, TwShadow, TwText as _, border};
+use crate::texts;
+use crate::theme::{FOREGROUND, RADIUS_LG, RADIUS_XL, SURFACE, TwShadow, TwText as _, border};
 
-/// Over all a field can be in, the palette too.
-const PRIORITY: usize = palette::PRIORITY + 1;
+/// Over all a field can be in, the palette too: gasho-gpui checks that it is over what it draws (src/ui/mod.rs).
+pub const PRIORITY: usize = 5;
 
 /// Where a long press opened a menu, which is open until the next one.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::ui) struct Opened {
+pub struct Opened {
     at: Point<Pixels>,
     held: super::Held,
 }
 
 impl Opened {
-    pub(in crate::ui) fn new(at: Point<Pixels>) -> Self {
+    pub fn new(at: Point<Pixels>) -> Self {
         Self {
             at,
             held: super::Held::last(),
@@ -36,17 +35,17 @@ impl Opened {
     }
 
     /// Where it is, while it is open.
-    pub(in crate::ui) fn at(self) -> Option<Point<Pixels>> {
+    pub fn at(self) -> Option<Point<Pixels>> {
         self.held.is_last().then_some(self.at)
     }
 }
 
 /// What an item of the menu does.
-pub(in crate::ui) type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a field's menu offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum Item {
+pub enum Item {
     Paste,
     Copy,
     Cut,
@@ -70,13 +69,13 @@ impl Item {
             Self::Cut => "common-cut",
             Self::SelectAll => "common-select-all",
         };
-        i18n::text(id).into()
+        texts::text(id)
     }
 }
 
 /// The menu over the finger, at `at`: its `items`, each with what it does, or nothing while it cannot be used. A press
 /// beside it does `close`.
-pub(in crate::ui) fn menu(
+pub fn menu(
     at: Point<Pixels>,
     items: Vec<(Item, Option<Act>)>,
     close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -123,11 +122,11 @@ pub(in crate::ui) fn menu(
 }
 
 /// What the menu of a field of egpui's offers now.
-pub(in crate::ui) type Offers = Rc<dyn Fn(&App) -> Vec<(Item, Option<Act>)>>;
+pub type Offers = Rc<dyn Fn(&App) -> Vec<(Item, Option<Act>)>>;
 
 /// `field`, one of egpui's or what is drawn over it, which opens its menu as it is pressed long on a device used by
 /// touch: `focus` first gives the field the focus. A touch on it asks for the keyboard.
-pub(in crate::ui) fn field(
+pub fn field(
     id: &'static str,
     field: impl IntoElement,
     focus: impl Fn(&mut Window, &mut App) + 'static,
@@ -200,7 +199,7 @@ impl RenderOnce for Field {
 }
 
 /// Reads the clipboard as a browser gives it, once the user lets it, and does `paste` with its text.
-pub(in crate::ui) fn paste_with(paste: impl Fn(String, &mut Window, &mut App) + 'static) -> Act {
+pub fn paste_with(paste: impl Fn(String, &mut Window, &mut App) + 'static) -> Act {
     let paste = Rc::new(paste);
     Rc::new(move |window: &mut Window, cx: &mut App| {
         let read = cx.read_from_clipboard_async();
@@ -227,7 +226,7 @@ fn put(input: &Entity<egpui::TextInput>, text: &str, cx: &mut App) {
 }
 
 /// What the menu of egpui's field `input` offers, as that of the app's own.
-pub(in crate::ui) fn offers_of(input: &Entity<egpui::TextInput>) -> Offers {
+pub fn offers_of(input: &Entity<egpui::TextInput>) -> Offers {
     let input = input.clone();
     Rc::new(move |cx: &App| {
         let (selected, empty) = {

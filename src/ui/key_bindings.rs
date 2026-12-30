@@ -157,7 +157,6 @@ impl KeyBindings {
 
 #[cfg(test)]
 mod tests {
-    use gasho_gpui::i18n::{ARABIC, JAPANESE, use_language_on_this_thread};
     use gpui::Modifiers;
 
     use super::*;
@@ -347,8 +346,8 @@ mod tests {
     #[test]
     fn every_key_with_every_modifier_is_the_action_it_was_before_the_keys_were_bound() {
         let keys = KeyBindings::default();
-        for language in [&JAPANESE, &ARABIC] {
-            use_language_on_this_thread(language);
+        for from_right in [false, true] {
+            reading::read_from_right(from_right);
             for (apple, typing) in [(false, false), (false, true), (true, false), (true, true)] {
                 for modifiers in all_modifiers() {
                     for key in all_keys() {
