@@ -1,0 +1,449 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The images of the conversation, from what asks for them to what is drawn, and freed once it is not
+//! (4rtofl/Gasho.Epic#2030). Whom an answer to `file.get` goes to is in [`super::file_reads_tests`].
+
+use std::cell::RefCell;
+use std::sync::{Arc, Weak, mpsc};
+use std::time::Duration;
+
+use gasho_gpui::media_controller::{Media, Outcome};
+use gasho_gpui::ws;
+use gpui::{Entity, ImageId, RenderImage, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+use super::file_reads_tests::{asked, file_answer, file_in, get, picture, told, window, working_server};
+use super::parts::run_until;
+use super::test_hub::{Reply, Request, Server, not_found};
+use super::tests::hub_event;
+use super::{Detail, Loading, Root, Screen};
+
+/// Sent by Claude, and read through gasho-hub's `/media/`.
+const SENT: &str = "/tmp/sent.svg";
+/// Of a reply, in the session's folder, and read with `file.get`.
+const REPLIED: &str = "docs/a.png";
+const REPLIED_KEY: &str = "/repo/docs/a.png";
+
+thread_local! {
+    static FREED: RefCell<Vec<ImageId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// GPUI is told to drop `image`.
+pub(super) fn freed(image: &RenderImage) {
+    FREED.with_borrow_mut(|freed| freed.push(image.id));
+}
+
+/// The images GPUI was told to drop since this was last asked.
+pub(super) fn freed_since() -> Vec<ImageId> {
+    let mut freed = FREED.take();
+    freed.sort_by_key(|id| id.0);
+    freed
+}
+
+/// What a conversation has of an image.
+#[derive(Debug, PartialEq)]
+pub(super) enum Shown {
+    Unasked,
+    Reading,
+    Drawn,
+    Unsupported(String),
+    Failed,
+}
+
+pub(super) fn shown_in(detail: &Detail, key: &str) -> Shown {
+    match detail.media.get(key) {
+        None => Shown::Unasked,
+        Some(Media::Reading(_)) => Shown::Reading,
+        Some(Media::Done(Outcome::Loaded(_))) => Shown::Drawn,
+        Some(Media::Done(Outcome::Unsupported(mime))) => Shown::Unsupported(mime.clone()),
+        Some(Media::Done(Outcome::Failed)) => Shown::Failed,
+    }
+}
+
+/// The picture a conversation draws, without holding it.
+pub(super) fn drawn_in(detail: &Detail, key: &str) -> Weak<RenderImage> {
+    match detail.media.get(key) {
+        Some(Media::Done(Outcome::Loaded(image))) => Arc::downgrade(image),
+        _ => panic!("{key} is not drawn"),
+    }
+}
+
+fn shown(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> Shown {
+    root.read_with(cx, |root, _| {
+        shown_in(root.detail_ref().expect("a session is open"), key)
+    })
+}
+
+fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> Weak<RenderImage> {
+    root.read_with(cx, |root, _| {
+        drawn_in(root.detail_ref().expect("a session is open"), key)
+    })
+}
+
+/// The ids of `pictures`, as [`freed_since`] gives them.
+pub(super) fn ids(pictures: &[&Weak<RenderImage>]) -> Vec<ImageId> {
+    let held = |picture: &&Weak<RenderImage>| picture.upgrade().expect("it is held").id;
+    let mut ids: Vec<_> = pictures.iter().map(held).collect();
+    ids.sort_by_key(|id| id.0);
+    ids
+}
+
+fn image(mime: &str, body: &str) -> Reply {
+    Reply {
+        status: 200,
+        headers: vec![("content-type".into(), mime.into())],
+        body: body.into(),
+    }
+}
+
+/// A gasho-hub, and a web server, with an image at each path but those named for what comes of them.
+fn images(request: &Request) -> Reply {
+    let path = &request.path;
+    if path.contains("gone") {
+        not_found()
+    } else if path.contains("broken") {
+        image("image/png", "not a picture")
+    } else if path.contains("heic") {
+        image("image/heic", "a photo")
+    } else {
+        image(
+            "image/svg+xml",
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30"/></svg>"#,
+        )
+    }
+}
+
+/// [`window`], signed in at `server`.
+fn window_at<'a>(
+    app: &'a mut TestAppContext,
+    server: &Server,
+) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
+    let (root, cx, next) = window(app);
+    let url = server.url.clone();
+    root.update(cx, |root, _| root.connection.move_for_test(url));
+    freed_since();
+    (root, cx, next)
+}
+
+/// An entry that sends the images at `paths`.
+fn sending(uuid: &str, paths: &[&str]) -> Value {
+    let files: Vec<_> = paths
+        .iter()
+        .map(|path| json!({"path": path, "kind": "image"}))
+        .collect();
+    json!({"uuid": uuid, "role": "assistant", "blocks": [
+        {"type": "tool_use", "id": uuid, "name": "SendUserFile", "sent": {"files": files}}
+    ]})
+}
+
+fn replying(uuid: &str, text: &str) -> Value {
+    json!({"uuid": uuid, "role": "assistant", "blocks": [{"type": "text", "text": text}]})
+}
+
+/// gasho-hub's answer with the whole conversation of `session`.
+fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &[Value]) {
+    let answer = json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0,
+        "total": entries.len(), "entries": entries});
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        // A page is taken only once it was asked for.
+        live.load(Loading::Last);
+    });
+    told(root, cx, answer);
+    redraw(root, cx);
+}
+
+fn append(root: &Entity<Root>, cx: &mut VisualTestContext, entry: Value) {
+    let message = json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": [entry]});
+    told(root, cx, message);
+}
+
+fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn open(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str) {
+    root.update(cx, |root, cx| root.open_session("m1", session, cx));
+    redraw(root, cx);
+}
+
+/// Waits until none of `keys` is being read, and draws what came.
+fn until_read(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &[&str]) {
+    run_until(cx, |cx| {
+        let waits = |key: &&str| matches!(shown(root, cx, key), Shown::Unasked | Shown::Reading);
+        !keys.iter().any(waits)
+    });
+    redraw(root, cx);
+}
+
+/// The conversation of s1 with an image of each kind, all drawn: one sent, one of the folder, and one of the web at
+/// `web`.
+fn three_drawn(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    next: &impl Fn() -> Value,
+    web: &str,
+) -> [Weak<RenderImage>; 3] {
+    let reply = replying("r", &format!("![図]({REPLIED})\n\n![絵]({web})"));
+    page(root, cx, "s1", &[sending("a", &[SENT]), reply]);
+    assert_eq!(asked(next), get("file.get", "s1", REPLIED));
+    file_in(root, cx, "s1", REPLIED, picture());
+    let keys = [SENT, REPLIED_KEY, web];
+    until_read(root, cx, &keys);
+    keys.map(|key| {
+        assert_eq!(shown(root, cx, key), Shown::Drawn, "{key}");
+        drawn(root, cx, key)
+    })
+}
+
+// Condition 1.
+#[test]
+fn another_conversation_frees_the_pictures_of_the_one_before_each_once() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    let web = format!("{}/web.svg", server.url);
+    let pictures = three_drawn(&root, cx, &next, &web);
+    let of_the_first = ids(&pictures.each_ref());
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    assert_eq!(freed_since(), [], "those drawn stay");
+
+    open(&root, cx, "s3");
+    assert_eq!(freed_since(), of_the_first);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(
+        pictures.iter().all(|picture| picture.strong_count() == 0),
+        "none is held"
+    );
+    assert_eq!(freed_since(), []);
+
+    // Back in it, they are read again.
+    open(&root, cx, "s1");
+    let again = three_drawn(&root, cx, &next, &web);
+    assert_ne!(ids(&again.each_ref()), of_the_first);
+    assert_eq!(freed_since(), []);
+}
+
+#[test]
+fn going_to_and_fro_reads_each_image_once_a_time_and_holds_those_of_one_conversation() {
+    const IMAGES: usize = 24;
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, _next) = window_at(&mut app, &server);
+    let paths = |session: &str| -> Vec<String> { (0..IMAGES).map(|n| format!("/tmp/{session}-{n}.svg")).collect() };
+    let mut before: Vec<Weak<RenderImage>> = Vec::new();
+    for turn in 0..6 {
+        let session = if turn % 2 == 0 { "s1" } else { "s3" };
+        let of_the_last = ids(&before.iter().collect::<Vec<_>>());
+        open(&root, cx, session);
+        assert_eq!(freed_since(), of_the_last, "turn {turn}");
+        let paths = paths(session);
+        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+        // Told of twice, as when it is asked for again.
+        for _ in 0..2 {
+            page(&root, cx, session, &[sending("a", &paths)]);
+        }
+        until_read(&root, cx, &paths);
+        redraw(&root, cx);
+        assert_eq!(before.iter().filter(|picture| picture.strong_count() > 0).count(), 0);
+        before = paths.iter().map(|path| drawn(&root, cx, path)).collect();
+        assert_eq!(server.requests().len(), IMAGES * (turn + 1));
+    }
+}
+
+#[test]
+fn the_end_of_the_conversation_and_of_the_sign_in_frees_its_pictures() {
+    for by_the_hub in [false, true] {
+        let mut app = TestAppContext::single();
+        let server = Server::start(images);
+        let (root, cx, next) = window_at(&mut app, &server);
+        let pictures = three_drawn(&root, cx, &next, &format!("{}/web.svg", server.url));
+        let of_it = ids(&pictures.each_ref());
+        // The connection lost and back frees nothing: what was read is drawn all along.
+        for event in [ws::Event::Connecting, ws::Event::Connected] {
+            root.update(cx, |root, cx| root.ws_event(event, cx));
+            redraw(&root, cx);
+        }
+        working_server(&root, cx, false);
+        working_server(&root, cx, true);
+        assert_eq!(freed_since(), []);
+
+        root.update(cx, |root, cx| match by_the_hub {
+            true => root.ws_event(ws::Event::Unauthorized, cx),
+            false => root.close_session(cx),
+        });
+        redraw(&root, cx);
+        assert_eq!(freed_since(), of_it, "{by_the_hub}");
+        redraw(&root, cx);
+        assert!(pictures.iter().all(|picture| picture.strong_count() == 0));
+    }
+}
+
+/// What came of it is let go, and it is read once more: at the end it is drawn.
+#[test]
+fn an_image_decoded_as_gasho_hub_is_connected_again_is_read_once_more_and_drawn() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &[replying("r", &format!("![図]({REPLIED})"))]);
+    assert_eq!(asked(&next), get("file.get", "s1", REPLIED));
+    root.update(cx, |root, cx| {
+        root.ws_event(hub_event(file_answer("s1", REPLIED, picture())), cx);
+        assert_eq!(shown_in(root.detail_ref().unwrap(), REPLIED_KEY), Shown::Reading);
+        root.ws_event(ws::Event::Connected, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(asked(&next), get("file.get", "s1", REPLIED));
+    assert_eq!(shown(&root, cx, REPLIED_KEY), Shown::Reading);
+    file_in(&root, cx, "s1", REPLIED, picture());
+    assert_eq!(shown(&root, cx, REPLIED_KEY), Shown::Drawn);
+    assert_eq!(freed_since(), []);
+}
+
+#[test]
+fn an_image_sent_again_is_read_again_and_frees_the_picture_it_was_alone() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    let [sent, others @ ..] = three_drawn(&root, cx, &next, &format!("{}/web.svg", server.url));
+    let before = ids(&[&sent]);
+    append(&root, cx, sending("b", &[SENT]));
+    until_read(&root, cx, &[SENT]);
+    assert_eq!(freed_since(), before);
+    assert_eq!(sent.strong_count(), 0);
+    assert_ne!(ids(&[&drawn(&root, cx, SENT)]), before);
+    assert!(others.iter().all(|picture| picture.strong_count() > 0));
+}
+
+#[test]
+fn an_answer_that_comes_once_another_conversation_is_open_is_let_go() {
+    let mut app = TestAppContext::single();
+    let (let_through, held) = mpsc::channel();
+    let (came, comes) = mpsc::channel();
+    let server = Server::start(move |request| {
+        came.send(request.path.clone()).ok();
+        held.recv().ok();
+        images(request)
+    });
+    let (root, cx, _next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &[sending("a", &[SENT])]);
+    let wait = Duration::from_secs(5);
+    assert!(comes.recv_timeout(wait).expect("it is asked for").contains("/s1?"));
+
+    // The same path, in the other: each is asked for of its own session.
+    open(&root, cx, "s3");
+    page(&root, cx, "s3", &[sending("a", &[SENT])]);
+    let_through.send(()).expect("the server waits");
+    assert!(comes.recv_timeout(wait).expect("it is asked for").contains("/s3?"));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(shown(&root, cx, SENT), Shown::Reading, "that was of s1");
+    let_through.send(()).expect("the server waits");
+    until_read(&root, cx, &[SENT]);
+    assert_eq!(shown(&root, cx, SENT), Shown::Drawn);
+    assert_eq!(freed_since(), [], "what came late was never drawn");
+}
+
+// Condition 2.
+#[test]
+fn an_image_that_cannot_be_decoded_and_one_of_a_type_not_drawn_say_so_each_in_its_words() {
+    const BROKEN: &str = "/tmp/broken.png";
+    const GONE: &str = "/tmp/gone.png";
+    const PHOTO: &str = "/tmp/photo-heic.png";
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    let web = |name: &str| format!("{}/{name}", server.url);
+    let reply = format!(
+        "![壊れた]({})\n\n![写真]({})\n\n![図]({REPLIED})",
+        web("broken.png"),
+        web("photo-heic.png")
+    );
+    let sent = sending("a", &[BROKEN, GONE, PHOTO]);
+    page(&root, cx, "s1", &[sent, replying("r", &reply)]);
+    until_read(
+        &root,
+        cx,
+        &[BROKEN, GONE, PHOTO, &web("broken.png"), &web("photo-heic.png")],
+    );
+    assert_eq!(shown(&root, cx, BROKEN), Shown::Failed);
+    assert_eq!(shown(&root, cx, GONE), Shown::Failed);
+    assert_eq!(shown(&root, cx, PHOTO), Shown::Unsupported("image/heic".into()));
+    assert_eq!(shown(&root, cx, &web("broken.png")), Shown::Failed);
+    assert_eq!(
+        shown(&root, cx, &web("photo-heic.png")),
+        Shown::Unsupported("image/heic".into())
+    );
+
+    for said in [
+        "broken.png：表示できません（ファイルが消えたか、移された可能性があります）",
+        "gone.png：表示できません（ファイルが消えたか、移された可能性があります）",
+        "photo-heic.png：この形式は表示できません（image/heic）",
+    ] {
+        let selector = format!("sent-unavailable:{said}").leak();
+        assert!(cx.debug_bounds(selector).is_some(), "{said}");
+    }
+    // Those of a reply are their links.
+    assert_eq!(asked(&next), get("file.get", "s1", REPLIED));
+    file_in(
+        &root,
+        cx,
+        "s1",
+        REPLIED,
+        json!({"image": {"mime": "image/png", "data": "AAAA"}}),
+    );
+    until_read(&root, cx, &[REPLIED_KEY]);
+    assert_eq!(shown(&root, cx, REPLIED_KEY), Shown::Failed);
+    for src in [web("broken.png"), web("photo-heic.png"), REPLIED.into()] {
+        let selector = format!("reply-picture:{src}").leak();
+        assert!(cx.debug_bounds(selector).is_none(), "{src}");
+    }
+
+    // Connected again, those that failed are read again; of a type not drawn, it stays so.
+    let asked_for = |path: &str| {
+        let requests = server.requests();
+        let of = requests.iter().filter(|request| request.path.contains(path));
+        of.count()
+    };
+    let before = ["broken", "gone", "heic"].map(asked_for);
+    assert_eq!(before, [2, 1, 2]);
+    working_server(&root, cx, false);
+    working_server(&root, cx, true);
+    until_read(&root, cx, &[BROKEN, GONE, &web("broken.png")]);
+    assert_eq!(["broken", "gone", "heic"].map(asked_for), [4, 2, 2]);
+    assert_eq!(freed_since(), [], "there was no picture");
+}
+
+#[test]
+fn an_image_that_failed_is_read_again_as_the_user_opens_it_from_their_message() {
+    const GONE: &str = "/tmp/gone.png";
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, _next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &[sending("a", &[GONE, SENT])]);
+    until_read(&root, cx, &[GONE, SENT]);
+    assert_eq!(server.requests().len(), 2);
+    for (path, requests) in [(GONE, 3), (SENT, 3), (GONE, 4)] {
+        root.update(cx, |root, cx| {
+            root.open_attached_image(path.into(), "a.png".into(), cx);
+        });
+        until_read(&root, cx, &[path]);
+        assert_eq!(server.requests().len(), requests, "{path}");
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        redraw(&root, cx);
+    }
+    assert_eq!(freed_since(), [], "closed, it is drawn in the conversation still");
+}

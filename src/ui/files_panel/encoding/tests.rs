@@ -6,8 +6,10 @@
 
 use std::time::Duration;
 
+use gasho_gpui::reply_image::ReplyImage;
 use gpui::{
-    Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px, size,
+    Context, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px,
+    size,
 };
 use serde_json::{Value, json};
 
@@ -618,6 +620,16 @@ fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encoding
     });
 }
 
+/// The file `path` is asked for anew, as an image of a reply.
+fn asked_by_reply(root: &mut Root, path: &str, cx: &mut Context<Root>) {
+    let abs = format!("/repo/{path}");
+    let media = &mut root.detail_mut().unwrap().media;
+    media.forget(&abs);
+    let rel = Some(path.to_owned());
+    let read = media.want(ReplyImage::Local { abs, rel }).unwrap();
+    root.read_image(read, cx);
+}
+
 /// The answer comes to the panel too, when the same file is open in it.
 #[test]
 fn an_image_of_a_reply_is_asked_for_in_its_own_encoding() {
@@ -626,7 +638,7 @@ fn an_image_of_a_reply_is_asked_for_in_its_own_encoding() {
     let (root, cx) = window(&mut app, &url, true);
     next();
     root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+        asked_by_reply(root, "a.svg", cx);
     });
     let asked = next();
     assert_eq!((&asked["path"], &asked["encoding"]), (&json!("a.svg"), &json!("auto")));
@@ -681,9 +693,7 @@ fn a_file_read_in_an_encoding_picked_stays_in_it_as_an_image_of_a_reply_asks_for
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     assert_eq!(next()["encoding"], "EUC-JP");
-    root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.txt".into(), "a.txt".into(), cx)
-    });
+    root.update(cx, |root, cx| asked_by_reply(root, "a.txt", cx));
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
@@ -696,9 +706,7 @@ fn a_file_read_in_an_encoding_picked_stays_in_it_as_an_image_of_a_reply_asks_for
     root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
     assert_eq!(next()["encoding"], "EUC-JP");
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
-    root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.txt".into(), "a.txt".into(), cx)
-    });
+    root.update(cx, |root, cx| asked_by_reply(root, "a.txt", cx));
     assert_eq!(next()["encoding"], "auto");
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));

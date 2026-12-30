@@ -280,7 +280,7 @@ impl Root {
         live.message_for_open_detail(message.clone());
         if let Some(detail) = &mut live.detail {
             for path in resent {
-                detail.media.make_mut().remove(&path);
+                detail.media.forget(&path);
             }
         }
         match message {

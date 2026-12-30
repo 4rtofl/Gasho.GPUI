@@ -5,6 +5,7 @@
 //! The files and the folders read for the panel and for the images of the replies, from what asks for them to what
 //! gasho-hub is sent and what is shown of its answers (4rtofl/Gasho.Epic#2030).
 
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::{attachment::base64_encode, i18n, ws};
 use gpui::{Entity, Focusable, Task, TestAppContext, VisualTestContext, px, size};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use super::parts::window_for_test;
 use super::test_hub::ws_hub;
 use super::tests::{bmp, connect_for_test, hub_event, root_for_test};
-use super::{MediaEntry, Root, Screen, SidePanel};
+use super::{Root, Screen, SidePanel};
 
 const KINDS: &[&str] = &["file.get", "dir.get", "file.write", "machine.get"];
 const NOTES: &str = "docs/notes.md";
@@ -80,9 +81,9 @@ fn shot(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Shot> {
     root.read_with(cx, |root, _| {
         let entry = root.detail_ref().expect("the session is open").media.get(SHOT_KEY)?;
         Some(match entry {
-            MediaEntry::Loading(_) => Shot::Loading,
-            MediaEntry::Loaded(_) => Shot::Drawn,
-            MediaEntry::Failed | MediaEntry::Unsupported(_) => Shot::Unread,
+            Media::Reading(_) => Shot::Loading,
+            Media::Done(Outcome::Loaded(_)) => Shot::Drawn,
+            Media::Done(Outcome::Failed | Outcome::Unsupported(_)) => Shot::Unread,
         })
     })
 }
@@ -96,7 +97,7 @@ fn machine(connected: bool, sessions: Value) -> Value {
 }
 
 /// A window on the session s1 of m1, which has s3 too, connected to a hub, and what it sends of the files.
-fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
+pub(super) fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
     let (url, next) = ws_hub(KINDS);
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
@@ -119,7 +120,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, im
 }
 
 /// gasho-hub tells `message`.
-fn told(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
+pub(super) fn told(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -133,24 +134,27 @@ fn lists(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sessi
 }
 
 /// The working server goes away, or is back.
-fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
+pub(super) fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
     lists(root, cx, connected, json!([session("s1", &[]), session("s3", &[])]));
 }
 
 /// gasho-hub's answer to the file.get of `path` in `session_id`: `file` over what every file has.
-fn file_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path: &str, file: Value) {
+pub(super) fn file_in(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str, path: &str, file: Value) {
+    told(root, cx, file_answer(session_id, path, file));
+}
+
+pub(super) fn file_answer(session_id: &str, path: &str, file: Value) -> Value {
     let mut whole = json!({"path": path, "size": 6, "mtime": 0, "writable": true, "hash": "h1"});
     let fields = whole.as_object_mut().expect("a file");
     fields.extend(file.as_object().expect("what is in it").clone());
-    let answer = json!({"type": "file", "machine": "m1", "sessionId": session_id, "path": path, "file": whole});
-    told(root, cx, answer);
+    json!({"type": "file", "machine": "m1", "sessionId": session_id, "path": path, "file": whole})
 }
 
 fn file(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
     file_in(root, cx, "s1", path, json!({"text": text}));
 }
 
-fn picture() -> Value {
+pub(super) fn picture() -> Value {
     json!({"image": {"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))}})
 }
 
@@ -192,7 +196,7 @@ fn draw_shot(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// What is asked for next: the type, the session and the path.
-fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
+pub(super) fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
     let sent = next();
     let field = |name: &str| {
         sent[name]
@@ -203,7 +207,7 @@ fn asked(next: &impl Fn() -> Value) -> (String, String, String) {
     (field("type"), field("sessionId"), field("path"))
 }
 
-fn get(kind: &str, session_id: &str, path: &str) -> (String, String, String) {
+pub(super) fn get(kind: &str, session_id: &str, path: &str) -> (String, String, String) {
     (kind.into(), session_id.into(), path.into())
 }
 

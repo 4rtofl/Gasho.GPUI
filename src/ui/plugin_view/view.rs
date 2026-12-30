@@ -49,7 +49,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
-use super::super::{MediaEntry, Root, decoded};
+use super::super::{MediaEntry, Root, media::decoded};
 use super::embeds::{Errand, Turnover};
 use super::ends::IN_CONVERSATION;
 use super::head::Head;
@@ -1838,7 +1838,7 @@ impl PluginView {
                 hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
             };
             match read {
-                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).1,
+                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).into(),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{named}）: {e}");
                     MediaEntry::Failed

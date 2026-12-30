@@ -1803,6 +1803,7 @@ pub(in crate::ui) mod window {
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
+    use super::super::super::media_tests::freed_since;
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
@@ -3570,16 +3571,18 @@ pub(in crate::ui) mod window {
                 let detail = root.detail_ref().unwrap();
                 (
                     detail.attached.as_ref().map(|image| image.name.clone()),
-                    detail.media.len(),
+                    detail.media.asked().len(),
                 )
             })
         };
         click(&root, cx, "file-viewer-entry shot.png");
         assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
         assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(freed_since(), []);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert_eq!(freed_since().len(), 1);
         assert!(drawn(cx, "file-viewer-archive"), "the list is back");
 
         click(&root, cx, "file-viewer-entry notes.txt");
@@ -4073,7 +4076,9 @@ pub(in crate::ui) mod window {
                 "{image}"
             );
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
-            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.detail_ref().unwrap().media.asked().len(), 0)
+            });
             click(&root, cx, "file-viewer-close");
         }
     }

@@ -8,21 +8,22 @@
 use gasho_gpui::{
     file_router::{Answered, FileKey, FileResponseRouter, FileSource},
     i18n,
+    media_controller::{Outcome, Read},
     state::{ClientToHub, HubToClient, Machines},
 };
 use gpui::Context;
 
-use super::{Link, MediaEntry, Root, Screen, dock_panel::UNCONNECTED, trial};
+use super::{Link, Root, Screen, dock_panel::UNCONNECTED};
 
 /// What asked for a folder or a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Reader {
     /// The panel, for the one open in it.
     Panel,
     /// The panel, for the images beside the one open in it.
     PanelImages,
-    /// An image of a reply, by the generation it was asked for with ([`MediaEntry::Loading`]).
-    Reply(u64),
+    /// An image of a reply.
+    Reply(Read),
 }
 
 pub(super) type FileReads = FileResponseRouter<Reader>;
@@ -69,10 +70,8 @@ impl Root {
         match self.file_reads.receive(&message) {
             Answered::Current(readers) => {
                 for reader in readers {
-                    if let Reader::Reply(generation) = reader
-                        && let Some(at) = self.asked_by_reply(generation)
-                    {
-                        at.on(self, |root| root.reply_file_received(&message, cx));
+                    if let Reader::Reply(read) = reader {
+                        self.reply_file_received(read, &message, cx);
                     }
                 }
                 self.panel_message(message, cx);
@@ -113,31 +112,8 @@ impl Root {
                 }
                 // The image is shown all the same, with no arrows.
                 Reader::PanelImages => {}
-                Reader::Reply(generation) => {
-                    if let Some(at) = self.asked_by_reply(generation) {
-                        at.on(self, |root| root.reply_file_unread(generation, cx));
-                    }
-                }
+                Reader::Reply(read) => self.media_came(&read, Outcome::Failed, cx),
             }
-        }
-    }
-
-    /// The conversation on the screen with the image asked for with `generation`, unless it was asked for again since.
-    fn asked_by_reply(&self, generation: u64) -> Option<trial::Conversation> {
-        trial::Conversation::find(self, |detail| {
-            let mut asked = detail.asked_files.values();
-            asked.any(|(_, asked)| *asked == generation)
-        })
-    }
-
-    /// The image of the open conversation asked for with `generation` is its link.
-    fn reply_file_unread(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let asked = self.detail_mut().and_then(|detail| {
-            let mut asked = detail.asked_files.extract_if(|_, (_, asked)| *asked == generation);
-            asked.next()
-        });
-        if let Some((_, (path, _))) = asked {
-            self.media_done(&path, generation, MediaEntry::Failed, cx);
         }
     }
 }
