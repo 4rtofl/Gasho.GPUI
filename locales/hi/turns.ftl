@@ -109,7 +109,6 @@ turns-reply-not-regenerated = जवाब फिर से जनरेट न�
 turns-reply-not-sent = प्रॉम्प्ट नहीं भेजा जा सका।
 turns-reply-maybe-sent = हो सकता है कि प्रॉम्प्ट न भेजा गया हो। अगर वह बातचीत में नहीं है, तो फिर से कोशिश करें।
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = अकाउंट की सेटिंग में CVP चालू है
 turns-cvp-on = CVP चालू है
 
 ## What the agent does while it works

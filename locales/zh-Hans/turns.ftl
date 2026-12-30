@@ -106,7 +106,6 @@ turns-reply-not-regenerated = 无法重新生成回复：{ $error }
 turns-reply-not-sent = 无法发送提示词。
 turns-reply-maybe-sent = 提示词可能未发送。如果对话中没有显示，请重试。
 turns-cvp = CVP（{ $tier }）
-turns-cvp-account = 账号设置中已启用 CVP
 turns-cvp-on = 已启用 CVP
 
 ## What the agent does while it works

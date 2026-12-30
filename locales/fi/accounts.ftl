@@ -65,8 +65,6 @@ accounts-logged-in = Kirjautuminen onnistui.
 accounts-logged-out = { $name } kirjattiin ulos.
 accounts-removed = { $name } poistettiin.
 accounts-added = { $name } lisättiin.
-accounts-cvp-on = CVP otettiin käyttöön: { $name }. Tämän tilin Opus-, Sonnet- ja Mythos-istunnoissa näkyy ”CVP” mallin nimen vieressä.
-accounts-cvp-off = CVP poistettiin käytöstä: { $name }.
 accounts-switched = Käytössä on nyt { $name }. Uudet istunnot käyttävät sitä.
 accounts-switched-stopped = { $count ->
     [one] Käytössä on nyt { $name }. { $count } Codex-vuoro pysäytettiin.

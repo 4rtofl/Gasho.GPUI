@@ -106,7 +106,6 @@ turns-reply-not-regenerated = জবাবটি আবার তৈরি ক�
 turns-reply-not-sent = প্রম্পট পাঠানো যায়নি।
 turns-reply-maybe-sent = প্রম্পটটি হয়তো পাঠানো হয়নি। কথোপকথনে না থাকলে আবার চেষ্টা করুন।
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = অ্যাকাউন্টের সেটিংসে CVP চালু আছে
 turns-cvp-on = CVP চালু আছে
 
 ## What the agent does while it works

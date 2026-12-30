@@ -126,7 +126,6 @@ turns-reply-not-regenerated = Odpověď se nepodařilo znovu vygenerovat: { $err
 turns-reply-not-sent = Prompt se nepodařilo odeslat.
 turns-reply-maybe-sent = Prompt možná nebyl odeslán. Pokud v konverzaci není, zkuste to znovu.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP je zapnuté v nastavení účtu
 turns-cvp-on = CVP je zapnuté
 
 ## What the agent does while it works
