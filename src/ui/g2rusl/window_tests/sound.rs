@@ -13,7 +13,9 @@ use gasho_gpui::state::Transcript;
 
 use super::super::player::{TICK, plays, turned_on};
 use super::*;
+use crate::ui::SidePanel;
 use crate::ui::sound_output::{DEVICE, Shared, Unplayed, lock};
+use crate::ui::tests::hub_event;
 
 /// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.
 const ONCE: &str = r#"state on = false
@@ -556,6 +558,134 @@ fn a_sound_stops_as_its_page_is_left() {
     });
     assert!(!is_shown(cx, "g2-card"));
     is_stopped(&root, cx);
+}
+
+// 完了の条件 6: what is open over the whole window hides what stops it.
+#[test]
+fn a_sound_stops_as_a_file_or_an_image_is_opened_over_the_window() {
+    let opens: [fn(&mut Root, &mut gpui::Context<Root>); 3] = [
+        |root, cx| root.open_file_viewer("/repo/a.wav".into(), "a.wav".into(), None, cx),
+        |root, cx| root.open_viewer(vec!["/repo/a.bmp".into()], 0, cx),
+        |root, cx| root.open_attached_image("/repo/a.bmp".into(), "a.bmp".into(), cx),
+    ];
+    for open in opens {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, BEATS);
+        // Nothing is read of what is opened.
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list[0].connected = false;
+        });
+        settle(&root, cx);
+        click(&root, cx, "g2-playing");
+        assert!(is_heard(&hear(&root, cx, 0.5)) && is_on("playing"));
+        root.update(cx, open);
+        look(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.viewing()));
+        assert!(!is_on("playing"));
+        assert!(!is_heard(&hear(&root, cx, 0.5)[RATE as usize / 20..]));
+        assert!(let_go());
+
+        // Off as it is come back to, and played by a press alone.
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        look(&root, cx);
+        assert!(!is_on("playing"));
+        assert_eq!(opened(), 1);
+        click(&root, cx, "g2-playing");
+        assert_eq!(opened(), 2);
+        assert!(is_heard(&hear(&root, cx, 0.5)) && is_on("playing"));
+    }
+}
+
+/// Opens the subtask `session` in the panel beside the conversation open, and has gasho-hub answer with its `entries`.
+fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &Value) {
+    let session_id = session.to_owned();
+    root.update(cx, |root, cx| root.open_panel(SidePanel::Subtask { session_id }, cx));
+    settle(root, cx);
+    let page = json!({
+        "type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": 4,
+        "entries": entries, "turns": listed_turns()
+    });
+    root.update(cx, |root, cx| root.ws_event(hub_event(page), cx));
+    settle(root, cx);
+}
+
+// 完了の条件 6: the card of a subtask, in the panel beside the conversation open. The panel shows its conversation whole,
+// and not the page of the one open.
+#[test]
+fn a_sound_of_a_card_in_the_panel_goes_on_until_the_panel_shows_another_or_is_closed() {
+    fn plays_on(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            assert!(is_heard(&hear(root, cx, 0.3)) && is_on("low"));
+        }
+    }
+    let leaves: [fn(&mut Root, &mut gpui::Context<Root>); 2] = [
+        |root, cx| root.close_panel(cx),
+        |root, cx| {
+            let session_id = "c2".to_owned();
+            root.open_panel(SidePanel::Subtask { session_id }, cx);
+        },
+    ];
+    for leave in leaves {
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        PLAYED.take();
+        let (root, cx) = entries(&mut app, two_turns(said("a1", "assistant", "分けます。")));
+        cx.update(|_, cx| set_motion_reduced(cx, true));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let subtask = |id: &str| {
+                json!({
+                    "sessionId": id, "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle",
+                    "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": id}
+                })
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle"},
+                    subtask("c1"),
+                    subtask("c2")
+                ]
+            }]))
+            .expect("a machine");
+            let transcript = &mut live.detail.as_mut().expect("open").transcript;
+            transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
+        });
+        let _next = hub(&root, cx, &["transcript.get"]);
+        wide(&root, cx, 1600.);
+        let talk = two_turns(reply("a1", TWO));
+        open_beside(&root, cx, "c1", &talk);
+        assert!(shown(cx, "subtask-panel").contains(&shown(cx, "g2-low").center()));
+        click(&root, cx, "g2-low");
+        assert_eq!(opened(), 1);
+        plays_on(&root, cx);
+
+        // Whichever page the conversation beside it is on.
+        for page in [0, 1] {
+            root.update(cx, |root, cx| root.go_page(page, cx));
+            settle(&root, cx);
+            plays_on(&root, cx);
+        }
+
+        root.update(cx, leave);
+        look(&root, cx);
+        assert!(!is_on("low"));
+        assert!(!is_heard(&hear(&root, cx, 0.5)[RATE as usize / 20..]));
+        assert!(let_go());
+
+        // Off as it is come back to, and played by a press alone.
+        open_beside(&root, cx, "c1", &talk);
+        look(&root, cx);
+        assert!(!is_on("low"));
+        assert_eq!(opened(), 1);
+        click(&root, cx, "g2-low");
+        assert_eq!(opened(), 2);
+        plays_on(&root, cx);
+    }
 }
 
 // Scrolled out of sight, it is on the page still, and goes on.
