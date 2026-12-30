@@ -3213,31 +3213,58 @@ impl Root {
             || self.dialog_focus.focused_repo_field(window, cx).is_some()
     }
 
+    /// What has the focus where Tab comes to `stop`, once it has been drawn.
+    fn dialog_stop_focus(&self, stop: &Stop, cx: &App) -> Option<FocusHandle> {
+        match stop {
+            Stop::Field(field) => Some(self.focus(*field, cx)),
+            Stop::Control(control) => self.dialog_focus.get(control).map(|focus| focus.handle.clone()),
+            Stop::Search(machine) => {
+                let list = self.dialog_focus.lists.get(machine)?;
+                Some(list.combobox.read(cx).focus_handle(cx))
+            }
+            Stop::RepoField(machine) => {
+                let field = self.dialog_focus.repo_fields.get(machine)?;
+                Some(field.read(cx).focus_handle(cx))
+            }
+            Stop::DeviceName => Some(self.devices.read(cx).name.read(cx).focus_handle(cx)),
+            Stop::AccountAdd(field) => Some(self.accounts.read(cx).add[*field].read(cx).focus_handle(cx)),
+        }
+    }
+
+    /// Which of `stops` has the focus.
+    fn stop_at(&self, stops: &[(Stop, bool)], window: &Window, cx: &App) -> Option<usize> {
+        let has_it = |stop: &Stop| {
+            self.dialog_stop_focus(stop, cx)
+                .is_some_and(|focus| focus.is_focused(window))
+        };
+        stops.iter().position(|(stop, _)| has_it(stop))
+    }
+
     /// Tab and Shift+Tab in the launch form on the home: they go through its fields and its controls in the order they
-    /// show, round the ends, and only from one of them, the rest of the home being the page's. In a dialog its
-    /// [`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost) has them, but for what a field tells while its IME converts,
-    /// which moves nothing. False under the palette, and where there is neither.
+    /// show, round the ends, and only from one of them, the rest of the home being the page's. A dialog's
+    /// [`ModalHost`](gasho_gpui_ui_kit::modal::ModalHost) hears those pressed in it, and is told here of those pressed
+    /// under it. False under the palette, and where there is neither.
     pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         if self.palette_open(cx) {
             return false;
         }
-        if self.hosted(cx) {
+        if let Some(host) = self.shown_host(cx).cloned() {
+            // Once the window's state, which the dialog reads, is free.
+            window.defer(cx, move |window, cx| {
+                host.update(cx, |host, cx| host.tab_from_outside(back, window, cx));
+            });
             return true;
         }
         let Some(stops) = self.dialog_stops(cx) else {
             return false;
         };
-        let focus = |stop: &Stop, cx: &App| match stop {
-            Stop::Field(i) => Some(self.focus(*i, cx)),
-            Stop::Control(control) => self.dialog_focus.get(control).map(|focus| focus.handle.clone()),
-            Stop::Search(_) | Stop::RepoField(_) | Stop::DeviceName | Stop::AccountAdd(_) => None,
-        };
-        let at = (stops.iter()).position(|(stop, _)| focus(stop, cx).is_some_and(|focus| focus.is_focused(window)));
-        if at.is_none() {
+        let Some(at) = self.stop_at(&stops, window, cx) else {
             return false;
-        }
+        };
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
-        if let Some(next) = next_stop(&usable, at, back).and_then(|next| focus(&stops[next].0, cx)) {
+        if let Some(next) =
+            next_stop(&usable, Some(at), back).and_then(|next| self.dialog_stop_focus(&stops[next].0, cx))
+        {
             window.focus(&next, cx);
         }
         true

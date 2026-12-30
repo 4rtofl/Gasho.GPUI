@@ -143,9 +143,10 @@ impl Root {
         }
     }
 
-    /// Whether the dialog open is one that goes round with Tab by itself.
-    pub(super) fn hosted(&self, cx: &App) -> bool {
-        self.to_host(cx).is_some()
+    /// What shows the dialog open, where that is a [`ModalHost`].
+    pub(super) fn shown_host<'a>(&self, cx: &'a App) -> Option<&'a Entity<ModalHost>> {
+        let hosted = self.overlay.read(cx).hosted.as_ref()?;
+        hosted.shown.as_ref().map(|_| &hosted.host)
     }
 
     /// Whether the dialog that asks to confirm has the focus.
@@ -192,9 +193,10 @@ impl Root {
                 return Some((opened, Shown::Confirm(dialog)));
             }
             let rest = cx.focus_handle();
-            // The control [`Self::focus_opened_dialog`] gave it to, or one it has in common with the dialog before it.
-            let first = (window.focused(cx))
-                .filter(|_| self.dialog_control_focused(window, cx))
+            // What of it was given the focus as it was opened, or by [`Self::focus_opened_dialog`].
+            let stops = self.dialog_stops(cx).unwrap_or_default();
+            let first = (self.stop_at(&stops, window, cx))
+                .and_then(|at| self.dialog_stop_focus(&stops[at].0, cx))
                 .unwrap_or_else(|| rest.clone());
             let root = cx.weak_entity();
             let dialog = cx.new(|_| PlainDialog {

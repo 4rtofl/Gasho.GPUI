@@ -285,6 +285,14 @@ impl ModalHost {
         })
     }
 
+    /// Tab (Shift+Tab, `back`) pressed where the focus is not in the dialog, which hears only the keys pressed in it: into
+    /// the dialog. Nothing with the focus in it.
+    pub fn tab_from_outside(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_focus(window, cx) {
+            self.tab(back, window, cx);
+        }
+    }
+
     /// Moves the focus to the next stop of the dialog, never out of it.
     fn tab(&self, back: bool, window: &mut Window, cx: &mut App) {
         let Some(open) = &self.open else {

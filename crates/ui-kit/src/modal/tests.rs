@@ -274,6 +274,21 @@ fn a_press_beside_it_closes_it_and_one_in_it_does_not(app: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn tab_pressed_outside_comes_into_it_and_moves_nothing_in_it(app: &mut TestAppContext) {
+    let (screen, form, cx) = opened(app);
+    let (outside, host) = screen.read_with(cx, |screen, _| (screen.button.clone(), screen.host.clone()));
+    let told = |back: bool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| host.update(cx, |host, cx| host.tab_from_outside(back, window, cx)));
+        at(&form, cx)
+    };
+    for (back, comes_to) in [(false, 0), (true, 3)] {
+        cx.update(|window, cx| window.focus(&outside, cx));
+        assert_eq!(told(back, cx), Some(comes_to));
+        assert_eq!(told(back, cx), Some(comes_to), "it is in it now");
+    }
+}
+
+#[gpui::test]
 fn what_is_open_in_it_closes_before_it(app: &mut TestAppContext) {
     let (screen, form, cx) = opened(app);
     let opens = |cx: &mut VisualTestContext| form.update(cx, |form, _| form.inner = true);
