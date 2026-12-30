@@ -78,3 +78,5 @@ conversation-subtask-done = Tamamlandı
 conversation-subtask-stopped = Durduruldu
 conversation-subtask-unfinished = Tamamlanmadı
 conversation-subtask-not-started = Başlatılamadı: { $error }
+conversation-subtasks-used = İş verilen ajanlar
+conversation-subtasks-more = { $count } tane daha

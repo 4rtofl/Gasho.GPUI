@@ -126,3 +126,9 @@ conversation-subtask-stopped = נעצר
 # It failed, or was stopped.
 conversation-subtask-unfinished = לא הושלם
 conversation-subtask-not-started = ההתחלה נכשלה: { $error }
+conversation-subtasks-used = סוכנים שקיבלו עבודה
+conversation-subtasks-more = { $count ->
+    [one] עוד סוכן אחד
+    [two] עוד 2 סוכנים
+   *[other] עוד { $count } סוכנים
+}

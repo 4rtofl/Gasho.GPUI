@@ -78,3 +78,5 @@ conversation-subtask-done = 완료
 conversation-subtask-stopped = 중지했습니다
 conversation-subtask-unfinished = 완료되지 않음
 conversation-subtask-not-started = 시작하지 못했습니다: { $error }
+conversation-subtasks-used = 작업을 맡긴 에이전트
+conversation-subtasks-more = 그 외 { $count }개

@@ -392,12 +392,17 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// What the calls in it of the tools `named` so answered, but those that failed.
+    /// What the calls in it answered that are of the tool `is` tells by its name and by what is said of the call, but
+    /// those that failed.
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]
-    pub(super) fn answers_of(&self, named: fn(&str) -> bool) -> Vec<&'a str> {
+    pub(super) fn answers_of(&self, is: fn(&str, Option<&str>) -> bool) -> Vec<&'a str> {
+        let is = |call: &Call| {
+            let call = call_of(call, self.entries);
+            is(call.name, call.summary)
+        };
         (self.steps(true).iter())
             .filter_map(|step| match step {
-                TurnStep::Call(call) if !call.is_error && named(call_of(call, self.entries).name) => call.result,
+                TurnStep::Call(call) if !call.is_error && is(call) => call.result,
                 _ => None,
             })
             .filter_map(|at| match &self.entries[at.entry].blocks[at.block] {

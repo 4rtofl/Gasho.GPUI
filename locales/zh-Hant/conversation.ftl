@@ -78,3 +78,5 @@ conversation-subtask-done = 已完成
 conversation-subtask-stopped = 已停止
 conversation-subtask-unfinished = 未完成
 conversation-subtask-not-started = 無法啟動：{ $error }
+conversation-subtasks-used = 指派到工作的代理程式
+conversation-subtasks-more = 還有 { $count } 個
