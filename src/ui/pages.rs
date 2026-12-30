@@ -15,10 +15,10 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, pr
 use std::borrow::Cow;
 use std::time::Duration;
 
-use super::anim::{HoverColorsExt, Hovered, spinner};
+use super::anim::{HoverColorsExt, Hovered, Slots, spinner};
 use super::devices::device_gone;
 use super::icons::icon;
-use super::parts::{Parts, RootLayers, under_tabs};
+use super::parts::{Parts, under_tabs};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
@@ -168,19 +168,14 @@ pub(super) enum NotShown {
 }
 
 /// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
-pub(super) fn render_session_not_shown(
-    why: &NotShown,
-    stops: &Stops,
-    layers: &RootLayers<'_>,
-    cx: &Context<Root>,
-) -> AnyElement {
+pub(super) fn render_session_not_shown(why: &NotShown, stops: &Stops, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let said = match why {
         NotShown::Starting(_) => div()
             .debug_selector(|| "session-starting".into())
             .flex()
             .items_center()
             .gap_2()
-            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layers.root))
+            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layer))
             .child(i18n::text("app-session-starting")),
         NotShown::NotGasho => div()
             .debug_selector(|| "session-not-gasho".into())

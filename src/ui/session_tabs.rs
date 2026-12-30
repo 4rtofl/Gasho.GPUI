@@ -62,7 +62,7 @@ use super::detail::View;
 use super::dialogs::Menu;
 use super::focus_ring::focus_visible;
 use super::icons::icon;
-use super::parts::RootLayers;
+use super::parts::TabsLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
@@ -760,7 +760,7 @@ pub fn render_tabs(
     // The header's toggle, with whether the header is open; none while the window is narrow, whose top bar has it.
     toggle: Option<bool>,
     popover: Option<Popover>,
-    layers: RootLayers,
+    layers: TabsLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
     narrow: bool,
@@ -812,7 +812,7 @@ pub fn render_tabs(
                     live,
                     &unread,
                     sort,
-                    layers.root,
+                    layers.tabs,
                     cx,
                 )
                 .when(sort.sort.lifted(&list, &id), |b| {
@@ -929,7 +929,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     sort: &TabSort,
     popover: Option<Popover>,
-    layers: RootLayers,
+    layers: TabsLayers,
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
@@ -983,7 +983,7 @@ fn tab_bar(
     tabbed: Tabbed,
     sort: &TabSort,
     scrolls: bool,
-    layers: RootLayers,
+    layers: TabsLayers,
     room: bool,
     narrow: bool,
     cx: &Context<Root>,
@@ -1019,7 +1019,7 @@ fn tab_bar(
         can_launch && machine.is_some_and(has)
     });
     let launch = if launching {
-        let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
+        let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.tabs);
         row_button("tabs-launch", false, false, move |_| spinner)
     } else {
         row_button("tabs-launch", can_launch, false, |color| {
@@ -1087,7 +1087,7 @@ fn tab_bar(
                         machine,
                         folder.as_deref(),
                         marks,
-                        layers.popovers,
+                        layers.popover,
                         cx,
                     )))
                 }),
@@ -1825,7 +1825,7 @@ fn render_history(
 /// The header of Gasho. Gasho Canary's is `session_header`'s.
 #[cfg(not(feature = "canary"))]
 pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let over = view.layers.root;
+    let over = view.layer;
     // The window is narrow: the top bar has the session's name and state.
     let narrow = view.narrow;
     let open = live.open_session();

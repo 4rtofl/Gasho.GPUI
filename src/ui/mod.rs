@@ -5430,7 +5430,7 @@ impl Render for Root {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
-                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.layers(), cx)
+                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.root_motion, cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
                 let outside_banner = live.open_session().and_then(|(m, s)| {
@@ -5445,7 +5445,7 @@ impl Render for Root {
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     outside_banner,
-                    layers: self.parts.layers(),
+                    layer: &self.parts.root_motion,
                     panel: &self.panel,
                     tall: room.height,
                     device: self.connection.connected().map_or("", |connected| &connected.me.name),
