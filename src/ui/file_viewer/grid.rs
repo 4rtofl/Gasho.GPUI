@@ -29,6 +29,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
+use super::super::reading;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
 use super::super::theme::{
@@ -546,7 +547,8 @@ impl Render for TablePane {
             .tabular_nums()
             // A heading may have no rows under it.
             .when(self.places.rows > 0, |b| b.child(self.render_picked(cx)))
-            .child(cells)
+            // The first column is at the left, as in Excel for a workbook made so.
+            .child(reading::left_to_right(cells))
             .children(cut)
             // Its ring is within the round corners of the box the table is in, which gpui does not cut it to.
             .rounded_t(px(RADIUS_XL - 1.))

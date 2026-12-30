@@ -11,13 +11,14 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::super::parts::{painted_boxes, window_for_test};
+use super::super::dialogs::Dialog;
+use super::super::parts::{drawn, painted_boxes, window_for_test};
 use super::super::tab_stops::session_tests::hub;
 use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
 use super::super::theme::{self, NEUTRAL_100, SURFACE_HOVER, builtin::BuiltinTheme};
 use super::super::touch::set_for_test;
-use super::super::{INPUT, LaunchPlacement, Link, sidebar, traffic_lights, window_controls, ws};
+use super::super::{INPUT, LaunchPlacement, Link, Screen, SidePanel, sidebar, traffic_lights, window_controls, ws};
 use super::look::{self, Body};
 use super::*;
 
@@ -51,12 +52,20 @@ fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut Visua
 
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
-        root.update(cx, |root, cx| {
-            cx.notify();
-            root.parts.browser.update(cx, |_, cx| cx.notify());
-        });
+        root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
+}
+
+fn browser(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Browser> {
+    root.read_with(cx, |root, cx| root.browser(cx))
+}
+
+/// The page takes the keys.
+fn focus_page(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let focus = browser(root, cx).read_with(cx, |browser, _| browser.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    redraw(root, cx);
 }
 
 fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
@@ -106,11 +115,13 @@ fn frame(seq: u64, asked: &Value) -> Value {
 
 /// What the panel says in the page's place.
 fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, _| match look::body(root) {
-        Body::Page => "page".into(),
-        Body::NewTab => "new tab".into(),
-        Body::Said(text) => text.to_string(),
-        Body::Trouble(trouble) => trouble.title.to_string(),
+    root.read_with(cx, |root, cx| {
+        match look::body(root.browser(cx).read(cx), &Around::of(root)) {
+            Body::Page => "page".into(),
+            Body::NewTab => "new tab".into(),
+            Body::Said(text) => text.to_string(),
+            Body::Trouble(trouble) => trouble.title.to_string(),
+        }
     })
 }
 
@@ -141,7 +152,7 @@ fn an_address_typed_opens_the_page_and_no_key_of_it_goes_to_the_page() {
     open(&root, cx, &hub);
     tell(&root, cx, on_page());
     click(&root, cx, "browser-address");
-    assert!(root.read_with(cx, |root, _| root.browser.editing));
+    assert!(browser(&root, cx).read_with(cx, |browser, _| browser.editing));
     cx.simulate_input("5173");
     cx.simulate_keystrokes("enter");
     redraw(&root, cx);
@@ -163,13 +174,13 @@ fn an_address_typed_opens_the_page_and_no_key_of_it_goes_to_the_page() {
             "t1",
         ),
     );
-    root.read_with(cx, |root, _| {
-        let tab = root.browser.open().unwrap().tab().unwrap();
+    browser(&root, cx).read_with(cx, |browser, _| {
+        let tab = browser.open().unwrap().tab().unwrap();
         assert_eq!(
             (tab.url.as_str(), tab.title.as_str()),
             ("http://localhost:5173/", "備品")
         );
-        assert!(!root.browser.editing);
+        assert!(!browser.editing);
     });
     assert_eq!(said(&root, cx), "page");
 }
@@ -204,7 +215,7 @@ fn the_keys_pressed_in_the_page_are_the_page_s_alone() {
     assert!(root.read_with(cx, |root, _| root.browser_shown()));
 
     cx.update(|window, cx| {
-        let message = root.read(cx).focus(super::super::INPUT, cx);
+        let message = root.read(cx).focus(INPUT, cx);
         window.focus(&message, cx);
     });
     redraw(&root, cx);
@@ -252,7 +263,7 @@ fn what_an_ime_commits_goes_into_the_page_once() {
     let focus = json!({"type": "browser.focus", "view": "v1", "tab": "t1", "editable": true,
         "rect": {"x": 40, "y": 60, "width": 1, "height": 20}});
     tell(&root, cx, focus);
-    let page = root.read_with(cx, |root, _| root.browser.page.clone());
+    let page = browser(&root, cx);
     page.update_in(cx, |page, window, cx| {
         page.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
         assert_eq!(page.marked_text_range(window, cx), Some(0..3));
@@ -275,7 +286,7 @@ fn what_an_ime_commits_goes_into_the_page_once() {
     // The IME's window opens by the page's cursor.
     let body = bounds(cx, "browser-body");
     page.update_in(cx, |page, window, cx| {
-        let caret = page.caret_for_test().unwrap();
+        let caret = page.caret.unwrap();
         assert_eq!(page.bounds_for_range(0..0, caret, window, cx), Some(caret));
         let off: Point<Pixels> = caret.origin - body.origin;
         assert!(
@@ -294,8 +305,7 @@ fn a_character_typed_in_the_page_goes_as_its_key_alone() {
     let asked = open(&root, cx, &hub);
     tell(&root, cx, on_page());
     tell(&root, cx, frame(1, &asked));
-    cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
-    redraw(&root, cx);
+    focus_page(&root, cx);
     cx.simulate_keystrokes("a");
     let told = hub();
     assert_eq!(
@@ -377,8 +387,8 @@ fn a_frame_that_comes_late_takes_no_newer_one_s_place() {
     let asked = open(&root, cx, &hub);
     tell(&root, cx, on_page());
     let drawn = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            let frame = root.browser.open().unwrap().frame.as_ref().unwrap();
+        browser(root, cx).read_with(cx, |browser, _| {
+            let frame = browser.open().unwrap().frame.as_ref().unwrap();
             (frame.seq, frame.image.id)
         })
     };
@@ -475,9 +485,9 @@ fn a_new_tab_offers_the_ports_and_the_pages_opened_of_late() {
     let hub = hub(&root, cx, &["browser.open", "browser.ports.get", "browser.navigate"]);
     open(&root, cx, &hub);
     tell(&root, cx, on_page());
-    root.read_with(cx, |root, _| {
+    browser(&root, cx).read_with(cx, |browser, _| {
         assert_eq!(
-            root.recent_pages(),
+            browser.recent_pages(),
             [("一覧".to_owned(), "http://localhost:3000/list".to_owned())]
         );
     });
@@ -525,7 +535,10 @@ fn the_pages_opened_of_late_are_kept_off_the_window_s_thread_and_as_the_app_quit
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, json!({}));
     let hub = hub(&root, cx, &["browser.open"]);
-    root.update(cx, |root, _| root.path = Ok(config.clone()));
+    root.update(cx, |root, cx| {
+        root.path = Ok(config.clone());
+        root.read_recent_pages(cx);
+    });
     open(&root, cx, &hub);
     root.update(cx, |root, cx| {
         for title in ["1", "2", "3"] {
@@ -585,15 +598,15 @@ fn the_data_kept_is_cleared_only_once_the_dialog_is_answered() {
     open(&root, cx, &hub);
     tell(&root, cx, on_page());
     let asks = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            matches!(&root.screen, Screen::Connected(live) if matches!(live.dialog, Some(Dialog::BrowserData(_))))
+        root.read_with(cx, |root, cx| {
+            matches!(root.overlay.read(cx).dialog, Some(Dialog::BrowserData(_)))
         })
     };
     click(&root, cx, "browser-more");
     click(&root, cx, "browser-clear-data");
     assert!(asks(&root, cx));
     // What comes next is this, and no clearing.
-    root.update(cx, |root, cx| root.pick_page_width(PageWidth::Phone, cx));
+    browser(&root, cx).update(cx, |browser, cx| browser.pick_width(PageWidth::Phone, cx));
     assert_eq!(hub()["type"], "browser.resize");
     root.update(cx, |root, cx| root.clear_browser_data(cx));
     let asked = hub();
@@ -707,13 +720,13 @@ fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
         cx,
         json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s4"}),
     );
-    assert!(root.read_with(cx, |root, _| root.page_select_open()));
+    assert!(browser(&root, cx).read_with(cx, |browser, _| browser.select_open()));
     tell(
         &root,
         cx,
         json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": "s5"}),
     );
-    assert!(!root.read_with(cx, |root, _| root.page_select_open()));
+    assert!(!browser(&root, cx).read_with(cx, |browser, _| browser.select_open()));
 }
 
 // 2: a shorter list takes the place of the one drawn as its last row is pointed at and pressed, before the window is drawn
@@ -726,8 +739,7 @@ fn a_row_of_the_list_before_is_no_option_of_the_one_in_its_place() {
     let asked = open(&root, cx, &hub);
     tell(&root, cx, on_page());
     tell(&root, cx, frame(1, &asked));
-    cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
-    redraw(&root, cx);
+    focus_page(&root, cx);
     let list = |id: &str, options: Value| {
         json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": id, "list":
             {"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": options}})
@@ -786,8 +798,7 @@ fn the_list_of_a_select_is_given_up_as_the_page_has_not_the_keys() {
             {"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": [{"label": "赤"}]}})
     };
     let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
-    cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
-    redraw(&root, cx);
+    focus_page(&root, cx);
     tell(&root, cx, list("s1"));
     assert!(cx.debug_bounds("browser-select").is_some());
 
@@ -941,7 +952,8 @@ fn a_device_used_by_touch_has_no_way_to_the_browser() {
         cx.simulate_resize(size(px(1400.), px(900.)));
         redraw(&root, cx);
         root.update(cx, |root, cx| {
-            root.browser.left.insert(("m1".into(), "s1".into()));
+            let of = ("m1".into(), "s1".into());
+            root.browser(cx).update(cx, |browser, _| browser.left_open.insert(of));
             root.browser_comes_back(cx);
         });
         assert_eq!(root.read_with(cx, |root, _| root.browser_shown()), !touch);
@@ -969,13 +981,13 @@ fn only_a_page_of_the_web_is_opened_in_the_browser_of_the_device() {
         click(&root, cx, "browser-open-outside");
         assert_eq!(cx.opened_url(), None, "{url}");
         assert!(
-            root.read_with(cx, |root, _| root.browser.menu),
+            browser(&root, cx).read_with(cx, |browser, _| browser.menu),
             "{url} is not to be pressed"
         );
     }
     for url in ["http://localhost:3000/list?key=1#top", "https://example.com/"] {
         tell(&root, cx, state(json!([{"id": "t1", "url": url, "title": ""}]), "t1"));
-        if !root.read_with(cx, |root, _| root.browser.menu) {
+        if !browser(&root, cx).read_with(cx, |browser, _| browser.menu) {
             click(&root, cx, "browser-more");
         }
         click(&root, cx, "browser-open-outside");
@@ -1033,8 +1045,7 @@ fn the_menus_of_the_panel_are_in_the_colors_of_the_theme_picked() {
         assert_eq!(under >> 8, over, "{theme:?}: the × of a tab");
         assert!(under & 0xff > 0, "{theme:?}: it is seen");
 
-        cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
-        redraw(&root, cx);
+        focus_page(&root, cx);
         tell(&root, cx, list.clone());
         assert_eq!(ground(cx, "browser-option-0"), lit, "{theme:?}: the list of a select");
         tell(

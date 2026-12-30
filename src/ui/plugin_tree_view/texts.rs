@@ -128,7 +128,7 @@ impl Drawing {
             None => (None, true),
             Some(MediaEntry::Loading(_)) => (None, false),
             Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-            Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+            Some(MediaEntry::Failed | MediaEntry::Unsupported) => return None,
         };
         Some(Picture {
             image,

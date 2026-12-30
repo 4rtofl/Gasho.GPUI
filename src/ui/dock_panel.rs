@@ -2,19 +2,25 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+mod view;
+
 use std::borrow::Cow;
 
+pub(super) use view::DockView;
+
 use gasho_gpui::{
+    file_router::{FileKey, FileSource},
     file_text::{base_name, parent_path},
     i18n,
     state::{ClientToHub, HubToClient},
 };
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
-    Window, div, hsla, prelude::*, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
+    hsla, prelude::*, px,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
+use super::file_reads::Reader;
 use super::icons::icon;
 use super::sidebar::TopBar;
 use super::theme::{
@@ -27,7 +33,7 @@ pub(super) const MIN_WIDTH: f32 = 380.;
 /// The text of a panel when the Gasho server said no more of why it could not read it (gasho-web's store).
 const UNREAD: &str = "common-not-loaded";
 /// The text of a panel when it is read while the app is not connected to the Gasho server (gasho-web's store).
-const UNCONNECTED: &str = "common-not-connected";
+pub(super) const UNCONNECTED: &str = "common-not-connected";
 pub(super) const MAX_WIDTH: f32 = 620.;
 /// What the panel leaves the conversation beside it, at the least, for it to be read.
 const CONVERSATION_WIDTH: f32 = 360.;
@@ -133,7 +139,7 @@ impl Root {
         !self.sidebar.narrow
             && self.panel != SidePanel::None
             && self.panel_session().is_some()
-            && self.panel_focus.contains_focused(window, cx)
+            && self.dock.read(cx).focus.contains_focused(window, cx)
     }
 
     pub(super) fn open_graph(&mut self, repo: Option<String>, cx: &mut Context<Self>) {
@@ -164,7 +170,8 @@ impl Root {
                 self.browser_left(cx);
             }
             self.panel = panel;
-            self.graph.open(self.graph_key());
+            let graph = self.graph_key();
+            self.dock.update(cx, |dock, _| dock.graph.open(graph));
             self.panel_file_changed(cx);
         }
         self.passed(from);
@@ -189,7 +196,7 @@ impl Root {
             }
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
-            self.graph.open(None);
+            self.dock.update(cx, |dock, _| dock.graph.open(None));
             self.panel_file_changed(cx);
             cx.notify();
         }
@@ -201,7 +208,7 @@ impl Root {
         };
         let machine = machine.to_owned();
         let session_id = session_id.to_owned();
-        let (message, loading, error) = match &self.panel {
+        match &self.panel {
             SidePanel::None => return,
             SidePanel::Terminal => {
                 self.sync_terminal(cx);
@@ -219,75 +226,65 @@ impl Root {
                 cx.notify();
                 return;
             }
-            SidePanel::Graph { repo } => (
-                ClientToHub::GitGraphGet {
-                    machine,
-                    session_id,
-                    repo: repo.clone(),
-                },
-                &mut self.graph.loading,
-                &mut self.graph.error,
-            ),
-            SidePanel::Folder { path } => (
-                ClientToHub::DirGet {
-                    machine,
-                    session_id,
-                    path: path.clone(),
-                },
-                &mut self.files.loading,
-                &mut self.files.error,
-            ),
-            SidePanel::File { path } => (
-                ClientToHub::FileGet {
-                    machine,
-                    session_id,
-                    path: path.clone(),
-                    encoding: trial::file_encoding(self),
-                },
-                &mut self.files.loading,
-                &mut self.files.error,
-            ),
-        };
-        if *loading {
+            SidePanel::Graph { .. } | SidePanel::Folder { .. } | SidePanel::File { .. } => {}
+        }
+        let dock = self.dock.clone();
+        if dock.update(cx, |dock, _| *dock.reading(&self.panel).0) {
             return;
         }
-        let result = match &self.screen {
-            Screen::Connected(live) if matches!(live.link, Link::Online) => {
-                if !live.panel_machine_connected() {
-                    // As gasho-web, nothing is read from an offline working server: the panel says it is offline.
-                    return;
-                }
-                live.send(&message).map_err(|e| e.to_string())
-            }
-            _ => Err(i18n::text(UNCONNECTED).into()),
+        if let Screen::Connected(live) = &self.screen
+            && matches!(live.link, Link::Online)
+            && !live.panel_machine_connected()
+        {
+            // As gasho-web, nothing is read from an offline working server: the panel says it is offline.
+            return;
+        }
+        let key = |path: &str| FileKey {
+            machine: machine.clone(),
+            session_id: session_id.clone(),
+            path: path.to_owned(),
         };
-        *loading = result.is_ok();
-        *error = result.err();
+        let result = match &self.panel {
+            SidePanel::Folder { path } => self.read_source(FileSource::Folder(key(path)), None, Reader::Panel),
+            SidePanel::File { path } => {
+                let source = FileSource::File(key(path));
+                let encoding = trial::file_encoding(self, cx);
+                self.read_source(source, encoding.as_deref(), Reader::Panel)
+            }
+            SidePanel::Graph { repo } => self.send_online(&ClientToHub::GitGraphGet {
+                machine,
+                session_id,
+                repo: repo.clone(),
+            }),
+            _ => return,
+        };
+        dock.update(cx, |dock, _| {
+            let (loading, error) = dock.reading(&self.panel);
+            *loading = result.is_ok();
+            *error = result.err();
+        });
         self.request_panel_images();
         cx.notify();
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
         self.terminal_disconnected(cx);
+        self.dock.update(cx, |dock, _| {
+            if std::mem::take(&mut dock.graph.loading) {
+                dock.graph.error = Some(i18n::text(UNCONNECTED).into());
+            }
+            if std::mem::take(&mut dock.files.loading) {
+                dock.files.error = Some(i18n::text(UNCONNECTED).into());
+            }
+        });
+        self.panel_file_connection_lost(cx);
         #[cfg(feature = "canary")]
         self.browser_disconnected(cx);
-        self.cancel_panel_loads(&i18n::text(UNCONNECTED));
-        self.panel_file_connection_lost(cx);
     }
 
-    pub(super) fn cancel_panel_loads(&mut self, error: &str) {
-        if std::mem::take(&mut self.graph.loading) {
-            self.graph.error = Some(error.into());
-        }
-        if std::mem::take(&mut self.files.loading) {
-            self.files.error = Some(error.into());
-        }
-    }
-
-    /// Reads no longer awaited: the working server went offline.
-    pub(super) fn stop_panel_loads(&mut self) {
-        self.graph.loading = false;
-        self.files.loading = false;
+    /// The graph is no longer awaited, as the working server went offline; the files are in [`Self::files_lost_with`].
+    pub(super) fn stop_panel_loads(&self, cx: &mut App) {
+        self.dock.update(cx, |dock, _| dock.graph.loading = false);
     }
 
     pub(super) fn panel_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
@@ -305,13 +302,15 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::Graph { repo: current } if *current == repo) =>
             {
-                self.graph.loading = false;
-                if let Some(graph) = graph {
-                    self.graph.show(graph);
-                    self.graph.error = None;
-                } else {
-                    self.graph.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
-                }
+                self.dock.update(cx, |dock, _| {
+                    dock.graph.loading = false;
+                    if let Some(graph) = graph {
+                        dock.graph.show(graph);
+                        dock.graph.error = None;
+                    } else {
+                        dock.graph.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
+                    }
+                });
             }
             HubToClient::Dir {
                 machine,
@@ -323,16 +322,18 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::Folder { path: current } if *current == path) =>
             {
-                self.files.loading = false;
-                if let Some(mut dir) = dir {
-                    // Folders first, as gasho-web lists them; sorted here rather than each time the list is drawn.
-                    dir.entries.sort_by_key(|entry| entry.kind != "dir");
-                    self.panel_folder_received(dir);
-                    self.files.error = None;
-                } else {
-                    // What was read before stays, with the error (gasho-web's store).
-                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
-                }
+                self.dock.update(cx, |dock, _| {
+                    dock.files.loading = false;
+                    if let Some(mut dir) = dir {
+                        // Folders first, as gasho-web lists them; sorted here rather than each time the list is drawn.
+                        dir.entries.sort_by_key(|entry| entry.kind != "dir");
+                        dock.panel_folder_received(dir);
+                        dock.files.error = None;
+                    } else {
+                        // What was read before stays, with the error (gasho-web's store).
+                        dock.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
+                    }
+                });
             }
             HubToClient::Dir {
                 machine,
@@ -344,7 +345,8 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::File { path: current } if parent_path(current) == path) =>
             {
-                self.panel_images_received(path, dir.entries);
+                self.dock
+                    .update(cx, |dock, _| dock.panel_images_received(path, dir.entries));
             }
             HubToClient::File {
                 machine,
@@ -359,33 +361,33 @@ impl Root {
                 if trial::file_answer_passed_over(self, file.as_ref(), cx) {
                     return;
                 }
-                self.files.loading = false;
+                self.dock.update(cx, |dock, _| {
+                    dock.files.loading = false;
+                    dock.files.error = match &file {
+                        Some(_) => None,
+                        None => Some(error.unwrap_or_else(|| i18n::text(UNREAD).into())),
+                    };
+                });
                 if let Some(file) = file {
-                    self.files.error = None;
                     self.panel_file_received(file, cx);
-                } else {
-                    self.files.error = Some(error.unwrap_or_else(|| i18n::text(UNREAD).into()));
                 }
             }
             _ => return,
         }
-        cx.notify();
+        self.panel_shows(cx);
     }
 
     /// The panel in the conversation's place, while the window is narrow; closing it shows the conversation again.
-    pub(super) fn alone_panel(&self, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn alone_panel(&self, view: &DockView, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.panel_alone() {
             return None;
         }
-        let body = self.panel_body(true, width, cx)?;
+        let body = self.panel_body(view, true, width, cx)?;
         Some(
             div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .h_full()
+                .size_full()
                 .bg(BACKGROUND())
                 .child(body)
                 .into_any_element(),
@@ -393,34 +395,30 @@ impl Root {
     }
 
     /// The files or the Git graph; `alone`, the top bar has its heading, with the button back to the conversation.
-    fn panel_body(&self, alone: bool, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    fn panel_body(&self, view: &DockView, alone: bool, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
         let detail = live.detail.as_ref()?;
-        // Alone, the panel is drawn in `Root`; beside the conversation, in a view of its own.
-        let layer = if alone {
-            &self.parts.root_motion
-        } else {
-            &self.parts.dock_motion
-        };
+        let layer = &self.parts.dock_motion;
         let body = match (
             &self.panel,
             live.machines
                 .session(machine, self.panel.session().unwrap_or(session_id)),
         ) {
             (SidePanel::None, _) => return None,
-            (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
+            (SidePanel::Terminal, _) => terminal::render(view, alone, cx),
+            // It is drawn anew with the panel, as the terminal is.
             #[cfg(feature = "canary")]
-            (SidePanel::Browser, _) => AnyView::from(self.parts.browser.clone()).into_any_element(),
+            (SidePanel::Browser, _) => view.browser.clone().into_any_element(),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
                 (!machine.connected)
                     .then(|| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
                 repo.as_deref(),
-                &self.graph,
+                &view.graph,
                 width,
                 alone,
                 layer,
@@ -428,7 +426,7 @@ impl Root {
             )
             .into_any_element(),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
-                files_panel::render(self, detail, alone, width, layer, cx)
+                files_panel::render(self, &view.files, detail, alone, width, layer, cx)
             }
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
             (SidePanel::Subtask { .. }, Some(subtask)) => trial::subtask_panel(self, live, subtask, alone, layer, cx),
@@ -484,8 +482,12 @@ impl Root {
     }
 
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
-    pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
-        let full = trial::panel_is_full(self);
+    pub(super) fn dock_layout(&self, room: f32, cx: &App) -> Option<Dock> {
+        self.dock_as(trial::panel_is_full(self, self.dock.read(cx), cx), room)
+    }
+
+    /// [`Self::dock_layout`] of a panel that takes the conversation's place if `full`.
+    fn dock_as(&self, full: bool, room: f32) -> Option<Dock> {
         (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| {
             if full {
                 Dock {
@@ -507,10 +509,16 @@ impl Root {
     }
 
     /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
-    pub(super) fn docked_panel(&self, room: f32, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let Dock { width, overlay } = self.dock_layout(room)?;
-        let body = self.panel_body(false, width, cx)?;
-        let full = trial::panel_is_full(self);
+    pub(super) fn docked_panel(
+        &self,
+        view: &DockView,
+        room: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let full = trial::panel_is_full(self, view, cx);
+        let Dock { width, overlay } = self.dock_as(full, room)?;
+        let body = self.panel_body(view, false, width, cx)?;
         Some(
             div()
                 .debug_selector(|| "dock".into())
@@ -525,7 +533,7 @@ impl Root {
                 .child(
                     div()
                         .debug_selector(|| "dock-body".into())
-                        .track_focus(&self.panel_focus)
+                        .track_focus(&view.focus)
                         .size_full()
                         .flex()
                         .flex_col()
@@ -770,25 +778,27 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let layer = &self.parts.root_motion;
+        let (view, layer) = (self.dock.read(cx), &self.parts.root_motion);
         let session = live
             .machines
             .session(machine, self.panel.session().unwrap_or(session_id));
         let heading = match (&self.panel, session) {
             (SidePanel::None, _) => return None,
-            (SidePanel::Terminal, _) => terminal::heading(self, cx),
-            // It has bars of its own.
+            (SidePanel::Terminal, _) => terminal::heading(view, cx),
+            // It has a bar of its own.
             #[cfg(feature = "canary")]
             (SidePanel::Browser, _) => return None,
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
                 session,
                 machine.connected && matches!(live.link, Link::Online),
                 repo.as_deref(),
-                &self.graph,
+                &view.graph,
                 layer,
                 cx,
             ),
-            (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
+            (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
+                files_panel::heading(self, &view.files, layer, cx)?
+            }
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
             (SidePanel::Subtask { .. }, Some((machine, session))) => trial::subtask_heading(live, machine, session, cx),
             (panel, None) => self.not_found_heading(panel, cx),
@@ -830,6 +840,9 @@ fn session_not_found(received: bool, machine: Option<&str>) -> String {
         None => i18n::text("files-session-not-found-unnamed").into(),
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 #[cfg(test)]
 mod tests {

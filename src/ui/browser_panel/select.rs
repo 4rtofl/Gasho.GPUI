@@ -12,11 +12,11 @@ use gasho_gpui::browser::{Request, Select, SelectList};
 use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, ScrollHandle, SharedString, div, point, prelude::*, px};
 
-use super::super::Root;
 use super::super::anchored_list::{AnchoredList, Side};
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::theme::*;
+use super::Browser;
 
 /// How high each row is, for only those in view to be made.
 const ROW: f32 = 32.;
@@ -130,9 +130,9 @@ impl Menu {
     }
 }
 
-impl Root {
-    pub(super) fn browser_select(&mut self, select: Select, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.view_mut(&select.view) else {
+impl Browser {
+    pub(super) fn select(&mut self, select: Select, cx: &mut Context<Self>) {
+        let Some(open) = self.view_mut(&select.view) else {
             return;
         };
         match select.list {
@@ -143,37 +143,38 @@ impl Root {
                 }
             }
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
-    pub(super) fn page_select_open(&self) -> bool {
-        self.browser.open().is_some_and(|open| open.select.is_some())
+    pub(super) fn select_open(&self) -> bool {
+        self.open().is_some_and(|open| open.select.is_some())
     }
 
     /// Closes the list: with what is `chosen` of it, or without, as it was given up.
     fn end_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
-        self.answer_select(chosen);
-        self.browser_changed(cx);
+        self.answer_select(chosen, cx);
+        cx.notify();
     }
 
     /// [`Self::end_select`] without the panel told to be drawn again: as it is drawn, it cannot be.
-    pub(super) fn answer_select(&mut self, chosen: bool) {
-        let Some(open) = self.browser.open_mut() else { return };
+    pub(super) fn answer_select(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        let Some(open) = self.open_mut() else { return };
         let Some(menu) = open.select.take() else { return };
         // One alone is chosen where no more can be.
         let chosen = chosen && (menu.list.multiple || menu.chosen.len() == 1);
         let view = open.id.clone();
-        self.browser_send(Request::SelectChoose {
+        let choose = Request::SelectChoose {
             view,
             tab: menu.tab,
             id: menu.id,
             selected: chosen.then_some(menu.chosen),
-        });
+        };
+        self.send(choose, cx);
     }
 
     /// The option `i` is picked: the list closes with it, but where any number can be.
     fn pick_option(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(menu) = self.browser.open_mut().and_then(|open| open.select.as_mut()) else {
+        let Some(menu) = self.open_mut().and_then(|open| open.select.as_mut()) else {
             return;
         };
         if menu.list.options.get(i).is_none_or(|option| option.disabled) {
@@ -191,12 +192,12 @@ impl Root {
             }
             Err(place) => menu.chosen.insert(place, i),
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// A key while the list is open.
     pub(super) fn select_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(menu) = self.browser.open_mut().and_then(|open| open.select.as_mut()) else {
+        let Some(menu) = self.open_mut().and_then(|open| open.select.as_mut()) else {
             return;
         };
         let to = match event.keystroke.key.as_str() {
@@ -232,21 +233,21 @@ impl Root {
         if to.is_some() {
             menu.at = to;
             menu.reveal();
-            self.browser_changed(cx);
+            cx.notify();
         }
     }
 }
 
 /// The list by its `<select>`, over the page.
-pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
-    let menu = root.browser.open()?.select.as_ref()?;
-    let (area, _) = root.browser.area?;
-    let place = root.browser_space()?.rect_to_window(menu.list.rect);
+pub(super) fn render(browser: &Browser, cx: &Context<Browser>) -> Option<AnyElement> {
+    let menu = browser.open()?.select.as_ref()?;
+    let (area, _) = browser.area?;
+    let place = browser.space()?.rect_to_window(menu.list.rect);
     let rows = menu.rows.clone();
     let drawn = lazy_rows(
         rows.len(),
-        cx.processor(move |root: &mut Root, shown: Range<usize>, _, cx| {
-            let Some(menu) = root.browser.open().and_then(|open| open.select.as_ref()) else {
+        cx.processor(move |browser: &mut Browser, shown: Range<usize>, _, cx| {
+            let Some(menu) = browser.open().and_then(|open| open.select.as_ref()) else {
                 return Vec::new();
             };
             // It may be another list's by now.
@@ -270,11 +271,11 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
                     vec![drawn.into_any_element()],
                 )
                 // The press that closes it is no press in what lies under it.
-                .on_mouse_down_out(cx.listener(|root, _, _, cx| {
-                    let multiple = (root.browser.open())
+                .on_mouse_down_out(cx.listener(|browser, _, _, cx| {
+                    let multiple = (browser.open())
                         .and_then(|open| open.select.as_ref())
                         .is_some_and(|menu| menu.list.multiple);
-                    root.end_select(multiple, cx);
+                    browser.end_select(multiple, cx);
                     cx.stop_propagation();
                 })),
             )
@@ -282,7 +283,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
     )
 }
 
-fn render_row(menu: &Menu, row: Row, cx: &Context<Root>) -> AnyElement {
+fn render_row(menu: &Menu, row: Row, cx: &Context<Browser>) -> AnyElement {
     let face = || {
         div()
             .w_full()
@@ -323,17 +324,17 @@ fn render_row(menu: &Menu, row: Row, cx: &Context<Root>) -> AnyElement {
                     }
                     let (pointed, pressed) = (menu.list.clone(), menu.list.clone());
                     b.cursor_pointer()
-                        .on_mouse_move(cx.listener(move |root, _, _, cx| {
-                            let menu = root.browser.open_mut().and_then(|open| open.select.as_mut());
+                        .on_mouse_move(cx.listener(move |browser, _, _, cx| {
+                            let menu = browser.open_mut().and_then(|open| open.select.as_mut());
                             if let Some(menu) = menu.filter(|menu| menu.is_of(&pointed) && menu.at != Some(i)) {
                                 menu.at = Some(i);
-                                root.browser_changed(cx);
+                                cx.notify();
                             }
                         }))
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            let menu = root.browser.open().and_then(|open| open.select.as_ref());
+                        .on_click(cx.listener(move |browser, _, _, cx| {
+                            let menu = browser.open().and_then(|open| open.select.as_ref());
                             if menu.is_some_and(|menu| menu.is_of(&pressed)) {
-                                root.pick_option(i, cx);
+                                browser.pick_option(i, cx);
                             }
                         }))
                 })

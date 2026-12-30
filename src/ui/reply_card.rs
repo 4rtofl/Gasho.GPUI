@@ -1007,7 +1007,7 @@ impl Root {
                 }
             });
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or closes the calls of the step `step` of the Stepper in the turn `key`.
@@ -1016,7 +1016,7 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             detail.reply_cards.change(key, |state| state.stepper.toggle(step, now));
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Shows or takes away the steps before the latest of what the agent does in the turn `key` (「ほか N 件の作業」,
@@ -1025,7 +1025,7 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             detail.reply_cards.change(key, |state| state.peek_all = !state.peek_all);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or folds what the agent wrote while it waits, in the turn `key`.
@@ -1035,7 +1035,7 @@ impl Root {
                 .reply_cards
                 .change(key, |state| state.told_open = !state.told_open);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or closes the list of the steps under the line over the card `key` while the agent waits.
@@ -1045,7 +1045,7 @@ impl Root {
                 .reply_cards
                 .change(key, |state| state.steps_line_open = !state.steps_line_open);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
@@ -1494,7 +1494,7 @@ mod window_tests {
     /// The conversation drawn anew: gpui keeps an element's `debug_bounds` from where it last drew it.
     pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -1751,7 +1751,7 @@ mod window_tests {
             let (connected_tx, connected_rx) = mpsc::channel();
             let client = gasho_gpui::ws::Client::start(
                 &format!("http://{addr}"),
-                &live.connected.device,
+                &root.connection.connected_for_test().device,
                 gasho_gpui::ws::Options::default(),
                 move |event| {
                     if event == gasho_gpui::ws::Event::Connected {

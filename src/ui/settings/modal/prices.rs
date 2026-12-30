@@ -29,7 +29,10 @@ impl Price {
     pub(super) fn words(self) -> String {
         i18n::text_with(
             "settings-defaults-price",
-            [("input", self.input.into()), ("output", self.output.into())],
+            [
+                ("input", i18n::decimal(self.input).into()),
+                ("output", i18n::decimal(self.output).into()),
+            ],
         )
     }
 }

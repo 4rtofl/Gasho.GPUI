@@ -14,7 +14,6 @@ use gpui::SharedString;
 use super::super::{Command, Live, Route};
 
 /// gasho-web's id of Just Chat's 「Chat」.
-#[cfg(feature = "just-chat")]
 pub(in crate::ui) const CHAT: &str = "plugin:just-chat:chat";
 
 /// An item of the sidebar above 「設定」.
@@ -117,13 +116,12 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
         (unread > 0).then(|| unread.to_string()),
     )];
     let mut of_plugins = super::super::trial::plugin_page_items(live);
-    #[cfg(feature = "just-chat")]
     if live.has_chat() {
         let name = live
             .machines
             .plugins
             .iter()
-            .find(|info| info.id == gasho_gpui_just_chat::JustChat::ID)
+            .find(|info| info.id == gasho_gpui::just_chat::JustChat::ID)
             .map_or("Just Chat", |info| info.name());
         of_plugins.push(Item {
             id: CHAT,

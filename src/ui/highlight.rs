@@ -13,7 +13,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
-use gpui::{Context, Hsla, Priority, SharedString, Task};
+use gpui::{App, Context, Hsla, Priority, SharedString, Task};
 
 use super::Root;
 use super::desktop_notices::ON_WEB;
@@ -207,7 +207,8 @@ impl FileColors {
             0
         });
         files[..=at].rotate_right(1);
-        self.reading.draw(&files[0], text, false, |_, cx| cx.notify(), cx);
+        let drawn_again = |root: &mut Root, cx: &mut Context<Root>| App::notify(cx, root.dock.entity_id());
+        self.reading.draw(&files[0], text, false, drawn_again, cx);
     }
 
     /// The lines of the text drawn from its line `first` (from 0) on, `drawn`, in their colors.
@@ -441,7 +442,7 @@ fn colors_before(
 impl Root {
     /// More of a code block is read. The conversation is not drawn again for what [`Root`] is.
     fn code_read(&mut self, cx: &mut Context<Self>) {
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
         cx.notify();
     }
 }

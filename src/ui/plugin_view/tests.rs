@@ -40,12 +40,16 @@ mod ends;
 mod fills;
 /// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
 mod fingers;
+/// The buttons of the panels in the header over a session, and those of a group (4rtofl/Gasho.GPUI#1070).
+mod header;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
 mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
+/// The header over a session as an island (4rtofl/Gasho.GPUI#1071).
+mod island;
 /// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
 mod keys;
 /// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
@@ -72,6 +76,8 @@ mod text_size;
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod told;
+/// A terminal beside the conversation and one in a view, open at once (4rtofl/Gasho.Epic#2030).
+mod two_terminals;
 
 const KINDS: [&str; 5] = [
     "plugin.view.render",
@@ -281,7 +287,7 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
     place(&root, &q, cx);
     assert!(written.drew("p の木") && written.drew("q の木"));
 
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         [root.entity_id(), conversation, q.entity_id(), p.entity_id()].map(drawn::times)
@@ -332,7 +338,7 @@ fn what_is_typed_in_a_view_s_field_goes_to_it_alone(app: &mut TestAppContext) {
     let texts = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let typed = input.read(cx).text().to_owned();
-            (typed, root.read(cx).inputs[INPUT].read(cx).text().to_owned())
+            (typed, root.read(cx).message_box(cx).read(cx).text().to_owned())
         })
     };
     // The agent goes on meanwhile, which draws the window again.
@@ -762,7 +768,7 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
 #[gpui::test]
 fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
     fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
-        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.connection.move_for_test(hub.url.clone());
         root.open_file("a.zip".into(), cx);
         let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
         root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
@@ -1003,8 +1009,8 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         written.clear();
         click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
-            root.update(cx, |root, _| matches!(
-                root.live_mut().unwrap().dialog,
+            root.update(cx, |root, cx| matches!(
+                root.live_mut().unwrap().dialog(cx),
                 Some(Dialog::PluginButton(_))
             )),
             "it asks first"
@@ -1036,7 +1042,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
-        root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
+        root.update(cx, |root, cx| root.live_mut().unwrap().dialog(cx).is_none()),
         "the dialog closes"
     );
     let wire = sent().expect("sent as the person says yes");
@@ -1114,7 +1120,7 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let app = (self.agent.clone(), cx.weak_entity());
+                let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let heads = cx.observe(&view, |_, _, _| {});

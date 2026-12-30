@@ -167,7 +167,10 @@ pub(in crate::ui) fn plugin_settings(_: &Live, _: &Context<Root>) -> Option<AnyE
     None
 }
 
-pub(in crate::ui) fn plugin_settings_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn plugin_settings_fields<'a>(
+    _: &'a Root,
+    _: &'a App,
+) -> impl Iterator<Item = &'a Entity<TextInput>> {
     std::iter::empty()
 }
 
@@ -283,11 +286,11 @@ pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &C
     None
 }
 
-pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live) -> Option<SharedString> {
+pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live, _: &App) -> Option<SharedString> {
     None
 }
 
-pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList) -> Option<Vec<String>> {
+pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList, _: &App) -> Option<Vec<String>> {
     None
 }
 
@@ -304,22 +307,22 @@ pub(in crate::ui) fn fold_plugin_category(_: &mut Root, _: &str, _: &mut Context
     false
 }
 
-pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool) {}
+pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool, _: &App) {}
 
-pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live) -> Option<u64> {
+pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live, _: &App) -> Option<u64> {
     None
 }
 
-pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live) -> Option<SharedString> {
+pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live, _: &App) -> Option<SharedString> {
     None
 }
 
-pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize) -> Option<Option<(String, String)>> {
+pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize, _: &App) -> Option<Option<(String, String)>> {
     None
 }
 
 /// A session removed goes to the tab beside it.
-pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str) -> Option<Route> {
+pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str, _: &App) -> Option<Route> {
     None
 }
 

@@ -31,7 +31,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         ]))
         .unwrap();
         root.go(Route::Plugins, cx);
-        root.plugins.grid.tab = PluginTab::Installed;
+        root.change_plugins(cx, |page| page.grid.tab = PluginTab::Installed);
         root
     });
     cx.update(|window, _| window.activate_window());
