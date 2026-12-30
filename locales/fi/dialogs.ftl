@@ -193,8 +193,6 @@ dialogs-menu-unpin = Poista kiinnitys
 dialogs-menu-account-add = Lisää työpalvelimelle { $server }
 dialogs-menu-account-add-old = Päivitä ensin gasho-daemon
 dialogs-menu-account-default = Aseta oletukseksi ({ $provider })
-dialogs-menu-account-cvp = CVP käytössä
-dialogs-menu-account-cvp-note = Näytä ”CVP” mallin nimen vieressä Opus-, Sonnet- ja Mythos-istunnoissa
 dialogs-menu-account-remove = Poista…
 dialogs-menu-account-logout = Kirjaudu ulos…
 

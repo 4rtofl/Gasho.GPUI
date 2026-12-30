@@ -121,7 +121,6 @@ turns-reply-not-regenerated = Δεν ήταν δυνατή η αναδημιου
 turns-reply-not-sent = Δεν ήταν δυνατή η αποστολή της προτροπής.
 turns-reply-maybe-sent = Η προτροπή ίσως δεν στάλθηκε. Αν δεν υπάρχει στη συνομιλία, δοκιμάστε ξανά.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = Το CVP είναι ενεργοποιημένο στις ρυθμίσεις του λογαριασμού
 turns-cvp-on = Το CVP είναι ενεργό
 
 ## What the agent does while it works

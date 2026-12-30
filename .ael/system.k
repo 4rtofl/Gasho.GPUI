@@ -19,7 +19,7 @@ ael.Component("library") {
     description = "Cargo の package `gasho-gpui` のライブラリ（src/gasho_gpui.rs）。バイナリの ui からは `gasho_gpui::…` で使う。src/lib.rs の名前にしないわけは、Cargo.toml の [lib] に書いた。"
     uses = [
         ael.Use(ref.component("core_crate")) {purpose = "モジュールを再輸出する。feature canary が gasho-gpui-core と同じかを、組むときに確かめる。"}
-        ael.Use(ref.component("primitives_crate")) {purpose = "motion と text_edit を再輸出する。"}
+        ael.Use(ref.component("primitives_crate")) {purpose = "motion・text_edit・md_looks を再輸出する。"}
     ]
 }
 
@@ -96,10 +96,10 @@ impl.Bind(ref.component("primitives_crate")) {
 
 ael.Component("ui_kit") {
     title = "画面の見た目の土台の crate"
-    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
-    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim` の名前で再輸出する。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
+    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きと、文字の入力欄と、指で使う端末でのふるまいを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim`・`input`・`touch` の名前で使う。指で使う端末かどうかは、ui が調べて渡す（src/ui/touch/device.rs）。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
     uses = [
-        ael.Use(ref.component("primitives_crate")) {purpose = "動きの曲線とばねを使う。"}
+        ael.Use(ref.component("primitives_crate")) {purpose = "動きの曲線とばね、入力欄の編集と、打った Markdown の見え方を使う。"}
         ael.Use(ref.component("gpui")) {purpose = "描くものの型と、egpui の動く部品を使う。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
@@ -284,7 +284,7 @@ impl.Bind(ref.component("screen_state")) {
 ael.Component("pure_logic") {
     title = "画面に依らない計算"
     statement = "gasho-web の lib の関数と同じ答えを返す計算を、状態・通信・gpui に依らない関数として持つ。"
-    description = "Markdown の読み（markdown.rs・md_looks.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査、版の読み方と比べ方（version.rs）、暦と時刻の計算（calendar.rs）、base64 など。"
+    description = "Markdown の読み（markdown.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査、版の読み方と比べ方（version.rs）、暦と時刻の計算（calendar.rs）、base64 など。"
     parent = ref.component("core")
     satisfies = [ref.requirement("same_answers_as_gasho_web")]
     forbids = [
@@ -308,7 +308,6 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/folders.rs")
         impl.glob("crates/core/src/markdown.rs")
         impl.glob("crates/core/src/markdown/**")
-        impl.glob("crates/core/src/md_looks.rs")
         impl.glob("crates/core/src/notice_queue.rs")
         impl.glob("crates/core/src/palette.rs")
         impl.glob("crates/core/src/prompt_history.rs")
@@ -367,6 +366,23 @@ ael.Component("texts") {
 
 impl.Bind(ref.component("texts")) {
     owns = [impl.glob("crates/core/src/i18n.rs"), impl.glob("locales/**")]
+}
+
+ael.Component("typed_markdown") {
+    title = "打った Markdown の見え方"
+    statement = "メッセージの入力欄に打った Markdown の、隠す印と飾る所を、gasho-web と同じ答えで、gpui に依らない関数として求める。"
+    description = "crates/primitives/src/md_looks.rs。gasho-web の lib/markdown-editor.ts の previewLooks の写し。"
+    parent = ref.component("primitives")
+    satisfies = [ref.requirement("same_answers_as_gasho_web")]
+    forbids = [
+        ael.Forbid(ref.component("ui_support")) {per = [ref.decision("pure_logic_apart")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("pure_logic_apart")]}
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("pure_logic_apart")]}
+    ]
+}
+
+impl.Bind(ref.component("typed_markdown")) {
+    owns = [impl.glob("crates/primitives/src/md_looks.rs")]
 }
 
 ael.Component("platform") {
@@ -511,7 +527,7 @@ ael.Component("ui") {
     consumes = [ref.interface("hub_api")]
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
-        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動きを、元の名前のまま再輸出して使う。"}
+        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動き・入力欄・指で使う端末でのふるまいを、元の名前のまま使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]

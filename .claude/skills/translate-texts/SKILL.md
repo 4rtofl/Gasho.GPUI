@@ -36,7 +36,7 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 - 並べるとき：「a、b」は `i18n::listed`、「a・b」は `i18n::dotted`
 - 日付：`i18n::dates`。何分前・かかった時間は `usage::relative_time`・`usage::elapsed_time`
 - 数：`{ $count }` に整数を渡すと 3 桁ごとに区切ります。区切らないときは `i18n::plain(n)` を渡します
-- 入力欄が空のときの文：`Placeholder::Text("<id>")`（`src/ui/input.rs`）。言語を変えると、欄を作り直さずに変わります
+- 入力欄が空のときの文：`Placeholder::Text("<id>")`（`crates/ui-kit/src/input.rs`）。言語を変えると、欄を作り直さずに変わります
 
 言語はアプリを動かしたまま変わるので、引いた文を `static` や `LazyLock` に入れません。文の一致で動きを決めず、値や id で決めます。
 

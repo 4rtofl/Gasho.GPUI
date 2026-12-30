@@ -138,7 +138,6 @@ turns-reply-not-sent = 送れませんでした。
 turns-reply-maybe-sent = 送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。
 # On the mark CVP by a model's name. { $tier }: Defense Access, for one.
 turns-cvp = CVP（{ $tier }）
-turns-cvp-account = アカウントの設定で CVP が有効
 turns-cvp-on = CVP が有効
 
 ## What the agent does while it works

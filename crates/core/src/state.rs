@@ -217,16 +217,6 @@ pub enum ClientToHub {
         agent: &'static str,
         account: String,
     },
-    /// Says whether Claude Code's account `account` is in the Cyber Verification Program ([`AgentAccount::cvp`]),
-    /// where [`MachineInfo::can_set_account_cvp`]: answered as `account.default.set`, the accounts told again.
-    #[serde(rename = "account.cvp.set", rename_all = "camelCase")]
-    AccountCvpSet {
-        request_id: String,
-        machine: String,
-        agent: &'static str,
-        account: String,
-        enabled: bool,
-    },
     /// Adds an API connection of Claude Code (where [`MachineInfo::can_add_api_account`]), answered with its id
     /// ([`CommandResult::account`]). gasho-daemon checks it as `gasho-daemon account add-api` does.
     #[serde(rename = "account.api.add", rename_all = "camelCase")]
@@ -602,6 +592,15 @@ pub enum ClientToHub {
         request_id: String,
         device: String,
         policy: SenjuPolicy,
+    },
+    /// Updates a Senju's gasho-senju to `version` ([`LatestVersions::senju`]), when its [`SenjuInfo::update`] says it
+    /// can be: answered with `server.result` once gasho-senju began, and how it goes on is told in `senju`
+    /// (4rtofl/Gasho.Epic#1979). `device` is [`SenjuInfo::id`].
+    #[serde(rename = "senju.update", rename_all = "camelCase")]
+    SenjuUpdate {
+        request_id: String,
+        device: String,
+        version: String,
     },
     #[serde(rename = "defaultEffort.set", rename_all = "camelCase")]
     DefaultEffortSet {
@@ -1214,10 +1213,6 @@ pub struct MachineInfo {
     /// Whether it answers `account.api.add`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_add_api_account: bool,
-    /// Whether it answers `account.cvp.set` and keeps whether each account of Claude Code is in the Cyber Verification
-    /// Program ([`AgentAccount::cvp`]). Absent from an older gasho-daemon.
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub can_set_account_cvp: bool,
     /// Whether `usage.get` reads the usage of any account of Claude Code and Codex.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_account_usage: bool,
@@ -1335,8 +1330,10 @@ pub struct AgentAccount {
     /// gasho-daemon has not read them.
     #[serde(default, rename = "modelCatalog")]
     pub model_catalog: Option<Vec<CatalogModel>>,
-    /// An account of Claude Code (not an API connection's) set as in the Cyber Verification Program (4rtofl/Gasho.Epic#1069):
-    /// its sessions are, until Claude Code says otherwise ([`SessionInfo::cvp`]). Absent from an older gasho-daemon.
+    /// An account of Claude Code (not an API connection's) is in the Cyber Verification Program (4rtofl/Gasho.Epic#1069):
+    /// its sessions are, until Claude Code says otherwise ([`SessionInfo::cvp`]). gasho-daemon tells it by the models
+    /// Claude Code offers the account (4rtofl/Gasho.Epic#1442), where an older one keeps what a person set. Absent from
+    /// one older still.
     #[serde(default)]
     pub cvp: Option<bool>,
 }
@@ -1375,7 +1372,7 @@ pub struct SessionCvp {
     /// Its tier, as Claude Code said it when the API refused a request: known only then.
     #[serde(default)]
     pub tier: Option<String>,
-    /// Where it was known from: "account" (the account set as in it, [`AgentAccount::cvp`]) or "refusal" (what Claude
+    /// Where it was known from: "account" (the account is in it, [`AgentAccount::cvp`]) or "refusal" (what Claude
     /// Code wrote of a refusal, which comes before the account's).
     #[serde(default)]
     pub source: String,
@@ -2251,6 +2248,10 @@ pub struct LatestVersions {
     pub daemon: Option<String>,
     #[serde(default)]
     pub hub: Option<String>,
+    /// The latest gasho-senju (https://gasho.4rtofl.org/senju/latest.json), for updating the Senjus from Gasho
+    /// (`senju.update`, 4rtofl/Gasho.Epic#1979). Absent from an older gasho-hub, which does not look it up.
+    #[serde(default)]
+    pub senju: Option<String>,
     #[serde(default)]
     pub hub_error: Option<String>,
     #[serde(default)]
@@ -2336,7 +2337,7 @@ pub struct SessionInfo {
     /// Claude Code's Fast is on, for this session.
     #[serde(default, deserialize_with = "null_as_default")]
     pub fast: bool,
-    /// Whether the session runs in the Cyber Verification Program: absent where its account is not set as in it and
+    /// Whether the session runs in the Cyber Verification Program: absent where its account is not in it and
     /// Claude Code has not said (4rtofl/Gasho.Epic#1069).
     #[serde(default)]
     pub cvp: Option<SessionCvp>,
@@ -2606,6 +2607,31 @@ pub struct SenjuInfo {
     /// The session that may operate it now (only one at a time).
     #[serde(default, deserialize_with = "readable_option")]
     pub operator: Option<ScreenSession>,
+    /// Updating it from Gasho (`senju.update`, 4rtofl/Gasho.Epic#1979), as it last told: absent from a gasho-senju that
+    /// cannot be told to update, and from an older gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub update: Option<SenjuUpdateInfo>,
+}
+
+/// Updating a gasho-senju from Gasho ([`SenjuInfo::update`]), as [`UpdateInfo`] tells of gasho-daemon. Its steps are
+/// "install" (downloading the version and checking that it is what was published) and "restart".
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SenjuUpdateInfo {
+    /// Whether `senju.update` can be sent.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_update: bool,
+    /// Why it cannot (the way it was installed cannot be updated from Gasho), for people.
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub progress: Option<UpdateProgress>,
+    /// The last update, when it failed before the switch: nothing was changed.
+    #[serde(default)]
+    pub failed: Option<UpdateFailure>,
+    /// The last update that went back by itself.
+    #[serde(default)]
+    pub rolled_back: Option<UpdateRollback>,
 }
 
 /// A level of a Senju's screens a session may use ([`SessionInfo::screen_grants`]).

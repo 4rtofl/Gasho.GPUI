@@ -33,25 +33,9 @@ use super::fonts::cjk_in_sans;
 use super::tab_stops::{LINK_KEYS, Stop};
 use super::theme::{FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE_RAISED, border, css_shadow};
 use super::tooltip;
-
-/// The room on each side of inline code (`px-1.5`): a thin and a four-per-em space, 6px at 14px. A run's font size
-/// cannot change inside a text in GPUI, so its padding is spaces in the text.
-pub const CODE_ROOM: &str = "\u{2009}\u{2005}";
-
-/// [`CODE_ROOM`] before and after inline code in a text with letters read from the right, with the marks that keep the
-/// code from left to right in it: `f()` would have its brackets on the left. Where the code ends a line, its last mark
-/// but one keeps the room on its right: spaces at the end of a line go to where the line ends (rule L1 of UAX #9).
-pub const CODE_OPEN: &str = "\u{2066}\u{2009}\u{2005}";
-pub const CODE_CLOSE: &str = "\u{2009}\u{2005}\u{200e}\u{2069}";
-
-/// What is drawn before and after inline code in a text, `from_right` with letters read from the right.
-pub(super) fn code_rooms(from_right: bool) -> (&'static str, &'static str) {
-    if from_right {
-        (CODE_OPEN, CODE_CLOSE)
-    } else {
-        (CODE_ROOM, CODE_ROOM)
-    }
-}
+#[cfg(test)]
+pub use gasho_gpui_ui_kit::md_input::{CODE_CLOSE, CODE_ROOM};
+pub use gasho_gpui_ui_kit::md_input::{CODE_OPEN, code_rooms};
 
 /// The room above and under inline code (`py-0.5`).
 const CODE_ROOM_Y: f32 = 2.;

@@ -67,8 +67,6 @@ accounts-logged-in = Вхід виконано.
 accounts-logged-out = Виконано вихід з акаунта «{ $name }».
 accounts-removed = Вилучено: { $name }.
 accounts-added = Додано: { $name }.
-accounts-cvp-on = CVP увімкнено для акаунта «{ $name }». У його сеансах Opus, Sonnet і Mythos біля назви моделі показується «CVP».
-accounts-cvp-off = CVP вимкнено для акаунта «{ $name }».
 accounts-switched = Вибрано акаунт «{ $name }». Його використовуватимуть нові сеанси.
 accounts-switched-stopped = { $count ->
     [one] Вибрано акаунт «{ $name }». Зупинено { $count } хід Codex.

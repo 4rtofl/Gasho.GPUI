@@ -41,7 +41,6 @@ mod file_reads_tests;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod file_viewer;
 mod files_panel;
-mod focus_ring;
 mod footer;
 mod gauge;
 mod graph_panel;
@@ -53,7 +52,6 @@ mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
-mod input;
 mod just_chat;
 mod key_actions;
 mod key_bindings;
@@ -62,7 +60,6 @@ mod key_tests;
 mod launcher;
 mod lazy_rows;
 mod markdown_view;
-mod md_input;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
@@ -130,7 +127,6 @@ mod terminals;
 mod terminals_tests;
 mod toolbar_keys;
 mod tooltip;
-mod touch;
 pub mod traffic_lights;
 mod trail;
 mod trial;
@@ -144,6 +140,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
+use gasho_gpui_ui_kit::{focus_ring, input};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
@@ -177,6 +174,28 @@ mod theme {
     // In Gasho Canary, the tests of 設定 › 表示 alone take it, on Linux.
     #[cfg(any(all(test, target_os = "linux"), not(feature = "canary")))]
     pub(super) use plugins::of_plugins;
+}
+
+/// gasho-gpui-ui-kit's screens used by touch, with what tells it of the device, the message box's room and its buttons.
+pub mod touch {
+    #[cfg(target_family = "wasm")]
+    mod device;
+    pub(super) mod prompt;
+    pub(super) mod row;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    mod tests;
+
+    #[cfg(target_family = "wasm")]
+    pub use device::tell;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) use gasho_gpui_ui_kit::touch::set_on as set_for_test;
+    pub(super) use gasho_gpui_ui_kit::touch::*;
+
+    // gasho-gpui-ui-kit does not know what the app draws a field in.
+    const _: () = assert!(
+        menu::PRIORITY > super::palette::PRIORITY,
+        "a field's menu is drawn over the palette"
+    );
 }
 
 use std::borrow::Cow;
@@ -2379,6 +2398,9 @@ pub struct Root {
     /// The same a turn at a time, where it has its turns.
     pages_view: Entity<SessionPagesView>,
     devices: Entity<devices::DevicesView>,
+    /// Updating all at once, in Gasho Canary (update-together): its run, which the panel over the window shows, and
+    /// what the cards of the 端末 screen say of it.
+    together: trial::Together,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
@@ -2686,6 +2708,7 @@ impl Root {
             transcript_view,
             pages_view,
             devices,
+            together: trial::Together::default(),
             plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
@@ -3046,6 +3069,7 @@ impl Root {
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
+                self.together.connection_lost();
                 self.change_plugins(cx, plugins::Plugins::connection_lost);
                 self.change_settings(cx, settings::Settings::connection_lost);
                 self.change_accounts(cx, accounts::Accounts::connection_lost);
@@ -5308,6 +5332,7 @@ impl Render for Root {
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
+            && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
@@ -5354,6 +5379,7 @@ impl Render for Root {
                 _ => {}
             }
         }
+        trial::sync_update_lock(self, window, cx);
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         self.clone_palette_frame(cx);
@@ -5415,7 +5441,7 @@ impl Render for Root {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
-                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.layers(), cx)
+                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.root_motion, cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
                 let outside_banner = live.open_session().and_then(|(m, s)| {
@@ -5430,7 +5456,7 @@ impl Render for Root {
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     outside_banner,
-                    layers: self.parts.layers(),
+                    layer: &self.parts.root_motion,
                     panel: &self.panel,
                     tall: room.height,
                     device: self.connection.connected().map_or("", |connected| &connected.me.name),
@@ -5531,7 +5557,7 @@ impl Render for Root {
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
         let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu)
+        page.children(menu).children(trial::update_lock_panel(self, cx))
     }
 }
 
@@ -9249,6 +9275,7 @@ mod tests {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
+            together: trial::Together::default(),
             plugins: {
                 let root = cx.weak_entity();
                 cx.new(|cx| plugins::PluginsView::new(root, cx))
@@ -11225,6 +11252,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_launcher_s_name_takes_60_characters_and_says_who_names_it() {
+        // As the app's window does (`reading::turn`): there is none here.
+        gasho_gpui_ui_kit::texts::find_with(i18n::text);
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| restoring_root(None, cx));
             let sync = |root: &Root, cx: &mut Context<Root>| {

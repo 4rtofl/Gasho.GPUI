@@ -258,6 +258,7 @@ mod tests {
     #[gpui::test]
     fn the_keys_go_as_the_tabs_lie_on_screens_read_from_right_to_left(app: &mut TestAppContext) {
         use_language_on_this_thread(&ARABIC);
+        reading::read_from_right(true);
         let (bar, cx) = bar(true, app);
         let focus = bar.read_with(cx, |bar, _| bar.focus.clone().expect("given"));
         cx.update(|window, cx| window.focus(&focus, cx));

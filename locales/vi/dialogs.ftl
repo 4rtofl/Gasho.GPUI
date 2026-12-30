@@ -154,8 +154,6 @@ dialogs-menu-unpin = Bỏ ghim tab
 dialogs-menu-account-add = Thêm vào { $server }
 dialogs-menu-account-add-old = Cập nhật gasho-daemon để dùng
 dialogs-menu-account-default = Đặt mặc định cho { $provider }
-dialogs-menu-account-cvp = Đã bật CVP
-dialogs-menu-account-cvp-note = Hiện “CVP” bên cạnh tên mô hình trong các phiên Opus, Sonnet và Mythos
 dialogs-menu-account-remove = Gỡ…
 dialogs-menu-account-logout = Đăng xuất…
 

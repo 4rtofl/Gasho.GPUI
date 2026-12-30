@@ -49,7 +49,7 @@ impl Render for DevicesView {
                 };
                 let app = root.app_update(&page.stops, cx);
                 let viewport = f32::from(touch::room(window).width);
-                let screen = cards::render(live, page, app, viewport, root.room(), over, cx);
+                let screen = cards::render(live, page, &root.together, app, viewport, root.room(), over, cx);
                 Parts::dragged_by_its_top(screen)
             })
             .unwrap_or_else(|_| Empty.into_any_element())
