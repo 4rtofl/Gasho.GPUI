@@ -3329,7 +3329,7 @@ mod tests {
         root.read_with(cx, |root, _| open_path(root).to_owned())
     }
 
-    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
+    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::navigate`) go on to the image before or after, while the
     // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
     #[test]
     fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {

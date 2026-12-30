@@ -1737,7 +1737,7 @@ impl TextInput {
         let mut keep_visual_line = false;
         match keystroke.key.as_str() {
             // The window's back and forward: a browser's field leaves them to it.
-            _ if super::trail::Way::of_key(keystroke).is_some() => return,
+            _ if super::key_bindings::KeyBindings::of(cx).way(keystroke).is_some() => return,
             _ if emacs && self.buffer.is_composing() => return,
             "a" if emacs => self.buffer.move_to_paragraph_start(shift),
             "e" if emacs => self.buffer.move_to_paragraph_end(shift),

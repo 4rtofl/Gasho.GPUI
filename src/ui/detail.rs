@@ -51,7 +51,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::media::ImageState;
-use super::parts::{BoxLayers, RootLayers, under_tabs};
+use super::parts::{BoxLayers, under_tabs};
 use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
@@ -501,8 +501,8 @@ pub struct View<'a> {
     pub narrow: bool,
     pub popover: Option<Popover>,
     pub outside_banner: Option<OutsideBanner>,
-    /// The layers the parts of the header that go on moving are laid out over.
-    pub(super) layers: RootLayers<'a>,
+    /// The layer the parts of the header that go on moving are laid out over.
+    pub(super) layer: &'a Slots,
     /// The panel beside the session (the header lights what opens it).
     pub(super) panel: &'a SidePanel,
     /// The window's height (`100vh`).

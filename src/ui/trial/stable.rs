@@ -21,8 +21,8 @@ use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SessionIn
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, RenderImage,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, SvgRenderer, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    RenderImage, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, SvgRenderer, Window,
 };
 
 use super::super::anim::Hovered;
@@ -104,6 +104,11 @@ pub(in crate::ui) fn tab_bubble(
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
+}
+
+/// No keys are bound but those of both apps.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    Vec::new()
 }
 
 /// The window's keys are the fields' and the screens' own (no tab-shortcuts).

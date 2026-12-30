@@ -166,10 +166,6 @@ pub(super) struct Parts {
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
     pub(super) root_motion: Slots,
-    /// The parts that go on moving in what [`Root`] draws deferred at priority 1 (the popovers), drawn after them, over
-    /// them: [`Self::over_root`] is drawn before anything deferred, under it.
-    over_popovers: Entity<Layer>,
-    pub(super) popover_motion: Slots,
     /// The parts of the dialogs that go on moving, drawn over them while [`OverlayHost`] has something open. The dialogs
     /// are deferred, and drawn over the layer of [`Self::root_motion`]: their layer is deferred as they are, and drawn
     /// after them, under the menus.
@@ -249,7 +245,6 @@ impl Parts {
         };
         let conversation_motion = Slots::default();
         let root_motion = Slots::default();
-        let popover_motion = Slots::default();
         let modal_motion = Slots::default();
         let launch_motion = Slots::default();
         let palette_motion = Slots::default();
@@ -272,8 +267,6 @@ impl Parts {
             working_slot: WorkingSlot::default(),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
-            over_popovers: cx.new(|_| Layer::new(popover_motion.clone())),
-            popover_motion,
             over_modals: cx.new(|_| Layer::new(modal_motion.clone())),
             modal_motion,
             over_launch: cx.new(|_| Layer::new(launch_motion.clone())),
@@ -312,19 +305,11 @@ impl Parts {
         }
     }
 
-    /// The layers the parts of [`Root`] that go on moving are laid out over.
-    pub(super) fn layers(&self) -> RootLayers<'_> {
-        RootLayers {
-            root: &self.root_motion,
-            popovers: &self.popover_motion,
-        }
-    }
-
     /// The layers the parts of the tabs that go on moving are laid out over.
-    pub(super) fn tabs_layers(&self) -> RootLayers<'_> {
-        RootLayers {
-            root: &self.tabs_motion,
-            popovers: &self.tabs_popover_motion,
+    pub(super) fn tabs_layers(&self) -> TabsLayers<'_> {
+        TabsLayers {
+            tabs: &self.tabs_motion,
+            popover: &self.tabs_popover_motion,
         }
     }
 
@@ -402,7 +387,6 @@ impl Parts {
         self.sidebar_spot.forget();
         self.tabs_spot.forget();
         self.root_motion.clear();
-        self.popover_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -665,11 +649,12 @@ impl Parts {
     }
 }
 
-/// The layers that draw the parts of [`Root`] that go on moving: those laid out in [`Root`], and those in its popovers.
+/// The layers that draw the parts of the tabs that go on moving: those laid out in the tabs, and those in the list of the
+/// past conversations they open.
 #[derive(Clone, Copy)]
-pub(super) struct RootLayers<'a> {
-    pub(super) root: &'a Slots,
-    pub(super) popovers: &'a Slots,
+pub(super) struct TabsLayers<'a> {
+    pub(super) tabs: &'a Slots,
+    pub(super) popover: &'a Slots,
 }
 
 /// The layers that draw the parts of the message box that go on moving.
@@ -749,10 +734,10 @@ impl Render for Shell {
             .key_context("Gasho")
             .track_focus(&root.focus)
             .map(|shell| super::trial::watch_keys(shell, &self.root, window))
-            .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
+            .map(|shell| super::key_actions::take_copy(shell, &self.root, window))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
             .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
-            .on_key_down(window.listener_for(&self.root, Root::key_down))
+            .map(|shell| super::key_actions::take_keys(shell, &self.root, window))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
                 this.dock.update(cx, |dock, cx| dock.drag_panel_image(event, cx));
@@ -902,8 +887,7 @@ impl Shell {
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
             .child(parts.over_overlays.clone())
-            // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
-            .child(deferred(parts.over_popovers.clone()).with_priority(1))
+            // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))
             // Of the same priority, it is drawn after the dialogs, which were deferred before it.
             .when(root.overlay_shown(cx), |b| {
@@ -1699,7 +1683,7 @@ mod tests {
                 ("the window's layer", parts.over_root.entity_id()),
                 ("the message box's layer", parts.over_composer.entity_id()),
                 ("the layer under the message box", parts.beneath_composer.entity_id()),
-                ("the popovers' layer", parts.over_popovers.entity_id()),
+                ("the layer of the tabs' popover", parts.over_tabs_popover.entity_id()),
                 ("the dialogs' layer", parts.over_modals.entity_id()),
                 ("the palette's layer", parts.over_palette.entity_id()),
                 ("the layer over the window", parts.over_overlays.entity_id()),
@@ -1779,14 +1763,14 @@ mod tests {
         );
     }
 
-    /// The ids of the parts the window's state laid out to move over its layer, and over the layer of its popovers.
+    /// The ids of the parts the window's state and the tabs laid out to move over them, and those of the tabs' popover.
     fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
         root.read_with(cx, |root, cx| {
             let ids = |layer: &Entity<Layer>| layer.read(cx).laid_out_ids();
             let parts = &root.parts;
             (
                 [ids(&parts.over_root), ids(&parts.over_tabs)].concat(),
-                [ids(&parts.over_popovers), ids(&parts.over_tabs_popover)].concat(),
+                ids(&parts.over_tabs_popover),
             )
         })
     }

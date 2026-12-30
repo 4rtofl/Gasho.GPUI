@@ -83,7 +83,7 @@ pub(super) fn render(
         repos_open: view.popover == Some(Popover::Repos),
     };
     let state = (!view.narrow)
-        .then(|| state(live, machine, session, view.layers.root))
+        .then(|| state(live, machine, session, view.layer))
         .flatten();
     row.child(place::crumbs(&Place::of(live, machine, session), session, shown, cx))
         .child(div().flex_1())
