@@ -2854,6 +2854,9 @@ mod dragging {
     use super::super::tests::{connect_for_test, hub_event};
     use super::*;
 
+    #[cfg(feature = "canary")]
+    mod subtask_tests;
+
     const S: [&str; 3] = ["s1", "s2", "s3"];
 
     fn repo() -> String {
@@ -2920,12 +2923,28 @@ mod dragging {
             .iter()
             .enumerate()
             .map(|(i, told)| {
-                let mut s = json!({"cwd": "/repo", "managed": true, "status": "idle", "startedAt": i});
-                s.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
-                s
+                let session = json!({"cwd": "/repo", "managed": true, "status": "idle", "startedAt": i});
+                with(session, told.clone())
             })
             .collect();
         json!({"id": "m1", "name": "box", "connected": true, "canPinSessions": true, "sessions": sessions})
+    }
+
+    /// `session` with the fields `more`.
+    fn with(mut session: Value, more: Value) -> Value {
+        let Value::Object(more) = more else {
+            panic!("fields: {more}")
+        };
+        session.as_object_mut().expect("a session").extend(more);
+        session
+    }
+
+    /// The session c1, which the orchestrator s1 of the same folder handed work to, with the fields `more`.
+    fn subtask(more: Value) -> Value {
+        let session = json!({
+            "sessionId": "c1", "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": "c1"}
+        });
+        with(session, more)
     }
 
     /// [`window`] of [`machine_of`] `sessions`.
@@ -3517,6 +3536,35 @@ mod dragging {
             assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
             assert!(has(cx, format!("tab-close-{id}")), "{id}'s ×");
         }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.GPUI#1133 の完了の条件 9: Gasho has no orchestration.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn in_gasho_a_subtask_opened_shows_and_is_dragged_as_any_other() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let sessions = [
+            json!({"sessionId": "s1"}),
+            json!({"sessionId": "s2"}),
+            subtask(json!({})),
+        ];
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
+        let three = ["s1", "s2", "c1"];
+        for open in ["s1", "c1"] {
+            root.update(cx, |root, cx| root.open_session("m1", open, cx));
+            settle(&root, cx);
+            assert_eq!(shown(cx, &three), three, "{open} open");
+            assert!(
+                has(cx, "tab-label-c1".into()) && has(cx, "tab-close-c1".into()),
+                "{open} open"
+            );
+        }
+        let to = tab(cx, "s1").center();
+        drag(&root, cx, "c1", to);
+        assert_eq!(shown(cx, &three), ["c1", "s1", "s2"]);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["c1", "s1", "s2"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
