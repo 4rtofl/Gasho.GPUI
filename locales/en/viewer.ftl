@@ -170,3 +170,13 @@ viewer-table-cut = { $count ->
     [one] This table is large, so only the first { $count } row is shown.
    *[other] This table is large, so only the first { $count } rows are shown.
 }
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = { $count ->
+    [one] This table is large, so only part of the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown, the last of them in part.
+}
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = Row { $row } · { $column }

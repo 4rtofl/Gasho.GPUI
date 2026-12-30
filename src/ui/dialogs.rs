@@ -42,13 +42,14 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::{Placeholder, TextInput};
 use super::launcher;
+use super::overlay_host::OverlayFields;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
-    CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
+    CLONE_QUERY, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root, Route,
+    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -74,6 +75,7 @@ mod text_tests;
 use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
+pub(super) use account_add::{AddField, AddFields};
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
 pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
@@ -124,7 +126,7 @@ fn not_removed(name: &str, error: &str) -> String {
 pub enum Dialog {
     Repos(Repos),
     /// Adding an account to a working server (unified-accounts, [`account_add`]): boxed, as it keeps a login's steps.
-    AccountAdd(Box<AccountAdd>),
+    AccountAdd(Box<AccountAdd>, AddFields),
     /// The clone dialog ([`super::clone_palette`]).
     ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
@@ -132,7 +134,8 @@ pub enum Dialog {
     WorktreeRemove(WorktreeRemove),
     BulkRemove(BulkRemove),
     EndOutside(EndOutside),
-    DeviceRename(DeviceDialog),
+    /// With the field its new name is typed in, the 端末 screen's own.
+    DeviceRename(DeviceDialog, Entity<TextInput>),
     DeviceRevoke(DeviceDialog),
     DeviceUpdate(devices::UpdateDialog),
     /// Registering a browser or a working server, from a 「＋」 of the 端末 screen.
@@ -374,12 +377,10 @@ impl Dialog {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
             // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
-            Self::DeviceRename(d) if !d.busy => &[DEVICE_NAME],
             Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
-            Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
     }
@@ -392,11 +393,11 @@ impl Dialog {
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::SessionFork(d) => d.busy.is_some(),
-            Self::AccountAdd(d) => d.busy(),
+            Self::AccountAdd(d, _) => d.busy(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
-            Self::DeviceRename(d) | Self::DeviceRevoke(d) => d.busy,
+            Self::DeviceRename(d, _) | Self::DeviceRevoke(d) => d.busy,
             Self::DeviceUpdate(d) => d.busy(),
             Self::DeviceRegister(_) => false,
             Self::RepoUnregister(d) => d.busy.is_some(),
@@ -447,7 +448,7 @@ impl Dialog {
                 }
             }
             // Asked over HTTP, not over the lost connection: its answer still comes.
-            Self::DeviceRename(_) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
+            Self::DeviceRename(..) | Self::DeviceRevoke(_) | Self::DeviceRegister(_) => {}
             Self::DeviceUpdate(d) => {
                 if d.request.take().is_some() {
                     d.error = Some(lost());
@@ -456,7 +457,7 @@ impl Dialog {
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
             Self::SessionFork(d) => d.connection_lost(),
-            Self::AccountAdd(d) => d.connection_lost(),
+            Self::AccountAdd(d, _) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::Reaction(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
@@ -560,6 +561,10 @@ pub enum Stop {
     Search(String),
     /// The field of a folder typed in to register with a working server.
     RepoField(String),
+    /// The new name of a registered device ([`Dialog::DeviceRename`]).
+    DeviceName,
+    /// A field of the dialog that adds an account ([`Dialog::AccountAdd`]).
+    AccountAdd(AddField),
 }
 
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
@@ -744,8 +749,9 @@ pub(super) fn folder_repo_name(path: &str) -> &str {
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
-/// The names the dialogs send, typed in their fields: renaming a session, forking it and renaming a device.
-const SENT_NAMES: [usize; 3] = [SESSION_NAME, FORK_NAME, DEVICE_NAME];
+/// The names the dialogs send, typed in [`OverlayHost`](super::overlay_host::OverlayHost)'s fields: renaming a session and forking it. A device's is the 端末
+/// screen's own.
+const SENT_NAMES: [usize; 2] = [SESSION_NAME, FORK_NAME];
 
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
@@ -758,7 +764,7 @@ fn name_changes(plan: &[PlannedName]) -> usize {
 }
 
 /// Whether 「N 件を変更する」 can be pressed, changing `changes` names.
-fn worktree_names_ready(d: &WorktreeNames, changes: usize, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+fn worktree_names_ready(d: &WorktreeNames, changes: usize, inputs: &OverlayFields, cx: &App) -> bool {
     let composing = [NAMES_SEARCH, NAMES_REPLACE]
         .iter()
         .any(|&i| inputs[i].read(cx).is_composing());
@@ -810,7 +816,7 @@ impl Dialog {
     pub(super) fn stops(
         &self,
         live: &Live,
-        inputs: &[Entity<TextInput>],
+        inputs: &OverlayFields,
         focus: &DialogFocus,
         cx: &App,
     ) -> Option<Vec<(Stop, bool)>> {
@@ -907,11 +913,11 @@ impl Dialog {
                 stops.push(control(Control::Cancel, d.busy.is_empty()));
                 stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
             }
-            Self::AccountAdd(d) => stops.extend(d.stops(matches!(live.link, super::Link::Online), inputs, cx)),
-            Self::DeviceRename(d) => {
-                stops.push((Stop::Field(DEVICE_NAME), !d.busy));
+            Self::AccountAdd(d, fields) => stops.extend(d.stops(matches!(live.link, super::Link::Online), fields, cx)),
+            Self::DeviceRename(d, name) => {
+                stops.push((Stop::DeviceName, !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
-                stops.push(control(Control::Confirm, devices::rename_ready(d, inputs, cx)));
+                stops.push(control(Control::Confirm, devices::rename_ready(d, name, cx)));
             }
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
@@ -1154,6 +1160,7 @@ pub fn modal_at(
                 .shadow(TwShadow::Xl2.layers()),
             focus_ring::watch_pointer(div())
                 .id(id)
+                .debug_selector(move || format!("{id}-dialog"))
                 .occlude()
                 .min_h_0()
                 .scroll_down()
@@ -1185,12 +1192,13 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 /// Where a plugin's detail (its dialog, or its sheet) is drawn among what is deferred: with the popovers (1), not
 /// over them as the other dialogs are. Its 「外す」 is in the menu of egpui's split button, which draws it at 1 and
 /// cannot be told otherwise (egpui 0.3.5). gpui 0.3.0 draws what is deferred by its priority, a menu deferred in a
-/// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of one
-/// priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
-/// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it: the
-/// popovers of Root and the cards' peek cards. The layer drawn after Root at 1 holds what moves in the popover of the
-/// past conversations of a session's tabs, which are not on that screen. Once egpui's split button can be given the
-/// priority of its menu, this can be [`MODAL_PRIORITY`] again, with [`MENU_PRIORITY`] given to the menu.
+/// dialog among the rest, so at 2 the dialog would hide it and take the presses on it (4rtofl/Gasho.Epic#1546). Of
+/// one priority, gpui draws them in the order they were deferred: the menu, deferred as the detail is drawn, is drawn
+/// after it, over it. What else is deferred at 1 on the plugins screen is deferred before the detail, under it, which
+/// [`super::parts::Shell`] draws after them: the popovers of Root and the cards' peek cards. The layer drawn after
+/// Root at 1 holds what moves in the popover of the past conversations of a session's tabs, which are not on that
+/// screen. Once egpui's split button can be given the priority of its menu, this can be [`MODAL_PRIORITY`] again,
+/// with [`MENU_PRIORITY`] given to the menu.
 pub(super) const PLUGIN_DETAIL_PRIORITY: usize = 1;
 
 /// The widest the bubble of a 「i」 is in a dialog.
@@ -1435,10 +1443,12 @@ pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement
     error.map(|e| div().tw_text_sm().text_color(DESTRUCTIVE()).child(e))
 }
 
+/// `server`: the URL of the gasho-hub signed in at.
 pub fn render(
     live: &Live,
+    server: &str,
     dialog: &Dialog,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     layer: &Slots,
     cx: &Context<Root>,
@@ -1453,10 +1463,10 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::AccountAdd(d) => modal(
+        Dialog::AccountAdd(d, fields) => modal(
             "account-add",
             448.,
-            account_add::render(d, inputs, matches!(live.link, super::Link::Online), focus, layer, cx),
+            account_add::render(d, fields, matches!(live.link, super::Link::Online), focus, layer, cx),
             None,
             cx,
         ),
@@ -1483,10 +1493,10 @@ pub fn render(
         ),
         Dialog::BulkRemove(d) => modal("worktrees-remove", 512., bulk_remove::render(d, focus, cx), None, cx),
         Dialog::EndOutside(d) => modal("end-outside", 448., render_end_outside(d, focus, layer, cx), None, cx),
-        Dialog::DeviceRename(d) => modal(
+        Dialog::DeviceRename(d, name) => modal(
             "device-rename",
             448.,
-            devices::render_rename(d, inputs, focus, cx),
+            devices::render_rename(d, name, focus, cx),
             None,
             cx,
         ),
@@ -1501,7 +1511,7 @@ pub fn render(
         Dialog::DeviceRegister(d) => modal(
             "device-register",
             448.,
-            devices::register::render(live, d, focus, cx),
+            devices::register::render(server, d, focus, cx),
             None,
             cx,
         ),
@@ -1699,7 +1709,10 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                                         .flex_none()
                                                         .tw_text_xs()
                                                         .text_color(MUTED_FG())
-                                                        .child(format!(" · {}", worktrees(r.worktrees.len() as u64))),
+                                                        .child(i18n::in_a_row([
+                                                            "",
+                                                            &worktrees(r.worktrees.len() as u64),
+                                                        ])),
                                                 ),
                                         )
                                         .child(
@@ -1854,7 +1867,7 @@ fn worktrees(count: u64) -> String {
     i18n::text_with("dialogs-repos-worktrees", [("count", i18n::plain(count))])
 }
 
-fn worktree_name_ready(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+fn worktree_name_ready(d: &WorktreeName, inputs: &OverlayFields, cx: &App) -> bool {
     let field = inputs[WORKTREE_NAME].read(cx);
     let unchanged = field.text().trim() == d.current.as_deref().unwrap_or_default();
     d.busy.is_none() && !unchanged && !field.is_composing()
@@ -1862,7 +1875,7 @@ fn worktree_name_ready(d: &WorktreeName, inputs: &[Entity<TextInput>], cx: &App)
 
 fn render_worktree_name(
     d: &WorktreeName,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
@@ -1895,7 +1908,7 @@ fn render_worktree_name(
                 .tw_text_xs()
                 .text_color(MUTED_FG())
                 .tooltip(super::tooltip::text(d.path.clone()))
-                .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
+                .child(mono_text(i18n::in_a_row([&d.origin, &d.machine_name]))),
         )
         .child(
             div()
@@ -1947,7 +1960,7 @@ fn rename_label(busy: bool) -> Cow<'static, str> {
 fn render_worktree_names(
     live: &Live,
     d: &WorktreeNames,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
@@ -2461,7 +2474,7 @@ pub(super) fn menu_backdrop(window: &mut Window, cx: &mut Context<Root>) -> impl
             .inset_0()
             .occlude()
             .on_any_mouse_down(cx.listener(|this, _, _, cx| {
-                this.sidebar.close_menus();
+                this.sidebar_view.as_mut(cx).close_menus();
                 this.reactions.more_open = false;
                 this.close_menu(cx);
             })),
@@ -2517,13 +2530,6 @@ pub enum MenuAction {
         machine: String,
         agent: &'static str,
         account: String,
-    },
-    /// Sets whether Claude Code's account is in the Cyber Verification Program (`enabled`, what it becomes).
-    AccountCvp {
-        machine: String,
-        agent: &'static str,
-        account: String,
-        enabled: bool,
     },
     /// Asks to log the account out (an API connection: to remove it).
     AccountLogout {
@@ -2654,14 +2660,6 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                     account: account.clone(),
                 }));
             }
-            if let Some(on) = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL) {
-                actions.push(Some(MenuAction::AccountCvp {
-                    machine: machine.clone(),
-                    agent,
-                    account: account.clone(),
-                    enabled: !on,
-                }));
-            }
             actions.push(Some(MenuAction::AccountLogout {
                 machine: machine.clone(),
                 agent,
@@ -2678,20 +2676,6 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
 fn account_of<'a>(live: &'a Live, machine: &str, agent: &str, account: &str) -> Option<&'a AgentAccount> {
     let m = live.machines.list.iter().find(|m| m.id == machine)?;
     m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)
-}
-
-/// Whether the account is set as in the Cyber Verification Program, where its 「…」 switches it: Claude Code's, not an
-/// API connection, on a working server that keeps it ([`MachineInfo::can_set_account_cvp`]), while the trial feature
-/// cvp-model-label is `on` ([`gasho_gpui::trial::CVP_MODEL_LABEL`], 4rtofl/Gasho.Epic#1069).
-fn account_cvp(
-    machines: &gasho_gpui::state::Machines,
-    machine: &str,
-    agent: &str,
-    a: &AgentAccount,
-    on: bool,
-) -> Option<bool> {
-    let keeps = machines.list.iter().any(|m| m.id == machine && m.can_set_account_cvp);
-    (keeps && agent == CLAUDE && a.api.is_none() && on).then(|| a.cvp.unwrap_or(false))
 }
 
 /// Whether an account can be made its kind's default from its 「…」: logged in, not the default, not an API connection.
@@ -2798,57 +2782,6 @@ pub(super) fn menu_item(
         })
         .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG() })))
         .child(label.into())
-}
-
-/// 「CVP が有効」 of an account's menu (gasho-web's `CheckboxItem`): what it does under its name, and a switch 28 by 16
-/// at its right, both it and the shield green while it is `on`.
-fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
-    div()
-        .id("menu-account-cvp")
-        .debug_selector(|| "menu-account-cvp".into())
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(10.))
-        .py(px(6.))
-        .rounded(px(RADIUS_LG))
-        .cursor_pointer()
-        .when(highlighted, |b| b.bg(HIGHLIGHT()))
-        .hover_now(|b| b.bg(HIGHLIGHT()))
-        .child(icon("shield-check", 16., if on { rgb(EMERALD) } else { MUTED_FG() }))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(i18n::text("dialogs-menu-account-cvp"))
-                .child(
-                    div()
-                        .debug_selector(|| "menu-account-cvp-note".into())
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .text_color(MUTED_ON_GRAY())
-                        .child(i18n::text("dialogs-menu-account-cvp-note")),
-                ),
-        )
-        .child(
-            div()
-                .debug_selector(|| "menu-account-cvp-switch".into())
-                .relative()
-                .flex_none()
-                .w(px(28.))
-                .h(px(16.))
-                .rounded_full()
-                .bg(if on { rgb(EMERALD) } else { SURFACE_HOVER() })
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .left(px(if on { 14. } else { 2. }))
-                        .size(px(12.))
-                        .rounded_full()
-                        .bg(rgb(0xffffff)),
-                ),
-        )
 }
 
 /// The item `i` of the menu: a click does what it does, and the pointer over it highlights it, from where the keys go
@@ -3036,7 +2969,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
                     let label = match item.account_name {
-                        Some(name) => format!("{} · {name}", item.label),
+                        Some(name) => format!("{}{}", item.label, i18n::in_a_row(["", &name])),
                         None => item.label.to_string(),
                     };
                     let muted = from..label.len();
@@ -3059,7 +2992,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 return div().into_any_element();
             };
             let problem = worktree::unregister_problem(m, path);
-            let place = format!("{} · {path}", m.name);
+            let place = i18n::in_a_row([&m.name, path]);
             div()
                 .child(
                     div()
@@ -3213,9 +3146,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let api = a.api.is_some();
             let default = account_can_default(a);
-            let cvp = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL);
-            let cvp_at = usize::from(default);
-            let logout = cvp_at + usize::from(cvp.is_some());
+            let logout = usize::from(default);
             let provider = live
                 .machines
                 .list
@@ -3241,10 +3172,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         .debug_selector(|| "menu-account-default".into()),
                         0,
                     ))
-                    .when(cvp.is_some(), |b| b.child(separator()))
+                    .child(separator())
                 })
-                .when_some(cvp, |b, on| b.child(entry(cvp_item(on, lit(cvp_at)), cvp_at)))
-                .when(logout > 0, |b| b.child(separator()))
                 .child(entry(
                     menu_item(
                         "menu-account-logout",
@@ -3355,12 +3284,6 @@ impl Root {
                 agent,
                 account,
             } => self.account_default(&machine, agent, &account, cx),
-            MenuAction::AccountCvp {
-                machine,
-                agent,
-                account,
-                enabled,
-            } => self.account_cvp(&machine, agent, &account, enabled, cx),
             MenuAction::AccountLogout {
                 machine,
                 agent,
@@ -3407,8 +3330,10 @@ impl Root {
     /// it closes (Radix's `ContextMenu` and `DropdownMenu`). A dialog opened from it gives them back there too as it
     /// closes.
     pub(super) fn sync_menu_focus(&mut self, window: &mut Window, cx: &mut App) {
-        let open =
-            self.menu.is_some() || self.sidebar.filter_open || self.sidebar.more_open || self.reactions.more_open;
+        let open = self.menu.is_some()
+            || self.sidebar_view.read(cx).filter_open
+            || self.sidebar_view.read(cx).more_open
+            || self.reactions.more_open;
         if open && !self.menu_keys {
             self.menu_keys = true;
             self.menu_opener = window.focused(cx).filter(|f| *f != self.focus);
@@ -3418,7 +3343,7 @@ impl Root {
             let Some(opener) = self.menu_opener.take() else {
                 return;
             };
-            if self.dialog_open() {
+            if self.dialog_open(cx) {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == self.focus) {
                     self.dialog_opener = Some(opener);
                 }
@@ -3465,14 +3390,14 @@ impl Root {
     }
 
     /// Whether a dialog, or the settings in one, is open over the screen, which has neither the keys nor the mouse.
-    pub(super) fn modal_open(&self) -> bool {
-        self.dialog_open() || trial::settings_modal_open(self)
+    pub(super) fn modal_open(&self, cx: &App) -> bool {
+        self.dialog_open(cx) || trial::settings_modal_open(self)
     }
 
     /// Whether a dialog is open over the screen, and over the settings where they are in one.
-    pub(super) fn dialog_open(&self) -> bool {
+    pub(super) fn dialog_open(&self, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-            if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
+            if live.dialog(cx).is_some() || live.launch_open.dialog)
     }
 
     /// Closes the dialog open, unless something waits for its answer.
@@ -3483,16 +3408,16 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        match &live.dialog {
-            Some(Dialog::AccountAdd(d)) if !d.busy() => {
+        match live.dialog(cx) {
+            Some(Dialog::AccountAdd(d, _)) if !d.busy() => {
                 self.account_add_closing(cx);
                 if let Some(live) = self.live_mut() {
-                    live.dialog = None;
+                    live.drop_dialog(cx);
                 }
             }
-            Some(dialog) if !dialog.busy() => live.dialog = None,
+            Some(dialog) if !dialog.busy() => live.drop_dialog(cx),
             Some(_) => {}
-            None if live.launcher_at(LaunchPlacement::Modal).is_some() => self.close_launcher(cx),
+            None if live.launch_open.dialog => self.close_launcher(cx),
             None => {}
         }
         cx.notify();
@@ -3506,30 +3431,29 @@ impl Root {
         // The registration's first is its ✕, as Radix's `Dialog` gives the focus to its first control.
         self.dialog_focus.opened =
             dialog.confirms() || dialog.opens_on_choices() || matches!(dialog, Dialog::DeviceRegister(_));
-        self.keep_home_launcher(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        live.launcher = None;
-        live.dialog = Some(dialog);
+        live.take_launcher(LaunchPlacement::Modal, cx);
+        live.show_dialog(dialog, cx);
         if let Some(detail) = &mut live.detail {
             detail.stop_viewing();
         }
         self.menu = None;
-        self.palette = None;
-        self.sidebar.close_menus();
+        self.drop_palette(cx);
+        self.sidebar_view.as_mut(cx).close_menus();
         cx.notify();
     }
 
     /// Whether a dialog is open (the launch form is none of them): what had the focus gets it back as it closes.
-    pub(super) fn focus_dialog_open(&self) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some())
+    pub(super) fn focus_dialog_open(&self, cx: &App) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.dialog(cx).is_some())
     }
 
     /// What had the focus as a dialog opens, given back when it closes: what had it before, while one is open already
     /// (and gives way to the other).
     pub(super) fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
-        if self.focus_dialog_open() {
+        if self.focus_dialog_open(cx) {
             self.dialog_opener.take()
         } else {
             window.focused(cx)
@@ -3539,13 +3463,13 @@ impl Root {
     /// What had the focus when the registering or the clone dialog, or the command palette, opened, once it has closed:
     /// the focus goes back to it, as gasho-web gives it back (`lib/focus-back.ts`, `components/ui/command-palette.tsx`).
     /// The dialog's first, when the palette had opened over it and both have closed.
-    pub(super) fn closed_opener(&mut self) -> Option<FocusHandle> {
-        let dialog = if self.focus_dialog_open() {
+    pub(super) fn closed_opener(&mut self, cx: &App) -> Option<FocusHandle> {
+        let dialog = if self.focus_dialog_open(cx) {
             None
         } else {
             self.dialog_opener.take()
         };
-        let palette = if self.palette.is_some() {
+        let palette = if self.palette_open(cx) {
             None
         } else {
             self.palette_opener.take()
@@ -3558,17 +3482,31 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        match (&live.dialog, &live.launcher) {
-            (Some(dialog), _) => dialog.stops(live, &self.inputs, &self.dialog_focus, cx),
-            (None, Some(launcher)) => Some(launcher::stops(live, launcher, &self.inputs, cx)),
+        match (live.dialog(cx), live.launch_form(cx)) {
+            (Some(dialog), _) => dialog.stops(live, &self.overlay.read(cx).fields, &self.dialog_focus, cx),
+            (None, Some(form)) => Some(launcher::stops(live, form.read(cx), cx)),
             (None, None) => None,
         }
     }
 
-    /// Gives each control of the registering or the clone dialog open its focus, keeping the focus of those it shows
-    /// still.
+    /// Gives each control of the dialog or the launch form open its focus, keeping the focus of those it shows still.
     pub(super) fn sync_dialog_focus(&mut self, cx: &mut Context<Self>) {
-        let Some(stops) = self.dialog_stops(cx) else {
+        let stops = self.dialog_stops(cx);
+        self.sync_controls(stops, cx);
+    }
+
+    /// [`Self::sync_dialog_focus`] as `dialog`, with its fields, is drawn: [`OverlayHost`], which has them, is not read
+    /// then.
+    pub(super) fn sync_controls_of(&mut self, dialog: &Dialog, fields: &OverlayFields, cx: &mut Context<Self>) {
+        let stops = match &self.screen {
+            Screen::Connected(live) => dialog.stops(live, fields, &self.dialog_focus, cx),
+            _ => None,
+        };
+        self.sync_controls(stops, cx);
+    }
+
+    fn sync_controls(&mut self, stops: Option<Vec<(Stop, bool)>>, cx: &mut Context<Self>) {
+        let Some(stops) = stops else {
             if !self.dialog_focus.controls.is_empty() {
                 self.dialog_focus = DialogFocus::default();
             }
@@ -3578,7 +3516,7 @@ impl Root {
             .into_iter()
             .filter_map(|(stop, _)| match stop {
                 Stop::Control(control) => Some(control),
-                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) => None,
+                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) | Stop::DeviceName | Stop::AccountAdd(_) => None,
             })
             .collect();
         let focus = &mut self.dialog_focus;
@@ -3596,7 +3534,7 @@ impl Root {
     pub(super) fn sync_offer_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut wanted = vec![];
         if let Screen::Connected(live) = &self.screen
-            && let Some(Dialog::Repos(d)) = &live.dialog
+            && let Some(Dialog::Repos(d)) = live.dialog(cx)
         {
             for m in live.machines.list.iter().filter(|m| m.connected) {
                 let offered: Vec<(String, String)> = offered_repos(m)
@@ -3700,7 +3638,7 @@ impl Root {
     /// Tab and Shift+Tab in the registering or the clone dialog: they go through its fields and its controls in the
     /// order they show, round the ends, never out of the dialog. False when neither is open (under the palette).
     pub(super) fn tab_dialog(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
-        if self.palette.is_some() {
+        if self.palette_open(cx) {
             return false;
         }
         let Some(stops) = self.dialog_stops(cx) else {
@@ -3718,14 +3656,18 @@ impl Root {
                 .get(machine)
                 .map(|field| field.read(cx).focus_handle(cx))
         };
+        let device_name = self.devices.read(cx).name.read(cx).focus_handle(cx);
+        let add = self.accounts.read(cx).add.clone();
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
+            Stop::DeviceName => device_name.is_focused(window),
+            Stop::AccountAdd(field) => add[*field].focus_handle(cx).is_focused(window),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
-        if at.is_none() && !self.dialog_open() {
+        if at.is_none() && !self.dialog_open(cx) {
             return false;
         }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
@@ -3746,6 +3688,8 @@ impl Root {
                     window.focus(&focus, cx);
                 }
             }
+            Some(Stop::DeviceName) => window.focus(&device_name, cx),
+            Some(Stop::AccountAdd(field)) => window.focus(&add[*field].focus_handle(cx), cx),
             None => {}
         }
         true
@@ -3763,7 +3707,7 @@ impl Root {
         anchor: gpui::Anchor,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.close_menus();
+        self.sidebar_view.as_mut(cx).close_menus();
         self.menu = Some(OpenMenu {
             menu,
             at,
@@ -3778,11 +3722,11 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let selection = self.selected_worktrees(live);
+        let selection = self.selected_worktrees(live, cx);
         let menu = if selection.len() > 1 && selection.iter().any(|k| k == key) {
             Menu::Worktrees(selection)
         } else {
-            trial::worktree_menu(live, self.sidebar.grouping, key)
+            trial::worktree_menu(live, self.sidebar_view.read(cx).grouping, key)
         };
         self.open_menu(menu, at, cx);
     }
@@ -3802,7 +3746,7 @@ impl Root {
     }
 
     pub(super) fn open_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -3828,7 +3772,7 @@ impl Root {
     /// `disabled={busy !== undefined}`).
     pub(super) fn sync_repo_fields(&mut self, cx: &mut Context<Self>) {
         let wanted: Vec<(String, bool)> = match &self.screen {
-            Screen::Connected(live) => match &live.dialog {
+            Screen::Connected(live) => match live.dialog(cx) {
                 Some(Dialog::Repos(d)) => live
                     .machines
                     .list
@@ -3873,19 +3817,21 @@ impl Root {
     /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
     /// the names of the others can be typed in.
     pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
-        let waiting = match &self.screen {
-            Screen::Connected(live) => match &live.dialog {
-                Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
-                Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
-                Some(Dialog::DeviceRename(d)) if d.busy => Some(DEVICE_NAME),
-                _ => None,
-            },
+        let dialog = match &self.screen {
+            Screen::Connected(live) => live.dialog(cx),
             _ => None,
         };
-        for index in SENT_NAMES {
-            let read_only = waiting == Some(index);
-            if self.inputs[index].read(cx).is_read_only() != read_only {
-                self.inputs[index].update(cx, |field, cx| {
+        let waiting = match dialog {
+            Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
+            Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
+            _ => None,
+        };
+        let device_waits = matches!(dialog, Some(Dialog::DeviceRename(d, _)) if d.busy);
+        let device_name = self.devices.read(cx).name.clone();
+        let sent = SENT_NAMES.map(|index| (self.field(index, cx).clone(), waiting == Some(index)));
+        for (field, read_only) in sent.into_iter().chain([(device_name, device_waits)]) {
+            if field.read(cx).is_read_only() != read_only {
+                field.update(cx, |field, cx| {
                     field.set_read_only(read_only);
                     cx.notify();
                 });
@@ -3900,7 +3846,8 @@ impl Root {
             .dialog_focus
             .repo_fields
             .values()
-            .chain(SENT_NAMES.iter().map(|&index| &self.inputs[index]))
+            .chain(SENT_NAMES.iter().map(|&index| self.field(index, cx)))
+            .chain([&self.devices.read(cx).name])
             .any(|field| {
                 let field = field.read(cx);
                 field.is_read_only() && field.focus_handle(cx).is_focused(window)
@@ -3911,7 +3858,7 @@ impl Root {
     }
 
     fn repos_send(&mut self, machine: &str, path: &str, action: RepoAction, cx: &mut Context<Self>) {
-        if !matches!(self.live_mut().and_then(|l| l.dialog.as_ref()), Some(Dialog::Repos(d)) if d.busy_with(machine).is_none())
+        if !matches!(self.live_mut().and_then(|live| live.dialog(cx)), Some(Dialog::Repos(d)) if d.busy_with(machine).is_none())
         {
             return;
         }
@@ -3931,7 +3878,7 @@ impl Root {
                 },
             }
         });
-        if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::Repos(d)) = &mut self.overlay.as_mut(cx).dialog {
             d.notices.remove(machine);
             match sent {
                 Ok(request_id) => {
@@ -3953,7 +3900,7 @@ impl Root {
 
     fn register_repo(&mut self, machine: &str, path: &str, typed: bool, cx: &mut Context<Self>) {
         if !path.starts_with('/') {
-            if let Some(Dialog::Repos(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+            if let Some(Dialog::Repos(d)) = &mut self.overlay.as_mut(cx).dialog {
                 d.errors
                     .insert(machine.to_owned(), i18n::text("dialogs-repos-not-absolute").into());
             }
@@ -3980,7 +3927,7 @@ impl Root {
     }
 
     pub(super) fn open_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         // gasho-web's `App.tsx`: the palette.
@@ -3988,7 +3935,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_name(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
@@ -3997,7 +3944,7 @@ impl Root {
         self.set_value(WORKTREE_NAME, entry.name.as_deref().unwrap_or(""), cx);
         // As gasho-web's: the branch (or the folder) shows where no name is written, and the name is selected.
         let origin = entry.origin();
-        self.inputs[WORKTREE_NAME].update(cx, |input, cx| {
+        self.field(WORKTREE_NAME, cx).clone().update(cx, |input, cx| {
             input.set_placeholder(entry.label.clone(), cx);
             input.select_all(cx);
         });
@@ -4028,7 +3975,7 @@ impl Root {
         } else {
             self.value(WORKTREE_NAME, cx)
         };
-        let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+        let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
             return;
         };
         if d.busy.is_some() || (!clear && name == d.current.clone().unwrap_or_default()) {
@@ -4041,7 +3988,7 @@ impl Root {
             path,
             name: Some(name).filter(|n| !n.is_empty()),
         });
-        if let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::WorktreeName(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -4055,7 +4002,7 @@ impl Root {
 
     /// Opens the renaming of the worktrees `keys` together, with nothing to replace yet: whether it opened.
     pub(super) fn open_worktree_names(&mut self, keys: Vec<String>, cx: &mut Context<Self>) -> bool {
-        if self.live_mut().filter(|live| !live.modal_busy()).is_none() {
+        if self.live_mut().filter(|live| !live.modal_busy(cx)).is_none() {
             return false;
         }
         self.set_value(NAMES_SEARCH, "", cx);
@@ -4072,23 +4019,21 @@ impl Root {
 
     /// The name is written again: what was refused for the last one no longer stands.
     pub(super) fn worktree_name_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::WorktreeName(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::WorktreeName(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
-            && d.error.take().is_some()
         {
-            cx.notify();
+            d.error = None;
         }
     }
 
     /// The text to replace or what replaces it was edited: what failed is for the replacing before.
     pub(super) fn names_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::WorktreeNames(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::WorktreeNames(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_empty()
         {
             d.failed.clear();
             d.renamed.clear();
             d.error = None;
-            cx.notify();
         }
     }
 
@@ -4101,15 +4046,15 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(Dialog::WorktreeNames(d)) = &live.dialog else {
+        let Some(Dialog::WorktreeNames(d)) = live.dialog(cx) else {
             return;
         };
         if !d.busy.is_empty() {
             return;
         }
         let (search, replacement) = (
-            self.inputs[NAMES_SEARCH].read(cx).text(),
-            self.inputs[NAMES_REPLACE].read(cx).text(),
+            self.field(NAMES_SEARCH, cx).read(cx).text(),
+            self.field(NAMES_REPLACE, cx).read(cx).text(),
         );
         let changes: Vec<(String, String, String, Option<String>)> = plan_names(live, d, search, replacement)
             .into_iter()
@@ -4136,7 +4081,7 @@ impl Root {
                 }
             }
         }
-        if let Some(Dialog::WorktreeNames(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::WorktreeNames(d)) = &mut self.overlay.as_mut(cx).dialog {
             d.busy = busy;
             d.failed = not_sent;
             d.answered.clear();
@@ -4146,7 +4091,7 @@ impl Root {
     }
 
     pub(super) fn open_worktree_remove(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(entry) = live.machines.list.worktrees().iter().find(|e| e.key == key).cloned() else {
@@ -4195,12 +4140,11 @@ impl Root {
     }
 
     fn toggle_delete_branch(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::WorktreeRemove(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
         {
             d.delete_branch = !d.delete_branch;
         }
-        cx.notify();
     }
 
     fn send_worktree_remove(
@@ -4227,7 +4171,7 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        let Some(Dialog::WorktreeRemove(d)) = &live.dialog else {
+        let Some(Dialog::WorktreeRemove(d)) = live.dialog(cx) else {
             return;
         };
         if d.busy.is_some() {
@@ -4258,7 +4202,7 @@ impl Root {
             return;
         }
         let sent = self.send_worktree_remove(machine, path, branch, force);
-        if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::WorktreeRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -4367,7 +4311,7 @@ impl Root {
     pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) {
         let now = now_ms();
         let (machine_id, worktree_path, confirmed) = {
-            let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
+            let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
                 return;
             };
             if d.busy.is_some() || d.sessions.is_empty() {
@@ -4393,7 +4337,7 @@ impl Root {
         };
         match refreshed {
             Err(problem) => {
-                if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
                     d.error = Some(i18n::text(problem).into());
                 }
                 cx.notify();
@@ -4406,24 +4350,26 @@ impl Root {
                         .zip(&confirmed)
                         .all(|(f, (id, pid, working))| f.session_id == *id && f.pid == *pid && f.working == *working);
                 if fresh.is_empty() {
-                    let prior = self.live_mut().and_then(|l| match l.dialog.as_mut() {
-                        Some(Dialog::EndOutside(d)) if !d.ended_so_far.is_empty() => {
-                            let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
-                            Some((
-                                d.worktree_key.clone(),
-                                outside::end_notice(d.ended_so_far.len(), warning.as_deref()),
-                            ))
-                        }
-                        Some(Dialog::EndOutside(d)) => {
-                            d.sessions = fresh;
-                            d.error = Some(i18n::text("dialogs-end-outside-none-left").into());
-                            None
-                        }
-                        _ => None,
-                    });
+                    let prior = self
+                        .live_mut()
+                        .and_then(|l| match l.overlay.as_mut(cx).dialog.as_mut() {
+                            Some(Dialog::EndOutside(d)) if !d.ended_so_far.is_empty() => {
+                                let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
+                                Some((
+                                    d.worktree_key.clone(),
+                                    outside::end_notice(d.ended_so_far.len(), warning.as_deref()),
+                                ))
+                            }
+                            Some(Dialog::EndOutside(d)) => {
+                                d.sessions = fresh;
+                                d.error = Some(i18n::text("dialogs-end-outside-none-left").into());
+                                None
+                            }
+                            _ => None,
+                        });
                     if let Some((worktree_key, notice)) = prior {
                         if let Some(live) = self.live_mut() {
-                            live.dialog = None;
+                            live.drop_dialog(cx);
                         }
                         self.outside_notices.insert(worktree_key, notice.into());
                     }
@@ -4431,7 +4377,7 @@ impl Root {
                     return;
                 }
                 if !same {
-                    if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+                    if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
                         d.sessions = fresh;
                         d.error = Some(i18n::text("dialogs-end-outside-changed").into());
                     }
@@ -4447,7 +4393,7 @@ impl Root {
             machine: machine_id,
             session_ids,
         });
-        if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -4488,235 +4434,243 @@ impl Root {
         if self.account_add_result(request_id, result, cx) {
             return;
         }
-        let Some(live) = self.live_mut() else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(dialog) = &mut live.dialog else {
-            return;
-        };
-        match dialog {
-            // Answered by [`Root::account_add_result`].
-            Dialog::AccountAdd(_) => return,
-            Dialog::Repos(d) => {
-                let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
-                    return;
-                };
-                let request = d.busy.remove(at);
-                let registering = matches!(request.action, RepoAction::Register { .. });
+        match live.dialog(cx) {
+            None => return,
+            Some(Dialog::Repos(_)) => return self.repos_result(request_id, result, cx),
+            Some(Dialog::SessionFork(_)) => return self.fork_result(request_id, result, cx),
+            Some(Dialog::WorktreeRemove(_)) => return self.worktree_remove_result(request_id, result, cx),
+            Some(Dialog::BulkRemove(_)) => return self.bulk_remove_result(request_id, result, cx),
+            Some(Dialog::EndOutside(_)) => return self.end_outside_result(request_id, result, cx),
+            Some(Dialog::Reaction(_)) => return self.reaction_result(request_id, result, cx),
+            Some(_) => {}
+        }
+        let answered = match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::WorktreeName(d)) => d.busy.take_if(|r| r == request_id).map(|_| {
                 if !result.ok {
-                    let failed = if registering {
-                        "dialogs-repos-not-registered"
-                    } else {
-                        "dialogs-repos-not-unregistered"
-                    };
-                    let error = result.error.clone().unwrap_or_else(|| i18n::text(failed).into());
-                    d.errors.insert(request.machine, error.into());
-                } else if registering {
-                    // As gasho-web's: a registration says where it went; taking one off says nothing, the list shows it.
-                    let registered = result.path.as_deref().unwrap_or(&request.path);
-                    let notice = i18n::text_with("dialogs-repos-registered", [("path", registered.into())]);
-                    d.notices.insert(request.machine.clone(), notice.into());
-                    // As gasho-web's, the field is emptied while it still has the folder registered.
-                    if matches!(request.action, RepoAction::Register { typed: true })
-                        && let Some(field) = self.dialog_focus.repo_fields.get(&request.machine)
-                        && field.read(cx).text().trim() == request.path
-                    {
-                        field.update(cx, |field, cx| field.set_text("", cx));
-                    }
-                }
-            }
-            Dialog::SessionFork(d) => {
-                let Some((opened, close)) = d.answered(request_id, result) else {
-                    return;
-                };
-                let machine = d.machine.clone();
-                self.forked(&machine, opened, close, cx);
-                return;
-            }
-            Dialog::WorktreeName(d) => {
-                if d.busy.take_if(|r| r == request_id).is_none() {
-                    return;
-                }
-                if result.ok {
-                    live.dialog = None;
-                } else {
                     d.error = Some(failed(&i18n::text("dialogs-not-renamed"), result));
                 }
-            }
-            Dialog::WorktreeNames(d) => {
-                let Some(at) = d.busy.iter().position(|(r, _)| r == request_id) else {
-                    return;
-                };
+                result.ok
+            }),
+            Some(Dialog::WorktreeNames(d)) => d.busy.iter().position(|(r, _)| r == request_id).map(|at| {
                 let (_, key) = d.busy.remove(at);
                 if result.ok {
                     d.answered.push(key);
                 } else {
                     d.failed.insert(key, failed(&i18n::text("dialogs-not-renamed"), result));
                 }
-                if d.busy.is_empty() {
-                    if d.failed.is_empty() {
-                        live.dialog = None;
-                    } else {
-                        d.renamed.extend(d.answered.drain(..));
-                    }
+                let over = d.busy.is_empty();
+                if over && !d.failed.is_empty() {
+                    d.renamed.extend(d.answered.drain(..));
                 }
-            }
-            Dialog::WorktreeRemove(d) => {
-                if d.busy.take_if(|r| r == request_id).is_none() {
-                    return;
-                }
-                if result.ok {
-                    let (machine, path) = (d.machine.clone(), d.path.clone());
-                    let mut ended: Vec<String> = d.sessions.iter().map(|(id, ..)| id.clone()).collect();
-                    ended.extend(result.ended.iter().cloned());
-                    live.dialog = None;
-                    let shows = shows_removed_worktree(&live.route, &machine, &path, &ended);
-                    if let Some(warning) = result.warning.clone() {
-                        self.notice = Some(warning.into());
-                    }
-                    self.forget_worktree(&worktree::key(&machine, &path));
-                    if shows {
-                        // As gasho-web's worktree menu: the page of the worktree removed is replaced.
-                        self.replacing(cx, |this, cx| this.go(Route::Home, cx));
-                    }
-                } else {
-                    d.sessions.retain(|(id, ..)| !result.ended.contains(id));
-                    match result.changes {
-                        Some(changes) => {
-                            d.error = Some(changes_error(&changes).into());
-                            d.changes = Some(changes);
-                        }
-                        None => d.error = Some(failed(&i18n::text("dialogs-not-deleted"), result)),
-                    }
-                }
-            }
-            Dialog::BulkRemove(_) => {
-                self.bulk_remove_result(request_id, result, cx);
-                return;
-            }
-            Dialog::EndOutside(d) => {
-                if d.busy.take_if(|r| r == request_id).is_none() {
-                    return;
-                }
-                if !result.ended.is_empty() {
-                    d.ended_so_far.extend(result.ended.iter().cloned());
-                    d.sessions.retain(|s| !result.ended.contains(&s.session_id));
-                }
-                let ended_this_batch = result.ended.clone();
-                let machine = d.machine.clone();
-                let worktree_path = d.worktree_path.clone();
-                let worktree_key = d.worktree_key.clone();
-                if result.ok {
-                    if let Some(warning) = result.warning.as_deref().filter(|w| !w.is_empty()) {
-                        d.warnings.push(warning.to_owned());
-                    }
-                    if !d.pending.is_empty() {
-                        let next_batch = take_end_batch(&mut d.pending);
-                        let still_pending: Vec<String> = next_batch.iter().chain(&d.pending).cloned().collect();
-                        if !ended_this_batch.is_empty()
-                            && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
-                        {
-                            m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
-                        }
-                        self.leave_ended_session(
-                            &machine,
-                            &worktree_path,
-                            &worktree_key,
-                            &ended_this_batch,
-                            &still_pending,
-                            cx,
-                        );
-                        let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
-                            request_id,
-                            machine,
-                            session_ids: next_batch,
-                        });
-                        if let Some(Dialog::EndOutside(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-                            match sent {
-                                Ok(request_id) => d.busy = Some(request_id),
-                                Err(e) => {
-                                    d.pending.clear();
-                                    d.error = Some(e);
-                                }
-                            }
-                        }
-                    } else {
-                        let ended_all = std::mem::take(&mut d.ended_so_far);
-                        let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
-                        let notice = outside::end_notice(ended_all.len(), warning.as_deref());
-                        if let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine) {
-                            m.sessions.retain(|s| !ended_all.contains(&s.session_id));
-                        }
-                        live.dialog = None;
-                        self.outside_notices.insert(worktree_key.clone(), notice.into());
-                        self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_all, &[], cx);
-                    }
-                } else {
-                    d.pending.clear();
-                    d.error = Some(failed(&i18n::text("dialogs-end-outside-failed"), result));
-                    if !ended_this_batch.is_empty()
-                        && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
-                    {
-                        m.sessions.retain(|s| !ended_this_batch.contains(&s.session_id));
-                    }
-                    self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_this_batch, &[], cx);
-                }
-            }
-            // Answered over HTTP, in `devices`.
-            Dialog::DeviceRename(_) | Dialog::DeviceRevoke(_) => return,
-            // Answered in `devices`.
-            Dialog::DeviceUpdate(_) | Dialog::DeviceRegister(_) => return,
-            Dialog::RepoUnregister(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
-            Dialog::SessionRemove(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
-            Dialog::SessionRename(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
+                over && d.failed.is_empty()
+            }),
+            Some(Dialog::RepoUnregister(d)) => d.answered(request_id, result),
+            Some(Dialog::SessionRemove(d)) => d.answered(request_id, result),
+            Some(Dialog::SessionRename(d)) => d.answered(request_id, result),
+            Some(Dialog::ScreenGrant(d)) => d.answered(request_id, result),
+            #[cfg(feature = "canary")]
+            Some(Dialog::SwitchAccount(d)) => d.answered(request_id, result),
+            #[cfg(feature = "canary")]
+            Some(Dialog::Schedule(d)) => d.answered(request_id, result),
+            // Answered in `devices` (a device's over HTTP), in `plugins`, which waits for every plugin's command, in
+            // `plugin_view`, as the view's other events, and by [`Root::account_add_result`] and
             // [`Root::clone_palette_result`].
-            Dialog::ClonePalette(_) => return,
-            Dialog::ScreenGrant(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
-            #[cfg(feature = "canary")]
-            Dialog::SwitchAccount(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
-            // Answered in `plugins`, which waits for every plugin's command.
-            Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
-            // Answered in `plugin_view`, as the view's other events.
-            #[cfg(feature = "canary")]
-            Dialog::PluginButton(_) => return,
-            #[cfg(feature = "canary")]
-            Dialog::Schedule(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(true) => live.dialog = None,
-                Some(false) => {}
-            },
-            Dialog::Reaction(d) => match d.answered(request_id, result) {
-                None => return,
-                Some(Ok(made)) => {
-                    live.dialog = None;
-                    if made.made
-                        && let Some(id) = made.id
-                    {
-                        self.reaction_made(&made.machine, &id, made.session.as_deref(), cx);
-                    }
+            _ => None,
+        };
+        let Some(closes) = answered else {
+            return;
+        };
+        if closes {
+            self.overlay.as_mut(cx).dialog = None;
+        }
+        cx.notify();
+    }
+
+    fn repos_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::Repos(d)) = &mut overlay.dialog else {
+            return;
+        };
+        let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
+            return;
+        };
+        let request = d.busy.remove(at);
+        let registering = matches!(request.action, RepoAction::Register { .. });
+        if !result.ok {
+            let failed = if registering {
+                "dialogs-repos-not-registered"
+            } else {
+                "dialogs-repos-not-unregistered"
+            };
+            let error = result.error.clone().unwrap_or_else(|| i18n::text(failed).into());
+            d.errors.insert(request.machine.clone(), error.into());
+        } else if registering {
+            // As gasho-web's: a registration says where it went; taking one off says nothing, the list shows it.
+            let registered = result.path.as_deref().unwrap_or(&request.path);
+            let notice = i18n::text_with("dialogs-repos-registered", [("path", registered.into())]);
+            d.notices.insert(request.machine.clone(), notice.into());
+        }
+        drop(overlay);
+        // As gasho-web's, the field is emptied while it still has the folder registered.
+        if result.ok
+            && matches!(request.action, RepoAction::Register { typed: true })
+            && let Some(field) = self.dialog_focus.repo_fields.get(&request.machine)
+            && field.read(cx).text().trim() == request.path
+        {
+            field.update(cx, |field, cx| field.set_text("", cx));
+        }
+        cx.notify();
+    }
+
+    fn fork_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let answered = match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::SessionFork(d)) => d
+                .answered(request_id, result)
+                .map(|(opened, close)| (d.machine.clone(), opened, close)),
+            _ => None,
+        };
+        if let Some((machine, opened, close)) = answered {
+            self.forked(&machine, opened, close, cx);
+        }
+    }
+
+    fn worktree_remove_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
+            return;
+        };
+        if d.busy.take_if(|r| r == request_id).is_none() {
+            return;
+        }
+        if !result.ok {
+            d.sessions.retain(|(id, ..)| !result.ended.contains(id));
+            match result.changes {
+                Some(changes) => {
+                    d.error = Some(changes_error(&changes).into());
+                    d.changes = Some(changes);
                 }
-                Some(Err(())) => {}
-            },
+                None => d.error = Some(failed(&i18n::text("dialogs-not-deleted"), result)),
+            }
+            drop(overlay);
+            cx.notify();
+            return;
+        }
+        let (machine, path) = (d.machine.clone(), d.path.clone());
+        let mut ended: Vec<String> = d.sessions.iter().map(|(id, ..)| id.clone()).collect();
+        ended.extend(result.ended.iter().cloned());
+        overlay.dialog = None;
+        drop(overlay);
+        let shows = self
+            .live_mut()
+            .is_some_and(|live| shows_removed_worktree(&live.route, &machine, &path, &ended));
+        if let Some(warning) = result.warning.clone() {
+            self.notice = Some(warning.into());
+        }
+        self.forget_worktree(&worktree::key(&machine, &path), cx);
+        if shows {
+            // As gasho-web's worktree menu: the page of the worktree removed is replaced.
+            self.replacing(cx, |this, cx| this.go(Route::Home, cx));
+        }
+        cx.notify();
+    }
+
+    fn end_outside_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::EndOutside(d)) = &mut overlay.dialog else {
+            return;
+        };
+        if d.busy.take_if(|r| r == request_id).is_none() {
+            return;
+        }
+        if !result.ended.is_empty() {
+            d.ended_so_far.extend(result.ended.iter().cloned());
+            d.sessions.retain(|s| !result.ended.contains(&s.session_id));
+        }
+        let (machine, worktree_path) = (d.machine.clone(), d.worktree_path.clone());
+        let worktree_key = d.worktree_key.clone();
+        if !result.ok {
+            d.pending.clear();
+            d.error = Some(failed(&i18n::text("dialogs-end-outside-failed"), result));
+            drop(overlay);
+            self.forget_ended(&machine, &result.ended);
+            self.leave_ended_session(&machine, &worktree_path, &worktree_key, &result.ended, &[], cx);
+            cx.notify();
+            return;
+        }
+        if let Some(warning) = result.warning.as_deref().filter(|w| !w.is_empty()) {
+            d.warnings.push(warning.to_owned());
+        }
+        if d.pending.is_empty() {
+            let ended_all = std::mem::take(&mut d.ended_so_far);
+            let warning = (!d.warnings.is_empty()).then(|| d.warnings.join(" / "));
+            let notice = outside::end_notice(ended_all.len(), warning.as_deref());
+            overlay.dialog = None;
+            drop(overlay);
+            self.forget_ended(&machine, &ended_all);
+            self.outside_notices.insert(worktree_key.clone(), notice.into());
+            self.leave_ended_session(&machine, &worktree_path, &worktree_key, &ended_all, &[], cx);
+            cx.notify();
+            return;
+        }
+        let next_batch = take_end_batch(&mut d.pending);
+        let still_pending: Vec<String> = next_batch.iter().chain(&d.pending).cloned().collect();
+        drop(overlay);
+        self.forget_ended(&machine, &result.ended);
+        self.leave_ended_session(
+            &machine,
+            &worktree_path,
+            &worktree_key,
+            &result.ended,
+            &still_pending,
+            cx,
+        );
+        let sent = self.send_command(|request_id| ClientToHub::SessionEnd {
+            request_id,
+            machine,
+            session_ids: next_batch,
+        });
+        if let Some(Dialog::EndOutside(d)) = &mut self.overlay.as_mut(cx).dialog {
+            match sent {
+                Ok(request_id) => d.busy = Some(request_id),
+                Err(e) => {
+                    d.pending.clear();
+                    d.error = Some(e);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The sessions `ended` on `machine` leave the list before it says so.
+    fn forget_ended(&mut self, machine: &str, ended: &[String]) {
+        if let Some(live) = self.live_mut()
+            && !ended.is_empty()
+            && let Some(m) = live.machines.list.iter_mut().find(|m| m.id == machine)
+        {
+            m.sessions.retain(|s| !ended.contains(&s.session_id));
+        }
+    }
+
+    fn reaction_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::Reaction(d)) = &mut overlay.dialog else {
+            return;
+        };
+        let Some(answered) = d.answered(request_id, result) else {
+            return;
+        };
+        if answered.is_ok() {
+            overlay.dialog = None;
+        }
+        drop(overlay);
+        if let Ok(made) = answered
+            && made.made
+            && let Some(id) = made.id
+        {
+            self.reaction_made(&made.machine, &id, made.session.as_deref(), cx);
         }
         cx.notify();
     }
@@ -4735,62 +4689,7 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{account_cvp, menu_step, next_stop};
-    use gasho_gpui::state::Machines;
-    use serde_json::json;
-
-    /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
-    /// gasho-daemon keeps the program where `keeps`.
-    fn cvp_machines(keeps: bool, cvp: Option<bool>) -> Machines {
-        let mut machines = Machines::default();
-        machines.list = vec![
-            serde_json::from_value(json!({
-                "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
-                "canSetAccountCvp": keeps,
-                "accounts": {
-                    "claude": {"accounts": [
-                        {"id": "c1", "status": "available", "default": true, "cvp": cvp},
-                        {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
-                    ]},
-                    "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
-                },
-            }))
-            .expect("a machine"),
-        ]
-        .into();
-        machines
-    }
-
-    fn cvp_of(machines: &Machines, agent: &str, account: &str, on: bool) -> Option<bool> {
-        let m = &machines.list[0];
-        let a = m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)?;
-        account_cvp(machines, "m1", agent, a, on)
-    }
-
-    // 4rtofl/Gasho.Epic#1069: 「CVP が有効」 is in the 「…」 of Claude Code's accounts alone, where gasho-daemon keeps
-    // it and the trial feature cvp-model-label is on, checked as the account is set.
-    #[test]
-    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_trial_feature_on() {
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", true),
-            Some(true)
-        );
-        assert_eq!(cvp_of(&cvp_machines(true, None), "claude", "c1", true), Some(false));
-        let machines = cvp_machines(true, Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "c1", true), Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "q1", true), None, "not an API connection");
-        assert_eq!(cvp_of(&machines, "codex", "home", true), None, "not Codex");
-        assert_eq!(
-            cvp_of(&cvp_machines(false, Some(true)), "claude", "c1", true),
-            None,
-            "an older gasho-daemon"
-        );
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", false),
-            None,
-            "the trial feature off"
-        );
-    }
+    use super::{menu_step, next_stop};
 
     // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
     #[test]
@@ -4981,7 +4880,7 @@ mod root_tests {
                     machine(json!({"id": "m4", "name": "old", "connected": true})),
                 ]
                 .into();
-                live.dialog = Some(Dialog::Repos(Repos::default()));
+                live.show_dialog(Dialog::Repos(Repos::default()), cx);
                 root.sync_repo_fields(cx);
                 let m = |s: &str| s.to_owned();
                 assert_eq!(
@@ -5043,7 +4942,7 @@ mod root_tests {
                 "folderRepos": [{"path": "/r/gasho", "worktreeCount": 1}, {"path": "/r/web", "worktreeCount": 2}]
             }))]
             .into();
-            live.dialog = Some(Dialog::Repos(Repos::default()));
+            live.show_dialog(Dialog::Repos(Repos::default()), cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5075,11 +4974,11 @@ mod root_tests {
             Some("/r/web".into())
         );
         // No gasho-hub in a test: what was to be sent is said not to have been.
-        let said = root.read_with(cx, |root, _| {
+        let said = root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 panic!("expected connected screen");
             };
-            matches!(&live.dialog, Some(Dialog::Repos(d)) if d.errors.contains_key("m1"))
+            matches!(live.dialog(cx), Some(Dialog::Repos(d)) if d.errors.contains_key("m1"))
         });
         assert!(said, "picking it registers it");
         assert!(
@@ -5113,7 +5012,7 @@ mod root_tests {
                 panic!("expected connected screen");
             };
             live.machines.list = machines.into_iter().map(machine).collect::<Vec<_>>().into();
-            live.dialog = Some(Dialog::Repos(Repos::default()));
+            live.show_dialog(Dialog::Repos(Repos::default()), cx);
             cx.notify();
         });
         cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1600.)));
@@ -5362,7 +5261,7 @@ mod root_tests {
                 }
             });
             cx.run_until_parked();
-            let field = root.read_with(cx, |root, _| root.inputs[index].clone());
+            let field = root.read_with(cx, |root, cx| root.field(index, cx).clone());
             let waits = |cx: &mut VisualTestContext| field.read_with(cx, |field, _| field.is_read_only());
             let focused =
                 |cx: &mut VisualTestContext| cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
@@ -5431,7 +5330,7 @@ mod root_tests {
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
-                live.dialog = Some(Dialog::WorktreeRemove(d));
+                live.show_dialog(Dialog::WorktreeRemove(d), cx);
                 cx.notify();
             });
             cx.simulate_resize(gpui::size(px(1400.), px(900.)));
@@ -5480,7 +5379,7 @@ mod root_tests {
                     let Screen::Connected(live) = &mut root.screen else {
                         panic!("expected connected screen");
                     };
-                    live.dialog = Some(dialog);
+                    live.show_dialog(dialog, cx);
                     root.dialog_stops(cx).expect("a confirming dialog has stops")
                 };
                 let (branch, cancel, confirm) = (Control::DeleteBranch, Control::Cancel, Control::Confirm);
@@ -5647,8 +5546,8 @@ mod root_tests {
         assert_eq!(focused(&root, cx), Some(Control::DeleteBranch));
 
         let ticked = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
-            root.read_with(cx, |root, _| match &root.screen {
-                Screen::Connected(live) => match &live.dialog {
+            root.read_with(cx, |root, cx| match &root.screen {
+                Screen::Connected(live) => match live.dialog(cx) {
                     Some(Dialog::WorktreeRemove(d)) => Some(d.delete_branch),
                     _ => None,
                 },
@@ -5756,7 +5655,7 @@ mod root_tests {
         assert_eq!(drawn(&root, cx).0, first, "it does not scroll");
         assert!(root.read_with(
             cx,
-            |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
+            |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some())
         ));
     }
 
@@ -5787,7 +5686,7 @@ mod root_tests {
             cx.run_until_parked();
             let closed = root.read_with(
                 cx,
-                |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()),
+                |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()),
             );
             assert!(closed, "Enter on its cancel closes it");
             shown
@@ -5846,34 +5745,34 @@ mod root_tests {
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
-                live.dialog = Some(Dialog::Repos(Repos::default()));
+                live.show_dialog(Dialog::Repos(Repos::default()), cx);
                 root.dialog_opener = Some(opener.clone());
-                assert_eq!(root.closed_opener(), None);
+                assert_eq!(root.closed_opener(cx), None);
 
                 // Esc, ✕ and 「やめる」 close it; the opener is given back once.
                 root.close_modal(cx);
-                assert_eq!(root.closed_opener(), Some(opener.clone()));
-                assert_eq!(root.closed_opener(), None);
+                assert_eq!(root.closed_opener(cx), Some(opener.clone()));
+                assert_eq!(root.closed_opener(cx), None);
 
                 // The palette gives back what had the focus before it.
-                root.palette = Some(0);
+                root.overlay.as_mut(cx).palette = Some(0);
                 root.palette_opener = Some(opener.clone());
-                assert_eq!(root.closed_opener(), None);
+                assert_eq!(root.closed_opener(cx), None);
                 root.close_palette(cx);
-                assert_eq!(root.closed_opener(), Some(opener.clone()));
+                assert_eq!(root.closed_opener(cx), Some(opener.clone()));
 
                 // The palette opened over the dialog, and both closed: the dialog's opener.
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
-                live.dialog = Some(Dialog::Repos(Repos::default()));
+                live.show_dialog(Dialog::Repos(Repos::default()), cx);
                 root.dialog_opener = Some(opener.clone());
-                root.palette = Some(0);
+                root.overlay.as_mut(cx).palette = Some(0);
                 root.palette_opener = Some(in_dialog);
                 root.close_palette(cx);
                 root.close_modal(cx);
-                assert_eq!(root.closed_opener(), Some(opener));
-                assert_eq!(root.closed_opener(), None);
+                assert_eq!(root.closed_opener(cx), Some(opener));
+                assert_eq!(root.closed_opener(cx), None);
             });
             quit(cx);
         });

@@ -47,6 +47,7 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, Look};
 use super::reactions;
+use super::reading;
 use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
@@ -206,6 +207,8 @@ impl Sheet {
         Some(close)
     }
 }
+
+pub(super) mod view;
 
 /// The page of an instruction just sent from the pages while Claude was stopped: the newest page, until the turn it
 /// begins comes and takes its place (gasho-web's `SentPage`).
@@ -670,6 +673,58 @@ impl Live {
     }
 }
 
+/// What the page shown is drawn from, besides what the whole conversation is ([`detail::view::ConversationKey`]).
+#[derive(PartialEq)]
+pub(super) struct PageKey {
+    page: usize,
+    count: usize,
+    /// Its turn, those before and after it that ask it or answer it, and the latest, which the pill says the state of.
+    turns: Vec<TranscriptTurn>,
+    status: SessionStatus,
+    sent: Option<SentPage>,
+    away: Option<(String, TurnState)>,
+    steps_open: bool,
+    skill_open: Option<(usize, usize)>,
+    /// When the session's skills were read, and how many there are.
+    skills: (Option<Instant>, Option<usize>),
+    answered: Vec<(f64, String)>,
+    under: f32,
+}
+
+impl Live {
+    /// `None` where the conversation is not shown a turn at a time.
+    pub(super) fn page_key(&self) -> Option<PageKey> {
+        let pages = self.pages()?;
+        let detail = self.detail.as_ref()?;
+        let (turns, paging, transcript) = (&*pages.turns, &detail.paging, &detail.transcript);
+        let page = paging.current(turns.len());
+        let next = turn_after(turns, page);
+        let at = |i: usize| turns.get(i).and_then(|t| t.ts.as_deref()).and_then(parse_iso);
+        let shown = [turn_before(turns, page), Some(page), next, turns.len().checked_sub(1)];
+        Some(PageKey {
+            page,
+            count: turns.len(),
+            turns: (shown.into_iter().flatten().filter_map(|i| turns.get(i)))
+                .cloned()
+                .collect(),
+            status: self.open_status(),
+            sent: pages.sent.cloned(),
+            away: paging.away.clone(),
+            steps_open: paging.steps_open,
+            skill_open: paging.skill_open,
+            skills: (detail.skills_at, detail.skills.as_ref().map(Vec::len)),
+            answered: turns::answered_lines(
+                &self.machines.operations,
+                &transcript.machine,
+                &transcript.session_id,
+                at(page),
+                next.and_then(at),
+            ),
+            under: detail::under_composer(self),
+        })
+    }
+}
+
 impl Root {
     fn live_pages(&mut self) -> Option<(&mut Live, usize, Vec<TurnState>)> {
         let Screen::Connected(live) = &mut self.screen else {
@@ -695,7 +750,7 @@ impl Root {
         let paging = &mut detail.paging;
         let cur = paging.current(count);
         let to = i.min(last);
-        paging.list_open = false;
+        let listed = std::mem::replace(&mut paging.list_open, false);
         if to != cur {
             paging.turned = Some(if to < cur { PageTurn::Back } else { PageTurn::Forward });
             if cur == last
@@ -713,7 +768,20 @@ impl Root {
         }
         live.load_for_page();
         self.reactions.show_run = None;
-        cx.notify();
+        if listed || !matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Session { .. })) {
+            // The keys go back to the message box as the window's state is drawn.
+            cx.notify();
+        } else {
+            self.sync_placeholder(cx);
+            self.conversation_changed(cx);
+            self.composer_shows(cx);
+        }
+    }
+
+    /// The list of the turns alone changed: over the message box, or as a sheet over a narrow window.
+    pub(super) fn turn_list_shows(&self, cx: &mut Context<Self>) {
+        self.composer_shows(cx);
+        self.parts.redraw_turn_sheet(cx);
     }
 
     fn toggle_turn_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -800,14 +868,15 @@ impl Root {
     pub(super) fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen {
             let placeholder = live.prompt_placeholder();
-            self.inputs[INPUT].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+            self.message_box(cx)
+                .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         }
     }
 
     fn toggle_steps(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.paging.steps_open = !detail.paging.steps_open;
-            cx.notify();
+            self.conversation_shows(cx);
         }
     }
 
@@ -816,7 +885,7 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             let open = &mut detail.paging.skill_open;
             *open = (*open != Some((place, k))).then_some((place, k));
-            cx.notify();
+            self.conversation_shows(cx);
         }
     }
 
@@ -827,7 +896,7 @@ impl Root {
             && detail.paging.hover != hover
         {
             detail.paging.hover = hover;
-            cx.notify();
+            self.composer_shows(cx);
         }
     }
 
@@ -839,7 +908,7 @@ impl Root {
 
     /// Enter in the list's field: the first turn listed. `false` when none is, the list staying open.
     pub(super) fn pick_listed(&mut self, cx: &mut Context<Self>) -> bool {
-        let query = self.inputs[PAGE_QUERY].read(cx).text().to_owned();
+        let query = self.pages_view.read(cx).query.read(cx).text().to_owned();
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
@@ -877,7 +946,7 @@ impl Root {
 
     /// Whether nothing is written in the message box, nor being converted by the IME.
     fn nothing_written(&self, cx: &gpui::App) -> bool {
-        let input = self.inputs[INPUT].read(cx);
+        let input = self.message_box(cx).read(cx);
         input.text().is_empty() && !input.is_composing()
     }
 
@@ -1030,7 +1099,7 @@ impl Root {
 
     pub(super) fn flip_page(&mut self, step: isize, window: &Window, cx: &mut Context<Self>) -> bool {
         let in_box = self.focus(INPUT, cx).is_focused(window);
-        if in_box && !self.inputs[INPUT].read(cx).text().is_empty() {
+        if in_box && !self.message_box(cx).read(cx).text().is_empty() {
             return false;
         }
         let Some((live, count, _)) = self.live_pages() else {
@@ -1097,8 +1166,7 @@ fn no_page(detail: &Detail, online: bool) -> NoPage {
 fn page_key(event: &KeyDownEvent) -> Option<isize> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
-        "left" => Some(-1),
-        "right" => Some(1),
+        key @ ("left" | "right") => Some(reading::step(key)),
         _ => None,
     }
 }
@@ -1134,6 +1202,7 @@ pub(super) fn render(
     wide: bool,
     layer: Option<&Slots>,
     ends: &ConversationEnds,
+    covered: f32,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1237,7 +1306,7 @@ pub(super) fn render(
                     div()
                         .debug_selector(|| "page-body".into())
                         .w_full()
-                        .pt_6()
+                        .pt(px(24. + covered))
                         .pb(px(PAGE_END + under))
                         .child(body)
                         .children(end),
@@ -2566,7 +2635,7 @@ fn used_by(u: &SkillUse, clock: &Clock) -> String {
         SkillBy::Claude => "turns-skill-by-claude",
     });
     match timestamp(u.ts.as_deref(), clock) {
-        Some(at) => format!("{at} · {by}"),
+        Some(at) => i18n::in_a_row([at.as_str(), &by]),
         None => by.into(),
     }
 }
@@ -3992,7 +4061,7 @@ mod layer_tests {
     /// The bounds of `selector` where the conversation is drawn now: drawn again first, as gpui keeps a part's
     /// `debug_bounds` from where it last drew it, and not from a frame that took it from the cache.
     fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-        root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+        root.update(cx, |root, cx| root.redraw_conversation(cx));
         cx.run_until_parked();
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
@@ -4350,12 +4419,12 @@ mod layer_tests {
         assert_eq!(cur(&root, cx), 1, "a modifier held");
 
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("a", cx))
+            root.message_box(cx).update(cx, |input, cx| input.set_text("a", cx))
         });
         cx.simulate_keystrokes("left");
         assert_eq!(cur(&root, cx), 1, "the box moves its cursor");
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text("", cx));
             let file = gasho_gpui::attachment::IncomingFile {
                 name: "a.txt".into(),
                 mime: Some("text/plain".into()),
@@ -4456,9 +4525,9 @@ mod layer_tests {
         assert!(cx.debug_bounds("turn-gap-1").is_none());
     }
 
-    /// The ids of the moving parts the window laid out over it, but the conversation's.
-    fn over_root(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-        root.read_with(cx, |root, cx| root.parts.over_root.read(cx).laid_out_ids())
+    /// The ids of the moving parts the message box laid out over it.
+    fn over_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.over_composer.read(cx).laid_out_ids())
     }
 
     #[test]
@@ -4466,7 +4535,7 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         let pulsing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            over_root(root, cx)
+            over_the_box(root, cx)
                 .iter()
                 .filter(|id| id.starts_with("tick-mark"))
                 .count()
@@ -4634,9 +4703,11 @@ mod layer_tests {
         change(cx, &|live| live.detail.as_mut().unwrap().error = None);
 
         root.update(cx, |root, cx| {
-            root.sending_inputs
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(Sending::for_test(("m1", "s1"), "r1", "直して"));
-            root.clear_inflight_inputs();
+            root.clear_inflight_inputs(cx);
             cx.notify();
         });
         assert!(over(cx, "bubble-unsent"));
@@ -4661,7 +4732,7 @@ mod layer_tests {
         let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned())
         };
         assert_eq!(placeholder(&root, cx), "割り込んで指示する");
         root.update(cx, |root, cx| root.go_page(0, cx));
@@ -4693,7 +4764,7 @@ mod layer_tests {
         let placeholder = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned())
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned())
         };
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
@@ -4778,7 +4849,7 @@ mod layer_tests {
         // It is the work going on: what is sent now goes to it.
         assert!(!sends_new_page(&root, cx));
         assert_eq!(
-            root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).placeholder().to_owned()),
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).placeholder().to_owned()),
             "割り込んで指示する"
         );
         // Not among what waits, as it shows as its page.
@@ -4825,8 +4896,10 @@ mod layer_tests {
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| root.go_page(0, cx));
         cx.run_until_parked();
-        root.update(cx, |root, _| {
-            root.sending_inputs
+        root.update(cx, |root, cx| {
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
                 .push(super::super::Sending::for_test(("m1", "s1"), "r1", "それと"));
         });
         send(&root, cx, "r1", "それと", false);
@@ -4951,7 +5024,7 @@ mod card_tests {
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5003,7 +5076,7 @@ mod card_tests {
                 {"index": 7, "uuid": "e7", "prompt": "CI が終わりました", "ts": "2026-12-13T03:10:00Z"}
             ]))
             .unwrap();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5067,7 +5140,7 @@ mod card_tests {
     fn redraw_for_size(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..2 {
             root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
                 cx.notify();
             });
             cx.run_until_parked();
@@ -5499,7 +5572,7 @@ mod card_tests {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5602,7 +5675,7 @@ mod content_tests {
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5624,7 +5697,7 @@ mod content_tests {
             .center();
         cx.simulate_click(at, Modifiers::none());
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5655,7 +5728,7 @@ mod content_tests {
             // Until the page has come in.
             for _ in 0..2 {
                 root.update(cx, |root, cx| {
-                    root.parts.conversation.update(cx, |_, cx| cx.notify());
+                    root.redraw_conversation(cx);
                     cx.notify();
                 });
                 cx.run_until_parked();
@@ -5766,7 +5839,9 @@ mod content_tests {
     /// A window on the first of `pages` pages, on which Claude sent a GIF that stands still until it is played.
     #[cfg(feature = "canary")]
     fn on_a_page_with_a_gif(app: &mut TestAppContext, pages: usize) -> (Entity<Root>, &mut VisualTestContext) {
-        use super::super::{MediaEntry, tests::gif};
+        use gasho_gpui::media_controller::Outcome;
+
+        use super::super::tests::gif;
 
         let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
         let sent = json!({"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
@@ -5792,10 +5867,7 @@ mod content_tests {
             super::super::anim::set_motion_reduced(cx, true);
             let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
             let detail = root.detail_mut().unwrap();
-            detail
-                .media
-                .make_mut()
-                .insert("/repo/a.gif".into(), MediaEntry::Loaded(image));
+            detail.media.put("/repo/a.gif", Outcome::Loaded(image));
             root.go_page(0, cx);
         });
         cx.run_until_parked();
@@ -5908,7 +5980,7 @@ mod content_tests {
             root.update(cx, |root, cx| {
                 let skills = root.detail_mut().unwrap().skills.as_mut().unwrap();
                 skills[0].description = Some(description.clone());
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
                 cx.notify();
             });
             cx.run_until_parked();

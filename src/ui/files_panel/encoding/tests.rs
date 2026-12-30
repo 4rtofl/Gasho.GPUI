@@ -2,16 +2,18 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The conditions 1 to 5 of 4rtofl/Gasho.GPUI#696, on a.csv open in the files' panel.
+//! The conditions 1 to 5 of 4rtofl/Gasho.GPUI#696, on a.txt open in the files' panel.
 
 use std::time::Duration;
 
+use gasho_gpui::reply_image::ReplyImage;
 use gpui::{
-    Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px, size,
+    Context, Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px,
+    size,
 };
 use serde_json::{Value, json};
 
-use super::super::Write;
+use super::super::NewFile;
 use super::{CHOICES, label, taken, unshown};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
@@ -47,7 +49,7 @@ fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root
     cx.simulate_resize(size(px(1400.), px(900.)));
     root.update(cx, |root, cx| {
         connect_for_test(root, url, cx);
-        root.open_file("a.csv".into(), cx);
+        root.open_file("a.txt".into(), cx);
     });
     cx.run_until_parked();
     (root, cx)
@@ -55,11 +57,11 @@ fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root
 
 /// gasho-daemon's answer to file.get, with `file` in it.
 fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, file: Value) {
-    let mut told = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": false});
+    let mut told = json!({"path": "a.txt", "size": 9, "mtime": 0, "hash": "h1", "writable": false});
     told.as_object_mut().unwrap().extend(file.as_object().unwrap().clone());
     let event =
         hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": told["path"], "file": told}));
-    root.update(cx, |root, cx| root.ws_event(event, cx));
+    root.update(cx, |root, cx| root.answered_for_test(event, cx));
     cx.run_until_parked();
 }
 
@@ -76,14 +78,21 @@ fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
 }
 
 fn text(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.read_with(cx, |root, _| {
-        root.files.shown.as_ref().map(|shown| shown.text.to_string())
+    root.read_with(cx, |root, cx| {
+        root.dock
+            .read(cx)
+            .files
+            .shown
+            .as_ref()
+            .map(|shown| shown.text.to_string())
     })
 }
 
 /// The name in the field.
 fn named(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, _| label(root.files.shown_encoding()).into_owned())
+    root.read_with(cx, |root, cx| {
+        label(root.dock.read(cx).files.shown_encoding()).into_owned()
+    })
 }
 
 fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
@@ -176,12 +185,14 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     next();
-    for (path, encoding) in [("b.csv", "auto"), ("a.csv", "EUC-JP")] {
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    for (path, encoding) in [("b.txt", "auto"), ("a.txt", "EUC-JP")] {
         root.update(cx, |root, cx| root.open_file(path.into(), cx));
         let asked = next();
         assert_eq!((&asked["path"], &asked["encoding"]), (&json!(path), &json!(encoding)));
     }
 
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     root.update(cx, |root, cx| {
         list(
             root,
@@ -190,7 +201,7 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
         root.follow_cleared(cx);
     });
     let asked = next();
-    assert_eq!((&asked["sessionId"], &asked["path"]), (&json!("s2"), &json!("a.csv")));
+    assert_eq!((&asked["sessionId"], &asked["path"]), (&json!("s2"), &json!("a.txt")));
     assert_eq!(asked["encoding"], "EUC-JP");
 }
 
@@ -206,12 +217,17 @@ fn a_file_made_anew_is_read_in_no_encoding_picked_before() {
     next();
     root.update(cx, |root, cx| {
         root.open_folder(String::new(), cx);
-        let folder = root.files.key(true).expect("the folder").clone();
-        let path = "a.csv".to_owned();
-        root.files.writes.insert("make".into(), Write::Create { folder, path });
+        let folder = root.dock.read(cx).files.key(true).expect("the folder").clone();
+        let path = "a.txt".to_owned();
+        let new = NewFile { folder, path };
+        root.dock
+            .update(cx, |dock, _| dock.files.new_files.insert("make".into(), new));
         let made = json!({"ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}});
         root.panel_file_result("make", &serde_json::from_value(made).unwrap(), cx);
     });
+    // Of the file that was there: let go, what was read before stays under the editor until the new one is read.
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("ﾆ・ﾜｸ・"));
     assert_eq!(next()["encoding"], "auto");
 }
 
@@ -236,7 +252,7 @@ fn a_utf_8_file_is_edited_and_has_no_encoding_in_its_line() {
         assert!(!drawn(cx, "file-view-only"));
     }
     click(&root, cx, "edit-panel-file");
-    assert!(root.read_with(cx, |root, _| root.files.draft().is_some()));
+    assert!(root.read_with(cx, |root, cx| root.dock.read(cx).files.draft().is_some()));
 
     // Written in another encoding meanwhile, it can no longer be saved: its line says so.
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
@@ -257,7 +273,7 @@ fn what_is_not_told_to_be_a_text_can_be_read_in_an_encoding_picked() {
     assert!(drawn(cx, "file-unshown"), "it says to pick another");
     pick(&root, cx, "UTF-16LE");
     assert_eq!(next()["encoding"], "UTF-16LE");
-    let said = root.read_with(cx, |root, _| unshown(&root.files, true));
+    let said = root.read_with(cx, |root, cx| unshown(&root.dock.read(cx).files, true));
     assert_eq!(
         said.as_deref(),
         Some("読み込み中…"),
@@ -336,7 +352,7 @@ fn the_keys_bring_the_field_scrolled_away_back_into_view() {
         json!({"text": "日本語\n".repeat(500), "encoding": "Shift_JIS"}),
     );
     tab_to(&root, cx, "files:file-encoding");
-    let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+    let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
     let in_view = |cx: &mut VisualTestContext| {
         let field = cx.debug_bounds("file-encoding-field").expect("the field is drawn");
         scroll.bounds().contains(&field.center())
@@ -375,7 +391,7 @@ fn a_file_is_read_in_the_encoding_picked_last_while_it_was_read() {
     answer(&root, cx, json!({"text": "\u{fffd}", "encoding": "UTF-16BE"}));
     assert_eq!(text(&root, cx).as_deref(), Some("\u{fffd}"));
     assert_eq!(named(&root, cx), "UTF-16BE");
-    assert!(!root.read_with(cx, |root, _| root.files.loading));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
 }
 
 #[test]
@@ -396,15 +412,15 @@ fn a_list_left_open_does_not_open_again_by_itself() {
     assert!(!drawn(cx, "file-encoding-list"));
 
     // Nor in the field of a file gone back to by the keys, which shows at once as it was read.
-    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
     answer(
         &root,
         cx,
-        json!({"path": "b.csv", "text": "日本語", "encoding": "EUC-JP"}),
+        json!({"path": "b.txt", "text": "日本語", "encoding": "EUC-JP"}),
     );
     click(&root, cx, "file-encoding-field");
     assert!(drawn(cx, "file-encoding-list"));
-    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
     cx.run_until_parked();
     assert!(drawn(cx, "file-encoding-field"));
     assert!(!drawn(cx, "file-encoding-list"));
@@ -414,12 +430,14 @@ fn a_list_left_open_does_not_open_again_by_itself() {
 fn pick_word(
     root: &Entity<Root>,
     cx: &mut VisualTestContext,
-    place: impl FnOnce(&Root) -> Option<gpui::Point<gpui::Pixels>>,
+    place: impl FnOnce(&super::Files) -> Option<gpui::Point<gpui::Pixels>>,
 ) {
     cx.executor().advance_clock(Duration::from_secs(1));
-    root.update(cx, |root, cx| root.parts.redraw_dock(cx));
+    root.update(cx, |root, cx| root.dock.update(cx, |_, cx| cx.notify()));
     cx.run_until_parked();
-    let position = root.read_with(cx, |root, _| place(root)).expect("its text is drawn");
+    let position = root
+        .read_with(cx, |root, cx| place(&root.dock.read(cx).files))
+        .expect("its text is drawn");
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position,
@@ -443,12 +461,12 @@ fn what_is_picked_of_a_text_goes_as_it_is_read_in_another_encoding() {
         cx,
         json!({"path": "notes.md", "text": "abc def", "encoding": "Shift_JIS"}),
     );
-    let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.picked_text());
-    pick_word(&root, cx, |root| root.files.picks.place_in("abc def", 1));
+    let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.dock.read(cx).files.picked_text());
+    pick_word(&root, cx, |files| files.picks.place_in("abc def", 1));
     assert_eq!(picked(cx).as_deref(), Some("abc"));
     // By the keys: a press of the mouse outside the text lets go of it by itself.
     cx.update(|window, cx| {
-        let field = root.read(cx).files.stops.get("file-encoding", cx);
+        let field = root.read(cx).dock.read(cx).files.stops.get("file-encoding", cx);
         window.focus(&field, cx);
     });
     press_and_let_go(&root, cx, "down");
@@ -461,10 +479,11 @@ fn what_is_picked_of_a_text_goes_as_it_is_read_in_another_encoding() {
     assert_eq!(picked(cx), None);
 
     // Of lines, not of Markdown.
-    root.update(cx, |root, cx| root.open_file("a.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
     answer(&root, cx, json!({"text": "abc def", "encoding": "Shift_JIS"}));
-    let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.pick.ends.is_some());
-    pick_word(&root, cx, |root| root.files.pick.place_in(0, 1));
+    let picked =
+        |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.dock.read(cx).files.pick.ends.is_some());
+    pick_word(&root, cx, |files| files.pick.place_in(0, 1));
     assert!(picked(cx));
     answer(&root, cx, json!({"text": "ghi jkl", "encoding": "EUC-JP"}));
     assert!(!picked(cx));
@@ -480,7 +499,7 @@ fn a_read_that_failed_leaves_the_encoding_picked_in_the_field() {
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
     pick(&root, cx, "EUC-JP");
     next();
-    let failed = json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "error": "読めません。"});
+    let failed = json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.txt", "error": "読めません。"});
     root.update(cx, |root, cx| root.ws_event(hub_event(failed), cx));
     cx.run_until_parked();
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
@@ -527,11 +546,17 @@ fn a_file_read_before_its_working_server_says_it_takes_encodings_is_read_again_o
             told(&root, cx, true, true);
             answer(&root, cx, json!({"binary": true}));
         }
-        assert!(root.read_with(cx, |root, _| root.files.loading), "{answered}");
+        assert!(
+            root.read_with(cx, |root, cx| root.dock.read(cx).files.loading),
+            "{answered}"
+        );
         assert_eq!(next()["encoding"], "auto", "{answered}");
         answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
         assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
-        assert!(!root.read_with(cx, |root, _| root.files.loading), "{answered}");
+        assert!(
+            !root.read_with(cx, |root, cx| root.dock.read(cx).files.loading),
+            "{answered}"
+        );
     }
 }
 
@@ -543,22 +568,22 @@ fn only_the_file_asked_for_in_no_encoding_is_read_again() {
     next();
     told(&root, cx, true, true);
     // Another opened before it is answered: that one is asked for in an encoding.
-    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
     assert_eq!(next()["encoding"], "auto");
     answer(
         &root,
         cx,
-        json!({"path": "b.csv", "text": "日本語", "encoding": "Shift_JIS"}),
+        json!({"path": "b.txt", "text": "日本語", "encoding": "Shift_JIS"}),
     );
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
-    assert!(!root.read_with(cx, |root, _| root.files.loading));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
 
     // An image is read in none.
     root.update(cx, |root, cx| root.open_file("a.png".into(), cx));
     answer(&root, cx, json!({"path": "a.png", "tooLarge": true}));
     told(&root, cx, true, false);
     told(&root, cx, true, true);
-    assert!(!root.read_with(cx, |root, _| root.files.loading));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
 }
 
 /// The text shown stays where it was scrolled to: it is not asked for in no encoding meanwhile, which has none.
@@ -595,6 +620,16 @@ fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encoding
     });
 }
 
+/// The file `path` is asked for anew, as an image of a reply.
+fn asked_by_reply(root: &mut Root, path: &str, cx: &mut Context<Root>) {
+    let abs = format!("/repo/{path}");
+    let media = &mut root.detail_mut().unwrap().media;
+    media.forget(&abs);
+    let rel = Some(path.to_owned());
+    let read = media.want(ReplyImage::Local { abs, rel }).unwrap();
+    root.read_image(read, cx);
+}
+
 /// The answer comes to the panel too, when the same file is open in it.
 #[test]
 fn an_image_of_a_reply_is_asked_for_in_its_own_encoding() {
@@ -603,7 +638,7 @@ fn an_image_of_a_reply_is_asked_for_in_its_own_encoding() {
     let (root, cx) = window(&mut app, &url, true);
     next();
     root.update(cx, |root, cx| {
-        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+        asked_by_reply(root, "a.svg", cx);
     });
     let asked = next();
     assert_eq!((&asked["path"], &asked["encoding"]), (&json!("a.svg"), &json!("auto")));
@@ -621,4 +656,58 @@ fn a_working_server_that_takes_no_encoding_is_asked_for_none_and_offers_none() {
     answer(&root, cx, json!({"text": "日本語", "writable": true}));
     assert!(!drawn(cx, "file-encoding-field"));
     assert!(drawn(cx, "edit-panel-file"));
+}
+
+// Condition 3 of 4rtofl/Gasho.GPUI#1106.
+#[test]
+fn an_answer_in_the_encoding_picked_before_is_let_go_also_once_the_file_was_closed() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    assert_eq!(next()["encoding"], "auto");
+    let euc_jp = (0..CHOICES.len()).position(|at| CHOICES[at] == "EUC-JP").unwrap();
+    root.update(cx, |root, cx| {
+        root.pick_file_encoding(euc_jp, cx);
+        root.close_panel(cx);
+        root.open_file("a.txt".into(), cx);
+    });
+    // It names no encoding, as it was told to be no text.
+    answer(&root, cx, json!({"binary": true}));
+    root.read_with(cx, |root, cx| {
+        let files = &root.dock.read(cx).files;
+        assert!(files.file.is_none() && files.loading, "it is still read");
+    });
+    assert_eq!(next()["encoding"], "EUC-JP");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
+}
+
+// The same: what an image of a reply asks for does not take the place of the encoding picked.
+#[test]
+fn a_file_read_in_an_encoding_picked_stays_in_it_as_an_image_of_a_reply_asks_for_it() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    pick(&root, cx, "EUC-JP");
+    assert_eq!(next()["encoding"], "EUC-JP");
+    root.update(cx, |root, cx| asked_by_reply(root, "a.txt", cx));
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert!(!root.read_with(cx, |root, cx| root.dock.read(cx).files.loading));
+    // Once: the next asked for is another.
+    root.update(cx, |root, cx| root.open_file("b.txt".into(), cx));
+    assert_eq!(next()["path"], "b.txt");
+    answer(&root, cx, json!({"path": "b.txt", "text": "b", "encoding": "UTF-8"}));
+
+    // Asked for alone, it is asked for as before, and leaves the panel, open on it, as it is.
+    root.update(cx, |root, cx| root.open_file("a.txt".into(), cx));
+    assert_eq!(next()["encoding"], "EUC-JP");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    root.update(cx, |root, cx| asked_by_reply(root, "a.txt", cx));
+    assert_eq!(next()["encoding"], "auto");
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
 }

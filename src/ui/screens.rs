@@ -297,6 +297,7 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
+    together: &super::trial::Together,
     s: &SenjuInfo,
     wide: bool,
     over: &Slots,
@@ -417,11 +418,17 @@ pub(super) fn senju_card(
             "monitor-smartphone",
             s.name.clone(),
             status.into_any_element(),
-            None,
+            super::trial::senju_update_mark(live, s),
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
+        .children(cards::notes(
+            &format!("senju-{}", s.id),
+            (senju::notes(s).into_iter())
+                .chain(super::trial::senju_update_notes(live, together, s))
+                .collect(),
+            wide,
+        ))
         .when_some(s.operator.as_ref(), |b, operator| {
             let (before, after) = i18n::around("senju-operator", "session", []);
             b.child(
@@ -741,11 +748,11 @@ mod tests {
         let (root, cx, next) = window(app, Route::Home, granted());
         click(cx, "screen-grant");
         let dialog = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!("connected")
                 };
-                match &live.dialog {
+                match live.dialog(cx) {
                     Some(Dialog::ScreenGrant(d)) => Some((d.device.clone(), d.level)),
                     _ => None,
                 }
@@ -1036,12 +1043,12 @@ mod tests {
         root: &Entity<Root>,
         cx: &mut VisualTestContext,
     ) -> Option<(&'static str, String, String, String)> {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("connected")
             };
-            match &live.dialog {
-                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
+            match live.dialog(cx) {
+                Some(Dialog::DeviceRename(d, _)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
                 Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
                 _ => None,
             }

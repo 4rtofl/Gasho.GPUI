@@ -21,7 +21,7 @@ use gasho_gpui::state::{ClientToHub, HubToClient};
 use gpui::{App, Context, Entity, Task};
 use serde_json::Value;
 
-use super::super::Root;
+use super::super::{Root, Screen};
 use super::view::PluginView;
 use super::{NO_ANSWER, plugin};
 
@@ -145,14 +145,17 @@ async fn within<T>(
 
 impl Root {
     fn app_parts(&mut self, cx: &mut Context<Self>) -> Option<Arc<AppParts>> {
-        let live = self.live_mut()?;
+        let Screen::Connected(live) = &mut self.screen else {
+            return None;
+        };
         if let Some(parts) = &live.plugin_views.apps.parts {
             return Some(parts.clone());
         }
         let (cache_dir, data_dir) = folders()?;
         let (tx, mut rx) = mpsc::unbounded();
-        let server = live.connected.server.clone();
-        let device = live.connected.device.clone();
+        let connected = self.connection.connected()?;
+        let server = connected.server.clone();
+        let device = connected.device.clone();
         let parts = Arc::new(AppParts::new(AppPartOptions {
             cache_dir,
             data_dir,

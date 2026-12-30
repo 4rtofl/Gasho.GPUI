@@ -208,7 +208,8 @@ pub(super) fn tabbed_to_focus(window: &Window, cx: &App) -> bool {
     to.is_some_and(|to| window.focused(cx).is_some_and(|focus| *to == focus))
 }
 
-fn by_keyboard(cx: &App) -> bool {
+/// Whether the last thing pressed was a key.
+pub(super) fn by_keyboard(cx: &App) -> bool {
     cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 

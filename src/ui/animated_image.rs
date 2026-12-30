@@ -463,8 +463,8 @@ impl Root {
             _ => return,
         };
         if key.modifiers.modified()
-            || self.keys_owned()
-            || self.terminal_focused(window)
+            || self.keys_owned(cx)
+            || self.terminal_focused(window, cx)
             || self.composing_in_focus(window, cx)
         {
             return;
@@ -474,11 +474,14 @@ impl Root {
             let playback = viewer.or(detail.attached.as_ref().map(|viewer| &viewer.playback))?;
             // 「保存」 is a link, which Space does not press.
             let at_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| &*id != "save");
-            Some((playback, at_button && focus_ring::tabbed_to_focus(window, cx)))
+            Some((playback.clone(), at_button && focus_ring::tabbed_to_focus(window, cx)))
         });
         let (playback, at_button) = match viewed {
             Some(viewed) => viewed,
-            None if self.panel_image_focused(window, cx) => (&self.files.playback, self.files.stops.focused(window)),
+            None if self.panel_image_focused(window, cx) => {
+                let files = &self.dock.read(cx).files;
+                (files.playback.clone(), files.stops.focused(window))
+            }
             None => return,
         };
         if !playback.moves() || (press == Press::Toggle && at_button) {

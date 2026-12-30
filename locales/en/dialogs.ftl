@@ -221,9 +221,6 @@ dialogs-menu-account-add = Add to { $server }
 dialogs-menu-account-add-old = Update gasho-daemon to use this
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = Make default for { $provider }
-# Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = CVP enabled
-dialogs-menu-account-cvp-note = Show “CVP” by the model name of Opus, Sonnet, and Mythos sessions
 # Of an API connection.
 dialogs-menu-account-remove = Remove…
 dialogs-menu-account-logout = Log out…

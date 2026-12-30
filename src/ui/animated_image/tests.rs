@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use gasho_gpui::attachment::base64_encode;
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::media_controller::{Media, Outcome};
 use gpui::{
     Entity, Image, ImageFormat, Modifiers, RenderImage, TestAppContext, VisualTestContext, point, px, rgba, size,
 };
@@ -23,7 +24,7 @@ use super::super::parts::{drawn, window_for_test};
 use super::super::tab_stops::session_tests::{at, press_and_let_go, tab, tab_to, tab_until};
 use super::super::tests::{gif, root_for_test};
 use super::super::theme::RADIUS_COMPOSER;
-use super::super::{INPUT, MediaEntry, Root, Route, Screen};
+use super::super::{INPUT, Root, Route, Screen};
 use super::Playback;
 
 /// A WebP of 40 × 30 with three frames, shown for 100ms, 200ms and 300ms.
@@ -66,7 +67,7 @@ fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity
         .collect();
     let media: Vec<_> = images
         .into_iter()
-        .map(|(path, format, bytes)| (path.to_owned(), MediaEntry::Loaded(decoded(format, bytes, app))))
+        .map(|(path, format, bytes)| (path, decoded(format, bytes, app)))
         .collect();
     let (root, cx) = window_for_test(app, |cx| root_for_test("m1", "s1", cx));
     cx.simulate_resize(size(px(1400.), px(900.)));
@@ -92,7 +93,9 @@ fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity
             .expect("an entry"),
         ];
         detail.transcript.revision += 1;
-        detail.media.make_mut().extend(media);
+        for (path, image) in media {
+            detail.media.put(path, Outcome::Loaded(image));
+        }
     });
     redraw(&root, cx);
     (root, cx)
@@ -100,7 +103,7 @@ fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity
 
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -142,7 +145,7 @@ fn button_over(cx: &mut VisualTestContext) -> Option<&'static str> {
 fn image(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) -> Arc<RenderImage> {
     root.read_with(cx, |root, _| {
         match root.detail_ref().and_then(|detail| detail.media.get(path)) {
-            Some(MediaEntry::Loaded(image)) => image.clone(),
+            Some(Media::Done(Outcome::Loaded(image))) => image.clone(),
             _ => panic!("{path} is read"),
         }
     })
@@ -332,10 +335,7 @@ fn an_image_scrolled_out_of_sight_asks_for_no_frames() {
         // How often the conversation and the layer over it are drawn in three seconds, five rounds of the image's frames.
         let drawn_in_3s = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             let views = root.read_with(cx, |root, _| {
-                [
-                    root.parts.conversation.entity_id(),
-                    root.parts.over_conversation.entity_id(),
-                ]
+                [root.conversation_shown(), root.parts.over_conversation.entity_id()]
             });
             let before = views.map(drawn::times);
             for _ in 0..30 {
@@ -421,7 +421,7 @@ fn the_viewer_s_keys_play_an_image_and_the_arrows_go_to_the_others() {
     open_viewer(&root, cx, &paths);
     cx.simulate_keystrokes(".");
     assert!(says(cx, "2 / 3"));
-    assert!(root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().is_empty()));
+    assert!(root.read_with(cx, |root, cx| root.field(INPUT, cx).read(cx).text().is_empty()));
 }
 
 // X11 does not say of a key that goes down again and again that it is held down.
@@ -703,7 +703,8 @@ fn an_image_the_viewer_went_on_from_is_not_moved_by_the_keys() {
     let (root, cx) = window(&mut app, true, vec![gif]);
     root.update(cx, |root, _| {
         let detail = root.detail_mut().expect("the session is open");
-        detail.media.make_mut().insert(READING.into(), MediaEntry::Loading(0));
+        // Asked for, and no answer to it: it is being read.
+        let _ = detail.media.want_opened(READING);
     });
     open_viewer(&root, cx, &[path, READING]);
     assert!(says(cx, "1 / 3"));
@@ -787,7 +788,7 @@ fn an_image_played_and_sent_again_stands_still_under_a_button_that_plays_it() {
     let again = decoded(ImageFormat::Gif, super::super::tests::gif(&[10, 20, 30, 40]), cx);
     root.update(cx, |root, _| {
         let detail = root.detail_mut().expect("the session is open");
-        detail.media.make_mut().insert(path.into(), MediaEntry::Loaded(again));
+        detail.media.put(path, Outcome::Loaded(again));
     });
     redraw(&root, cx);
     assert_eq!((frame(&root, cx, path), button_over(cx)), (0, Some("sent-play")));
@@ -842,7 +843,7 @@ fn an_image_the_panel_went_on_from_takes_no_keys() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, true, Vec::new());
     read_in_panel(&root, cx, &gif(&[10, 20, 30]));
-    let moves = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.playback.moves());
+    let moves = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.dock.read(cx).files.playback.moves());
     assert!(moves(cx));
     root.update(cx, |root, cx| root.open_file("pics/b.png".into(), cx));
     redraw(&root, cx);
@@ -984,7 +985,7 @@ fn the_button_over_an_image_pressed_takes_the_keys_from_the_terminal() {
     root.update_in(cx, |root, window, cx| root.open_terminal(TERMINAL_TEST, window, cx));
     redraw(&root, cx);
     redraw(&root, cx);
-    let in_terminal = |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).terminal_focused(window));
+    let in_terminal = |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).terminal_focused(window, cx));
     assert!(in_terminal(cx));
     press(cx, "sent-play");
     assert!(!in_terminal(cx));
@@ -1075,9 +1076,9 @@ fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
         (whole[..at(0)].to_vec(), None, "of no frame"),
         (whole[..8].to_vec(), None, "cut in its head"),
     ] {
-        let (_, entry) = app.update(|cx| super::super::decoded("a.gif", "image/gif", bytes, cx.svg_renderer()));
-        let read = match entry {
-            MediaEntry::Loaded(image) => Some(image.frame_count()),
+        let came = app.update(|cx| super::super::media::decoded("a.gif", "image/gif", bytes, cx.svg_renderer()));
+        let read = match came {
+            Outcome::Loaded(image) => Some(image.frame_count()),
             _ => None,
         };
         assert_eq!(read, frames, "{how}");

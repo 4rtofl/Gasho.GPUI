@@ -9,7 +9,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tungstenite::protocol::CloseFrame;
+use tungstenite::{Message, WebSocket};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -69,21 +74,42 @@ pub struct Server {
 
 impl Server {
     pub fn start(handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler)
+        Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler, None)
+    }
+
+    /// [`Self::start`], which takes `/ws/client` as well: the connections opened there, for the test to talk on.
+    pub fn start_hub(handler: impl Fn(&Request) -> Reply + Send + 'static) -> (Server, Receiver<HubSocket>) {
+        let (sockets, opened) = mpsc::channel();
+        let server = Self::listen(TcpListener::bind("127.0.0.1:0").unwrap(), handler, Some(sockets));
+        (server, opened)
     }
 
     /// [`Self::start`] at a [`closed_url`]: a server that starts later than what asks it.
     pub fn start_at(url: &str, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        Self::listen(TcpListener::bind(url.trim_start_matches("http://")).unwrap(), handler)
+        Self::listen(
+            TcpListener::bind(url.trim_start_matches("http://")).unwrap(),
+            handler,
+            None,
+        )
     }
 
-    fn listen(listener: TcpListener, handler: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
+    fn listen(
+        listener: TcpListener,
+        handler: impl Fn(&Request) -> Reply + Send + 'static,
+        sockets: Option<Sender<HubSocket>>,
+    ) -> Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
+                if let Some(sockets) = sockets.as_ref().filter(|_| opens_socket(&stream)) {
+                    if let Ok(socket) = tungstenite::accept(stream) {
+                        sockets.send(HubSocket(socket)).ok();
+                    }
+                    continue;
+                }
                 let Some(request) = read_request(&stream) else { continue };
                 let reply = handler(&request);
                 seen.lock().unwrap().push(request);
@@ -99,6 +125,49 @@ impl Server {
 
     pub fn routes(&self) -> Vec<String> {
         self.requests().iter().map(Request::route).collect()
+    }
+}
+
+/// One `/ws/client` the app opened, as gasho-hub has it. Dropped, it is cut.
+pub struct HubSocket(WebSocket<TcpStream>);
+
+impl HubSocket {
+    /// Ends the device's registration, as gasho-hub does.
+    pub fn close_4401(mut self) {
+        let refused = CloseFrame {
+            code: 4401.into(),
+            reason: "".into(),
+        };
+        self.0.close(Some(refused)).unwrap();
+        // What the app sent is read, or the close would be lost with it.
+        while self.0.read().is_ok() {}
+    }
+
+    /// Whether the app closes it within `wait`.
+    pub fn closed_within(mut self, wait: Duration) -> bool {
+        self.0.get_ref().set_read_timeout(Some(wait)).unwrap();
+        loop {
+            match self.0.read() {
+                Ok(Message::Close(_)) => return true,
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) => return e.kind() != std::io::ErrorKind::WouldBlock,
+                Err(_) => return true,
+            }
+        }
+    }
+}
+
+/// Whether what comes on `stream`, which is left to be read, opens `/ws/client`.
+fn opens_socket(stream: &TcpStream) -> bool {
+    const OPENS: &[u8] = b"GET /ws/client";
+    let mut start = [0; OPENS.len()];
+    loop {
+        match stream.peek(&mut start) {
+            Ok(read) if read == OPENS.len() => return start == OPENS,
+            // The rest of a line that came in part.
+            Ok(read) if read > 0 && OPENS.starts_with(&start[..read]) => std::thread::yield_now(),
+            _ => return false,
+        }
     }
 }
 
@@ -181,7 +250,7 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     let (sent_tx, sent_rx) = mpsc::channel();
     thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // No read timeout: a test may take longer than any to act, and the app closing its end ends the thread.
         let mut socket = tungstenite::accept(stream).unwrap();
         while let Ok(tungstenite::Message::Text(text)) = socket.read() {
             let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
@@ -193,4 +262,19 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     (format!("http://{addr}"), move || {
         sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ws_hub;
+    use std::{thread, time::Duration};
+
+    #[test]
+    fn ws_hub_hears_what_is_sent_after_more_than_five_silent_seconds() {
+        let (url, next) = ws_hub(&["session.input"]);
+        let (mut socket, _) = tungstenite::connect(url.replacen("http", "ws", 1)).unwrap();
+        thread::sleep(Duration::from_millis(5500));
+        socket.send(r#"{"type":"session.input"}"#.into()).unwrap();
+        assert_eq!(next()["type"], "session.input");
+    }
 }

@@ -215,6 +215,9 @@ app-agy-hub-outdated = Update the Gasho server to { $version } or later to use i
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+# The state of the issue or the pull request: open, or a draft.
+app-ref-open = Open
+app-ref-draft = Draft
 app-ref-done = Done
 app-ref-not-planned = Not planned
 app-ref-merged = Merged
@@ -357,6 +360,9 @@ app-ws-closed-why = gasho-hub closed the connection ({ $code }: { $reason })
 app-ws-cut = The connection to gasho-hub was lost
 app-ws-kind = Can’t wait on this kind of connection
 app-ws-address = Can’t find an address for { $host }
+# Too much waits to be sent.
+app-ws-full = Couldn’t send it, as gasho-hub isn’t taking messages
+app-ws-too-large = Couldn’t send the message, as it’s too large
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

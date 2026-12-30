@@ -11,10 +11,13 @@
 //! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
 //! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
 //! both.
+//!
+//! A text that is also drawn as what it says, as a CSV is as a table, is drawn so in the file panel too (`views.rs`).
 
 mod archive;
 mod archive_pane;
 mod audio;
+mod csv;
 mod doc;
 mod excel;
 mod formats;
@@ -34,11 +37,13 @@ mod playback;
 mod player_controls;
 mod reader;
 mod sheets;
+mod sort;
 mod sound;
 mod table;
 #[cfg(test)]
-mod tests;
+pub(in crate::ui) mod tests;
 mod text;
+mod views;
 mod word;
 
 use std::path::Path;
@@ -54,13 +59,13 @@ use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
-    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent, Pixels,
+    Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::archive_pane::ArchivePane;
-use self::formats::{Contents, Format, LARGE_TEXT, Reads, is_text_name, kind};
-use self::grid::TablePane;
+use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
+use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
 use self::mail_pane::MailPane;
@@ -69,6 +74,7 @@ use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
 use self::sound::SoundPane;
 use self::text::{TextPane, draws_markdown};
+use self::views::View;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
@@ -77,7 +83,11 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
+use super::{
+    Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, reading, rich_text, tooltip, trial, window_controls,
+};
+
+pub(super) use self::views::PanelView;
 
 /// What writes the file to the path it is given, once it is moved to a thread of its own.
 type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
@@ -87,10 +97,6 @@ const MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// The ids of what is said of a larger one, and of one no format reads.
 const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
-/// The id of the table shown among the stops of the Viewer.
-const TABLE: &str = "table";
-/// The text of the cell picked in it.
-const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -199,8 +205,37 @@ enum Stage {
     Sound(Box<SoundPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
+    /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
+    Drawn(View, Option<Box<TextPane>>),
     /// Why what is in the file is not shown.
     Said(SharedString),
+}
+
+impl Stage {
+    /// The text it shows: of one drawn as what it says, while the text is asked for (`source`).
+    fn text(&self, source: bool) -> Option<&TextPane> {
+        match self {
+            Stage::Text(pane) => Some(pane),
+            Stage::Drawn(_, pane) if source => pane.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// What it shows a text drawn as.
+    fn view(&self, source: bool) -> Option<&View> {
+        match self {
+            Stage::Drawn(view, pane) if !source || pane.is_none() => Some(view),
+            _ => None,
+        }
+    }
+
+    /// The table it shows, whatever file it is of.
+    fn table(&self, source: bool) -> Option<&Entity<TablePane>> {
+        match self {
+            Stage::Sheets(pane) => pane.table(),
+            _ => self.view(source).map(View::as_table),
+        }
+    }
 }
 
 /// What the bytes of a file were read into.
@@ -282,7 +317,7 @@ fn too_large(format: &Format, name: &str, size: u64) -> &'static str {
     }
 }
 
-/// A file on a working server, read through gasho-hub, on the thread that asks: not the window's.
+/// A file on a working server, read through gasho-hub.
 struct Remote {
     server: String,
     device: Device,
@@ -292,20 +327,21 @@ struct Remote {
 }
 
 impl Remote {
-    fn size(&self) -> Result<u64, hub::Error> {
+    async fn size(&self) -> Result<u64, hub::Error> {
         // It waits for longer than gasho-hub does for the working server (15 seconds), which then says so.
-        block_on(hub::media_size(
+        hub::media_size(
             &hub::download_agent(),
             &self.server,
             &self.device,
             &self.machine,
             &self.session_id,
             &self.path,
-        ))
+        )
+        .await
     }
 
-    fn read(&self, max_bytes: u64, stop: &AtomicBool) -> Result<Vec<u8>, hub::Error> {
-        block_on(hub::fetch_media_until(
+    async fn read(&self, max_bytes: u64, stop: &Arc<AtomicBool>) -> Result<Vec<u8>, hub::Error> {
+        hub::fetch_media_until(
             &hub::download_agent(),
             &self.server,
             &self.device,
@@ -314,10 +350,12 @@ impl Remote {
             &self.path,
             max_bytes as usize,
             stop,
-        ))
+        )
+        .await
         .map(|media| media.bytes)
     }
 
+    /// Holds the thread that asks until it is saved.
     fn save(&self, to: &Path) -> Result<u64, hub::Error> {
         block_on(hub::download_media(
             &hub::download_agent(),
@@ -347,28 +385,46 @@ pub(super) fn is_mail(detail: &Detail) -> bool {
     viewing.image.is_none() && (viewing.open.as_ref()).is_some_and(|viewer| matches!(viewer.stage, Stage::Mail(_)))
 }
 
-/// Whether the text or the pages of the file open in the Viewer have the keys.
-pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
-        Some(Stage::Text(pane)) => pane.is_focused(window),
-        Some(Stage::Mail(pane)) => pane.text().is_some_and(|text| text.is_focused(window)),
-        Some(Stage::Pages(pane)) => pane.is_focused(window),
-        _ => false,
+/// Whether the text or the pages of the file open in the Viewer have the keys, or, while nothing is open over the
+/// window, what the file panel draws one as.
+pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    let Some(detail) = root.detail_ref() else {
+        return false;
+    };
+    let files = &root.dock.read(cx).files;
+    let source = files.source;
+    match &detail.file_viewing.open {
+        Some(viewer) => match &viewer.stage {
+            Stage::Pages(pane) => pane.is_focused(window),
+            Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
+            stage => stage.text(source).is_some_and(|pane| pane.is_focused(window)),
+        },
+        None => {
+            !source
+                && !detail.viewing()
+                && matches!(root.panel, SidePanel::File { .. })
+                // Nor while the text is edited.
+                && root.panel_file_input(cx).is_none()
+                && files.view.has_keys(&files.stops, window)
+        }
     }
 }
 
 /// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
-pub(super) fn picked_text(root: &Root) -> Option<String> {
+pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
     let viewing = &root.detail_ref()?.file_viewing;
     let viewer = viewing.open.as_ref()?;
-    match &viewer.stage {
-        Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
-        // Under an image of the mail, it is not seen.
-        Stage::Mail(pane) if viewing.image.is_none() => pane.text()?.picked(false, true),
-        // An empty cell leaves what was copied before.
-        Stage::Sheets(pane) => Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty()),
-        _ => None,
+    let files = &root.dock.read(cx).files;
+    if let Some(pane) = viewer.stage.text(files.source) {
+        return pane.picked(draws_markdown(&viewer.name, files), files.wrap);
     }
+    if let Stage::Mail(pane) = &viewer.stage {
+        // Under an image of the mail, it is not seen.
+        let seen = viewing.image.is_none().then(|| pane.text()).flatten();
+        return seen?.picked(false, true);
+    }
+    // An empty cell leaves what was copied before.
+    Some(viewer.stage.table(files.source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
 }
 
 /// Closes the file open and those that hold it.
@@ -392,9 +448,10 @@ impl Root {
         };
         let (machine, _) = live.open_session()?;
         let detail = live.detail.as_ref().filter(|_| machine.connected)?;
+        let connected = self.connection.connected()?;
         Some(Remote {
-            server: live.connected.server.clone(),
-            device: live.connected.device.clone(),
+            server: connected.server.clone(),
+            device: connected.device.clone(),
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: path.to_owned(),
@@ -451,7 +508,7 @@ impl Root {
                 Some(size) => Ok(size),
                 None => {
                     let remote = remote.clone();
-                    cx.background_executor().spawn(async move { remote.size() }).await
+                    cx.background_executor().spawn(async move { remote.size().await }).await
                 }
             };
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
@@ -464,6 +521,7 @@ impl Root {
                 .spawn(async move {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
+                        .await
                         .map_err(|error| error.to_string())?;
                     read_file(format, command, bytes, stopped)
                 })
@@ -517,6 +575,14 @@ impl Root {
         read: Result<ReadFile, String>,
         cx: &mut Context<Self>,
     ) {
+        let keys = Keys {
+            stops: self
+                .detail_ref()
+                .map(|detail| detail.viewer_stops.clone())
+                .unwrap_or_default(),
+            within: None,
+            over_tabs: false,
+        };
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
@@ -538,7 +604,16 @@ impl Root {
                 Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx)))
             }
             Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
-                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, keys, cx)))
+            }
+            Ok(ReadFile::Whole(Contents::Table(table), bytes)) => {
+                let text = if bytes.len() <= MAX_TEXT {
+                    std::str::from_utf8(&bytes).ok()
+                } else {
+                    None
+                };
+                let text = text.map(|text| Box::new(TextPane::new(text, cx)));
+                Stage::Drawn(View::table(table, keys, cx), text)
             }
             Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
@@ -553,10 +628,12 @@ impl Root {
         cx.notify();
     }
 
-    /// The text open, a file's own or a mail's.
-    fn viewed_text(&mut self) -> Option<&mut TextPane> {
+    /// The text open, a file's own or a mail's, also that of a file that may be drawn as what it says.
+    fn viewed_text(&mut self, cx: &App) -> Option<&mut TextPane> {
+        let source = self.dock.read(cx).files.source;
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
+            Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             Stage::Mail(pane) => pane.text_mut(),
             _ => None,
         }
@@ -591,8 +668,21 @@ impl Root {
     }
 
     /// The table shown, whatever file it is of.
-    fn viewed_table(&mut self) -> Option<&mut TablePane> {
-        self.viewed_sheets()?.table_mut()
+    fn viewed_table(&self, cx: &App) -> Option<&Entity<TablePane>> {
+        let viewer = self.detail_ref()?.file_viewing.open.as_ref()?;
+        viewer.stage.table(self.dock.read(cx).files.source)
+    }
+
+    /// The keys that pick another cell of the table, whatever has the focus while the Viewer is open: whether `keystroke`
+    /// was one of them ([`TablePane::key_down`]).
+    pub(super) fn viewed_table_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let table = self.viewed_table(cx).cloned();
+        table.is_some_and(|table| table.update(cx, |table, cx| table.key_down(keystroke, window, cx)))
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -645,9 +735,13 @@ impl Root {
             viewer.opening = true;
         }
         cx.notify();
-        let kept = cx.background_executor().spawn(async move { local::keep(&name, save) });
+        // On a thread of its own, which `save` holds for as long as the file takes to come.
+        let (tell, kept) = async_channel::bounded(1);
+        std::thread::spawn(move || tell.try_send(local::keep(&name, save)));
         cx.spawn(async move |this, cx| {
-            let kept = kept.await;
+            let Ok(kept) = kept.recv().await else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 if let Some(viewer) = this.file_viewer_of(&stop) {
                     viewer.opening = false;
@@ -743,8 +837,8 @@ impl Root {
 
     /// The panel is about to read its file again by itself, its working server being back. Pressed while that was away,
     /// maybe minutes ago, the file does not open over what the person has gone on to.
-    pub(super) fn panel_file_read_again(&mut self) {
-        if self.files.loading {
+    pub(super) fn panel_file_read_again(&mut self, cx: &App) {
+        if self.dock.read(cx).files.loading {
             return;
         }
         if let Some(detail) = self.detail_mut() {
@@ -765,7 +859,13 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let text = self
+            .dock
+            .read(cx)
+            .files
+            .file
+            .as_ref()
+            .and_then(|file| file.text.as_deref());
         let paged = Format::of(path).is_some_and(|format| text.is_some_and(|text| format.is_in(text)));
         let shown = shown && !paged && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
@@ -789,7 +889,7 @@ impl Root {
         let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
         let size = cx
             .background_executor()
-            .spawn(async move { (remote.size(), remote.path) });
+            .spawn(async move { (remote.size().await, remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {
@@ -818,10 +918,10 @@ impl Root {
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     // A PDF that is all text, or an eml, can be opened on what was written of it before.
-                    && this.panel_file_input().is_none()
+                    && this.panel_file_input(cx).is_none()
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
-                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
+                    && !(this.modal_open(cx) || trial::plugin_dialog_open(this) || this.keys_beside_popover(cx))
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
                     && this
@@ -917,6 +1017,10 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .px(px(if wide { 12. } else { 8. }))
                 // It ends where the window's own buttons begin, which are drawn over it.
                 .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 8.)))
+                // It begins past the three buttons of macOS, which lie over the window's top left.
+                .when(super::traffic_lights::over_window(), |b| {
+                    b.pl(px(super::traffic_lights::ROOM))
+                })
                 .py(px(6.))
                 .child(
                     div()
@@ -994,12 +1098,15 @@ fn render_stage(
         .border_1()
         .border_color(border())
         .text_color(FOREGROUND());
+    let files = &root.dock.read(cx).files;
+    let source = files.source;
+    if let Some(view) = viewer.stage.view(source) {
+        return stage.bg(SURFACE()).child(view.drawn());
+    }
+    if let Some(pane) = viewer.stage.text(source) {
+        return stage.bg(SURFACE()).child(pane.render(&viewer.name, files, detail, cx));
+    }
     let said = match &viewer.stage {
-        Stage::Text(pane) => {
-            return stage
-                .bg(SURFACE())
-                .child(pane.render(&viewer.name, &root.files, detail, cx));
-        }
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
         Stage::Archive(pane) => {
             // The app keeps its window at least 720px wide, but not every window manager does.
@@ -1007,10 +1114,14 @@ fn render_stage(
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
-        Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
+        Stage::Pages(pane) => {
+            // Each page is drawn in parts, put where they are from its left.
+            let pages = reading::left_to_right(pane.render(cx));
+            return stage.bg(SURFACE()).p(px(4.)).child(pages);
+        }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
-        Stage::Reading => i18n::text("viewer-loading").into(),
+        _ => i18n::text("viewer-loading").into(),
     };
     let selector = format!("file-viewer-said {said}");
     stage
@@ -1061,11 +1172,13 @@ fn render_info(
 ) -> impl IntoElement + use<> {
     // The bytes of a file held by another are here already.
     let online = online || viewer.inner.is_some();
+    // Whether it has a text to be shown one way or another, and whether it is also drawn as what it says.
+    let text_options = |drawn: bool| {
+        view_options_on_viewer(&root.dock.read(cx).files, drawn, &detail.viewer_stops, cx).into_any_element()
+    };
     let options = match &viewer.stage {
-        Stage::Text(_) => {
-            let markdown = is_markdown(&viewer.name);
-            Some(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx).into_any_element())
-        }
+        Stage::Text(_) => Some(text_options(is_markdown(&viewer.name))),
+        Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),
         Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,
     };

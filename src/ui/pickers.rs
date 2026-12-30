@@ -2740,12 +2740,12 @@ mod window_tests {
             (Some("sonnet"), Some("max"))
         );
         // The session now at Max: only the model stays picked.
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
             live.machines.list[0].sessions[0].effort = Some("max".into());
-            root.settle_picks();
+            root.settle_picks(cx);
         });
         let kept = picks(&root, cx);
         assert_eq!((kept.model.as_deref(), kept.effort), (Some("sonnet"), None));
@@ -2754,7 +2754,7 @@ mod window_tests {
     /// Whether the toolbar's button `which` has the focus.
     fn focused(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| {
-            let focus = &root.read(cx).toolbar_focus;
+            let focus = &root.read(cx).composer.read(cx).toolbar_focus;
             match which {
                 Stop::Attach => focus.attach.is_focused(window),
                 Stop::Model => focus.model.is_focused(window),
@@ -2767,7 +2767,7 @@ mod window_tests {
     }
 
     fn active(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
-        root.read_with(cx, |root, _| root.list_keys.active)
+        root.read_with(cx, |root, cx| root.lit_list_row(cx))
     }
 
     // gasho-web's `focusRing` buttons: Tab goes from the message box to the files, the model and the effort level, and
@@ -2811,7 +2811,7 @@ mod window_tests {
         cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
         assert!(within(cx));
         cx.update(|window, cx| {
-            let model = root.read(cx).toolbar_focus.model.clone();
+            let model = root.read(cx).composer.read(cx).toolbar_focus.model.clone();
             window.focus(&model, cx);
         });
         assert!(focused(&root, Stop::Model, cx));
@@ -2828,7 +2828,7 @@ mod window_tests {
         let (root, cx) = window(&mut app, None);
         bounds(&root, "pick-model", cx).expect("the model button is drawn");
         cx.update(|window, cx| {
-            let model = root.read(cx).toolbar_focus.model.clone();
+            let model = root.read(cx).composer.read(cx).toolbar_focus.model.clone();
             window.focus(&model, cx);
         });
         cx.run_until_parked();
@@ -2864,7 +2864,7 @@ mod window_tests {
     fn ringed(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
         assert!(focused(root, which, cx), "the focus is back on the button");
         cx.update(|window, cx| {
-            let focus = &root.read(cx).toolbar_focus;
+            let focus = &root.read(cx).composer.read(cx).toolbar_focus;
             let button = match which {
                 Stop::Effort => &focus.effort,
                 _ => &focus.model,
@@ -3014,10 +3014,7 @@ mod window_tests {
         let cvp = shown_cvp(&root, cx);
         assert_eq!(cvp.as_ref(), Some(&account));
         assert_eq!(cvp_model_label("Opus 5.5", cvp.as_ref()), "Opus 5.5 CVP");
-        assert_eq!(
-            cvp.as_ref().map(cvp_tip).as_deref(),
-            Some("アカウントの設定で CVP が有効")
-        );
+        assert_eq!(cvp.as_ref().map(cvp_tip).as_deref(), Some("CVP が有効"));
         // Each model of the list as the program reaches it: not Haiku.
         let names = root.read_with(cx, |root, _| {
             row_names(&root.box_pickers().expect("the buttons are drawn"))
@@ -3187,7 +3184,7 @@ mod window_tests {
         let (root, cx) = tools_window(&mut app);
         bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
         cx.update(|window, cx| {
-            let effort = root.read(cx).toolbar_focus.effort.clone();
+            let effort = root.read(cx).composer.read(cx).toolbar_focus.effort.clone();
             window.focus(&effort, cx);
         });
         cx.run_until_parked();
@@ -3419,9 +3416,9 @@ mod window_tests {
 mod send_tests {
     use serde_json::{Value, json};
 
+    use super::super::Screen;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, Screen};
     use super::*;
 
     /// What is sent with "hi" from the message box of a chat on `session`, of a working server with `agents`, with
@@ -3470,7 +3467,7 @@ mod send_tests {
                 live.machines.list = vec![serde_json::from_value(fields).expect("a machine")].into();
                 live.follow_open_session();
                 root.detail_mut().expect("the session is open").picks = picks.clone();
-                root.inputs[INPUT].update(cx, |input, cx| input.set_text("hi", cx));
+                root.message_box(cx).update(cx, |input, cx| input.set_text("hi", cx));
                 root.send_input(cx);
             });
             sent_tx.send(next()).unwrap();

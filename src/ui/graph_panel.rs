@@ -15,8 +15,9 @@ use gasho_gpui::state::{GitBranch, GitChanges, GitCommit, GitGraph, SessionInfo}
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::by_name;
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, PathBuilder, Pixels, Point, Rgba, ScrollHandle,
-    SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Div, FontWeight, IntoElement, LayoutDirection, PathBuilder, Pixels, Point, Rgba,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*, px, size,
 };
 
 use gasho_gpui::motion::Tween;
@@ -136,13 +137,16 @@ impl GraphPanel {
 }
 
 impl Root {
-    fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
-        self.graph.branches_open = !self.graph.branches_open;
-        let folded = !self.graph.branches_open;
+    pub(super) fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
+        let folded = self.dock.update(cx, |dock, cx| {
+            cx.notify();
+            dock.graph.branches_open = !dock.graph.branches_open;
+            !dock.graph.branches_open
+        });
         if let Err(e) = self.save_config(|saved| saved.panel_flags.branches_folded = folded) {
             self.notice = Some(i18n::text_with("graph-branches-not-kept", [("error", e.into())]).into());
+            cx.notify();
         }
-        cx.notify();
     }
 }
 
@@ -609,8 +613,8 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
     section
         .child(list().py_1().child(lazy_rows(
             graph.commits.len(),
-            cx.processor(move |root: &mut Root, rows: Range<usize>, _, _| {
-                root.graph
+            cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
+                (root.dock.read(cx).graph)
                     .shown
                     .as_ref()
                     .map_or_else(Vec::new, |shown| commit_rows(shown, rows, columns))
@@ -686,6 +690,20 @@ fn commit_row(
             .text_color(muted(head))
             .child(commit.author.clone())
     };
+    // Read from the other side than the screens are, it would start out of view in a row too short for it.
+    let cut =
+        i18n::reads_right_to_left() && LayoutDirection::of_text(&commit.subject) == Some(LayoutDirection::LeftToRight);
+    let said = div()
+        .id(("graph-subject-text", index))
+        .debug_selector(move || format!("graph-subject-{index}"))
+        .child(commit.subject.clone())
+        .map(|said| {
+            if cut {
+                said.min_w_0().truncate().tooltip(tooltip::text(commit.subject.clone()))
+            } else {
+                said.flex_none().whitespace_nowrap()
+            }
+        });
     div()
         .flex()
         .items_center()
@@ -717,13 +735,13 @@ fn commit_row(
                         .child(
                             div()
                                 .flex()
-                                .flex_none()
+                                .map(|line| if cut { line.w_full() } else { line.flex_none() })
                                 .items_center()
                                 .gap(px(6.))
                                 .pl_1()
                                 .pr_6()
                                 .children(refs(commit, index, head, graph.head.as_deref(), upstreams))
-                                .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
+                                .child(said)
                                 .when(!columns.author, |line| line.child(author().pl_2()))
                                 .when(!columns.id, |line| line.child(short_hash(graph, commit, index, head))),
                         ),
@@ -781,8 +799,12 @@ fn commit_row(
 /// The width of the commits' times, one for all of them so that the authors stay in a column: more where the language
 /// says a time at length (“59 minutes ago”).
 fn time_width() -> f32 {
-    let long = relative_time(0., 59. * 60_000.).chars().count() > 8;
-    if long { 90. } else { 64. }
+    const HOUR: f64 = 3_600_000.;
+    let times = [59. / 60., 23., 48., 300. * 24.].map(|hours| relative_time(0., hours * HOUR).chars().count());
+    match times.into_iter().max() {
+        Some(letters @ 9..) => (6.6 * letters as f32).max(90.),
+        _ => 64.,
+    }
 }
 
 fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize, head: bool) -> Hovered<Stateful<Div>> {
@@ -1097,6 +1119,36 @@ mod tests {
             let on_head = boxes.iter().filter(|b| b.ground == head).count();
             assert_eq!(on_head, 3, "on {ground}: {boxes:?}");
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1310: beside the lanes on the right, with its start in view where it is longer than the row.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_subject_in_english_is_cut_at_its_end_on_screens_read_from_the_right(app: &mut gpui::TestAppContext) {
+        struct Rows(GraphPanel);
+        impl gpui::Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let shown = self.0.shown.as_ref().expect("a graph");
+                div().w(px(400.)).children(commit_rows(shown, 0..2, Columns::of(400.)))
+            }
+        }
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let mut commits = vec![commit("b", &["a"]), commit("a", &[])];
+        commits[0].subject = "Trim the address before checking it, ".repeat(4);
+        commits[1].subject = "Fix".into();
+        let mut panel = GraphPanel::default();
+        panel.show(graph(commits));
+        let (_, cx) = app.add_window_view(|window, _| {
+            window.set_layout_direction(LayoutDirection::RightToLeft);
+            Rows(panel)
+        });
+        cx.simulate_resize(gpui::size(px(400.), px(200.)));
+        cx.run_until_parked();
+        let long = cx.debug_bounds("graph-subject-0").expect("drawn");
+        let short = cx.debug_bounds("graph-subject-1").expect("drawn");
+        assert!(long.left() > px(0.), "{long:?}");
+        assert!(short.left() > px(200.), "{short:?}");
+        assert_eq!(long.right(), short.right());
     }
 
     #[test]

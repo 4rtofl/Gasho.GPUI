@@ -7,18 +7,13 @@
 //! regular expressions are followed here by hand, their backtracking and look-arounds included. Raw HTML stays as the
 //! text it is typed as, and character references (`&amp;`) are not decoded.
 
-use super::{Alignment, Block, Inline, List, ListItem, Table, js_space, push_text};
+use super::{Alignment, Block, Inline, List, ListItem, Table, js_line_end, js_space, push_text};
+use crate::file_text::normalize_newlines;
 
 /// `text` as gasho-web's card reads it (`parseMarkdown`).
 pub fn parse(text: &str) -> Vec<Block> {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let lines: Vec<String> = normalize_newlines(text).split('\n').map(str::to_owned).collect();
     parse_lines(&lines)
-}
-
-/// What ends a line for JavaScript's `.`, which matches anything else.
-fn line_end(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
 /// JavaScript's `\w`.
@@ -105,7 +100,7 @@ fn heading(line: &str) -> Option<(u8, String)> {
         if closing(&text[end..]) {
             return Some((level as u8, text[..end].to_owned()));
         }
-        if text[end..].starts_with(line_end) {
+        if text[end..].starts_with(js_line_end) {
             break;
         }
     }
@@ -150,7 +145,7 @@ fn item(line: &str) -> Option<Item> {
         Some(c) if js_space(c) => after.trim_start_matches(js_space),
         Some(_) => return None,
     };
-    if text.contains(line_end) {
+    if text.contains(js_line_end) {
         return None;
     }
     Some(Item {
@@ -168,7 +163,7 @@ fn quote(line: &str) -> Option<&str> {
         Some(c) if js_space(c) => &rest[c.len_utf8()..],
         _ => rest,
     };
-    (!rest.contains(line_end)).then_some(rest)
+    (!rest.contains(js_line_end)).then_some(rest)
 }
 
 /// A task's box at the start of an item's text (`RE.task`): whether it is checked, and the text after it.
@@ -616,7 +611,7 @@ fn code_span(t: &[char], i: usize) -> Option<(usize, String)> {
     let padded = inner.len() >= 2
         && inner[0] == ' '
         && inner[inner.len() - 1] == ' '
-        && !inner.iter().any(|&c| line_end(c))
+        && !inner.iter().any(|&c| js_line_end(c))
         && inner.iter().any(|&c| !js_space(c));
     let inner = if padded { &inner[1..inner.len() - 1] } else { inner };
     Some((close + ticks, text_of(inner)))

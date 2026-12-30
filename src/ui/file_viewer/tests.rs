@@ -5,7 +5,8 @@
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
 //! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
 //! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
-//! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; and those of #746, on a mail, with `mail/tests.rs`.
+//! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
+//! of #746, on a mail, with `mail/tests.rs`.
 
 use std::path::Path;
 
@@ -291,6 +292,9 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+    // A table may be longer than a text shown as one.
+    assert!(format_for("a.csv", MAX_BYTES).is_ok());
+    assert!(format_for("a.tsv", MAX_BYTES).is_ok());
 }
 
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
@@ -298,7 +302,7 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
-    for name in ["notes.txt", "server.LOG", "data.csv", "main.rs"] {
+    for name in ["notes.txt", "server.LOG", "data.json", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
             assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
@@ -1780,8 +1784,9 @@ mod pages {
 }
 
 #[cfg(target_os = "linux")]
-mod window {
+pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1792,13 +1797,15 @@ mod window {
     use gpui::{
         Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
         MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
-    use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::media_tests::freed_since;
+    use super::super::super::parts::{painted_boxes, run_until, window_for_test};
+    use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
         at, press_and_let_go, session, settle, tab, tab_to, tab_until,
     };
@@ -1807,12 +1814,13 @@ mod window {
     use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::formats::Contents;
     use super::super::output::DEVICE;
     use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
     use super::super::sound::TICK;
-    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
+    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -1827,7 +1835,18 @@ mod window {
     /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
     /// others, as an older gasho-daemon does.
     fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::ZERO, files)
+    }
+
+    /// [`hub`], each of whose answers comes well after the window has nothing left to do: what is read of the window
+    /// before the answer came is seen to be.
+    fn slow_hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::from_millis(100), files)
+    }
+
+    fn hub_that_takes(time: Duration, files: &'static [(&'static str, &'static str)]) -> Server {
         Server::start(move |request| {
+            std::thread::sleep(time);
             match files.iter().find(|(name, _)| {
                 request.path.starts_with("/media/m1/s1?path=")
                     && request.path.trim_end_matches("&download=1").ends_with(name)
@@ -1874,7 +1893,7 @@ mod window {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = url;
+            root.connection.move_for_test(url);
             live.machines.list = vec![machine(true)].into();
             root
         });
@@ -1884,12 +1903,41 @@ mod window {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
-            root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-            cx.run_until_parked();
+            draw_as_it_is(root, cx);
+            hub_answered(root, cx);
         }
+    }
+
+    /// [`redraw`], whatever gasho-hub is yet to answer.
+    fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.redraw_conversation(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// The file being saved is told to go to `to`, and is there or is said not to be.
+    fn save_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: PathBuf) {
+        cx.simulate_new_path_selection(move |_| Some(to));
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().saving_file.is_none())
+        });
+        redraw(root, cx);
+    }
+
+    /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
+    fn asks_hub(root: &Root) -> bool {
+        let Some(viewing) = root.detail_ref().map(|detail| &detail.file_viewing) else {
+            return false;
+        };
+        let of_viewer = |viewer: &FileViewer| viewer.opening || matches!(viewer.stage, Stage::Reading);
+        viewing.open.iter().chain(&viewing.under).any(of_viewer)
+            || (viewing.panel.as_ref()).is_some_and(|panel| matches!(panel.at, PanelFileAt::Checking { .. }))
     }
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -1961,6 +2009,11 @@ mod window {
 
     /// The `click_count`th click at `position`, of those one after another there.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        press_at(cx, position, click_count);
+        redraw(root, cx);
+    }
+
+    fn press_at(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -1974,7 +2027,6 @@ mod window {
             modifiers: Modifiers::none(),
             click_count,
         });
-        redraw(root, cx);
     }
 
     /// The Viewer open on the file the person sent, `name`, whose text is `text`, and the gasho-hub it is read from.
@@ -2091,10 +2143,40 @@ mod window {
         assert!(cx.did_prompt_for_new_path());
     }
 
+    // 4rtofl/Gasho.Epic#1859: a gasho-hub that stands still holds none of the threads the app does all else on, neither as
+    // it is asked how large a file is, nor as the file is read or saved.
+    #[test]
+    fn a_file_that_waits_for_gasho_hub_does_not_hold_the_app_s_executor() {
+        let (let_go, go) = std::sync::mpsc::channel::<()>();
+        let hub = Server::start(move |_| {
+            // At most: an executor that is held is seen, and the test ends.
+            go.recv_timeout(Duration::from_secs(3)).ok();
+            reply(200, "PK")
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let answered = |cx: &mut VisualTestContext, requests: usize| {
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| asks_hub(root)), "still asked");
+            (0..requests).for_each(|_| let_go.send(()).unwrap());
+            redraw(&root, cx);
+        };
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        answered(cx, 2);
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        root.update(cx, |root, cx| root.open_viewed_file_elsewhere(cx));
+        answered(cx, 1);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(std::fs::read(&file).unwrap(), b"PK");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
-        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -2110,8 +2192,7 @@ mod window {
         assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
-        cx.simulate_new_path_selection(|_| Some(saved.clone()));
-        redraw(&root, cx);
+        save_to(&root, cx, saved.clone());
         let said = format!("保存しました: {}", saved.display());
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(said.as_str()));
@@ -2127,6 +2208,11 @@ mod window {
             root.open_viewed_file_elsewhere(cx);
             root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
         });
+        // The Viewer of a.zip, which `redraw` would wait for, is gone.
+        run_until(cx, |cx| {
+            cx.opened_path()
+                .is_some_and(|file| file.file_name().unwrap() == "a.zip")
+        });
         redraw(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2138,15 +2224,14 @@ mod window {
     // One hid the other, and what the conversation says of anything else took their place.
     #[test]
     fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
-        let hub = hub(&[("a.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-save");
         let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
-        redraw(&root, cx);
+        save_to(&root, cx, nowhere.join("a.zip"));
         let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
         let failed = outcome(error.expect("there is no such folder").to_string());
         assert!(drawn(cx, failed), "{failed}");
@@ -2182,10 +2267,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
         // Kept down, it is told of on X11 as pressed again.
@@ -2205,6 +2287,7 @@ mod window {
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "space");
+        hub_answered(&root, cx);
         settle(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2483,10 +2566,10 @@ mod window {
         let palette = |cx: &mut VisualTestContext| {
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
@@ -2503,9 +2586,8 @@ mod window {
 
         click(&root, cx, "file-viewer-text");
         palette(cx);
-        let focused = |root: &Root, window: &Window| text_focused(root.detail_ref().unwrap(), window);
         assert!(
-            cx.update(|window, cx| focused(root.read(cx), window)),
+            cx.update(|window, cx| text_focused(root.read(cx), window, cx)),
             "the text pressed"
         );
         cx.simulate_keystrokes("escape");
@@ -2528,7 +2610,7 @@ mod window {
         let beside = point(palette.left() - px(20.), palette.center().y);
         cx.simulate_click(beside, Modifiers::none());
         settle(&root, cx);
-        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
         assert_eq!(at(&root, cx), "viewer:close");
         let ringed = cx.update(|window, cx| {
             let focus = window.focused(cx).expect("the button has the focus");
@@ -3489,16 +3571,18 @@ mod window {
                 let detail = root.detail_ref().unwrap();
                 (
                     detail.attached.as_ref().map(|image| image.name.clone()),
-                    detail.media.len(),
+                    detail.media.asked().len(),
                 )
             })
         };
         click(&root, cx, "file-viewer-entry shot.png");
         assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
         assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(freed_since(), []);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert_eq!(freed_since().len(), 1);
         assert!(drawn(cx, "file-viewer-archive"), "the list is back");
 
         click(&root, cx, "file-viewer-entry notes.txt");
@@ -3600,10 +3684,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         click(&root, cx, "attachment-chip");
         assert_eq!(at(&root, cx), "the window's");
@@ -3883,12 +3964,12 @@ mod window {
                 let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
                 std::mem::replace(&mut viewer.stage, stage)
             });
-            redraw(&root, cx);
+            draw_as_it_is(&root, cx);
             before
         };
         let list = show(cx, Stage::Reading);
         assert!(!drawn(cx, "file-viewer-archive"));
-        press(&root, cx, row.center(), 1);
+        press_at(cx, row.center(), 1);
         show(cx, list);
         press(&root, cx, row.center(), 2);
         assert!(drawn(cx, "file-viewer-archive"));
@@ -3995,7 +4076,9 @@ mod window {
                 "{image}"
             );
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
-            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.detail_ref().unwrap().media.asked().len(), 0)
+            });
             click(&root, cx, "file-viewer-close");
         }
     }
@@ -4380,8 +4463,10 @@ mod window {
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
         // Once a mail is written in it, as a save leaves it, it can be opened.
         root.update(cx, |root, cx| {
-            root.files.file.as_mut().expect("a file").text = Some("From".into());
-            root.files.shown = Some(Shown::new("From"));
+            root.dock.update(cx, |dock, _| {
+                dock.files.file.as_mut().expect("a file").text = Some("From".into());
+                dock.files.shown = Some(Shown::new("From"));
+            });
             cx.notify();
         });
         redraw(&root, cx);
@@ -4627,7 +4712,7 @@ mod window {
         for wrap in [false, true] {
             let mut app = TestAppContext::single();
             let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
-            root.update(cx, |root, _| root.files.wrap = wrap);
+            root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = wrap));
             redraw(&root, cx);
             let (_, end) = list_scrolled(&root, cx);
             assert!(end > px(1000.), "{end:?}");
@@ -4749,6 +4834,42 @@ mod window {
         redraw(root, cx);
     }
 
+    #[test]
+    fn a_sheet_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (_, cx) = opened(&mut app, &hub, two_sheets);
+        let [row, a, b] = ["file-viewer-row 2", "file-viewer-column A", "file-viewer-column B"]
+            .map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(row < a && a < b, "{row:?} {a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_csv_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let (path, text) = fruit().into_iter().next().unwrap();
+        read_in_panel(&root, cx, path, &text);
+        let [name, count] = ["file-viewer-heading 品名", "file-viewer-heading 個数"]
+            .map(|heading| cx.debug_bounds(heading).unwrap().left());
+        assert!(name < count, "{name:?} {count:?}");
+    }
+
+    #[test]
+    fn a_sound_goes_from_left_to_right_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+        let [play, volume] = ["player-play", "player-volume"].map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(play < volume, "{play:?} {volume:?}");
+    }
+
     // Conditions 1 and 5 of #709. What is read of an xlsx and an xls is tried in `excel/tests.rs`.
     #[test]
     fn a_workbook_shows_its_first_sheet_and_the_one_whose_tab_is_pressed() {
@@ -4830,8 +4951,8 @@ mod window {
         // The keys go on from the cell picked, and the table scrolls to the one they come to.
         cx.simulate_keystrokes("pagedown pagedown down");
         redraw(&root, cx);
-        let row = 1 + root.update(cx, |root, _| {
-            root.viewed_table().expect("the table is read").place().0.0
+        let row = 1 + root.read_with(cx, |root, cx| {
+            root.viewed_table(cx).expect("the table is read").read(cx).place().0.0
         });
         assert!((20..200).contains(&row), "two pages down: {row}");
         for shown in ["cell", "picked"] {
@@ -4843,9 +4964,11 @@ mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
-        let place = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.viewed_table().unwrap().place().1);
+        let place = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
+        };
         let before = place(cx);
         assert!(before.y < px(-24. * 50_000.), "{before:?}");
         for _ in 0..40 {
@@ -5136,7 +5259,7 @@ mod window {
         let (root, cx) = opened(&mut app, &hub, two_sheets);
         click(&root, cx, "file-viewer-cell B2 ¥1,980");
         click_tab(&root, cx, false);
-        root.update(cx, |root, _| root.viewed_sheets().unwrap().let_go(0));
+        root.update(cx, |root, cx| root.viewed_sheets().unwrap().let_go(0, cx));
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-cell A1 second"), "not the one shown");
         READER.set(Some(|| sh("kill -SEGV $$")));
@@ -5186,6 +5309,586 @@ mod window {
         press_and_let_go(&root, cx, "home");
         settle(&root, cx);
         assert!(tabs(cx).left() >= px(0.), "{:?}", tabs(cx));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#731, whose values are tried in `csv/tests.rs` and `sort/tests.rs`.
+
+    const FRUIT: &str = "品名,個数\nりんご,10\nみかん,9\nなし,\nぶどう,1200\n";
+
+    /// [`FRUIT`] as a CSV and as a TSV.
+    fn fruit() -> [(&'static str, String); 2] {
+        [("a.csv", FRUIT.to_owned()), ("a.tsv", FRUIT.replace(',', "\t"))]
+    }
+
+    /// A process that answers what the app reads `text` into.
+    fn reads(read: fn(Vec<u8>, usize) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into(), 0)).unwrap());
+        command
+    }
+
+    /// The panel has read `text`, the text of the file at `path` opened in it.
+    fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(root, cx);
+    }
+
+    /// The numbers of the rows of [`FRUIT`] drawn, from the top one down.
+    fn rows_drawn(cx: &mut VisualTestContext) -> Vec<usize> {
+        let mut rows = Vec::new();
+        for (row, selector) in [
+            (1, "file-viewer-row 1"),
+            (2, "file-viewer-row 2"),
+            (3, "file-viewer-row 3"),
+            (4, "file-viewer-row 4"),
+            (5, "file-viewer-row 5"),
+        ] {
+            if let Some(at) = cx.debug_bounds(selector) {
+                rows.push((f32::from(at.top()), row));
+            }
+        }
+        rows.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    // Conditions 1 and 7. The text edited in the panel is tried in `files_panel.rs`.
+    #[test]
+    fn a_csv_in_the_file_panel_is_a_table_or_the_text_as_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            for part in [
+                "panel-file-view",
+                "file-viewer-heading 品名",
+                "file-viewer-heading 個数",
+                "file-viewer-cell B2 10",
+            ] {
+                assert!(drawn(cx, part), "{path}: {part}");
+            }
+            assert!(!drawn(cx, "panel-file-text"), "{path}");
+            click(&root, cx, "file-source-1");
+            assert!(drawn(cx, "panel-file-text"), "{path}");
+            assert!(!drawn(cx, "file-viewer-table"), "{path}");
+            click(&root, cx, "file-source-0");
+            assert!(drawn(cx, "file-viewer-table"), "{path}");
+        }
+        read_in_panel(&root, cx, "notes.txt", FRUIT);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no CSV");
+        assert!(!drawn(cx, "file-source-0"));
+        assert_eq!(hub.routes(), Vec::<String>::new(), "the panel has the text already");
+    }
+
+    // Condition 1, of a file of the conversation.
+    #[test]
+    fn a_csv_of_the_conversation_opens_as_a_table_or_its_text() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        attached(&root, cx, "a.csv");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "file-viewer-heading 個数"));
+        assert!(drawn(cx, "file-viewer-cell B5 1200"));
+        assert!(!drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "file-viewer-table"));
+        click(&root, cx, "file-source-0");
+        assert!(drawn(cx, "file-viewer-table"));
+        close(&root, cx);
+    }
+
+    // Conditions 3, 4 and 7.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_in_the_order_of_its_column() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [2, 3, 4, 5], "{path}: the first is the heading");
+            click(&root, cx, "file-viewer-cell B2 10");
+            for order in [[3, 2, 5, 4], [5, 2, 3, 4], [2, 3, 4, 5]] {
+                click(&root, cx, "file-viewer-heading 個数");
+                assert_eq!(rows_drawn(cx), order, "{path}");
+                // The cell picked goes with its row.
+                assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"), "{path}: {order:?}");
+            }
+            click(&root, cx, "file-viewer-heading 個数");
+            click(&root, cx, "file-viewer-cell A5 ぶどう");
+            assert!(drawn(cx, "file-viewer-picked 5 行め · 品名 ぶどう"), "{path}");
+            cx.simulate_keystrokes("ctrl-c");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                Some("ぶどう"),
+                "{path}"
+            );
+            // Read again as it was, it is left in the order it is in.
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [3, 2, 5, 4], "{path}");
+        }
+    }
+
+    /// A window with the message box, which the keys go back to from a part of the panel that does not keep them.
+    fn beside_the_box<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        READER.set(Some(no_text));
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        (root, cx)
+    }
+
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_cell_of_the_panel_over_the_conversation_pressed_after_a_key_has_the_table_not_ringed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let ringed = |cx: &mut VisualTestContext| {
+            assert_eq!(at(&root, cx), "files:table");
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the table has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        click(&root, cx, "file-viewer-cell B2 10");
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        assert!(ringed(cx), "moved in by a key");
+        click(&root, cx, "file-viewer-cell B2 10");
+        assert!(!ringed(cx), "pressed by the mouse");
+    }
+
+    // Condition 4, by the keys. Tab comes to one of the headings, that of the cell picked.
+    #[test]
+    fn a_heading_is_come_to_and_pressed_by_the_keys_alone() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for control in ["viewer:close", "viewer:table", "viewer:picked", "viewer:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(at(&root, cx), "viewer:heading", "the arrows go along the headings");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"));
+        for (key, order) in [("enter", [3, 2, 5, 4]), ("space", [5, 2, 3, 4])] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(rows_drawn(cx), order, "{key}");
+        }
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(at(&root, cx), "viewer:table", "the others go to the cells");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.); 2],
+            "nothing is under it in its box, as the tabs are under a sheet"
+        );
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:show-drawn");
+    }
+
+    // The window has the keys then, and no part of the Viewer.
+    #[test]
+    fn the_arrows_go_from_cell_to_cell_as_soon_as_the_mouse_opened_the_file() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        for (key, picked) in [
+            ("right", "file-viewer-picked 2 行め · 個数 10"),
+            ("down", "file-viewer-picked 3 行め · 品名 みかん"),
+        ] {
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, picked), "{key}");
+            assert_eq!(at(&root, cx), "viewer:table", "{key}");
+            close(&root, cx);
+        }
+    }
+
+    // Its bar keeps the press from it, and the Viewer took the focus off it before.
+    #[test]
+    fn the_keys_scroll_the_text_of_the_cell_whose_scrollbar_was_pressed() {
+        const LINES: &str = "品名,個数\n\"1\n2\n3\n4\n5\n6\",10\nみかん,9\n";
+        let hub = hub(&[("a.csv", LINES)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, LINES));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        for focused in ["viewer:picked", "viewer:table"] {
+            tab_until(&root, cx, |at| at == focused);
+            let thumb = thumbs_on("file-viewer-picked-text").expect("more lines than there is room for")[0];
+            cx.simulate_click(thumb.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:picked", "from {focused}");
+            press_and_let_go(&root, cx, "end");
+            assert_eq!((first - top(cx)).round(), 80., "from {focused}");
+            press_and_let_go(&root, cx, "home");
+            assert_eq!(top(cx), first, "from {focused}");
+        }
+    }
+
+    // The column may have been scrolled away since its cell was picked.
+    #[test]
+    fn the_heading_the_keys_come_to_is_scrolled_into_view() {
+        let row = |cell: &str| (0..60).map(|i| format!("{cell}{i}")).collect::<Vec<_>>().join(",");
+        let text = format!("{}\n{}\n", row("列"), row("値"));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &text);
+        click(&root, cx, "file-viewer-cell A2 値0");
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-cell A2 値0"));
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "files:heading");
+        assert!(drawn(cx, "file-viewer-cell A2 値0"));
+        let heading = cx.debug_bounds("file-viewer-heading 列0").unwrap();
+        assert!(heading.left() >= table.left(), "{heading:?} in {table:?}");
+    }
+
+    // The cell picked goes with its row as the rows are put in order, away from those in view.
+    #[test]
+    fn going_along_the_headings_leaves_the_rows_in_view_where_they_are() {
+        let rows: String = (1..=90).map(|i| format!("{i},{i}\n")).collect();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n{rows}"));
+        click(&root, cx, "file-viewer-cell A2 1");
+        for control in ["files:picked", "files:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-cell B91 90")
+            .expect("the largest is first");
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · b 1"));
+        assert_eq!(cx.debug_bounds("file-viewer-cell B91 90"), Some(first));
+        press_and_let_go(&root, cx, "up");
+        assert!(
+            drawn(cx, "file-viewer-cell B3 2"),
+            "to the cells, the one picked is in view"
+        );
+    }
+
+    // The rest of a file is in the value whose quote is not closed.
+    #[test]
+    fn a_very_long_value_is_shown_up_to_as_much_as_excel_has_in_a_cell_and_copied_whole() {
+        let long = "x".repeat(40_000);
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n\"{long}"));
+        let shown = format!("file-viewer-picked 2 行め · a {}…", &long[..32_767]);
+        assert!(drawn(cx, shown.leak()));
+        let cell = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(36.));
+        cx.simulate_click(cell, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(copied(cx), Some(long));
+    }
+
+    // A question answered in a form is a heading of the CSV of its answers.
+    #[test]
+    fn a_name_too_long_for_its_column_is_said_whole_by_its_tooltip() {
+        const QUESTION: &str = "今後取り上げてほしいことを、できるだけくわしく教えてください（いくつでも書けます）。";
+        let hub = hub(&[("a.csv", "a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let long = "と".repeat(2000);
+            reads(csv::read, &format!("{QUESTION},短い,{long}\n1,2\n"))
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for (name, said) in [(QUESTION, Some(QUESTION)), ("短い", None)] {
+            let heading = format!("file-viewer-heading {name}").leak();
+            let tip = tooltip::said_over(cx, heading).map(|(said, _)| said);
+            assert_eq!(tip.as_deref(), said, "{name}");
+        }
+        // As much of a very long one as there is room for in a window.
+        let heading = format!("file-viewer-heading {}", "と".repeat(2000)).leak();
+        let (tip, bounds) = tooltip::said_over(cx, heading).expect("it is cut in its column");
+        assert_eq!(tip, "と".repeat(1000) + "…");
+        assert!(bounds.size.height < px(480.), "{bounds:?}");
+    }
+
+    // The rest of the only row there is to see.
+    #[test]
+    fn a_csv_cut_in_a_row_says_that_the_row_has_more() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"table":{"headed":true,"rows":["\177n","\302\2001"],"widths":[390],"merged":[],'
+                printf '"cut":true,"cutInRow":true}}'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-cut 大きいので、2 行めの途中まで表示しています。"
+        ));
+    }
+
+    #[test]
+    fn the_cells_stay_where_they_are_as_one_under_a_name_of_many_lines_is_picked() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "a,\"質問\n複数可\n必須\n4\n5\"\n1,2\n");
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top();
+        let before = top(cx);
+        click(&root, cx, "file-viewer-cell B2 2");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 質問 複数可 必須 4 5 2"));
+        assert_eq!(top(cx), before);
+    }
+
+    // Tab leaves what was picked of the conversation picked, as a press in the table does not.
+    #[test]
+    fn a_cell_of_the_panel_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        let pick = |cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: word,
+                modifiers: Modifiers::none(),
+                click_count: 3,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        };
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+        tab_until(&root, cx, |at| at == "files:table");
+        assert_eq!(copied(cx).as_deref(), Some("りんご"));
+        // Pressed after the table, it is what is copied.
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+    }
+
+    /// A CSV of more rows than there is room for.
+    fn numbers() -> String {
+        let rows: String = (1..=90).map(|i| format!("{i}\n")).collect();
+        format!("n\n{rows}")
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_table_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        let tops = |cx: &mut VisualTestContext, row: &'static str| {
+            ["panel-file-view", row]
+                .map(|selector| f32::from(cx.debug_bounds(selector).expect("it is drawn").top()).round())
+        };
+        let wheel = |cx: &mut VisualTestContext, by: f32| {
+            let position = cx.debug_bounds("file-viewer-table").expect("it is drawn").center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+        };
+        let row = "file-viewer-row 6";
+        let [panel, at] = tops(cx, row);
+        wheel(cx, -48.);
+        assert_eq!(tops(cx, row), [panel, at - 48.], "the table alone");
+        wheel(cx, 48.);
+        assert_eq!(tops(cx, row), [panel, at]);
+        wheel(cx, -10_000.);
+        // The last row is still under the window.
+        assert_eq!(
+            tops(cx, "file-viewer-row 85")[0],
+            panel,
+            "the table alone up to its end"
+        );
+        wheel(cx, -100.);
+        assert!(tops(cx, "file-viewer-row 91")[0] < panel, "from its end on, the panel");
+    }
+
+    #[test]
+    fn the_cell_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-cell A2 1");
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        for _ in 0..40 {
+            press_and_let_go(&root, cx, "pagedown");
+        }
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx.debug_bounds("file-viewer-row 91").expect("the last row is drawn");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
+    }
+
+    // A program goes on writing it, or it is edited, while it is read in the panel.
+    #[test]
+    fn a_csv_read_again_with_more_in_it_is_in_the_order_and_at_the_cell_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-cell A89 88");
+        let position = cx.debug_bounds("file-viewer-table").unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top() + px(24.);
+        assert_eq!(cx.debug_bounds("file-viewer-cell A89 88").unwrap().top(), top(cx));
+
+        read_in_panel(&root, cx, "a.csv", &(numbers() + "91\n"));
+        assert!(drawn(cx, "file-viewer-picked 89 行め · n 88"));
+        assert_eq!(
+            cx.debug_bounds("file-viewer-cell A90 89").unwrap().top(),
+            top(cx),
+            "scrolled as far, with 91 and 90 above"
+        );
+        // Fewer rows and columns than before.
+        read_in_panel(&root, cx, "a.csv", "n\n1\n2\n");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · n 1"), "the last one shown");
+
+        // Another cell, as its row is gone, is read from its first line.
+        let long = "\"1\n2\n3\n4\n5\n6\"\n";
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}{long}"));
+        let second = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(60.));
+        cx.simulate_click(second, Modifiers::none());
+        redraw(&root, cx);
+        let text = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-picked-text").unwrap().top();
+        let first = text(cx);
+        let position = point(
+            cx.debug_bounds("file-viewer-table").unwrap().center().x,
+            first + px(20.),
+        );
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(text(cx), first - px(40.));
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}"));
+        assert_eq!(text(cx), first);
+
+        // Another file is as it is in itself.
+        read_in_panel(&root, cx, "b.csv", FRUIT);
+        assert_eq!(rows_drawn(cx), [2, 3, 4, 5]);
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 品名 りんご"));
+    }
+
+    // Conditions 3 and 5.
+    #[test]
+    fn of_a_long_csv_only_the_rows_near_those_in_view_are_drawn_under_its_heading() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"table\":{\"headed\":true,\"rows\":[\"\177n\""
+                    for (i = 1; i <= 100000; i++) printf ",\"\302\200%d\"", i
+                    printf "],\"widths\":[390],\"merged\":[],\"cut\":false}}"
+                }'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A101 100"));
+        let heading = cx.debug_bounds("file-viewer-heading n").unwrap();
+
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * 50_000.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A50002 50001"));
+        assert!(!drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A50102 50101"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n").unwrap(), heading, "it stays");
+
+        // From the largest, which are shown at once wherever the table was scrolled to.
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        let largest = cx.debug_bounds("file-viewer-cell A100001 100000").expect("it is first");
+        assert_eq!(largest.top(), heading.bottom());
+        assert!(!drawn(cx, "file-viewer-cell A99901 99900"));
+    }
+
+    // Past what is shown as a text, a CSV is a table alone, whatever was picked before.
+    #[test]
+    fn a_csv_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = Server::start(|_| reply(200, &"a,b\n".repeat(300_000)));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-table"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    #[test]
+    fn a_csv_of_a_heading_alone_shows_it_and_picks_nothing() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "品名,個数\n");
+        click(&root, cx, "file-viewer-heading 個数");
+        assert!(drawn(cx, "file-viewer-heading 品名"));
+        assert_eq!(rows_drawn(cx), Vec::<usize>::new());
+        assert!(!drawn(cx, "file-viewer-picked 2 行め · 品名 "));
     }
 
     #[test]
@@ -5357,10 +6060,12 @@ mod window {
 
         // It is a part of the conversation, which is drawn again only as what it is drawn from changes.
         let told = Rc::new(Cell::new(false));
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.clone());
+        let (transcript, pages) = root.read_with(cx, |root, _| (root.transcript_view.clone(), root.pages_view.clone()));
         cx.update(|_, cx| {
             let told = told.clone();
-            cx.observe(&conversation, move |_, _| told.set(true)).detach();
+            let told_pages = told.clone();
+            cx.observe(&transcript, move |_, _| told.set(true)).detach();
+            cx.observe(&pages, move |_, _| told_pages.set(true)).detach();
         });
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
@@ -5431,10 +6136,10 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = hub.url.clone();
             // On its pages, a question's card over the message box takes the keys.
             live.detail.as_mut().unwrap().transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
@@ -5612,7 +6317,9 @@ mod window {
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
         }
         let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| (root.files.source, root.files.wrap))
+            root.read_with(cx, |root, cx| {
+                (root.dock.read(cx).files.source, root.dock.read(cx).files.wrap)
+            })
         };
         let before = shown(&root, cx);
         assert!(!before.0, "its Markdown is drawn");
@@ -5757,7 +6464,7 @@ mod window {
                 "a key" => cx.simulate_keystrokes("down"),
                 // It changes what is in the field with no key told of.
                 "an IME" => cx.update(|window, cx| {
-                    let field = root.read(cx).inputs[INPUT].clone();
+                    let field = root.read(cx).message_box(cx);
                     field.update(cx, |field, cx| {
                         field.replace_text_in_range(None, "書きかけ", window, cx)
                     });
@@ -5765,7 +6472,7 @@ mod window {
                 "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
                 "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
                 "files over the window" => cx.simulate_event(over()),
-                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+                _ => root.update(cx, |root, cx| root.sidebar_view.as_mut(cx).filter_open = true),
             }
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "{to}");
@@ -5877,8 +6584,13 @@ mod window {
             // Asked for too, and not told of yet.
             root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
         });
-        redraw(&root, cx);
+        run_until(cx, |_| !hub.routes().is_empty());
         assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        // gasho-hub answers one at a time: what it was asked before this has its answer.
+        gasho_gpui::http::block_on(gasho_gpui::hub::shuts_out(&gasho_gpui::hub::agent(), &hub.url));
+        for _ in 0..3 {
+            draw_as_it_is(&root, cx);
+        }
         assert!(!drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }
@@ -5937,7 +6649,7 @@ mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });
@@ -6173,20 +6885,18 @@ mod window {
 
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             READER.set(Some(|| drawer("keys", 1, 0)));
             let text = format!("見て\n@{ATTACHED}a.PDF");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
             let mut app = TestAppContext::single();
             let (root, cx) = session(&mut app, true, entries, json!([]));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.connected.server = hub.url.clone();
+                root.connection.move_for_test(hub.url.clone());
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-zoom 100%"));
             assert_eq!(at(&root, cx), "viewer:close");
@@ -6303,7 +7013,7 @@ mod window {
                 cx.notify();
             }
 
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
@@ -6320,6 +7030,7 @@ mod window {
             cx.update(|window, _| window.activate_window());
             tab_until(&root, cx, |at| at == "files:panel-file-viewer");
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
@@ -6332,7 +7043,7 @@ mod window {
                 root.edit_panel_file(cx);
             });
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(root.read_with(cx, |root, cx| root.panel_file_input(cx).is_some()));
             assert!(!drawn(cx, "file-viewer"));
         }
 

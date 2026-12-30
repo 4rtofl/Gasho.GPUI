@@ -294,11 +294,8 @@ fn says(at: i64, now: i64, clock: Clock) -> String {
 impl Root {
     /// Changes the open dialog picking a time.
     pub(in crate::ui) fn schedule_pick(&mut self, change: impl FnOnce(&mut SchedulePick), cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen
-            && let Some(Dialog::Schedule(d)) = &mut live.dialog
-        {
+        if let Some(Dialog::Schedule(d)) = &mut self.overlay.as_mut(cx).dialog {
             change(d);
-            cx.notify();
         }
     }
 
@@ -308,7 +305,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
+        let Some(Dialog::Schedule(d)) = live.dialog(cx) else {
             return;
         };
         if !d.ready() {
@@ -316,7 +313,7 @@ impl Root {
         }
         let Some(id) = d.editing.clone() else {
             let at = d.at;
-            live.dialog = None;
+            live.drop_dialog(cx);
             if let Some(detail) = &mut live.detail {
                 detail.send_at = Some(at);
             }
@@ -331,15 +328,14 @@ impl Root {
             send_at: d.at,
         };
         let sent = live.send(&edit);
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
-            return;
-        };
-        match sent {
-            Ok(()) => {
-                d.busy = Some(request_id);
-                d.error = None;
+        if let Some(Dialog::Schedule(d)) = &mut live.overlay.as_mut(cx).dialog {
+            match sent {
+                Ok(()) => {
+                    d.busy = Some(request_id);
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e.to_string().into()),
             }
-            Err(e) => d.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -413,8 +409,8 @@ mod tests {
         assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
         cx.simulate_click(close.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        root.read_with(cx, |root, _| {
-            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        root.read_with(cx, |root, cx| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
         });
     }
 
