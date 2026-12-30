@@ -43,7 +43,9 @@ use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
 use gasho_gpui::reply_visual::cards::{Cut, cut};
 use gasho_gpui::state::{ReplyCard, TranscriptBlock, TranscriptEntry};
-use gpui::{Animation, AnyElement, Context, FontWeight, SharedString, canvas, div, prelude::*, px, relative};
+use gpui::{
+    Animation, AnyElement, Context, FontWeight, LayoutDirection, SharedString, canvas, div, prelude::*, px, relative,
+};
 
 use self::aside::Aside;
 use self::card::{Card, Key};
@@ -52,7 +54,8 @@ use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
 use super::icons::icon;
-use super::markdown_view::{Md, Reply};
+use super::markdown_view::{Md, Reply, spans_read_from};
+use super::reading;
 use super::reply_card::NotSent;
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
@@ -116,8 +119,13 @@ pub(super) fn reply_cards(md: &Md, reply: &Reply, key: &str, spans: &[Inline], p
     )
 }
 
+/// The `lines` beside a card, from the side they are read from, as a paragraph.
 fn line_of(md: &Md, key: &str, lines: &[Inline], path: &Path) -> AnyElement {
-    md.text(key, lines, &path.inside(key.to_owned(), Kind::Paragraph))
+    let drawn = md.text(key, lines, &path.inside(key.to_owned(), Kind::Paragraph));
+    match spans_read_from(lines) {
+        Some(LayoutDirection::LeftToRight) => reading::left_to_right(drawn),
+        _ => drawn,
+    }
 }
 
 fn card_of<'a>(entry: &'a TranscriptEntry, ticket: &str) -> Option<&'a ReplyCard> {
