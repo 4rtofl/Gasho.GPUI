@@ -12,7 +12,6 @@ use gasho_gpui::config::Config;
 use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
-use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -23,7 +22,6 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
-use super::super::conversation_pick::Path;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::{Files, encoding};
@@ -31,7 +29,7 @@ use super::super::fonts::{MonoText, mono_text};
 use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
-use super::super::markdown_view::{Md, Reply};
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pickers::Switch;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
@@ -419,16 +417,10 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, 
     Some(item_look::card(sidebar, settings, cx))
 }
 
-/// The paragraph `spans` of a reply, drawn as `key`, with the cards its tickets are the places of (g2rusl,
-/// 4rtofl/Gasho.Epic#1460); none where it has none…
-pub(in crate::ui) fn reply_cards(
-    md: &Md,
-    reply: &Reply,
-    key: &str,
-    spans: &[Inline],
-    path: &Path,
-) -> Option<AnyElement> {
-    g2rusl::reply_cards(md, reply, key, spans, path)
+/// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where
+/// it has none…
+pub(in crate::ui) fn reply_cards(md: &Md, reply: &Reply, paragraph: &Paragraph) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, paragraph)
 }
 
 /// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.

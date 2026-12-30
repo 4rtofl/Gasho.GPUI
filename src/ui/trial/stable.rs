@@ -12,7 +12,6 @@ use gasho_gpui::config::Config;
 use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
-use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
@@ -23,14 +22,13 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
-use super::super::conversation_pick::Path;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
-use super::super::markdown_view::{Md, Reply};
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pick_text::PickText;
 use super::super::pickers::Switch;
 use super::super::plus_menu::PlusItem;
@@ -366,7 +364,7 @@ pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<R
 }
 
 /// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
-pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _key: &str, _: &[Inline], _: &Path) -> Option<AnyElement> {
+pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _: &Paragraph) -> Option<AnyElement> {
     None
 }
 

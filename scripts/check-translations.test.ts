@@ -152,7 +152,7 @@ test("a file of translations that cannot be read fails, with its line", () => {
 test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/ui-kit/src/new.rs"]) {
+    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/protocol/src/new.rs", "crates/ui-kit/src/new.rs"]) {
       project.write(file, `fn save() {\n    button(${text})\n}\n`);
       only(project.problems(), `${file}:2`, "locales/ja/");
       project.write(file, "");
@@ -193,13 +193,19 @@ not_shown! {
     const WORDS: [&str; 2] = ["費用", "時間"];
 }
 const COLON: char = not_shown!('：');
+mod written_here {
+    #[cfg(test)]
+    mod tests;
+}
+#[cfg(test)]
+mod after;
 `,
   );
-  for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
+  for (const file of ["src/new/tests.rs", "src/new/written_here/tests.rs", "src/new/after.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:27");
+  only(project.problems(), "src/new.rs:33");
 });
 
 test("a text no screen asks for fails", () => {

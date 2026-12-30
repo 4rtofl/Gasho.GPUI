@@ -51,13 +51,13 @@ fn window(app: &mut TestAppContext, session: Value, paged: bool) -> (Entity<Root
             {"name": "review", "description": "差分を読む"}, {"name": "release", "description": "版を出す"}
         ]))
         .expect("skills");
-        detail.transcript.entries = serde_json::from_value(json!([
+        detail.transcript_mut().entries = serde_json::from_value(json!([
             {"uuid": "u0", "role": "user", "blocks": [{"type": "text", "text": "調べて"}]},
             {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": "段落。\n\n".repeat(60)}]}
         ]))
         .expect("entries");
         if paged {
-            detail.transcript.turns =
+            detail.transcript_mut().turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u0", "prompt": "調べて"}])).expect("turns");
         }
         root

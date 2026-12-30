@@ -24,8 +24,7 @@ use gpui::{
 };
 use web_time::Instant;
 
-use super::theme::alpha;
-use super::theme::{RADIUS_SM, RING};
+use crate::theme::{RADIUS_SM, RING, alpha};
 
 /// How wide the ring is, outside the border (`ring-2`).
 const RING_WIDTH: f32 = 2.;
@@ -44,20 +43,20 @@ impl Global for LastInput {}
 /// a field (as an IME does, with no key told of), or dropped something. What would open by itself knows by it whether
 /// they went on to something else.
 #[derive(Default)]
-pub(super) struct Acts(pub(super) usize);
+pub struct Acts(pub usize);
 
 impl Global for Acts {}
 
 /// The person did something in the window ([`Acts`]).
-pub(super) fn acted(cx: &mut App) {
+pub fn acted(cx: &mut App) {
     cx.default_global::<Acts>().0 += 1;
 }
 
 /// Whether a key held down comes again without being said to be (`is_held`), as under X11.
-pub(super) const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+pub const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
 /// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
 /// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
-pub(super) const GONE_AFTER: Duration = Duration::from_millis(30);
+pub const GONE_AFTER: Duration = Duration::from_millis(30);
 /// Sooner than this after it went down, X11 has no key come again. One let go of and down again by then was pressed
 /// twice, though the window is told of both at once, as after a frame that took long to draw.
 const REPEATS_FROM: Duration = Duration::from_millis(150);
@@ -80,23 +79,23 @@ impl Global for Down {}
 
 /// Whether the key the window is being told of was pressed before, and is only kept down.
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-pub(super) fn kept_down(cx: &App) -> bool {
+pub fn kept_down(cx: &App) -> bool {
     cx.try_global::<Down>().is_some_and(|down| down.kept)
 }
 
 /// The keys go to another window, which is told of the one down here as it is let go of.
-pub(super) fn keys_gone(cx: &mut App) {
+pub fn keys_gone(cx: &mut App) {
     cx.default_global::<Down>().key = None;
 }
 
 /// Whether a key was pressed in the window after any button of the pointer. [`by_keyboard`] does not tell: a layer that
 /// occludes the window may leave the rings as they were before a press in it ([`watch_pointer`]).
-pub(super) fn key_pressed_last(cx: &App) -> bool {
+pub fn key_pressed_last(cx: &App) -> bool {
     cx.try_global::<Down>().is_some_and(|down| down.last)
 }
 
 /// A button of the pointer is pressed, wherever in the window that is. The rings are left to [`watch_pointer`].
-pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
+pub fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
     let down = cx.default_global::<Down>();
     down.key = None;
     down.last = false;
@@ -108,7 +107,7 @@ pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
 /// first, which all it holds is in. It does not hear the mouse over what keeps it from what is under it (`occlude`).
-pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
+pub fn watch_input<E: InteractiveElement>(root: E) -> E {
     watch_pointer(root)
         .capture_key_down(|event, _, cx| {
             cx.set_global(LastInput::Keyboard);
@@ -152,7 +151,7 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 
 /// `layer`, keeping what the pointer presses in it, as [`watch_input`] does: a layer that occludes what is under it keeps
 /// the presses in it from the element the window draws first.
-pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
+pub fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
     layer.capture_any_mouse_down(|event, _, cx| {
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
@@ -162,7 +161,7 @@ pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
 /// there.
-pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
+pub fn moved_by_key(window: &mut Window, cx: &mut App) {
     if let Some(focus) = window.focused(cx) {
         egpui::focus::focus_from_key(&focus, window, cx);
     }
@@ -170,7 +169,7 @@ pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
 
 /// Moves the focus to the button `handle`, and tells egpui that a key moved it there where the last thing pressed was a
 /// key: egpui's buttons draw their ring only then, as this module's do.
-pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+pub fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
     if cx.try_global::<LastInput>() == Some(&LastInput::Keyboard) {
         egpui::focus::focus_from_key(handle, window, cx);
     } else {
@@ -179,12 +178,12 @@ pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx:
 }
 
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
-pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+pub fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && by_keyboard(cx)
 }
 
 /// Whether the last thing pressed was a key.
-pub(super) fn by_keyboard(cx: &App) -> bool {
+pub fn by_keyboard(cx: &App) -> bool {
     cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 
@@ -232,7 +231,7 @@ const CHECKBOX_OFFSET: f32 = 2.;
 /// one box cut where its lines break (`box-decoration-break: slice`): open at the end of a line it goes on from and at
 /// the start of the line it goes on to. Elsewhere (`outline`), Chromium's ring for an `<a>` with no ring of its own,
 /// right on its edge, around each line.
-pub(super) fn link_ring(lines: &[Bounds<Pixels>], outline: bool) -> Vec<PaintQuad> {
+pub fn link_ring(lines: &[Bounds<Pixels>], outline: bool) -> Vec<PaintQuad> {
     if outline {
         let color = alpha(RING(), 0x80).into();
         return (lines.iter())
@@ -278,9 +277,9 @@ pub(super) fn link_ring(lines: &[Bounds<Pixels>], outline: bool) -> Vec<PaintQua
 }
 
 /// Draws [`link_ring`].
-pub(super) fn paint_link_ring(lines: &[Bounds<Pixels>], outline: bool, window: &mut Window) {
+pub fn paint_link_ring(lines: &[Bounds<Pixels>], outline: bool, window: &mut Window) {
     let rings = link_ring(lines, outline);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(ring) = rings.last() {
         drawn::count(ring.border_color, outline);
     }
@@ -290,7 +289,7 @@ pub(super) fn paint_link_ring(lines: &[Bounds<Pixels>], outline: bool, window: &
 }
 
 /// A control with the ring around it while the keyboard brought it the focus ([`FocusRingExt::focus_ring`]).
-pub(super) struct Ringed<E> {
+pub struct Ringed<E> {
     element: Option<E>,
     focus: Option<FocusHandle>,
     color: Hsla,
@@ -303,7 +302,7 @@ pub(super) struct Ringed<E> {
 }
 
 /// gasho-web's `focus-visible:ring-2 focus-visible:ring-ring/50`.
-pub(super) trait FocusRingExt: Styled + IntoElement + Sized {
+pub trait FocusRingExt: Styled + IntoElement + Sized {
     /// The control with the ring around it while `focus` has the focus and the keyboard brought it there; with no
     /// `focus`, as it is.
     fn focus_ring(self, focus: Option<&FocusHandle>) -> Ringed<Self> {
@@ -322,32 +321,32 @@ impl<E: Styled + IntoElement> FocusRingExt for E {}
 
 impl<E> Ringed<E> {
     /// The ring in `color`, of a control that is not gasho-web's `ring-ring/50`.
-    pub(super) fn ring_color(mut self, color: impl Into<Hsla>) -> Self {
+    pub fn ring_color(mut self, color: impl Into<Hsla>) -> Self {
         self.color = color.into();
         self
     }
 
     /// Chromium's ring for the outline of a control the browser draws itself (a checkbox), in place of the ring.
-    pub(super) fn browser_outline(mut self) -> Self {
+    pub fn browser_outline(mut self) -> Self {
         self.outline = Some(CHECKBOX_OFFSET);
         self
     }
 
     /// The ring inside the control's edge (`focus-visible:ring-inset`).
-    pub(super) fn inset(mut self) -> Self {
+    pub fn inset(mut self) -> Self {
         self.inset = true;
         self
     }
 
     /// The ring of a control of egpui's inside, whose focus is its own: while the focus is anywhere in the element.
-    pub(super) fn around(mut self) -> Self {
+    pub fn around(mut self) -> Self {
         self.around = true;
         self
     }
 
     /// Chromium's ring for the outline of a `<button>` with no ring of its own (`outline: auto`, right on its edge),
     /// in place of the ring.
-    pub(super) fn button_outline(mut self) -> Self {
+    pub fn button_outline(mut self) -> Self {
         self.outline = Some(0.);
         self
     }
@@ -439,7 +438,7 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
             .to_pixels(window.rem_size())
             // Of a circle (`rounded_full`), as gpui draws the control itself: a quad with larger ones is not drawn.
             .clamp_radii_for_quad_size(bounds.size);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             drawn::count(self.color, self.outline.is_some());
             let rings = if let Some(offset) = self.outline {
                 browser_outline(bounds, radii, self.color, offset).to_vec()
@@ -450,7 +449,7 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
                 vec![(outer, corners, self.color)]
             };
             for (outer, corners, color) in rings {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 drawn::rounded(corners);
                 window.paint_quad(quad(
                     outer,
@@ -466,8 +465,8 @@ impl<E: Styled + IntoElement + 'static> Element for Ringed<E> {
 }
 
 /// How many rings were drawn, and in what color and how round the last: the tests' measure of them.
-#[cfg(test)]
-pub(super) mod drawn {
+#[cfg(any(test, feature = "test-support"))]
+pub mod drawn {
     use std::cell::Cell;
 
     use gpui::{Corners, Hsla, Pixels};
@@ -489,23 +488,20 @@ pub(super) mod drawn {
         CORNERS.set(Some(corners));
     }
 
-    pub(in crate::ui) fn last_corners() -> Option<Corners<Pixels>> {
+    pub fn last_corners() -> Option<Corners<Pixels>> {
         CORNERS.get()
     }
 
-    pub(in crate::ui) fn times() -> usize {
+    pub fn times() -> usize {
         TIMES.get()
     }
 
-    // Read by the home's tests, which run on Linux only.
-    #[cfg(target_os = "linux")]
-    pub(in crate::ui) fn last() -> Option<Hsla> {
+    pub fn last() -> Option<Hsla> {
         LAST.get()
     }
 
     /// Whether the last was Chromium's ring of a checkbox.
-    #[cfg(target_os = "linux")]
-    pub(in crate::ui) fn last_outline() -> bool {
+    pub fn last_outline() -> bool {
         OUTLINE.get()
     }
 }

@@ -51,7 +51,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
     let sent = root.update(cx, |root, cx| {
         // The conversation the card is in: the open one, or the one in the panel beside it.
         let Key { machine, session, .. } = &card.key;
-        let Some(at) = Conversation::find(root, |detail| detail.transcript.is_for(machine, session)) else {
+        let Some(at) = Conversation::find(root, |detail| detail.transcript().is_for(machine, session)) else {
             return false;
         };
         at.on(root, |root| root.regenerate(&sender, text.to_string(), cx));

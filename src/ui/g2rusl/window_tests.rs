@@ -586,7 +586,7 @@ fn paged<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mu
         ]),
     );
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("open").transcript;
+        let mut transcript = root.detail_mut().expect("open").transcript_mut();
         transcript.turns = serde_json::from_value(json!([
             {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
             {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
@@ -1806,7 +1806,7 @@ fn a_value_stays_with_its_reply_as_older_ones_are_read() {
     let (root, cx) = entries(&mut app, json!([asked(), reply("a1", CHOOSE)]));
     click(&root, cx, "g2-plan-2");
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("open").transcript;
+        let mut transcript = root.detail_mut().expect("open").transcript_mut();
         let older = serde_json::from_value::<Vec<gasho_gpui::state::TranscriptEntry>>(json!([
             {"uuid": "u0", "role": "user", "blocks": [{"type": "text", "text": "前"}]},
             reply("a0", CHOOSE)

@@ -347,12 +347,12 @@ fn an_image_of_a_reply_is_drawn_with_the_panel_closed() {
     let (root, cx, next) = window(&mut app);
     root.update(cx, |root, cx| {
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.loaded = true;
+        detail.transcript_mut().loaded = true;
         let reply = json!({
             "uuid": "r", "role": "assistant", "blocks": [{"type": "text", "text": "![図](./docs/a.png)"}]
         });
-        detail.transcript.entries = vec![serde_json::from_value(reply).expect("an entry")];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().entries = vec![serde_json::from_value(reply).expect("an entry")];
+        detail.transcript_mut().revision += 1;
         root.redraw_conversation(cx);
         cx.notify();
     });

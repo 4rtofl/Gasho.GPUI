@@ -501,8 +501,8 @@ impl Reactions {
 
     /// Whether `detail` is the conversation of `r`: its session, or the one `automation.chat` answered with.
     pub(super) fn shows(&self, r: &Listed<'_>, detail: &Detail) -> bool {
-        let session = &detail.transcript.session_id;
-        detail.transcript.machine == r.machine.id
+        let session = &detail.transcript().session_id;
+        detail.transcript().machine == r.machine.id
             && (self.chats.get(&r.key()) == Some(session) || r.chat_session().is_some_and(|s| s.session_id == *session))
     }
 
@@ -719,7 +719,7 @@ impl Root {
         }
         let open = self
             .detail_ref()
-            .is_some_and(|d| d.transcript.machine == machine && session.as_ref() == Some(&d.transcript.session_id));
+            .is_some_and(|d| d.transcript().machine == machine && session.as_ref() == Some(&d.transcript().session_id));
         match session {
             Some(_) if open => self.show_asked_post(cx),
             // Its session is there, or was just had: it opens, and shows once it is listed.
@@ -765,7 +765,7 @@ impl Root {
         let open = live
             .open_reaction()
             .is_some_and(|(m, a)| self::key(&m.id, &a.id) == *key);
-        let read = (live.detail.as_ref()).is_some_and(|d| d.transcript.turns.is_some());
+        let read = (live.detail.as_ref()).is_some_and(|d| d.transcript().turns.is_some());
         if !open || !read {
             return;
         }

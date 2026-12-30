@@ -392,7 +392,10 @@ impl Root {
                         request_id,
                         asked: Asked::Create { text: text.to_owned() },
                     });
-                    let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+                    let key = (
+                        detail.transcript().machine.clone(),
+                        detail.transcript().session_id.clone(),
+                    );
                     self.composer.update(cx, |composer, _| composer.remember(key, text));
                 }
                 Err(e) => detail.error = Some(e),

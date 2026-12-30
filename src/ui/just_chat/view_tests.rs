@@ -84,8 +84,8 @@ fn chats(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.chat_sync(cx);
         let detail = root.detail_mut().expect("the chat's session is open");
-        detail.loading = None;
-        detail.transcript.loaded = true;
+        detail.set_idle();
+        detail.transcript_mut().loaded = true;
     });
     listen(&root, cx);
     cx.update(|window, _| window.activate_window());
