@@ -9,7 +9,7 @@
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
-use crate::ui::theme::{DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, alpha, rgb, soft};
+use crate::ui::theme::{DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, rgb, soft};
 use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -28,17 +28,21 @@ use gasho_gpui::state::{
 use gasho_gpui::usage::{now_ms, relative_time};
 use gasho_gpui::worktree::{self, Renamed, basename, is_inside, remove_problem, rename_by_replacing, shown_status};
 use gasho_gpui_ui_kit::confirm::Confirmed;
+use gasho_gpui_ui_kit::modal;
+pub(super) use gasho_gpui_ui_kit::modal::BACKDROP;
+use gasho_gpui_ui_kit::tab_stops::next_stop;
+pub(super) use gasho_gpui_ui_kit::theme::{large_button as primary, outline_button as secondary};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent,
-    MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Task, Window,
-    anchored, deferred, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent, MouseMoveEvent,
+    Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Task, Window, anchored, deferred, div,
+    prelude::*, px,
 };
 
-use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
 use super::devices::{self, DeviceDialog, DeviceRevoke};
 use super::enter;
-use super::focus_ring::{self, FocusRingExt, Ringed};
+use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::{Placeholder, TextInput};
@@ -696,20 +700,6 @@ fn search_menu(list: &Entity<Combobox>, cx: &App) -> impl IntoElement + use<> {
         .child(touch::menu::field(id, over, focus, offers))
 }
 
-/// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
-/// from none, the first one (Shift+Tab: the last). `None` when none can be used.
-pub(super) fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Option<usize> {
-    let len = usable.len();
-    let mut i = at.unwrap_or(if back { 0 } else { len.checked_sub(1)? });
-    for _ in 0..len {
-        i = if back { (i + len - 1) % len } else { (i + 1) % len };
-        if usable[i] {
-            return Some(i);
-        }
-    }
-    None
-}
-
 /// The repositories of the folders Claude Code trusts on `m` that are offered to register: those not registered yet.
 pub(super) fn offered_repos(m: &MachineInfo) -> Vec<&FolderRepo> {
     let mut offered: Vec<&FolderRepo> = m
@@ -1039,75 +1029,8 @@ fn under_label(label: gpui::Div) -> gpui::Div {
         .child(label.tw_text_xs().text_color(MUTED_FG()))
 }
 
-/// A dialog of its own: the window dimmed under it, a press there closing it (unless something waits for its answer, which
-/// [`Root::close_modal`] tells), coming in as gasho-web's do ([`enter`]) each time it opens. `scroll` follows the scrolling
-/// of its panel. Drawn at `priority` among what is deferred.
-pub fn modal_at(
-    id: &'static str,
-    width: f32,
-    panel: impl IntoElement,
-    scroll: Option<&ScrollHandle>,
-    priority: usize,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let overlay = div()
-        .id(SharedString::from(format!("{id}-overlay")))
-        .occlude()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_4()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                if !super::info_tip::pressed_away(cx) {
-                    this.close_modal(cx);
-                }
-            }),
-        )
-        .child(enter::panel(
-            SharedString::from(format!("{id}-enter")),
-            div().w(px(width)).max_w_full().max_h_full().flex().flex_col(),
-            div()
-                .rounded(px(RADIUS_2XL))
-                .border_1()
-                .border_color(border())
-                .bg(SURFACE())
-                .shadow(TwShadow::Xl2.layers()),
-            focus_ring::watch_pointer(div())
-                .id(id)
-                .debug_selector(move || format!("{id}-dialog"))
-                .occlude()
-                .min_h_0()
-                .scroll_down()
-                .when_some(scroll, |b, scroll| b.track_scroll(scroll))
-                .p_5()
-                // The face draws the border: this keeps its place.
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .text_color(FOREGROUND())
-                .tw_text_sm()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(panel)
-                .scrollbars()
-                .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
-                .when_some(scroll, |b, scroll| b.handle(scroll)),
-        ));
-    deferred(enter::backdrop(
-        SharedString::from(format!("{id}-backdrop")),
-        touch::to_edges(overlay, px(16.)),
-        rgba(BACKDROP),
-    ))
-    .with_priority(priority)
-    .into_any_element()
-}
-
 /// Where a dialog is drawn among what is deferred: over the popovers (1), under the menus (3) and the palette (4).
-pub(super) const MODAL_PRIORITY: usize = 2;
+pub(super) const MODAL_PRIORITY: usize = modal::PRIORITY;
 
 /// Where a plugin's detail (its dialog, or its sheet) is drawn among what is deferred: with the popovers (1), not
 /// over them as the other dialogs are. Its 「外す」 is in the menu of egpui's split button, which draws it at 1 and
@@ -1126,11 +1049,6 @@ pub(super) const DIALOG_TIP: f32 = 300.;
 
 /// Where a menu is drawn, and the list of a [`select`](super::select): over the dialogs, as one can be opened in them.
 pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
-
-/// The black at 50% a dialog or a palette dims the window with (`bg-black/50`, `DIALOG_OVERLAY`). gasho-web's also
-/// blurs what is under it by 2px (`backdrop-blur-[2px]`), which GPUI 0.3.0 cannot: its renderer draws each thing
-/// over what is drawn and never reads that back (it blurs only shadows).
-pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
 const FOCUS_RING: Shade = SKY_400;
@@ -1220,28 +1138,18 @@ fn press_on<V: 'static, E: StatefulInteractiveElement + Styled + IntoElement>(
     cx: &Context<V>,
     press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> E {
-    let press = Rc::new(press);
-    let by_key = press.clone();
-    el.when_some(focus, |b, focus| {
-        b.track_focus(&focus.handle).track_scroll(&focus.layout)
-    })
-    .when(enabled, |b| {
-        // Enter and Space press it as they go down: the click gpui sends as they are let go does not press it again.
-        b.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.is_keyboard() {
-                press(this, window, cx);
-            }
-        }))
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            if !event.is_held
-                && !event.keystroke.modifiers.modified()
-                && matches!(event.keystroke.key.as_str(), "enter" | "space")
-            {
-                by_key(this, window, cx);
-                cx.stop_propagation();
-            }
-        }))
-    })
+    let el = el.when_some(focus, |b, focus| b.track_scroll(&focus.layout));
+    let this = cx.weak_entity();
+    let press = move |window: &mut Window, cx: &mut App| {
+        // Pressed, it is drawn, and so is there.
+        let _ = this.update(cx, |this, cx| press(this, window, cx));
+    };
+    match focus {
+        Some(focus) if enabled => tab_stops::presses(el, &focus.handle, tab_stops::BUTTON_KEYS, press),
+        Some(focus) => el.track_focus(&focus.handle),
+        None if enabled => el.on_click(move |_, window, cx| press(window, cx)),
+        None => el,
+    }
 }
 
 /// What a dialog is, and the 「i」 that says more of it where there is more to say.
@@ -1290,47 +1198,6 @@ fn title(
             cx,
             |this, _, cx| this.close_modal(cx),
         ))
-}
-
-pub(super) fn secondary(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    // Not on `quiet_button`, which has its own hover colors.
-    let id = id.into();
-    div()
-        .debug_selector(|| id.to_string())
-        .id(id)
-        .h(px(36.))
-        .px(px(14.))
-        .flex()
-        .flex_none()
-        .whitespace_nowrap()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(border())
-        .tw_text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(FOREGROUND())
-        .child(label.into())
-        .when(!enabled, |b| b.opacity(0.5))
-        .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(
-            alpha(HIGHLIGHT(), 0),
-            alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 }),
-        ))
-}
-
-pub(super) fn primary(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Hovered<gpui::Stateful<gpui::Div>> {
-    button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
@@ -4354,7 +4221,7 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{menu_step, next_stop};
+    use super::menu_step;
 
     // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
     #[test]
@@ -4388,25 +4255,6 @@ mod tests {
         assert_eq!(menu_step(&usable, Some(2), "home"), Some(0));
         assert_eq!(menu_step(&usable, None, "end"), Some(2));
         assert_eq!(menu_step(&[false, false], None, "down"), None);
-    }
-
-    #[test]
-    fn tab_goes_round_the_ends_past_what_cannot_be_used() {
-        let usable = [true, false, true, true, false];
-        assert_eq!(next_stop(&usable, Some(0), false), Some(2));
-        assert_eq!(next_stop(&usable, Some(3), false), Some(0));
-        assert_eq!(next_stop(&usable, Some(0), true), Some(3));
-        assert_eq!(next_stop(&usable, Some(2), true), Some(0));
-        // From one that can no longer be used, on to the next that can.
-        assert_eq!(next_stop(&usable, Some(1), false), Some(2));
-        assert_eq!(next_stop(&usable, Some(4), true), Some(3));
-        // With the focus outside, Tab goes to the first, Shift+Tab to the last.
-        assert_eq!(next_stop(&usable, None, false), Some(0));
-        assert_eq!(next_stop(&usable, None, true), Some(3));
-        // Alone, it stays.
-        assert_eq!(next_stop(&[true], Some(0), false), Some(0));
-        assert_eq!(next_stop(&[false, false], None, false), None);
-        assert_eq!(next_stop(&[], None, true), None);
     }
 
     #[test]
