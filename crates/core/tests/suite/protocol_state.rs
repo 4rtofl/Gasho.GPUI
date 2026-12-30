@@ -270,8 +270,8 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "canReactions": true, "automations": [{"id": "a", "name": "n", "trigger": {"type": "schedule",
             "cron": "0 9 * * *"}, "folder": {"type": "worktree"}, "prompt": "p", "enabled": true,
             "createdAt": 1, "activeSince": 1}], "canScheduleMessages": true, "canReadGitHubRefs": true,
-            "canLaunchTables": true, "canReadFileEncodings": true, "canLaunchOrchestration": true,
-            "canLaunchAgentModel": true, "scheduledMessages": [{"id": "id", "sessionId": "sessionId",
+            "canLaunchTables": true, "canLaunchG2rusl": true, "canReadFileEncodings": true,
+            "canLaunchOrchestration": true, "canLaunchAgentModel": true, "scheduledMessages": [{"id": "id", "sessionId": "sessionId",
             "text": "text", "sendAt": 1.5, "state": "state"}]}"#,
         ["id name connected", "sessions", ""],
     );
@@ -605,9 +605,10 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "draft": true, "author": {"login": "login"}, "createdAt": "createdAt", "closedAt": "closedAt",
             "mergedAt": "mergedAt", "labels": ["labels"], "comments": 7, "subIssues": {"completed": 7},
             "additions": 7, "deletions": 7, "changedFiles": 7, "headRefName": "headRefName",
-            "baseRefName": "baseRefName"}"#,
+            "baseRefName": "baseRefName", "checks": {"state": "pending"}}"#,
         ["kind title state createdAt", "url", "url"],
     );
+    reads::<GitHubChecks>(r#"{"state": "pending", "done": 7, "total": 7}"#, ["state", "", ""]);
     reads::<GitHubSubIssues>(r#"{"completed": 7, "total": 7}"#, ["", "completed total", ""]);
     reads::<GitHubRefAuthor>(
         r#"{"login": "login", "avatarUrl": "avatarUrl", "bot": true}"#,
@@ -624,7 +625,14 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "lastActivityAt": 1.5}"#,
         ["sessionId", "cwd lastActivityAt", "cwd"],
     );
-    reads::<TranscriptBlock>(r#"{"type": "text", "text": "text"}"#, ["type text", "", ""]);
+    reads::<TranscriptBlock>(
+        r#"{"type": "text", "text": "text", "cards": [{"ticket": "ticket", "source": "source"}]}"#,
+        ["type text", "", ""],
+    );
+    reads::<ReplyCard>(
+        r#"{"ticket": "ticket", "source": "source", "words": "words"}"#,
+        ["ticket source", "", "words"],
+    );
     reads::<TranscriptBlock>(
         r#"{"type": "tool_use", "id": "id", "name": "name", "input": "input", "summary": "summary",
             "sent": {"files": [{"path": "path"}]}}"#,
@@ -1259,12 +1267,13 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             profile: Some(SessionProfile::Chat),
             account: Some("account".into()),
             tables: true,
+            g2rusl: true,
             orchestration: true,
         },
         concat!(
             r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd","name":"name","#,
             r#""agent":"agent","trust":true,"model":"model","effort":"effort","profile":"chat","#,
-            r#""account":"account","tables":true,"orchestration":true}"#
+            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true}"#
         ),
     );
     sends(
@@ -1280,6 +1289,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             profile: None,
             account: None,
             tables: false,
+            g2rusl: false,
             orchestration: false,
         },
         r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd"}"#,

@@ -54,6 +54,7 @@ mod protocol_plugin;
 mod protocol_state;
 mod question;
 mod reply_visual;
+mod reply_visual_cards;
 mod reply_visual_check;
 mod same_answers;
 mod selectable_list;

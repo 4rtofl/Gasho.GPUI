@@ -28,8 +28,10 @@ use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pick_text::PickText;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
 use super::super::tab_stops::{KeyedExt, act};
@@ -358,6 +360,21 @@ pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
+pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _: &Paragraph) -> Option<AnyElement> {
+    None
+}
+
+/// …and no message is a card's.
+pub(in crate::ui) fn card_answered(
+    _: &mut Root,
+    _session: &(String, String),
+    _card: &str,
+    _error: Option<&NotSent>,
+    _: &mut Context<Root>,
+) {
 }
 
 /// The launch form offers no orchestration, whatever the working server takes (no orchestration)…

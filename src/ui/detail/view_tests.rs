@@ -16,7 +16,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::super::parts::{drawn, window_for_test};
-use super::super::tab_stops::session_tests::round_from_the_box;
+use super::super::tab_stops::session_tests::{at as focused, round_from_the_box, tab};
 use super::super::tests::{hub_event, root_for_test};
 use super::super::{Detail, INPUT, PAGE_QUERY, Popover, Root, Route, Screen, anim};
 
@@ -410,16 +410,25 @@ fn tab_goes_by_the_bar_over_the_page_to_the_tabs_the_header_and_the_conversation
         parts.dedup();
         parts
     };
-    let wide = parts(&round_from_the_box(&root, cx, false));
+    let mut wide = parts(&round_from_the_box(&root, cx, false));
+    // The last control of the conversation, brought out from under the message box, leaves it by its end: whether the
+    // button to the latest is there is up to what is under that control. Its place is seen from the start below.
+    if wide.last().is_some_and(|part| part == "over") {
+        wide.pop();
+    }
+    detail(&root, cx, |d| d.scroll.set_offset(point(px(0.), px(0.))));
+    settle(&root, cx);
+    tab(&root, cx, true);
+    assert_eq!(focused(&root, cx), "over:to-latest");
+    tab(&root, cx, true);
+    let before = focused(&root, cx);
+    assert!(before.starts_with("session:"), "{before}");
     cx.simulate_resize(size(px(600.), px(900.)));
     // From its end, where the button to the latest is no stop: how near it the round above left it differs by the build.
     act(&root, cx, |root, _, cx| root.scroll_to_latest(cx));
     settle(&root, cx);
     let narrow = parts(&round_from_the_box(&root, cx, false));
-    assert_eq!(
-        wide,
-        ["toolbar", "sidebar", "tabs:tab", "tabs:tabs-header", "session", "over"]
-    );
+    assert_eq!(wide, ["toolbar", "sidebar", "tabs:tab", "tabs:tabs-header", "session"]);
     assert_eq!(
         narrow,
         [
