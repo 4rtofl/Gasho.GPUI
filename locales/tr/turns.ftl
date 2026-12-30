@@ -106,7 +106,6 @@ turns-reply-not-regenerated = Yanıt yeniden oluşturulamadı: { $error }
 turns-reply-not-sent = İstem gönderilemedi.
 turns-reply-maybe-sent = İstem gönderilmemiş olabilir. Konuşmada yoksa yeniden deneyin.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP, hesap ayarlarında etkin
 turns-cvp-on = CVP etkin
 
 ## What the agent does while it works

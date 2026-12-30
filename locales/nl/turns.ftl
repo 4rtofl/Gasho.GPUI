@@ -121,7 +121,6 @@ turns-reply-not-regenerated = Kon het antwoord niet opnieuw genereren: { $error 
 turns-reply-not-sent = Kon de prompt niet versturen.
 turns-reply-maybe-sent = De prompt is misschien niet verstuurd. Probeer het opnieuw als die niet in het gesprek staat.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP is ingeschakeld in de instellingen van het account
 turns-cvp-on = CVP is ingeschakeld
 
 ## What the agent does while it works

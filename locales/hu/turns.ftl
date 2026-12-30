@@ -106,7 +106,6 @@ turns-reply-not-regenerated = Nem sikerült újragenerálni a választ: { $error
 turns-reply-not-sent = Nem sikerült elküldeni az utasítást.
 turns-reply-maybe-sent = Lehet, hogy az utasítás nem ment el. Ha nincs a beszélgetésben, próbálja újra.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = A CVP a fiók beállításaiban van bekapcsolva
 turns-cvp-on = CVP bekapcsolva
 
 ## What the agent does while it works

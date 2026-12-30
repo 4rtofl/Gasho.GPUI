@@ -7,9 +7,10 @@
 //! is over it, or the drawer is open (gasho-web's `holdList`).
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
+use gasho_gpui::sidebar_ui_state::{Dragged, HeldList};
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row};
@@ -18,7 +19,7 @@ use gpui::{App, Context, KeyDownEvent, Pixels, Point, Window};
 use super::super::key_bindings::KeyBindings;
 use super::super::sortable::{Dropped, moved, previewed};
 use super::super::{Placing, Refused, Root, Screen, trial};
-use super::List;
+use super::{List, SidebarView};
 
 /// A list of the sidebar whose items are dragged into another order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,15 +56,6 @@ fn heading_of(id: &str) -> Option<&str> {
 
 /// Saved orders of the rows of at most this many categories of a grouping: those of categories gone go first.
 const MAX_SAVED_CATEGORIES: usize = 100;
-
-/// The list as it showed when it was held: it stays so until it is let go.
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::ui) struct Held {
-    /// The keys of all the worktrees, ungrouped, in the order they showed.
-    pub(in crate::ui) order: Vec<String>,
-    /// The categories of the grouping shown, with their worktrees.
-    pub(in crate::ui) categories: Option<(Grouping, Vec<grouping::Held>)>,
-}
 
 /// `rows` in blocks: each row at the top with those nested under it, which are dragged with it.
 fn blocks(rows: &[Row]) -> Vec<&[Row]> {
@@ -309,6 +301,17 @@ fn move_held(held: &mut [grouping::Held], key: &str, to: &str, index: usize) {
     if let Some(category) = held.iter_mut().find(|c| c.id == to) {
         let at = index.min(category.keys.len());
         category.keys.insert(at, key.to_owned());
+    }
+}
+
+impl SidebarView {
+    /// The orders the list was dragged into.
+    pub(in crate::ui) fn dragged(&self) -> Dragged<'_> {
+        Dragged {
+            worktrees: &self.order,
+            categories: &self.group_order,
+            rows: &self.row_order,
+        }
     }
 }
 
@@ -625,54 +628,11 @@ impl Root {
         self.update_sidebar(cx, |sidebar| sidebar.held = held);
     }
 
-    fn held_now(&self, cx: &App) -> Option<Held> {
+    fn held_now(&self, cx: &App) -> Option<HeldList> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let order = self.arranged(live, cx).into_iter().map(|e| e.key).collect();
-        let grouping = self.shown_grouping(live, cx);
-        let categories = (grouping != Grouping::Flat).then(|| {
-            // Every row, those of folded categories and parents too, for when they unfold.
-            let entries = self.sidebar_entries(live, &self.narrowed(live, cx), cx);
-            let groups = grouping::groups(
-                grouping,
-                &entries,
-                live.machines.list.len() > 1,
-                &[],
-                &HashSet::new(),
-                None,
-                self.order_of(live, grouping, None, cx),
-            );
-            let held = groups
-                .into_iter()
-                .map(|g| grouping::Held {
-                    id: g.id,
-                    keys: g.rows.iter().map(|r| entries[r.index].key.clone()).collect(),
-                })
-                .collect();
-            (grouping, held)
-        });
-        Some(Held { order, categories })
-    }
-
-    /// Whether the order shown is one dragged into: 「最後に使った順に戻す」 then shows.
-    pub(in crate::ui) fn has_order(&self, grouping: Grouping, cx: &App) -> bool {
-        match grouping {
-            Grouping::Flat => !self.sidebar_view.read(cx).order.is_empty(),
-            grouping => {
-                self.sidebar_view
-                    .read(cx)
-                    .group_order
-                    .get(&grouping)
-                    .is_some_and(|o| !o.is_empty())
-                    || self
-                        .sidebar_view
-                        .read(cx)
-                        .row_order
-                        .get(&grouping)
-                        .is_some_and(|o| !o.is_empty())
-            }
-        }
+        Some(self.sidebar_input(live, cx).hold())
     }
 
     /// 「最後に使った順に戻す」: the orders dragged into of the grouping shown go; the folded categories stay. Held, the

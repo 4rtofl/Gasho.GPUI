@@ -239,9 +239,6 @@ dialogs-menu-account-add = הוספה ל-{ $server }
 dialogs-menu-account-add-old = יש לעדכן את gasho-daemon כדי להשתמש בזה
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = הגדרה כברירת המחדל של { $provider }
-# Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = מצב CVP פעיל
-dialogs-menu-account-cvp-note = הצגת "CVP" ליד שם המודל בסשנים של Opus, Sonnet ו-Mythos
 # Of an API connection.
 dialogs-menu-account-remove = הסרה…
 dialogs-menu-account-logout = התנתקות…

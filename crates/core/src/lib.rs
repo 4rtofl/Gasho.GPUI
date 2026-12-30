@@ -39,6 +39,7 @@ pub mod file_text;
 pub mod folders;
 pub mod github_refs;
 pub mod graph_layout;
+pub mod home_ui_state;
 pub mod http;
 pub mod hub;
 pub mod i18n;
@@ -83,6 +84,7 @@ pub mod session;
 #[cfg(feature = "canary")]
 pub mod session_list;
 pub mod sidebar_items;
+pub mod sidebar_ui_state;
 pub mod slash;
 pub mod state;
 pub mod store;
