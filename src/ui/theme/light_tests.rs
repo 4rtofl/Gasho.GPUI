@@ -39,6 +39,33 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// WCAG 2.1's 4.5:1 for text in Tokyo Night (4rtofl/Gasho.GPUI#1086): foreground and muted-foreground on the
+/// grounds of the screens, cards and sidebar, and primary-foreground on primary.
+#[test]
+fn tokyo_night_s_text_stands_out_from_its_ground() {
+    set(&builtin::BuiltinTheme::TokyoNight.values());
+    let read = |name: &str, text: Rgba, ground: Rgba| {
+        let ratio = contrast(drawn_on(ground, text), ground);
+        assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
+    };
+    let grounds = [BACKGROUND(), CARD(), SURFACE(), SURFACE_RAISED(), SIDEBAR_BG()];
+    for ground in grounds {
+        for (name, text) in [
+            ("foreground", FOREGROUND()),
+            ("muted-foreground", MUTED_FG()),
+            ("destructive", DESTRUCTIVE()),
+            ("neutral-300", NEUTRAL_300()),
+            ("neutral-400", NEUTRAL_400()),
+            ("neutral-500", SUBTLE_FG()),
+        ] {
+            read(name, text, ground);
+        }
+    }
+    read("foreground", FOREGROUND(), SECONDARY());
+    read("muted-foreground", MUTED_FG(), SECONDARY());
+    read("primary-foreground", PRIMARY_FG(), PRIMARY());
+}
+
 /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3), on the grounds a screen, a card and the sidebar have,
 /// and a state's on the ground of its mark.
 #[test]
