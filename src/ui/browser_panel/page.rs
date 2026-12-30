@@ -182,6 +182,12 @@ impl Browser {
         self.page_focused(window) && (self.root).read_with(cx, |root, cx| !root.covered(cx)).unwrap_or(false)
     }
 
+    /// Whether what is typed as text is not for the page: something is open over it, which may leave it the focus. What
+    /// an IME was composing in the page before is still ended there.
+    fn takes_no_text(&self, cx: &App) -> bool {
+        self.composing().is_none() && (self.root).read_with(cx, |root, cx| root.covered(cx)).unwrap_or(true)
+    }
+
     /// Does `input` in the page of the tab shown.
     fn page_input(&mut self, input: Input, cx: &mut Context<Self>) {
         let Some(open) = self.open_mut().filter(|open| open.page().is_some()) else {
@@ -551,7 +557,9 @@ impl EntityInputHandler for Browser {
     }
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
-        self.page_text(text.to_owned(), cx);
+        if !self.takes_no_text(cx) {
+            self.page_text(text.to_owned(), cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -562,7 +570,9 @@ impl EntityInputHandler for Browser {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.page_compose(text, selected, cx);
+        if !self.takes_no_text(cx) {
+            self.page_compose(text, selected, cx);
+        }
     }
 
     fn bounds_for_range(
