@@ -2997,7 +2997,7 @@ mod tests {
             }]))
             .unwrap();
             if paged {
-                let transcript = live.detail.as_mut().unwrap().transcript_mut();
+                let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.start = 100;
                 transcript.entries = serde_json::from_value(json!(

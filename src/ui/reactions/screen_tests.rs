@@ -1327,7 +1327,7 @@ fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut T
         let mut asked = turn(0, T - HOUR);
         asked.title = Some(serde_json::from_value(json!({"text": "どちらにしますか", "state": "ask"})).unwrap());
         // Their entries read: the page of what asked has its card.
-        let transcript = live.detail.as_mut().expect("the conversation is open").transcript_mut();
+        let mut transcript = live.detail.as_mut().expect("the conversation is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!(
             (0..6)
@@ -1494,7 +1494,7 @@ fn c1_turns_come(root: &Entity<Root>, cx: &mut VisualTestContext) {
         "entries": [], "turns": [turn(0, T - HOUR), turn(4, T + HOUR)]});
     root.update(cx, |root, cx| {
         assert!(
-            root.detail_ref().is_some_and(|d| d.loading.is_some()),
+            root.detail_ref().is_some_and(|d| d.awaited().is_some()),
             "c1 is asked for"
         );
         root.ws_event(hub_event(page), cx);
@@ -1771,7 +1771,7 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
     root.update(cx, |root, _| {
         let detail = live(root).detail.as_mut().expect("the conversation is open");
         // Its turns asked for, and none told: the conversation shown whole.
-        detail.transcript_error = None;
+        detail.set_idle();
         detail.transcript_mut().loaded = true;
         detail.transcript_mut().asked_turns = true;
         detail.transcript_mut().entries = serde_json::from_value(json!([

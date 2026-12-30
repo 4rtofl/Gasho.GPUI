@@ -297,7 +297,7 @@ pub(super) fn with_figure<'a>(
     ];
     let (root, cx) = window_saying(app, touch, entries);
     root.update(cx, |root, _| {
-        let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.turns =
             serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "表にして"}])).expect("a turn");

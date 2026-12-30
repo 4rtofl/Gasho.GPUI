@@ -36,9 +36,10 @@ fn window(
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -200,7 +201,7 @@ fn a_page_s_heading_what_was_answered_and_a_sent_file_s_caption_are_picked_and_c
                 "summary": "[allow] Bash ls"}
         ]))
         .expect("what was done from Gasho");
-        let transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.turns = serde_json::from_value(json!([{
             "index": 0, "uuid": "e0", "prompt": "直して", "ts": "2026-12-13T03:00:00Z",
             "endTs": "2026-12-13T03:40:00Z", "title": {"text": "見出しにした題", "state": "done", "by": "haiku"}

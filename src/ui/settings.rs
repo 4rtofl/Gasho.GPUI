@@ -24,6 +24,7 @@ use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
     MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name, result_lost,
 };
+use gasho_gpui::store::conversation::Conversation;
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -335,10 +336,10 @@ impl Settings {
         self.sample.get_or_init(|| {
             let entries = sample_entries();
             let total = entries.len() as u64;
+            let mut transcript = gasho_gpui::state::Transcript::new("", "sample");
+            transcript.apply_page("", "sample", entries, 0, total, None, false);
             let mut detail = Detail::new("", "sample", false);
-            detail
-                .transcript
-                .apply_page("", "sample", entries, 0, total, None, false);
+            detail.conversation = Conversation::new(transcript);
             Box::new(detail)
         })
     }

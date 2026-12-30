@@ -21,8 +21,9 @@ fn asks(root: &Entity<Root>, request: Value, cx: &mut VisualTestContext) {
         let session = &mut root.live_mut().unwrap().machines.list[0].sessions[0];
         session.status = serde_json::from_value(json!("waiting")).unwrap();
         session.permission_requests = serde_json::from_value(json!([request])).unwrap();
-        let transcript = root.detail_mut().unwrap().transcript_mut();
+        let mut transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.turns = serde_json::from_value(json!([{"index": 0, "uuid": "u1", "prompt": "こんにちは"}])).unwrap();
+        drop(transcript);
         root.sync_forms(cx);
         cx.notify();
     });

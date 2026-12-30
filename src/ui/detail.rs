@@ -16,12 +16,13 @@ use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
-use gasho_gpui::session_ui_state::{InPlace, TopRow, TranscriptInput, TranscriptTop};
+use gasho_gpui::session_ui_state::{self, InPlace, TopRow, TranscriptInput, TranscriptTop};
 pub(super) use gasho_gpui::session_ui_state::{UnsentView, offline_said};
 use gasho_gpui::state::{
     MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole,
 };
+use gasho_gpui::store::conversation::Page;
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
 use gasho_gpui::turns;
 use gasho_gpui::usage::parse_iso;
@@ -1015,9 +1016,12 @@ fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl In
 fn transcript_input(detail: &Detail, online: bool, pending: bool) -> TranscriptInput<'_> {
     TranscriptInput {
         transcript: detail.transcript(),
-        loading: detail.loading,
-        older_error: detail.older_error.as_deref(),
-        error: detail.transcript_error.as_deref(),
+        loading: detail.awaited().map(|page| match page {
+            Page::Latest => session_ui_state::Loading::Last,
+            Page::Older => session_ui_state::Loading::Older,
+        }),
+        older_error: detail.not_read(Page::Older),
+        error: detail.not_read(Page::Latest),
         online,
         pending,
     }
@@ -1220,8 +1224,9 @@ fn render_transcript(
             cx,
         )
     };
+    let prefetches = detail.can_load_older() && detail.not_read(Page::Older).is_none();
     let rows = div()
-        .when(detail.can_load_older() && detail.older_error.is_none(), |view| {
+        .when(prefetches, |view| {
             let root = cx.entity().downgrade();
             let scroll = detail.scroll.clone();
             let at = trial::Conversation::now();
@@ -4392,8 +4397,9 @@ mod sent_tests {
 
 #[cfg(test)]
 mod history_tests {
-    use gasho_gpui::session_ui_state::{self, Loading, PendingState};
+    use gasho_gpui::session_ui_state::{self, PendingState};
     use gasho_gpui::state::result_lost;
+    use gasho_gpui::store::conversation::Input;
 
     use super::*;
 
@@ -4503,14 +4509,13 @@ mod history_tests {
         }];
         assert_eq!(failed_message(&detail), None);
 
-        detail.older_error = Some("履歴の取得がタイムアウトしました".into());
+        detail.set_not_read(Page::Older, "履歴の取得がタイムアウトしました");
         assert_eq!(
             failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：履歴の取得がタイムアウトしました")
         );
         // The latest page read again too; with no entries, it is said in their place instead.
-        detail.older_error = None;
-        detail.transcript_error = Some("見つかりません".into());
+        detail.set_not_read(Page::Latest, "見つかりません");
         assert_eq!(
             failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：見つかりません")
@@ -4613,11 +4618,10 @@ mod history_tests {
             "working server「作業機」がオフラインです。つながったら、続きを読み込みます。"
         );
         assert_eq!(said(&detail, true, false), note("読み込み中…"));
-        detail.loading = Some(Loading::Last);
+        detail.set_awaited(Page::Latest);
         assert_eq!(said(&detail, false, false), note("読み込み中…"));
 
-        detail.loading = None;
-        detail.transcript_error = Some("セッションが見つかりません".into());
+        detail.set_not_read(Page::Latest, "セッションが見つかりません");
         assert_eq!(
             said(&detail, true, false),
             Some(InPlace::Failed(
@@ -4625,7 +4629,7 @@ mod history_tests {
             ))
         );
 
-        detail.transcript_error = None;
+        detail.set_idle();
         detail.transcript_mut().loaded = true;
         assert_eq!(said(&detail, true, false), note("まだ会話がありません"));
         // A message sent is shown instead.
@@ -4640,15 +4644,13 @@ mod history_tests {
         detail.transcript_mut().loaded = true;
         detail.transcript_mut().start = 50;
         detail.transcript_mut().entries = vec![TranscriptEntry::default()];
-        detail.loading = Some(Loading::Older);
+        detail.set_awaited(Page::Older);
 
         detail.connection_lost();
+        detail.take_in(Input::ConnectionLost);
 
-        assert!(detail.loading.is_none());
-        assert_eq!(
-            detail.older_error.as_ref().map(SharedString::as_str),
-            Some(&*result_lost())
-        );
+        assert!(detail.awaited().is_none());
+        assert_eq!(detail.not_read(Page::Older), Some(&*result_lost()));
         assert_eq!(
             failed_message(&detail).as_deref(),
             Some(format!("会話を読み込めませんでした：{}", result_lost()).as_str())
@@ -4722,7 +4724,6 @@ mod motion_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod layer_tests {
-    use gasho_gpui::session_ui_state::Loading;
     pub(in crate::ui) use gasho_gpui_ui_kit::written::Written;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
@@ -4800,7 +4801,7 @@ pub(super) mod layer_tests {
         let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.start = 10;
             transcript.entries = vec![entry(serde_json::json!({
                 "uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]
@@ -4812,7 +4813,7 @@ pub(super) mod layer_tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("compaction-summary").is_some(), "opened");
         root.update(cx, |root, _| {
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.start = 9;
             let mark = serde_json::json!({"uuid": "m", "role": "system", "compaction": "mark", "blocks": []});
             transcript.entries.insert(0, entry(mark));
@@ -4936,7 +4937,7 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let said = |root: &mut Root, online: bool| {
             sending(root, online, &[], vec![]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
@@ -4988,7 +4989,7 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let said = |root: &mut Root, file: &str| {
             sending(root, true, &[], vec![]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
@@ -5050,7 +5051,7 @@ pub(super) mod layer_tests {
         let square = picture(40, 40, cx);
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, square)]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
                     "uuid": "u", "role": "user", "ts": "2026-12-10T12:34:56Z",
@@ -5115,7 +5116,7 @@ pub(super) mod layer_tests {
 
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, attached)]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
                     "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
@@ -5506,7 +5507,7 @@ pub(super) mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, _| {
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
@@ -5563,7 +5564,7 @@ pub(super) mod layer_tests {
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         let width = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+                let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
                 transcript.loaded = true;
                 transcript.entries = vec![TranscriptEntry {
                     uuid: "u".into(),
@@ -5572,6 +5573,7 @@ pub(super) mod layer_tests {
                     ..TranscriptEntry::default()
                 }];
                 transcript.revision += 1;
+                drop(transcript);
                 root.redraw_conversation(cx);
             });
             cx.run_until_parked();
@@ -5599,14 +5601,14 @@ pub(super) mod layer_tests {
             let detail = root.detail_mut().expect("the session is open");
             detail.transcript_mut().loaded = true;
             detail.transcript_mut().start = 50;
-            detail.loading = Some(Loading::Older);
+            detail.set_awaited(Page::Older);
             cx.notify();
         });
         cx.run_until_parked();
         assert_eq!(laid_out(&root, cx), 1, "the spinner is laid out for the layer to draw");
 
         root.update(cx, |root, cx| {
-            root.detail_mut().expect("the session is open").loading = None;
+            root.detail_mut().expect("the session is open").set_idle();
             cx.notify();
         });
         cx.run_until_parked();
@@ -5642,7 +5644,7 @@ pub(super) mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = vec![
                 entry(TranscriptRole::Assistant, vec![call("t1"), call("t2")]),
@@ -5681,11 +5683,12 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let mut shown = |entries: serde_json::Value, open: Option<&str>| {
             root.update(cx, |root, cx| {
-                let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+                let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
                 transcript.loaded = true;
                 transcript.entries = serde_json::from_value(entries).expect("the entries");
                 transcript.revision += 1;
                 if let Some(key) = open {
+                    drop(transcript);
                     root.toggle_fold(key, cx);
                 }
             });
@@ -5765,7 +5768,7 @@ pub(super) mod layer_tests {
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
             sending(root, true, &[], vec![]);
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             let said = |i: usize| serde_json::json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": format!("{i} 行目")}]});
             let sent = |id: &str, text: &str| serde_json::json!({"uuid": id, "role": "user", "blocks": [{"type": "text", "text": text}]});
             let entries: Vec<_> = [sent("u0", &long), sent("u1", SHORT)]
@@ -5822,7 +5825,7 @@ pub(super) mod layer_tests {
                 .expect("a machine"),
             ]
             .into();
-            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = std::iter::once(entry(TranscriptRole::User, "直して"))
                 .chain((0..100).map(|i| entry(TranscriptRole::Assistant, &format!("{i} 行目"))))

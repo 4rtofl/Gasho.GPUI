@@ -449,7 +449,7 @@ fn the_conversation_stays_where_it_is_read_as_older_entries_come(app: &mut TestA
     detail(&root, cx, |d| {
         d.transcript_mut().start = 20;
         d.transcript_mut().total = 28;
-        d.loading = Some(super::super::Loading::Older);
+        d.set_awaited(super::super::Page::Older);
         d.scroll.set_offset(point(px(0.), px(-300.)));
     });
     settle(&root, cx);

@@ -22,6 +22,7 @@ use gasho_gpui::state::{
     CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionProfile, SessionStatus,
     SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
+use gasho_gpui::store::conversation::Page;
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
@@ -456,7 +457,7 @@ impl Live {
         let detail = self.detail.as_ref()?;
         match detail.transcript().turns.as_deref() {
             Some(turns) => Some(turns),
-            None if asked(detail) && detail.loading.is_none() && detail.transcript().asked_turns => None,
+            None if asked(detail) && detail.awaited().is_none() && detail.transcript().asked_turns => None,
             None => Some(&[]),
         }
     }
@@ -634,8 +635,16 @@ impl Live {
         self.open_session().map_or(SessionStatus::Unknown, |(_, s)| s.status)
     }
 
-    /// Reads back to the page shown when its entries are not loaded yet.
+    /// Reads back to the page shown when its entries are not loaded yet, unless they could not be read: they are asked
+    /// for again only as the person does ([`Self::load_page_shown`]).
     pub(super) fn load_for_page(&mut self) {
+        if (self.detail.as_ref()).is_some_and(|detail| detail.not_read(Page::Older).is_none()) {
+            self.load_page_shown();
+        }
+    }
+
+    /// Reads back to the page shown when its entries are not loaded yet.
+    fn load_page_shown(&mut self) {
         let Some(Pages { turns, .. }) = self.pages() else {
             return;
         };
@@ -646,7 +655,7 @@ impl Live {
             return;
         };
         let start = detail.transcript().start;
-        if turn.index >= start || !detail.can_load_older() || detail.older_error.is_some() {
+        if turn.index >= start || !detail.can_load_older() {
             return;
         }
         let limit = (start - turn.index).clamp(super::PAGE, MAX_PAGE);
@@ -1105,7 +1114,7 @@ impl Root {
 
 /// Whether the conversation was asked for (gasho-web's `state`): read, being read, or failed to be.
 fn asked(detail: &Detail) -> bool {
-    detail.transcript().loaded || detail.loading.is_some() || detail.transcript_error.is_some()
+    detail.transcript().loaded || detail.awaited().is_some() || detail.not_read(Page::Latest).is_some()
 }
 
 /// Why the pages have no page to show (gasho-web's `SessionPages`).
@@ -1139,8 +1148,8 @@ fn no_page(detail: &Detail, online: bool) -> NoPage {
     if detail.transcript().turns.is_some() {
         return NoPage::Empty;
     }
-    match &detail.transcript_error {
-        Some(error) if detail.loading.is_none() => NoPage::Failed(error.clone()),
+    match detail.not_read(Page::Latest) {
+        Some(error) => NoPage::Failed(error.to_owned().into()),
         _ if !asked(detail) && !online => NoPage::Offline,
         _ => NoPage::Loading,
     }
@@ -1715,14 +1724,11 @@ fn page_view(
     });
     let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
-        let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
+        let not_read = detail.not_read(Page::Older).filter(|_| detail.can_load_older());
         let retry_stop = detail.stops.stop(format!("page-retry-{i}"), cx);
         let retry = act(cx, |this, _, cx| {
             if let Screen::Connected(live) = &mut this.screen {
-                if let Some(detail) = &mut live.detail {
-                    detail.older_error = None;
-                }
-                live.load_for_page();
+                live.load_page_shown();
             }
             cx.notify();
         });
@@ -1735,7 +1741,7 @@ fn page_view(
                     .child(turn.prompt.clone()),
             )
             .children(answered)
-            .child(match older_error {
+            .child(match not_read {
                 Some(error) => div()
                     .debug_selector(|| "page-failed".into())
                     .flex()
@@ -1749,7 +1755,7 @@ fn page_view(
                             .min_w_0()
                             .max_w_full()
                             .text_color(DESTRUCTIVE())
-                            .child(NoPage::Failed(error).text()),
+                            .child(NoPage::Failed(error.to_owned().into()).text()),
                     )
                     .child(
                         retry_stop
@@ -3396,14 +3402,14 @@ mod tests {
         assert_eq!(no_page(&detail, false), NoPage::Offline);
         assert_eq!(NoPage::Offline.text(), "", "the note over the message box says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
-        detail.loading = Some(super::super::Loading::Last);
+        detail.set_awaited(Page::Latest);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
         assert_eq!(NoPage::Loading.text(), "読み込み中…");
 
-        detail.transcript_error = Some("見つかりません".into());
-        assert_eq!(no_page(&detail, true), NoPage::Loading, "asked for again");
-        detail.loading = None;
+        detail.set_not_read(Page::Latest, "見つかりません");
         assert_eq!(no_page(&detail, true), NoPage::Failed("見つかりません".into()));
+        detail.set_awaited(Page::Latest);
+        assert_eq!(no_page(&detail, true), NoPage::Loading, "asked for again");
         assert_eq!(
             NoPage::Failed("見つかりません".into()).text(),
             "会話を読み込めませんでした：見つかりません"
@@ -3554,9 +3560,9 @@ mod layer_tests {
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::Sending;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{Loading, Sending};
     use super::*;
 
     /// How many moving parts the conversation laid out for the layer over it.
@@ -3585,7 +3591,7 @@ mod layer_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [s1]
             }]))
             .unwrap();
-            let transcript = live.detail.as_mut().unwrap().transcript_mut();
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.start = 100;
             transcript.entries = serde_json::from_value(json!(
@@ -3599,6 +3605,7 @@ mod layer_tests {
                 {"index": 105, "uuid": "e105", "prompt": "最新"}
             ]))
             .unwrap();
+            drop(transcript);
             root
         })
     }
@@ -3624,7 +3631,7 @@ mod layer_tests {
 
         // A turn more: the ticks end where they did, and the pointer is on the new last one.
         root.update(cx, |root, _| {
-            let transcript = root.detail_mut().unwrap().transcript_mut();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript
                 .turns
                 .as_mut()
@@ -3962,7 +3969,7 @@ mod layer_tests {
             for i in 0..40 {
                 text.push_str(&format!("\n段落 {i}\n"));
             }
-            let transcript = root.detail_mut().unwrap().transcript_mut();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries[6] = serde_json::from_value(
                 json!({"uuid": "e106", "role": "assistant", "blocks": [{"type": "text", "text": text}]}),
             )
@@ -4255,7 +4262,7 @@ mod layer_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = swiping(&mut app);
         root.update(cx, |root, cx| {
-            let transcript = root.detail_mut().unwrap().transcript_mut();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.turns = Some(
                 serde_json::from_value(json!([
                     {"index": 0, "uuid": "e0", "prompt": "最初"},
@@ -4462,14 +4469,14 @@ mod layer_tests {
             let detail = root.detail_mut().unwrap();
             detail.transcript_mut().turns = None;
             detail.transcript_mut().asked_turns = true;
-            detail.loading = Some(Loading::Last);
+            detail.set_awaited(Page::Latest);
         });
         redraw(&root, cx);
         assert!(cx.debug_bounds("no-page").is_some(), "読み込み中…");
         assert!(cx.debug_bounds("session-page").is_some());
         assert!(cx.debug_bounds("page-controls").is_none(), "no turn to tick yet");
 
-        root.update(cx, |root, _| root.detail_mut().unwrap().loading = None);
+        root.update(cx, |root, _| root.detail_mut().unwrap().set_idle());
         redraw(&root, cx);
         assert!(cx.debug_bounds("no-page").is_none());
         assert!(cx.debug_bounds("session-page").is_none());
@@ -4481,7 +4488,8 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript_mut().turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             turns[0].ts = Some("2026-12-13T03:00:00Z".into());
             turns[0].end_ts = Some("2026-12-13T03:10:00Z".into());
             turns[1].ts = Some("2026-12-13T05:00:00Z".into());
@@ -4518,8 +4526,7 @@ mod layer_tests {
             root.go_page(0, cx);
             // As if the older entries were asked for (there is no gasho-hub to ask here).
             let detail = root.detail_mut().unwrap();
-            detail.older_error = None;
-            detail.loading = Some(Loading::Older);
+            detail.set_awaited(Page::Older);
         });
         cx.run_until_parked();
         assert_eq!(laid_out(&root, cx), 1);
@@ -4707,7 +4714,7 @@ mod layer_tests {
         assert_eq!(placeholder(&root, cx), "送ると 2 件目の作業に届きます");
         // Asked for with its turns, it came without (gasho-daemon lists none): the conversation is not in pages.
         root.update(cx, |root, _| {
-            let transcript = root.detail_mut().unwrap().transcript_mut();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.turns = None;
             transcript.asked_turns = true;
         });
@@ -4842,7 +4849,8 @@ mod layer_tests {
 
         // Its turn came: its page is in the place of the one sent, which does not come in again.
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript_mut().turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             turns.push(serde_json::from_value(json!({"index": 110, "uuid": "e110", "prompt": "直して"})).unwrap());
             cx.notify();
         });
@@ -4894,7 +4902,8 @@ mod layer_tests {
         let (root, cx) = paged(&mut cx);
         let push = |root: &Entity<Root>, cx: &mut VisualTestContext, n: usize| {
             root.update(cx, |root, cx| {
-                let turns = root.detail_mut().unwrap().transcript_mut().turns.as_mut().unwrap();
+                let mut transcript = root.detail_mut().unwrap().transcript_mut();
+                let turns = transcript.turns.as_mut().unwrap();
                 for i in 0..n {
                     turns.push(
                         serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"}))
@@ -4921,7 +4930,8 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript_mut().turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             for i in 0..turns::MAX_TICKS {
                 turns.push(
                     serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"})).unwrap(),
@@ -4971,7 +4981,7 @@ mod card_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [session]
             }]))
             .unwrap();
-            let transcript = live.detail.as_mut().unwrap().transcript_mut();
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -4988,6 +4998,7 @@ mod card_tests {
                 "endTs": "2026-12-13T03:40:00Z", "title": {"text": "直した", "state": "done", "by": "haiku"}
             }]))
             .unwrap();
+            drop(transcript);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -5026,7 +5037,7 @@ mod card_tests {
                     {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
                 ]})
             };
-            let transcript = root.detail_mut().unwrap().transcript_mut();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
                 call("e1", "s1", "mcp__gasho__set_steps", steps.to_string()),
@@ -5044,6 +5055,7 @@ mod card_tests {
                 {"index": 7, "uuid": "e7", "prompt": "CI が終わりました", "ts": "2026-12-13T03:10:00Z"}
             ]))
             .unwrap();
+            drop(transcript);
             root.redraw_conversation(cx);
             cx.notify();
         });
@@ -5205,7 +5217,7 @@ mod card_tests {
                     turn
                 })
                 .collect();
-            let transcript = live.detail.as_mut().unwrap().transcript_mut();
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.entries = serde_json::from_value(json!(turns.concat())).unwrap();
             transcript.turns = serde_json::from_value(json!(listed)).unwrap();
             transcript.revision += 1;
@@ -5515,7 +5527,7 @@ mod card_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [session]
             }]))
             .unwrap();
-            let transcript = live.detail.as_mut().unwrap().transcript_mut();
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -5531,6 +5543,7 @@ mod card_tests {
                     "endTs": "2026-12-13T03:40:00Z", "title": {"text": "A で直した", "state": "done", "by": "mark"}}
             ]))
             .unwrap();
+            drop(transcript);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -5690,7 +5703,7 @@ mod content_tests {
             root.update(cx, |root, cx| {
                 let detail = root.detail_mut().unwrap();
                 detail.transcript_mut().start = 9;
-                detail.older_error = Some(why.into());
+                detail.set_not_read(Page::Older, &why);
                 root.go_page(0, cx);
             });
             // Until the page has come in.

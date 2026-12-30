@@ -91,7 +91,7 @@ pub(super) mod tests {
     use super::super::parts::{run_until, window_for_test};
     use super::super::test_hub::{Reply, Request, Server, closed_url, health, not_found, temp_dir};
     use super::super::tests::root_for_test;
-    use super::super::{History, INPUT, LaunchPlacement, Launcher, Loading, NAME, Screen, Tool, auth};
+    use super::super::{History, INPUT, LaunchPlacement, Launcher, NAME, Page, Screen, Tool, auth};
     use super::*;
 
     /// A Gasho server that knows the device [`started`] has saved.
@@ -433,9 +433,10 @@ pub(super) mod tests {
             }
 
             detail.transcript_mut().start = 50;
-            detail.loading = Some(Loading::Older);
-            detail.connection_lost();
-            assert_eq!(detail.older_error.as_deref(), Some(&*result_lost()));
+            detail.set_awaited(Page::Older);
+            live.connection_lost(cx);
+            let detail = live.detail.as_ref().expect("the session is open");
+            assert_eq!(detail.not_read(Page::Older), Some(&*result_lost()));
         });
     }
 }

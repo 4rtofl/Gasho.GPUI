@@ -28,6 +28,7 @@ mod connection;
 #[cfg(all(test, target_os = "linux"))]
 mod connection_tests;
 mod conversation_pick;
+mod conversation_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod conversation_reads_tests;
 mod desktop_notices;
@@ -246,7 +247,7 @@ use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
-use gasho_gpui::session_ui_state::{Loading, MAX_INPUT, PendingInput, PendingState, WakeError, over_limit};
+use gasho_gpui::session_ui_state::{MAX_INPUT, PendingInput, PendingState, WakeError, over_limit};
 use gasho_gpui::sidebar_ui_state::{HeldList, Placed, SidebarInput, SidebarUiState};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
@@ -256,6 +257,7 @@ use gasho_gpui::state::{
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
     result_lost,
 };
+use gasho_gpui::store::conversation::{Conversation, Page};
 use gasho_gpui::terminal_controller::TerminalController;
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -1124,12 +1126,8 @@ pub struct Viewer {
 struct Detail {
     /// Tells this session's screen from those opened before it, for [`parts::Parts`] to tell when another is drawn.
     id: u64,
-    transcript: Transcript,
-    /// The `transcript.get` not answered yet.
-    loading: Option<Loading>,
-    older_error: Option<SharedString>,
-    /// Why the latest page could not be read, said in the conversation (gasho-web's `TranscriptState.error`).
-    transcript_error: Option<SharedString>,
+    /// Changed only by the reducer ([`Live::conversation_takes`]).
+    conversation: Conversation,
     prepend_anchor: Cell<Option<(usize, Pixels)>>,
     /// Files attached in the composer, waiting to be sent with the next input.
     attachments: AttachmentQueue,
@@ -1346,10 +1344,7 @@ impl Detail {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            transcript: Transcript::new(machine, session_id),
-            loading: None,
-            older_error: None,
-            transcript_error: None,
+            conversation: Conversation::new(Transcript::new(machine, session_id)),
             prepend_anchor: Cell::new(None),
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
@@ -1513,32 +1508,19 @@ impl Detail {
         scroll.offset().y <= -scroll.max_offset().y + px(FOLLOW)
     }
 
-    fn transcript(&self) -> &Transcript {
-        &self.transcript
-    }
-
-    /// For a test to write what its pages would bring.
-    #[cfg(test)]
-    fn transcript_mut(&mut self) -> &mut Transcript {
-        &mut self.transcript
-    }
-
     fn can_load_older(&self) -> bool {
-        self.transcript.loaded && self.transcript.start > 0 && self.loading.is_none()
+        self.transcript().loaded && self.transcript().start > 0 && self.awaited().is_none()
     }
 
     fn should_prefetch_older(&self) -> bool {
         self.can_load_older()
-            && self.older_error.is_none()
+            && self.not_read(Page::Older).is_none()
             && detail::near_transcript_top(self.scroll.offset().y, self.scroll.bounds().size.height)
     }
 
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
-        if self.loading == Some(Loading::Older) {
-            self.older_error = Some(result_lost().into());
-        }
-        let waited = self.loading == Some(Loading::Last)
+        let waited = self.awaited() == Some(Page::Latest)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
             || self.stopping.is_some()
@@ -1550,7 +1532,6 @@ impl Detail {
         // Its card says it itself.
         #[cfg(feature = "canary")]
         self.handoff.connection_lost();
-        self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
         self.stopping = None;
@@ -1708,20 +1689,19 @@ impl Live {
             }
             _ => None,
         };
-        if let Some(detail) = &mut self.detail {
-            if wake_lost.is_some() {
-                detail.waking = None;
-                detail.wake_error = wake_lost;
-            }
-            detail.connection_lost();
-            detail.github_refs_lost();
+        if let Some(detail) = &mut self.detail
+            && wake_lost.is_some()
+        {
+            detail.waking = None;
+            detail.wake_error = wake_lost;
         }
+        self.detail_connection_lost();
         self.launch_connection_lost(cx);
         if let Some(dialog) = &mut self.overlay.as_mut(cx).dialog {
             dialog.connection_lost();
         }
         self.cloneable.connection_lost(Instant::now());
-        trial::subtasks_lost(&mut self.subtasks);
+        trial::subtasks_lost(self);
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -1743,7 +1723,7 @@ impl Live {
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
-            self.load(Loading::Last);
+            self.load(Page::Latest);
             self.read_extras(USAGE_MAX_AGE_MS);
         }
     }
@@ -1803,8 +1783,9 @@ impl Live {
         match self.detail.take() {
             Some(detail) => {
                 #[cfg(feature = "canary")]
-                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
-                self.hidden.hide(detail.transcript, Instant::now());
+                self.handoffs_left
+                    .extend(detail.handoff.left(detail.conversation.transcript()));
+                self.hidden.hide(detail.conversation.into_transcript(), Instant::now());
                 true
             }
             None => false,
@@ -1989,54 +1970,6 @@ impl Live {
         }
     }
 
-    /// Asks for the last entries of the open transcript, or for those before the ones shown.
-    fn load(&mut self, which: Loading) {
-        self.load_page(which, PAGE);
-    }
-
-    /// Asks for `limit` entries before the ones shown.
-    fn load_older(&mut self, limit: u64) {
-        self.load_page(Loading::Older, limit);
-    }
-
-    fn load_page(&mut self, which: Loading, limit: u64) {
-        let Some(detail) = &self.detail else {
-            return;
-        };
-        if detail.loading.is_some() {
-            return;
-        }
-        let transcript = detail.transcript();
-        let before = match which {
-            Loading::Last => None,
-            Loading::Older if detail.can_load_older() => Some(transcript.start),
-            Loading::Older => return,
-        };
-        // The pages list all the turns: the latest page brings them (older pages have them already).
-        let turns = which == Loading::Last;
-        let message = ClientToHub::TranscriptGet {
-            machine: transcript.machine.clone(),
-            session_id: transcript.session_id.clone(),
-            before,
-            limit,
-            turns,
-        };
-        let sent = self.send(&message);
-        if let Some(detail) = &mut self.detail {
-            match sent {
-                Ok(()) => {
-                    detail.loading = Some(which);
-                    detail.transcript.asked_turns |= turns;
-                    // Asked for again, as gasho-web's `requestPage`: why it could not be read is no longer said.
-                    detail.older_error = None;
-                    detail.transcript_error = None;
-                }
-                Err(e) if which == Loading::Older => detail.older_error = Some(e.to_string().into()),
-                Err(e) => detail.transcript_error = Some(e.to_string().into()),
-            }
-        }
-    }
-
     /// What a message changes on the open session's screen. Returns `true` when the open transcript changed.
     fn message_for_detail(&mut self, message: HubToClient) -> bool {
         // A post's session at its work: its conversation is kept apart from the open one, and its post is drawn again
@@ -2057,153 +1990,71 @@ impl Live {
     /// A new connection: the open transcript may have grown meanwhile, and gasho-hub appends only once asked.
     fn snapshot_for_detail(&mut self) {
         trial::reload_subtask(self);
-        let Some(detail) = &mut self.detail else {
+        if self.detail.is_none() {
             return;
-        };
-        detail.loading = None;
-        self.load(Loading::Last);
+        }
+        self.load_again();
         self.read_extras(USAGE_MAX_AGE_MS);
     }
 
     fn message_for_open_detail(&mut self, message: HubToClient) -> bool {
-        let layout = detail::Layout::of(self);
-        let Some(detail) = self.detail.as_mut() else {
-            return false;
+        let (changed, message) = self.conversation_message(message);
+        let (Some(detail), Some(HubToClient::CommandResult { request_id, result, .. })) =
+            (self.detail.as_mut(), message)
+        else {
+            return changed;
         };
-        match message {
-            HubToClient::TranscriptPage {
-                machine,
-                session_id,
-                entries,
-                start,
-                total,
-                error,
-                turns,
-            } => {
-                // Asked for before the session was opened again: the page asked for since comes after it.
-                let Some(loading) = detail.loading else {
-                    return false;
-                };
-                let older = loading == Loading::Older;
-                let previous =
-                    (older && error.is_none()).then(|| detail::row_ids(&detail.transcript().entries, layout));
-                let previous_len = detail.transcript().entries.len();
-                if !detail
-                    .transcript
-                    .apply_page(&machine, &session_id, entries, start, total, error.as_deref(), older)
-                {
-                    return false;
-                }
-                detail.loading = None;
-                if error.is_none() {
-                    // A page read again after the connection came back: the older pages may be read again too.
-                    detail.older_error = None;
-                    detail.transcript_error = None;
-                    if turns.is_some() {
-                        detail.transcript.turns = turns;
-                    }
-                }
-                if let Some(error) = error {
-                    if older {
-                        detail.older_error = Some(error.into());
-                    } else {
-                        detail.transcript_error = Some(error.into());
-                    }
-                } else if let Some(previous) = previous {
-                    let added = detail.transcript().entries.len() - previous_len;
-                    let rows = detail::row_ids(&detail.transcript().entries, layout);
-                    detail
-                        .prepend_anchor
-                        .set(detail::prepend_anchor(&detail.scroll, &previous, &rows, added));
-                } else {
-                    detail.scroll_to_bottom();
-                    return true;
-                }
+        if detail.skills_request.take_if(|r| *r == request_id).is_some() {
+            // A read again that failed keeps the skills read before.
+            if result.ok || detail.skills.is_none() {
+                detail.skills = Some(result.skills.clone().unwrap_or_default());
             }
-            HubToClient::TranscriptTurn {
-                machine,
-                session_id,
-                turn,
-            } => {
-                let before = detail.transcript().turns.as_ref().map_or(0, Vec::len);
-                if !detail.transcript.apply_turn(&machine, &session_id, turn) {
-                    return false;
-                }
-                // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
-                // does.
-                if detail.transcript().turns.as_ref().map_or(0, Vec::len) > before {
-                    self.read_skills();
-                }
-                return true;
+            detail.skills_at = result.ok.then(Instant::now);
+            detail.skills_error = (!result.ok).then(|| {
+                result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
+            });
+        } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
+            detail.stop_said = if result.ok {
+                result.warning.clone().map(|warning| (warning.into(), false))
+            } else {
+                let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
+                Some((error.into(), true))
+            };
+        } else if detail.waking.take_if(|r| *r == request_id).is_some() {
+            // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
+            let session = self
+                .machines
+                .session(&detail.transcript().machine, &detail.transcript().session_id);
+            if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
+                detail.wake_error = Some(WakeError::new(error.clone(), session));
             }
-            HubToClient::TranscriptAppend {
-                machine,
-                session_id,
-                entries,
-            } => {
-                let at_bottom = detail.near_end();
-                if detail.transcript.apply_append(&machine, &session_id, entries) {
-                    if at_bottom {
-                        detail.scroll_to_bottom();
-                    }
-                    return true;
-                }
+        } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
+            detail.said(&result, i18n::text("app-cancel-failed"));
+        } else if detail.history.reading.as_deref() == Some(&request_id)
+            || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
+        {
+            if let Some(session_id) = detail.history.result(&request_id, &result) {
+                detail.open_next = Some((detail.transcript().machine.clone(), session_id));
             }
-            HubToClient::CommandResult { request_id, result, .. } => {
-                if detail.skills_request.take_if(|r| *r == request_id).is_some() {
-                    // A read again that failed keeps the skills read before.
-                    if result.ok || detail.skills.is_none() {
-                        detail.skills = Some(result.skills.clone().unwrap_or_default());
-                    }
-                    detail.skills_at = result.ok.then(Instant::now);
-                    detail.skills_error = (!result.ok).then(|| {
-                        result
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
-                    });
-                } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.stop_said = if result.ok {
-                        result.warning.clone().map(|warning| (warning.into(), false))
-                    } else {
-                        let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
-                        Some((error.into(), true))
-                    };
-                } else if detail.waking.take_if(|r| *r == request_id).is_some() {
-                    // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
-                    let session = self
-                        .machines
-                        .session(&detail.transcript().machine, &detail.transcript().session_id);
-                    if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
-                        detail.wake_error = Some(WakeError::new(error.clone(), session));
-                    }
-                } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.said(&result, i18n::text("app-cancel-failed"));
-                } else if detail.history.reading.as_deref() == Some(&request_id)
-                    || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
-                {
-                    if let Some(session_id) = detail.history.result(&request_id, &result) {
-                        detail.open_next = Some((detail.transcript().machine.clone(), session_id));
-                    }
-                } else if let Some(answer) = detail
-                    .answers
-                    .values_mut()
-                    .find(|a| matches!(a, Answer::Sending { request_id: r, .. } if *r == request_id))
-                {
-                    *answer = if result.ok {
-                        Answer::Sent { request_id }
-                    } else {
-                        Answer::Failed(
-                            (result.error.clone())
-                                .unwrap_or_else(|| i18n::text("app-not-answered").into())
-                                .into(),
-                        )
-                    };
-                } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    detail.said(&result, i18n::text("app-task-not-stopped"));
-                }
-            }
-            _ => {}
+        } else if let Some(answer) = detail
+            .answers
+            .values_mut()
+            .find(|a| matches!(a, Answer::Sending { request_id: r, .. } if *r == request_id))
+        {
+            *answer = if result.ok {
+                Answer::Sent { request_id }
+            } else {
+                Answer::Failed(
+                    (result.error.clone())
+                        .unwrap_or_else(|| i18n::text("app-not-answered").into())
+                        .into(),
+                )
+            };
+        } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
+            detail.said(&result, i18n::text("app-task-not-stopped"));
         }
         false
     }
@@ -3796,7 +3647,7 @@ impl Root {
             .map(|(machine, session)| Reading::of(machine, session))
             .unwrap_or_default();
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
-            opened.transcript = kept;
+            opened.conversation = Conversation::new(kept);
         }
         #[cfg(feature = "canary")]
         live.take_back_handoff(&mut opened);
@@ -3806,7 +3657,7 @@ impl Root {
             Self::forget_hidden_later(cx);
         }
         if !awaiting {
-            live.load(Loading::Last);
+            live.load(Page::Latest);
             live.read_extras(USAGE_MAX_AGE_MS);
         }
         self.popover = None;
@@ -3840,14 +3691,13 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(detail) = &mut live.detail else {
+        let Some(detail) = &live.detail else {
             return;
         };
-        if detail.loading.is_some() || (detail.transcript().loaded && detail.transcript_error.is_none()) {
+        if detail.awaited().is_some() || (detail.transcript().loaded && detail.not_read(Page::Latest).is_none()) {
             return;
         }
-        detail.transcript_error = None;
-        live.load(Loading::Last);
+        live.load(Page::Latest);
         cx.notify();
     }
 
@@ -3879,14 +3729,17 @@ impl Root {
 
     /// Asks again for the entries before those shown, after asking for them failed.
     fn retry_older(&mut self, cx: &mut Context<Self>) {
-        self.load_older_if(|detail| detail.can_load_older() && detail.older_error.is_some(), cx);
+        self.load_older_if(
+            |detail| detail.can_load_older() && detail.not_read(Page::Older).is_some(),
+            cx,
+        );
     }
 
     fn load_older_if(&mut self, ready: impl FnOnce(&Detail) -> bool, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &mut self.screen
             && live.detail.as_ref().is_some_and(ready)
         {
-            live.load(Loading::Older);
+            live.load(Page::Older);
             cx.notify();
         }
     }
@@ -9003,10 +8856,10 @@ mod tests {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
-            live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+            live.detail.as_mut().unwrap().set_awaited(Page::Latest);
             live.message_for_detail(page);
             let detail = live.detail.as_ref().unwrap();
-            assert!(detail.loading.is_none());
+            assert!(detail.awaited().is_none());
             assert!(detail.transcript().entries[1].unreadable);
             assert_eq!(
                 transcript_group::group(&detail.transcript().entries),
@@ -9469,27 +9322,24 @@ mod tests {
                     error,
                     turns: None,
                 };
-                live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+                live.detail.as_mut().unwrap().set_awaited(Page::Latest);
                 live.message_for_detail(page(50, None));
-                live.load(Loading::Older);
+                live.load(Page::Older);
                 assert!(!live.detail.as_ref().unwrap().can_load_older());
-                live.load(Loading::Older);
+                live.load(Page::Older);
 
                 live.message_for_detail(page(0, Some("履歴を取得できませんでした".into())));
                 let detail = live.detail.as_ref().unwrap();
                 assert_eq!(detail.transcript().start, 50);
-                assert_eq!(
-                    detail.older_error.as_ref().map(SharedString::as_str),
-                    Some("履歴を取得できませんでした")
-                );
+                assert_eq!(detail.not_read(Page::Older), Some("履歴を取得できませんでした"));
 
                 root.retry_older(cx);
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
                 let detail = live.detail.as_ref().unwrap();
-                assert!(detail.loading == Some(Loading::Older));
-                assert!(detail.older_error.is_none());
+                assert!(detail.awaited() == Some(Page::Older));
+                assert!(detail.not_read(Page::Older).is_none());
 
                 let expected = json!({
                     "type": "transcript.get", "machine": "m1", "sessionId": "s1", "before": 50, "limit": PAGE
@@ -9498,8 +9348,8 @@ mod tests {
                 assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), expected);
                 live.message_for_detail(page(0, None));
                 assert!(!live.detail.as_ref().unwrap().can_load_older());
-                live.load(Loading::Older);
-                assert!(live.detail.as_ref().unwrap().loading.is_none());
+                live.load(Page::Older);
+                assert!(live.detail.as_ref().unwrap().awaited().is_none());
                 if let Some((client, _)) = live.ws.take() {
                     client.join();
                 }
@@ -9558,7 +9408,7 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.load(Loading::Last);
+                live.load(Page::Latest);
                 assert!(live.detail.as_ref().unwrap().transcript().asked_turns);
                 assert_eq!(
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -9581,7 +9431,7 @@ mod tests {
                 live.message_for_detail(page);
                 assert_eq!(live.shown_turns().map(<[_]>::len), Some(3));
                 // The latest page's entries are loaded: nothing more is read.
-                assert!(live.detail.as_ref().unwrap().loading.is_none());
+                assert!(live.detail.as_ref().unwrap().awaited().is_none());
 
                 // The first page is far back: what is before it is read at once.
                 root.go_page(0, cx);
@@ -9589,7 +9439,7 @@ mod tests {
                     panic!("expected connected screen");
                 };
                 let detail = live.detail.as_ref().unwrap();
-                assert!(detail.loading == Some(Loading::Older));
+                assert!(detail.awaited() == Some(Page::Older));
                 assert_eq!(detail.paging.current(3), 0);
                 assert_eq!(
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -10688,8 +10538,9 @@ mod tests {
                     let entry = serde_json::json!({
                         "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
                     });
-                    let transcript = root.detail_mut().unwrap().transcript_mut();
+                    let mut transcript = root.detail_mut().unwrap().transcript_mut();
                     transcript.entries.push(serde_json::from_value(entry).unwrap());
+                    drop(transcript);
                     root.settle_open_pending(cx);
                     root.composer.read(cx).unsent.get(&key).map_or(0, Vec::len)
                 };

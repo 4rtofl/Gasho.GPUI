@@ -985,7 +985,7 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
 impl Detail {
     /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
     fn reply_text(&self, numbers: &[u64]) -> String {
-        let transcript = &self.transcript;
+        let transcript = self.transcript();
         let entries = numbers
             .iter()
             .filter_map(|n| n.checked_sub(transcript.start))
@@ -1472,7 +1472,7 @@ mod window_tests {
             "id": "m1", "name": "box", "connected": true, "sessions": [session]
         }]))
         .expect("a machine");
-        let transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("the entries");
         transcript.revision += 1;

@@ -685,7 +685,7 @@ fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, us
     });
     laid_out::take();
     root.update(cx, |root, cx| {
-        let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let entries = vec![serde_json::from_value(entry).expect("an entry")];
         assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
         transcript.loaded = true;

@@ -36,8 +36,9 @@ fn window(
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -125,7 +126,7 @@ fn a_page_longer_than_the_window_has_a_thumb_at_its_right_and_lies_where_a_short
     ]);
     let (root, cx) = window(&mut app, json!({}), entries, 900.);
     root.update(cx, |root, _| {
-        let transcript = root.detail_mut().expect("the session is open").transcript_mut();
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.turns = serde_json::from_value(json!([
             {"index": 0, "uuid": "e0", "prompt": "短く", "endTs": "2026-12-13T03:10:00Z"},
             {"index": 2, "uuid": "e2", "prompt": "長く", "endTs": "2026-12-13T03:40:00Z"}

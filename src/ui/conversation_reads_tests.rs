@@ -20,7 +20,7 @@ use super::reconnect::tests::{end, tried};
 use super::sidebar::heading::tests::{connect_to, live};
 use super::test_hub::Server;
 use super::tests::{hub_event, root_for_test};
-use super::{Detail, Error, Loading, PAGE, Root, Route, Screen};
+use super::{Detail, Error, PAGE, Root, Route, Screen};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -75,13 +75,7 @@ fn failed(page: Page, error: &str) -> Reading {
 }
 
 fn reading(detail: &Detail) -> Reading {
-    match (detail.loading, &detail.older_error, &detail.transcript_error) {
-        (Some(Loading::Last), ..) => Reading::Waiting(Page::Latest),
-        (Some(Loading::Older), ..) => Reading::Waiting(Page::Older),
-        (None, Some(error), _) => failed(Page::Older, error),
-        (None, None, Some(error)) => failed(Page::Latest, error),
-        (None, None, None) => Reading::Idle,
-    }
+    detail.conversation.reading().clone()
 }
 
 fn open(root: &mut Root, session: &str, cx: &mut Context<Root>) {

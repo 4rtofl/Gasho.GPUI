@@ -14,6 +14,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
 use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, not_connected};
+use gasho_gpui::store::conversation::Page;
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Window};
 
 use super::super::input::{InputEvent, Placeholder, TextInput};
@@ -21,7 +22,7 @@ use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
     By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
 };
-use super::super::{Link, Loading, Picks, Root, Screen, over_limit, terminal};
+use super::super::{Link, Picks, Root, Screen, over_limit, terminal};
 use super::view::Said;
 use super::{PluginView, Views, plugin};
 
@@ -1079,7 +1080,7 @@ impl Root {
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let open = (live.detail.as_ref())
             .filter(|detail| detail.transcript().is_for(machine, session_id))
-            .and_then(|detail| Some((detail.loading? == Loading::Older, detail.transcript().start)));
+            .and_then(|detail| Some((detail.awaited()? == Page::Older, detail.transcript().start)));
         let waiting = (views.iter()).filter(|view| view.read(cx).waits_for_page()).count();
         let alone = waiting + usize::from(open.is_some()) <= 1;
         for view in &views {
