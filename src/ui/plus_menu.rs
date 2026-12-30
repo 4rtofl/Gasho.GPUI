@@ -11,6 +11,7 @@
 
 use egpui::PromptToolButton;
 use gasho_gpui::attachment;
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::transcript_group::is_shell_input;
 use gpui::{
@@ -24,7 +25,7 @@ use super::icons::icon;
 use super::pickers::{Keys, menu_description, menu_item, menu_name};
 use super::theme::*;
 use super::toolbar_keys::Stop;
-use super::{INPUT, Popover, Root, Route, Screen, reactions};
+use super::{Popover, Root, Route, Screen, reactions};
 
 #[cfg(all(test, target_os = "linux"))]
 thread_local! {
@@ -33,7 +34,7 @@ thread_local! {
 }
 
 /// Why no file is attached to a shell command.
-pub(super) const NO_FILES_IN_SHELL: &str = "シェルのコマンドには添付できません";
+pub(super) const NO_FILES_IN_SHELL: &str = "composer-attach-not-to-shell";
 
 /// What choosing an item does.
 pub(super) type Run = fn(&mut Root, &mut Window, &mut Context<Root>);
@@ -56,12 +57,12 @@ pub(super) struct PlusItem {
 pub(super) fn rows(allow_attachments: bool, shell: bool, attachments: usize, added: &[PlusItem]) -> Vec<PlusItem> {
     let attach = allow_attachments.then(|| PlusItem {
         id: "attach",
-        label: "ファイルを添付".into(),
+        label: i18n::text("composer-attach").into(),
         icon: "paperclip",
         disabled: if shell {
-            Some(NO_FILES_IN_SHELL.into())
+            Some(i18n::text(NO_FILES_IN_SHELL).into())
         } else if attachments >= attachment::MAX_FILES {
-            Some(format!("添付できるファイルは {} 個までです", attachment::MAX_FILES).into())
+            Some(attachment::too_many_files().into())
         } else {
             None
         },
@@ -85,7 +86,7 @@ pub(super) fn render(
             div()
                 .id("plus-menu-tip")
                 .flex_none()
-                .tooltip(super::tooltip::text("ファイルを添付など"))
+                .tooltip(super::tooltip::text(i18n::text("composer-plus-tip")))
                 .child(
                     PromptToolButton::new("plus-menu-button")
                         .disabled(!enabled)
@@ -216,7 +217,7 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
             return Vec::new();
         };
-        let shell = session.allows_shell(machine) && is_shell_input(self.inputs[INPUT].read(cx).text());
+        let shell = session.allows_shell(machine) && is_shell_input(self.message_box(cx).read(cx).text());
         rows(
             attachment::allows_attachments(machine, session),
             shell,
@@ -234,7 +235,7 @@ impl Root {
             return;
         }
         self.close_popover(cx);
-        window.focus(&self.toolbar_focus.attach, cx);
+        window.focus(&self.stop_focus(Stop::Attach, cx), cx);
         (item.run)(self, window, cx);
     }
 
@@ -250,7 +251,7 @@ impl Root {
         if n == 0 {
             return false;
         }
-        let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let at = self.lit_list_row(cx).unwrap_or(0).min(n - 1);
         let to = match key {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
@@ -262,7 +263,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                window.focus(&self.toolbar_focus.attach, cx);
+                window.focus(&self.stop_focus(Stop::Attach, cx), cx);
                 return true;
             }
             "tab" => {
@@ -272,8 +273,7 @@ impl Root {
             }
             _ => return false,
         };
-        self.list_keys.active = Some(to);
-        cx.notify();
+        self.light_list_row(Some(to), cx);
         true
     }
 }
@@ -330,6 +330,7 @@ mod window_tests {
     use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::INPUT;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     use super::*;
@@ -392,11 +393,11 @@ mod window_tests {
     }
 
     fn active(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
-        root.read_with(cx, |root, _| root.list_keys.active)
+        root.read_with(cx, |root, cx| root.lit_list_row(cx))
     }
 
     fn button_focused(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-        cx.update(|window, cx| root.read(cx).toolbar_focus.attach.is_focused(window))
+        cx.update(|window, cx| root.read(cx).composer.read(cx).toolbar_focus.attach.is_focused(window))
     }
 
     #[test]
@@ -529,6 +530,29 @@ mod window_tests {
         assert!(bounds(&root, "plus-menu", cx).is_some());
     }
 
+    // As it was before 4rtofl/Gasho.Epic#1847, which leaves this menu alone.
+    #[test]
+    fn an_item_chosen_with_the_pointer_leaves_no_ring_on_plus_with_or_without_typing() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        for typed in [false, true] {
+            if typed {
+                cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+                cx.run_until_parked();
+                cx.simulate_keystrokes("x");
+            }
+            let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+            click(plus, cx);
+            let schedule = bounds(&root, "plus-schedule", cx).expect("the item is in the menu");
+            click(schedule, cx);
+            assert!(button_focused(&root, cx));
+            let ringed = cx.update(|window, cx| {
+                egpui::focus::is_focus_visible(&root.read(cx).composer.read(cx).toolbar_focus.attach, window, cx)
+            });
+            assert!(!ringed, "typed: {typed}");
+        }
+    }
+
     // Tab from the box comes to ＋; Enter opens the menu on its first item, ↓ goes to the next (round to the first
     // after the last), Enter chooses it, and Esc closes the menu back to ＋.
     #[test]
@@ -537,7 +561,7 @@ mod window_tests {
         let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
         bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
         cx.update(|window, cx| {
-            let attach = root.read(cx).toolbar_focus.attach.clone();
+            let attach = root.read(cx).composer.read(cx).toolbar_focus.attach.clone();
             window.focus(&attach, cx);
         });
         cx.run_until_parked();

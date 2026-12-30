@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use gasho_gpui::worktree;
-use gpui::{Context, Entity, SharedString, TestAppContext, VisualTestContext, Window, px, size};
+use gpui::{App, Context, Entity, SharedString, TestAppContext, VisualTestContext, Window, px, size};
 use serde_json::json;
 
 use super::super::input::InputEvent;
@@ -104,9 +104,9 @@ fn the_names_and_places_the_dialogs_cut_are_told_in_full_under_the_pointer() {
 }
 
 /// What the name's dialog says of the name sent last.
-fn refusal(root: &mut Root) -> &mut Option<SharedString> {
-    match root.live_mut().and_then(|live| live.dialog.as_mut()) {
-        Some(Dialog::WorktreeName(d)) => &mut d.error,
+fn refusal<T>(root: &Root, cx: &mut App, of: impl FnOnce(&mut Option<SharedString>) -> T) -> T {
+    match &mut root.overlay.as_mut(cx).dialog {
+        Some(Dialog::WorktreeName(d)) => of(&mut d.error),
         _ => panic!("the name's dialog is open"),
     }
 }
@@ -120,9 +120,11 @@ fn why_a_name_was_refused_goes_once_another_is_typed() {
     open(&root, cx, |root, window, cx| root.open_worktree_name(&feat, window, cx));
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            *refusal(root) = Some("同じ名前の worktree があります。".into());
+            refusal(root, cx, |error| {
+                *error = Some("同じ名前の worktree があります。".into())
+            });
             root.input_event(WORKTREE_NAME, &InputEvent::Edited, window, cx);
-            assert_eq!(*refusal(root), None);
+            assert_eq!(refusal(root, cx, |error| error.clone()), None);
         })
     });
 }

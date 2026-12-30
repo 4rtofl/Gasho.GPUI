@@ -12,6 +12,7 @@
 //!   [`card::Card::frame`].
 //! - [`parts`]: each part of its tree, drawn by [`parts::Ui::node`].
 //! - [`controls`]: those that set a value; [`send`]: the buttons that send.
+//! - [`says`]: why a card could not send or go on, in words.
 //! - [`picture`]: drawings and plots, drawn over the conversation so that their frames do not draw it again.
 //! - [`sound`] and [`scene`]: what stands for those for now.
 //! - [`live`]: what a card shows of now.
@@ -23,6 +24,7 @@ mod live;
 mod parts;
 mod picture;
 mod pull;
+mod says;
 mod scene;
 mod send;
 mod sound;
@@ -36,6 +38,7 @@ use std::rc::Rc;
 
 use egpui::SpotlightCard;
 use g2rusl::tree::{NodeId, Part};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
 use gasho_gpui::reply_visual::cards::{Cut, cut};
@@ -50,6 +53,7 @@ use super::conversation_pick::{Kind, Path};
 use super::detail::place;
 use super::icons::icon;
 use super::markdown_view::{Md, Reply};
+use super::reply_card::NotSent;
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
 use super::{Detail, Root};
@@ -419,8 +423,11 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
     let (md, reply, key) = (ui.md, ui.reply, ui.key);
     let open = reply.detail.toggled.contains(&words_key(key));
     let copied = md.copied == Some(key);
-    let trouble = (ui.card.trouble()).map(|why| ("g2-trouble", format!("この値では続けられません。{why}")));
-    let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.to_owned()));
+    let trouble = (ui.card.trouble()).map(|why| {
+        let why = says::stopped(&why);
+        ("g2-trouble", i18n::text_with("g2rusl-stopped", [("why", why.into())]))
+    });
+    let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.text()));
     let unsaid = !ui.answered.get();
     let sent = (unsaid && ui.sent).then(|| {
         ui.mark(div(), "g2-sent")
@@ -430,11 +437,11 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
             .gap(px(4.))
             .text_color(rgb(EMERALD))
             .child(icon("check", 14., rgb(EMERALD)))
-            .child(send::SENT)
+            .child(send::sent())
     });
     let error = (ui.card.error())
         .filter(|_| unsaid && !ui.sent)
-        .map(|why| ("g2-error", why.to_string()));
+        .map(|why| ("g2-error", why.text().to_string()));
     let troubles = (error.into_iter().chain(trouble).chain(live)).map(|(selector, why)| {
         div()
             .debug_selector(move || selector.into())
@@ -456,7 +463,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
         .children(sent)
         .children(troubles)
         .children(root.source.as_ref().map(|source| {
-            let source = format!("出どころ：{source}");
+            let source = format!("{}{source}", i18n::text("visuals-source"));
             div()
                 .min_w_0()
                 .child(said(md, ui.path, Kind::Block, format!("{key}-source"), source))
@@ -471,7 +478,12 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                     action(
                         (format!("{key}-g2-show-words"), "g2-show-words"),
                         ("file-text", None),
-                        if open { "文を閉じる" } else { "文で見る" },
+                        if open {
+                            i18n::text("g2rusl-hide-words")
+                        } else {
+                            i18n::text("g2rusl-show-words")
+                        }
+                        .into(),
                         reply,
                         move |root, _, cx| root.toggle_fold(&toggle, cx),
                     )
@@ -487,10 +499,11 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                         (format!("{key}-g2-copy"), "g2-copy"),
                         mark,
                         if copied {
-                            "コピーしました"
+                            i18n::text("visuals-json-copied")
                         } else {
-                            "G2RUSL をコピー"
-                        },
+                            i18n::text("g2rusl-copy")
+                        }
+                        .into(),
                         reply,
                         move |root, _, cx| root.copy_code(&copy_key, &card.source(), JSON_COPIED_FOR, cx),
                     )
@@ -510,10 +523,10 @@ pub(super) fn sent(
     root: &mut Root,
     session: &(String, String),
     sender: &str,
-    error: Option<&str>,
+    error: Option<&NotSent>,
     cx: &mut Context<Root>,
 ) {
-    let Some(answered) = card::answered(session, sender, error.map(send::why), cx) else {
+    let Some(answered) = card::answered(session, sender, error.map(says::Unsent::from), cx) else {
         return;
     };
     if let Some(card) = answered.sent

@@ -29,20 +29,21 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    AnyElement, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId,
+    GlobalElementId, Hitbox, HitboxBehavior, HorizontalMap, InspectorElementId, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled,
+    StyledText, TextAlign, TextLayout, WeakEntity, Window, canvas, fill, point, px, size,
 };
 use gpui::{TouchDragEvent, TouchPhase};
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 
-use super::Root;
 use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
-use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
-use super::trial;
+use super::reading;
+use super::rich_text::{CODE_OPEN, Inlines, RichText, code_rooms, index_at, lines_of};
+use super::theme::overlay;
+use super::{Detail, Root, trial};
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +90,7 @@ pub(super) enum Copied {
     /// What it draws.
     #[default]
     Drawn,
-    /// What it draws but these stretches: the room around its inline code ([`CODE_ROOM`]), drawn as spaces.
+    /// What it draws but these stretches: the room around its inline code ([`code_rooms`]), drawn as spaces.
     Without(Rc<[Range<usize>]>),
     /// Code it draws with its tabs as spaces: this, as written.
     Code(SharedString),
@@ -101,9 +102,14 @@ impl Copied {
         if inlines.grounds.is_empty() {
             return Self::Drawn;
         }
-        let room = CODE_ROOM.len();
         let rooms = (inlines.grounds.iter())
-            .flat_map(|ground| [ground.start..ground.start + room, ground.end - room..ground.end])
+            .flat_map(|ground| {
+                let (open, close) = code_rooms(inlines.text[ground.clone()].starts_with(CODE_OPEN));
+                [
+                    ground.start..ground.start + open.len(),
+                    ground.end - close.len()..ground.end,
+                ]
+            })
             .collect();
         Self::Without(rooms)
     }
@@ -301,12 +307,35 @@ struct Drawn {
     boxes: Rc<[ScrollHandle]>,
     /// A button's text, which a double or a triple click does not pick (Chromium's `HandleDoubleClick` on a button).
     in_button: bool,
+    /// Where its places are in the window, and where the pointer's and the pick's grounds are: apart only for code and
+    /// the like, from left to right on screens read from right to left ([`reading::left_to_right`]).
+    maps: (HorizontalMap, HorizontalMap),
 }
 
 impl Drawn {
-    /// What of it can be seen.
+    /// What of it can be seen, where the pointer is.
     fn shown(&self) -> Bounds<Pixels> {
-        self.layout.bounds().intersect(&self.clip)
+        let (own, outer) = self.maps;
+        own.bounds_in(outer, self.layout.bounds().intersect(&self.clip))
+    }
+
+    /// The place in its text nearest to the pointer at `position`, and whether it ends a line that wraps.
+    fn nearest(&self, position: Point<Pixels>) -> (usize, bool) {
+        let (own, outer) = self.maps;
+        let position = outer.point_in(own, position);
+        index_at(&self.layout, self.align, self.layout.bounds(), position)
+    }
+
+    /// Where the line that its byte `at` is on ends, for the line break after it to be marked there.
+    fn line_end(&self, at: usize) -> Option<Point<Pixels>> {
+        let place = self.layout.position_for_index(at)?;
+        if self.layout.is_left_to_right() {
+            return Some(place);
+        }
+        let ends = (self.layout.bounds_for_range(0..self.text.len(), self.align).into_iter())
+            .filter(|line| line.top() == place.y)
+            .map(|line| line.right());
+        Some(point(ends.fold(place.x, Pixels::max), place.y))
     }
 
     /// The grounds of its bytes `from` to `to`, one a line, and of the line breaks picked with them: each of its own
@@ -322,13 +351,14 @@ impl Drawn {
         let end = match grounds.last() {
             _ if !on || (from < to && self.text.ends_with('\n')) => None,
             // Where an aligned line ends.
-            Some(last) if from < to => Some(mark(last.top_right())),
-            _ => self.layout.position_for_index(to).map(mark),
+            Some(last) if from < to && self.layout.is_left_to_right() => Some(mark(last.top_right())),
+            _ => self.line_end(to).map(mark),
         };
         let breaks = (self.text[from..to].match_indices('\n')).map(|(i, _)| from + i);
-        grounds.extend(breaks.filter_map(|at| self.layout.position_for_index(at).map(mark)));
+        grounds.extend(breaks.filter_map(|at| self.line_end(at).map(mark)));
         grounds.extend(end);
-        grounds
+        let (own, outer) = self.maps;
+        grounds.into_iter().map(|ground| own.bounds_in(outer, ground)).collect()
     }
 }
 
@@ -565,7 +595,7 @@ impl State {
             let shown = piece.shown();
             point(position.x, position.y.min(shown.bottom() - px(1.)).max(shown.top()))
         };
-        let (at, upstream) = index_at(&piece.layout, piece.align, piece.layout.bounds(), position);
+        let (at, upstream) = piece.nearest(position);
         Some((Spot::new(&piece.key, at.min(piece.text.len())), upstream))
     }
 
@@ -634,15 +664,16 @@ impl TextPicks {
         kind: Kind,
         key: impl Into<SharedString>,
         text: impl Into<SharedString>,
-    ) -> Picked<StyledText> {
+    ) -> AnyElement {
         let text = text.into();
-        self.piece(StyledText::new(text.clone()), Mark::of(kind, key, text))
+        let piece = self.piece(StyledText::new(text.clone()), Mark::of(kind, key, text.clone()));
+        reading::as_it_reads(&text, piece)
     }
 
-    /// `text` in the monospace font, in a block of its own, `key`.
-    pub(super) fn mono_block(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> Picked<MonoText> {
+    /// `text` in the monospace font, in a block of its own, `key`, from left to right.
+    pub(super) fn mono_block(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> AnyElement {
         let text = text.into();
-        self.piece(mono_text(text.clone()), Mark::of(Kind::Block, key, text))
+        reading::left_to_right(self.piece(mono_text(text.clone()), Mark::of(Kind::Block, key, text)))
     }
 
     fn drawn(&self, piece: Drawn) {
@@ -700,6 +731,17 @@ impl TextPicks {
     /// Whether `position` is on a piece that can be seen.
     fn on_text(&self, position: Point<Pixels>) -> bool {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
+    }
+
+    /// Picks the whole of the text drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn all(&self) {
+        let mut state = self.state.borrow_mut();
+        let ends = (state.drawn.first().zip(state.drawn.last()))
+            .map(|(first, last)| (Spot::new(&first.key, 0), Spot::new(&last.key, last.text.len())));
+        state.ends = ends;
+        state.unit = Unit::Character;
+        state.base = None;
     }
 
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
@@ -793,6 +835,20 @@ impl TextPicks {
         .absolute()
     }
 
+    /// As [`Self::over`], in a conversation, whose box [`Self::autoscroll_frames`] scrolls already.
+    #[cfg(feature = "canary")]
+    pub(super) fn over_conversation(&self) -> impl IntoElement + use<> {
+        let picks = self.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                picks.paint(window);
+                picks.listen(window);
+            },
+        )
+        .absolute()
+    }
+
     /// The text picked, as Chromium copies it.
     pub(super) fn text(&self) -> Option<String> {
         let state = self.state.borrow();
@@ -834,9 +890,10 @@ impl TextPicks {
             let piece = &state.drawn[i];
             let (from, to, on) = state.in_piece(range, i);
             let grounds = piece.grounds(from, to, on);
-            window.with_content_mask(Some(ContentMask { bounds: piece.clip }), |window| {
+            let clip = piece.maps.0.bounds_in(piece.maps.1, piece.clip);
+            window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for ground in &grounds {
-                    window.paint_quad(fill(*ground, rgba(PICKED)));
+                    window.paint_quad(fill(*ground, overlay(PICKED)));
                 }
             });
             #[cfg(all(test, target_os = "linux"))]
@@ -896,8 +953,12 @@ impl TextPicks {
         );
         // GPUI's place is in a text at the left of its box, however it is aligned.
         let lines = lines_of(&piece.layout, text, 0..text.len(), piece.align, piece.layout.bounds());
-        let shift = lines.first().map_or(px(0.), |line| line.left - start.x);
-        Some(point(place.x + shift, place.y + piece.layout.line_height() / 2.))
+        let shift = match lines.first() {
+            Some(line) if piece.layout.is_left_to_right() => line.left - start.x,
+            _ => px(0.),
+        };
+        let place = point(place.x + shift, place.y + piece.layout.line_height() / 2.);
+        Some(piece.maps.0.point_in(HorizontalMap::default(), place))
     }
 }
 
@@ -1038,6 +1099,7 @@ impl<E: Laid> Element for Picked<E> {
             clip,
             boxes: self.picks.boxes.clone(),
             in_button: !self.mark.text_cursor,
+            maps: (window.horizontal_map(), window.outer_horizontal_map()),
         });
         (prepainted, hitboxes)
     }
@@ -1076,7 +1138,7 @@ impl Root {
             return;
         }
         self.let_go_of_text(cx);
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
     }
@@ -1104,7 +1166,7 @@ impl Root {
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
     /// conversation's; in a field of theirs, the field picks its own.
     pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let in_field = self.form_fields().any(|field| field.read(cx).selecting());
+        let in_field = self.form_fields(cx).any(|field| field.read(cx).selecting());
         self.let_go_of_text(cx);
         let Some(detail) = self.detail_ref() else {
             return;
@@ -1120,7 +1182,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window, cx) || super::trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -1142,12 +1204,11 @@ impl Root {
     /// What is picked of the conversation, of the cards over the message box, or of the file shown as Markdown: of one
     /// of them, as a press in one lets go of what was picked of the others.
     pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
-        let detail = self.detail_ref();
+        let picked = |detail: &Detail| detail.text_picks.text().or_else(|| detail.card_picks.text());
         // A plugin's view is over them, and keeps what was picked of the conversation as it is pressed.
         (trial::plugin_picked_text(self, cx))
-            .or_else(|| detail.and_then(|detail| detail.text_picks.text()))
-            .or_else(|| detail?.card_picks.text())
-            .or_else(|| self.files.picked_text())
+            .or_else(|| self.details().find_map(picked))
+            .or_else(|| self.dock.read(cx).files.picked_text())
     }
 }
 
@@ -1189,6 +1250,7 @@ mod window_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_ROOM};
 
     fn path(nodes: &[(&'static str, Kind)]) -> Path {
         Path(
@@ -1352,6 +1414,13 @@ mod tests {
         };
         let copied = Copied::of(&inlines);
         assert_eq!(copied.text(&drawn, 0, drawn.len()), "axb");
+        let marked = format!("ا{CODE_OPEN}x{CODE_CLOSE}ب");
+        let inlines = Inlines {
+            text: marked.clone().into(),
+            grounds: std::iter::once("ا".len()..marked.len() - "ب".len()).collect(),
+            ..Inlines::default()
+        };
+        assert_eq!(Copied::of(&inlines).text(&marked, 0, marked.len()), "اxب");
         // From inside the room: what is after it.
         assert_eq!(copied.text(&drawn, 4, drawn.len() - 1), "x");
         assert_eq!(Copied::of(&Inlines::default()), Copied::Drawn);
@@ -1430,6 +1499,7 @@ mod tests {
                 clip: Bounds::default(),
                 boxes: Rc::default(),
                 in_button: buttons.contains(key),
+                maps: Default::default(),
             });
         }
         picks

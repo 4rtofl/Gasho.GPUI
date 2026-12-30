@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, root_for_test};
-use super::super::{INPUT, Root, Screen};
+use super::super::{Root, Screen};
 
 fn bash() -> Value {
     json!({"id": "p1", "toolName": "Bash", "input": "{\"command\":\"ls\"}", "summary": "ls", "always": "Bash(ls:*)"})
@@ -59,7 +59,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -117,7 +117,7 @@ fn press_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 fn written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 fn answers(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
@@ -242,7 +242,9 @@ fn over_the_conversation_nothing_says_that_the_session_waits() {
         for (width, state) in [(1400., "header-state"), (700., "top-bar-state")] {
             let mut app = TestAppContext::single();
             let (root, cx, _) = window(&mut app, width, true, json!({"status": "busy"}));
-            assert!(drawn(cx, state), "{width}: that it works");
+            // Gasho Canary's header leaves the dot of one at work to its tab (4rtofl/Gasho.GPUI#1070).
+            let says = state != "header-state" || !cfg!(feature = "canary");
+            assert_eq!(drawn(cx, state), says, "{width}: that it works");
             change(&root, cx, true, waiting(request.clone()));
             for said in [state, "meta-waiting"] {
                 assert!(!drawn(cx, said), "{width}: {said}, {request}");

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use egpui::WaveSlider;
 use g2rusl::tree::{Checkbox, Checklist, Choices, Choosable, Field, FieldKind, Play, Press, Slider, Step, Tone};
 use g2rusl::{Refused, Scalar, State, Value};
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::reply_visual::cards::ticks::snap;
 use gpui::{
@@ -360,7 +361,10 @@ pub(super) fn select(ui: &Ui, choices: &Choices) -> AnyElement {
 
 /// How many more there are than are shown.
 pub(super) fn omitted(ui: &Ui, omitted: usize) -> Option<Div> {
-    (omitted > 0).then(|| ui.text(&format!("ほかに {omitted} 件"), 12., ui.colors.soft))
+    (omitted > 0).then(|| {
+        let more = i18n::text_with("g2rusl-omitted", [("count", omitted.into())]);
+        ui.text(&more, 12., ui.colors.soft)
+    })
 }
 
 type Set = Rc<dyn Fn(&mut State) -> Result<(), Refused>>;
@@ -554,8 +558,9 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
                 pick(ui, id, on, Says::of(option), set, Some((&options, i)))
             }
             None => {
+                let label = i18n::text("g2rusl-other");
                 let says = Says {
-                    label: "その他",
+                    label: &label,
                     badge: None,
                     note: None,
                 };
@@ -563,10 +568,10 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
                 let field = choices.other.as_ref().map(|text| {
                     let field = Field {
                         name: choices.name.clone(),
-                        label: "その他の中身".into(),
+                        label: (&*label).into(),
                         kind: FieldKind::Text,
                         value: text.clone(),
-                        placeholder: Some("自分の言葉で書く".into()),
+                        placeholder: Some((&*i18n::text("g2rusl-other-answer")).into()),
                         assumed: false,
                     };
                     div()
@@ -788,7 +793,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
                 .gap_x(px(6.))
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(format!("{}　{value}", step.label)))
+                .child(SharedString::from(format!("{}\u{3000}{value}", step.label)))
                 .child(
                     div()
                         .text_size(px(12.))

@@ -7,36 +7,39 @@
 //! them, the larger of two that meet. In a card of a reply, as the card's own
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, rgb};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gasho_gpui::github_refs::{self, Paragraph, Reading};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
-    StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutDirection, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle,
+    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px,
+    relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
 use super::detail::{VisualTurn, place};
 use super::focus_ring::FocusRingExt;
-use super::fonts::{is_cjk, mono_text};
+use super::fonts::{MonoText, is_cjk, mono_text};
 use super::icons::icon;
+use super::reading;
 use super::reply_visuals;
-use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
+use super::rich_text::{Follow, Inlines, Link, Piece, RichText, Title, code_rooms, rich_text, runs_of};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::trial;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -60,7 +63,7 @@ pub(super) enum Look {
 }
 
 /// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
-const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
+const DISABLED_LINK: &str = "conversation-link-disabled";
 
 /// Copies the code (the second) of the code block of a key (the first), which then says it copied.
 pub(super) type CopyCode = Rc<dyn Fn(&str, &str, &mut App)>;
@@ -74,6 +77,8 @@ pub(super) struct Md<'a> {
     /// The key of the code block copied last, while its button says so.
     pub(super) copied: Option<&'a str>,
     pub(super) copy_code: CopyCode,
+    /// The text (the second) of a code block said to be in a language (the first), as it is drawn.
+    pub(super) code: &'a dyn Fn(&str, SharedString) -> MonoText,
     /// An agent's reply in the conversation, with what it has besides.
     pub(super) reply: Option<Reply<'a>>,
     /// Its images are pictures.
@@ -83,8 +88,27 @@ pub(super) struct Md<'a> {
     pub(super) layer: Option<&'a Slots>,
     /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: &'a TextPicks,
+    /// What scrolls it in the Viewer, over the conversation: Tab brings its links and its code into view there.
+    pub(super) on_viewer: Option<&'a ScrollHandle>,
+    /// What a plugin's text has of its own.
+    pub(super) plugin: Option<OfPlugin<'a>>,
     pub(super) cx: &'a App,
 }
+
+/// What a text of a plugin's view does on its own (the trial feature wasm-plugins, Gasho Canary's alone).
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) struct OfPlugin<'a> {
+    /// Takes the links that do something else than open their URL.
+    pub(super) follow: Follow,
+    /// Checks a task or not, by where its box is in the text ([`ListItem::mark`](gasho_gpui::markdown::ListItem::mark)):
+    /// none while they are not pressed.
+    pub(super) task: Option<CheckTask>,
+    /// The lines of its code set off, by their place in it, each with its color and its ground.
+    pub(super) tones: &'a [(usize, Rgba, Rgba)],
+}
+
+/// Checks the task whose box is there, or not.
+pub(super) type CheckTask = Rc<dyn Fn(usize, bool, &mut App)>;
 
 /// What only an agent's reply has: its `gasho-ui` blocks are figures, and its numbers of issues links.
 pub(super) struct Reply<'a> {
@@ -142,9 +166,9 @@ pub(super) fn reply_picture(detail: &Detail, src: &str, online: bool) -> Option<
     }
     let (image, unread) = match detail.media.get(at.key()) {
         None => (None, true),
-        Some(MediaEntry::Loading(_)) => (None, false),
-        Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+        Some(Media::Reading(_)) => (None, false),
+        Some(Media::Done(Outcome::Loaded(image))) => (Some(image.clone()), false),
+        Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => return None,
     };
     Some(Picture { image, folder, unread })
 }
@@ -152,16 +176,45 @@ pub(super) fn reply_picture(detail: &Detail, src: &str, online: bool) -> Option<
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
     let path = Path::new(key.to_owned(), Kind::Block);
-    stack(
-        blocks
-            .iter()
-            .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path)),
-    )
+    stack(blocks.iter().enumerate().map(|(i, block)| {
+        let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
+        Flowed {
+            element: match read_from(block) {
+                Some(LayoutDirection::LeftToRight) => reading::left_to_right(flowed.element),
+                _ => flowed.element,
+            },
+            ..flowed
+        }
+    }))
     .0
     .text_size(px(14. * md.scale))
     .line_height(relative(LEADING))
     .into_any_element()
+}
+
+/// The side that `block` is read from, by its first letter, as a browser's `dir="auto"`: an English reply starts at the
+/// left on screens read from right to left too. None for what has no letters, and for a block of code, whose code alone
+/// is from left to right, as is what a figure draws ([`reply_visuals::figure`]).
+fn read_from(block: &Block) -> Option<LayoutDirection> {
+    fn spans(inlines: &[Inline]) -> Option<LayoutDirection> {
+        inlines.iter().find_map(|inline| match inline {
+            Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
+            Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans(inlines),
+            Inline::Link { label, .. } => spans(label),
+            Inline::Break => None,
+        })
+    }
+    match block {
+        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans(inlines),
+        Block::List(list) => list_read_from(list),
+        Block::Quote(blocks) => blocks.iter().find_map(read_from),
+        Block::Table(table) => {
+            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans(cell));
+            cells(&table.head).or_else(|| table.rows.iter().find_map(cells))
+        }
+        Block::CodeBlock { .. } | Block::Rule => None,
+        Block::Html(text) => LayoutDirection::of_text(text),
+    }
 }
 
 /// A block, and its margins above and under it.
@@ -291,15 +344,37 @@ fn heading(level: u8) -> Heading {
     }
 }
 
+/// The side that `list` is read from ([`read_from`]).
+fn list_read_from(list: &List) -> Option<LayoutDirection> {
+    (list.items.iter()).find_map(|item| item.blocks.iter().find_map(read_from))
+}
+
+/// The words that are quieter than the text: a list's numbers, a quote, what is struck. Markdown lies on gray grounds
+/// too: a plan's, and that of what the person sent.
+pub(super) fn quiet() -> gpui::Rgba {
+    MUTED_ON_GRAY()
+}
+
+/// The lines of Markdown: a quote's, a rule, a table's and those around code. Light's `--border` is opaque, and lost on
+/// the ground of what the person sent: black at 10% is the same on white, and shows there too.
+pub(super) fn line() -> gpui::Rgba {
+    if is_light() { overlay(0x1a) } else { border() }
+}
+
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
 /// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
 /// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
 fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gpui::Rgba>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG()))),
+        (None, true) => {
+            // Read from the right, its dot is on the left of it.
+            let from_right = i18n::reads_right_to_left() && list_read_from(list) != Some(LayoutDirection::LeftToRight);
+            let side = if from_right { "\u{200f}" } else { "" };
+            Some((format!("{side}{}. ", list.start as usize + item), Some(quiet())))
+        }
         (None, false) if list.has_tasks() => None,
-        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG()))),
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(quiet()))),
     }
 }
 
@@ -384,7 +459,7 @@ impl Md<'_> {
                     .text_size(px(look.size * self.scale))
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
-                    .when(look.muted, |h| h.text_color(MUTED_FG()))
+                    .when(look.muted, |h| h.text_color(quiet()))
                     .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
@@ -412,15 +487,11 @@ impl Md<'_> {
                         .enumerate()
                         .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered, &path)),
                 );
-                let quote = quote
-                    .border_l_2()
-                    .border_color(border())
-                    .pl(px(12.))
-                    .text_color(MUTED_FG());
+                let quote = quote.border_l_2().border_color(line()).pl(px(12.)).text_color(quiet());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
             Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
-            Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
+            Block::Rule => Flowed::new(div().h(px(1.)).bg(line()), 16., 16.),
             Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
         }
     }
@@ -430,11 +501,17 @@ impl Md<'_> {
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
         let stops = self.link_stops(&id, &inlines);
         let peeks = (self.reply.as_ref()).filter(|_| inlines.links.iter().any(|link| link.peek.is_some()));
-        let rich = rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text);
+        let rich = rich_text(id, Rc::new(inlines))
+            .keys(stops, self.look == Look::Text)
+            .follow(self.follow());
         match peeks {
             Some(reply) => rich.peeks(reply.peeks()),
             None => rich,
         }
+    }
+
+    fn follow(&self) -> Option<Follow> {
+        self.plugin.as_ref().map(|plugin| plugin.follow.clone())
     }
 
     /// `inlines` drawn as `id`, a piece of the text in `path`.
@@ -451,8 +528,16 @@ impl Md<'_> {
     /// The focus of each of the links of `inlines`, drawn as `id`.
     fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.stops.stop(format!("{id}-link-{n}"), self.cx))
+            .map(|n| self.stop(format!("{id}-link-{n}")))
             .collect()
+    }
+
+    /// The control `id` of the text.
+    fn stop(&self, id: String) -> Stop {
+        match self.on_viewer {
+            Some(within) => self.stops.stop_in(id, within, self.cx),
+            None => self.stops.stop(id, self.cx),
+        }
     }
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
@@ -515,18 +600,18 @@ impl Md<'_> {
         let caption = figure.inside(format!("{key}-caption"), Kind::Block);
         let scale = self.scale;
         let copied = self.copied == Some(key);
-        let label = if copied { "コピーしました" } else { "コピー" };
+        let label = SharedString::from(if copied {
+            i18n::text("conversation-copied")
+        } else {
+            i18n::text("conversation-copy")
+        });
         let copy = {
             let (copy, key, code) = (self.copy_code.clone(), key.to_owned(), code.to_owned());
             move |_: &mut Window, cx: &mut App| copy(&key, &code, cx)
         };
         let group = SharedString::from(format!("{key}-copy"));
-        let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
-        let stops = self.stops;
-        let (copy_stop, code_stop) = (
-            stops.stop(format!("copy-{key}"), self.cx),
-            stops.stop(format!("{key}-code"), self.cx),
-        );
+        let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_ON_GRAY() };
+        let (copy_stop, code_stop) = (self.stop(format!("copy-{key}")), self.stop(format!("{key}-code")));
         let button = copy_stop
             .presses(div().id(SharedString::from(format!("copy-{key}"))), BUTTON_KEYS, copy)
             .debug_selector(|| "code-copy".into())
@@ -548,10 +633,10 @@ impl Md<'_> {
             )
             .child(
                 self.piece(
-                    StyledText::new(label),
+                    StyledText::new(label.clone()),
                     Mark::new(
                         format!("{key}-copy-label"),
-                        label.into(),
+                        label,
                         caption.inside(format!("{key}-copy"), Kind::IconButton),
                         Copied::Drawn,
                     )
@@ -578,7 +663,7 @@ impl Md<'_> {
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_XL + 1.))
                     .border_1()
-                    .border_color(border()),
+                    .border_color(line()),
             )
             .child(
                 div()
@@ -595,7 +680,7 @@ impl Md<'_> {
                             .truncate()
                             .font_family(MONO)
                             .text_size(px(11. * scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(self.piece(
                                 mono_text(lang.to_owned()),
                                 Mark::new(
@@ -610,7 +695,7 @@ impl Md<'_> {
             )
             // `<pre tabIndex={0}>`: the keys come to it, ringed inside it (`ring-inset ring-ring`), where the block's
             // round corners cut it (`overflow-hidden rounded-xl`).
-            .child(
+            .child(reading::left_to_right(
                 code_stop
                     .drawn(div().id(SharedString::from(format!("{key}-code"))))
                     .track_focus(&code_stop.focus)
@@ -631,20 +716,68 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .child({
-                                let drawn = SharedString::from(expand_tabs(code));
-                                let path = figure.inside(format!("{key}-pre"), Kind::Block);
-                                let mark =
-                                    Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
-                                self.piece(mono_text(drawn), mark)
-                            }),
+                            .children(self.code_lines(
+                                key,
+                                lang,
+                                code,
+                                &figure.inside(format!("{key}-pre"), Kind::Block),
+                            )),
                     )
                     .scrollbars()
                     .handle(code_stop.scroll())
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
                     .inset(),
-            )
+            ))
+    }
+
+    /// The lines of `code`, in one piece; with some of them set off ([`OfPlugin::tones`]), each of those in a piece of its
+    /// own, as wide as the whole.
+    fn code_lines(&self, key: &str, lang: &str, code: &str, path: &Path) -> Vec<AnyElement> {
+        let piece = |n: usize, code: &str, path: Path| {
+            let name = if n == 0 {
+                format!("{key}-code-text")
+            } else {
+                format!("{key}-code-text-{n}")
+            };
+            let drawn = SharedString::from(expand_tabs(code));
+            let mark = Mark::new(name, drawn.clone(), path, Copied::code(code));
+            self.piece((self.code)(lang, drawn), mark)
+        };
+        let Some(plugin) = self.plugin.as_ref().filter(|plugin| !plugin.tones.is_empty()) else {
+            return vec![piece(0, code, path.clone())];
+        };
+        let lines: Vec<&str> = code.split('\n').collect();
+        let tone_of = |line: usize| (plugin.tones.iter()).find(|(at, ..)| *at == line);
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let tone = tone_of(at);
+            let end = match tone {
+                Some(_) => at + 1,
+                None => (at..lines.len())
+                    .find(|&line| tone_of(line).is_some())
+                    .unwrap_or(lines.len()),
+            };
+            let shown = piece(
+                at,
+                &lines[at..end].join("\n"),
+                path.inside(format!("{key}-line-{at}"), Kind::Block),
+            );
+            pieces.push(match tone {
+                Some((_, color, ground)) => div()
+                    .mx(px(-14.))
+                    .px(px(14.))
+                    .text_color(*color)
+                    .bg(*ground)
+                    .debug_selector(move || format!("code-line-{at}"))
+                    .child(shown)
+                    .into_any_element(),
+                None => shown,
+            });
+            at = end;
+        }
+        pieces
     }
 
     fn list(&self, key: &str, list: &List, place: Place, numbered: bool, path: &Path) -> Flowed {
@@ -668,7 +801,27 @@ impl Md<'_> {
                 .relative()
                 .min_w_0()
                 .flex()
-                .when_some(item.checked, |row, checked| row.child(task_box(checked, self.scale)))
+                .when_some(item.checked, |row, checked| {
+                    let task = self.plugin.as_ref().and_then(|plugin| plugin.task.clone());
+                    match (task, item.mark) {
+                        (Some(check), Some(mark)) => {
+                            let id = format!("{key}-{i}-task");
+                            let stop = self.stops.stop(id.clone(), self.cx);
+                            let control = div()
+                                .id(SharedString::from(id))
+                                .debug_selector(move || format!("task-{mark}"))
+                                .rounded(px(2.))
+                                .cursor_pointer()
+                                .child(task_mark(checked, true));
+                            let control = stop
+                                .presses(control, BUTTON_KEYS, move |_, cx| check(mark, !checked, cx))
+                                .focus_ring(Some(&stop.focus))
+                                .ring_color(RING());
+                            row.child(task_box(control, self.scale))
+                        }
+                        _ => row.child(task_box(task_mark(checked, false), self.scale)),
+                    }
+                })
                 .child(content.flex_1())
                 .when_some(marker, |row, (marker, color)| {
                     row.child(
@@ -710,7 +863,7 @@ impl Md<'_> {
             .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(border())
+            .border_color(line())
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
@@ -721,6 +874,7 @@ impl Md<'_> {
                     .map(|(r, row)| cells(row, r + 1))
                     .collect(),
                 outline: self.look == Look::Text,
+                follow: self.follow(),
                 picks: self.picks.clone(),
                 path: path.inside(key.to_owned(), Kind::Block),
             })
@@ -756,7 +910,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
         .flex_col()
         .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(border())
+        .border_color(line())
         .child(
             div()
                 .id(SharedString::from(format!("{key}-table")))
@@ -772,6 +926,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
                     head: cells(&table.head),
                     rows: table.rows.iter().map(|row| cells(row)).collect(),
                     outline: false,
+                    follow: None,
                     picks: picks.clone(),
                     path: path.clone(),
                 })
@@ -781,7 +936,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
             frame.child(
                 div()
                     .border_t_1()
-                    .border_color(border())
+                    .border_color(line())
                     .px(px(FIGURE_CELL_X))
                     .py(px(6.))
                     .text_size(px(11.5))
@@ -835,40 +990,43 @@ pub(super) fn swipe_taken(event: &ScrollEvent, cx: &mut App) -> bool {
 
 /// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
 /// its ground when not; its check.
-const TASK_BOX_EDGE: u32 = 0x9b9b9b;
-const TASK_BOX_GROUND: u32 = 0xaaaaaa;
-const TASK_BOX_CHECK: u32 = 0xd7d7d7;
+const TASK_BOX_EDGE: Shade = Shade::new(0x9b9b9b, 0x8f8f8f);
+const TASK_BOX_GROUND: Shade = Shade::new(0xaaaaaa, 0xffffff);
+const TASK_BOX_CHECK: Shade = Shade::new(0xd7d7d7, 0xffffff);
 
 /// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
 const SPACE_EM: f32 = 0.28125;
 
-/// A task's box as Chromium draws a disabled checkbox in the dark (13px), in the middle of its item's first line, 6px
-/// and a space before its text.
-fn task_box(checked: bool, scale: f32) -> impl IntoElement {
+/// A task's box, in the middle of its item's first line, 6px and a space before its text.
+fn task_box(mark: impl IntoElement, scale: f32) -> impl IntoElement {
     div()
         .flex_none()
         .h(px(14. * scale * LEADING))
         .mr(px(6. + 14. * scale * SPACE_EM))
         .flex()
         .items_center()
-        .child(
-            div()
-                .size(px(13.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(2.))
-                .border_1()
-                .border_color(rgb(TASK_BOX_EDGE))
-                .map(|b| {
-                    if checked {
-                        b.bg(rgb(TASK_BOX_EDGE))
-                            .child(icon("task-check", 13., rgb(TASK_BOX_CHECK)))
-                    } else {
-                        b.bg(rgb(TASK_BOX_GROUND))
-                    }
-                }),
-        )
+        .child(mark)
+}
+
+/// The mark of a task: as Chromium draws a disabled checkbox in the dark (13px); one that can be checked (`pressed`) as
+/// the app's own boxes are.
+fn task_mark(checked: bool, pressed: bool) -> impl IntoElement {
+    let (edge, ground, check) = match (pressed, checked) {
+        (false, true) => (rgb(TASK_BOX_EDGE), rgb(TASK_BOX_EDGE), rgb(TASK_BOX_CHECK)),
+        (false, false) => (rgb(TASK_BOX_EDGE), rgb(TASK_BOX_GROUND), rgb(TASK_BOX_CHECK)),
+        (true, true) => (PRIMARY(), PRIMARY(), PRIMARY_FG()),
+        (true, false) => (border_hover(), BACKGROUND(), PRIMARY_FG()),
+    };
+    div()
+        .size(px(13.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(2.))
+        .border_1()
+        .border_color(edge)
+        .bg(ground)
+        .when(checked, |b| b.child(icon("task-check", 13., check)))
 }
 
 /// A table laid out as the browser lays out one 100% wide (`table-layout: auto`): each column between the widest
@@ -882,6 +1040,8 @@ struct TableFit {
     rows: Vec<Vec<TableCell>>,
     /// Its links are ringed as Chromium rings an `<a>` ([`RichText::keys`]).
     outline: bool,
+    /// Takes the links that do something else than open their URL.
+    follow: Option<Follow>,
     /// Where its cells say they are drawn, and where it is (a `table`, whose rows are `tr`s and cells `th`s and `td`s).
     picks: TextPicks,
     path: Path,
@@ -939,9 +1099,20 @@ impl TableFit {
                 let min = if head || self.numeric(c) {
                     max
                 } else {
+                    // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
+                    let apart = i18n::reads_right_to_left() && reading::has_right_to_left(&cell.inlines.text);
+                    let system = window.text_system();
                     words(&cell.inlines.text)
                         .into_iter()
-                        .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
+                        .map(|word| {
+                            if apart {
+                                let runs = [style.to_run(word.len())];
+                                let word = &cell.inlines.text[word];
+                                f32::from(system.layout_line(word, font_size, &runs, None).width)
+                            } else {
+                                f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
+                            }
+                        })
                         .fold(0., f32::max)
                 };
                 fit.min = fit.min.max(min + 2. * cell_x);
@@ -959,7 +1130,9 @@ impl TableFit {
     /// The text of the cell `c` of the row `r`.
     fn cell(&self, cell: &TableCell, r: usize, c: usize) -> AnyElement {
         let key = SharedString::from(format!("{}-{r}-{c}", self.key));
-        let text = rich_text(key.clone(), cell.inlines.clone()).keys(cell.stops.clone(), self.outline);
+        let text = rich_text(key.clone(), cell.inlines.clone())
+            .keys(cell.stops.clone(), self.outline)
+            .follow(self.follow.clone());
         let path = (self.path)
             .inside(format!("{}-r{r}", self.key), Kind::Block)
             .inside(key.clone(), Kind::Cell);
@@ -975,7 +1148,7 @@ impl TableFit {
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(if figure { SURFACE() } else { SURFACE_RAISED() })
+                    row.bg(if figure { SURFACE() } else { HIGHLIGHT() })
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
@@ -994,7 +1167,7 @@ impl TableFit {
                                 .px(px(self.look.cell_x()))
                                 .py(px(6.))
                                 .when(!(figure && last), |b| b.border_b_1())
-                                .border_color(if head { border() } else { border_60() })
+                                .border_color(if head { line() } else { alpha(line(), 0x99) })
                                 .when(!head && self.numeric(c), |b| b.whitespace_nowrap().tabular_nums())
                                 .when_some(*align, |b, align| {
                                     b.text_align(match align {
@@ -1137,8 +1310,19 @@ fn inlines_with(spans: &[Inline], look: Look, refs: Option<&Reading>) -> Inlines
         numbers: refs.map(Paragraph::new),
         ..Built::default()
     };
+    built.from_right = has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.take()
+}
+
+/// Whether `spans` have a letter read from the right.
+fn has_from_right(spans: &[Inline]) -> bool {
+    spans.iter().any(|span| match span {
+        Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => reading::has_right_to_left(text),
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => has_from_right(spans),
+        Inline::Link { label, .. } => has_from_right(label),
+        Inline::Break => false,
+    })
 }
 
 /// A part of a text, as [`cut_at_pictures`] cuts it.
@@ -1165,6 +1349,7 @@ pub(super) fn cut_at_pictures(
         picture: Some(picture),
         ..Built::default()
     };
+    built.from_right = has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.cut();
     built.cuts
@@ -1187,6 +1372,8 @@ struct Built<'p> {
     titles: Vec<Title>,
     /// The numbers of issues and pull requests are read, with the text before them, and are links with their cards.
     numbers: Option<Paragraph<'p>>,
+    /// It has letters read from the right: its code is marked off from them.
+    from_right: bool,
 }
 
 impl Built<'_> {
@@ -1247,13 +1434,14 @@ impl Built<'_> {
                 }
                 Inline::Code(code) => {
                     self.unread(code);
-                    self.push(CODE_ROOM, style, false);
+                    let (open, close) = code_rooms(self.from_right);
+                    self.push(open, style, false);
                     let code_style = HighlightStyle {
                         color: Some(FOREGROUND().into()),
                         ..style
                     };
                     self.push(code, code_style, true);
-                    self.push(CODE_ROOM, style, false);
+                    self.push(close, style, false);
                     self.grounds.push(start..self.text.len());
                 }
                 Inline::Strong(children) => self.add(
@@ -1277,7 +1465,7 @@ impl Built<'_> {
                 Inline::Strike(children) => self.add(
                     children,
                     HighlightStyle {
-                        color: Some(MUTED_FG().into()),
+                        color: Some(quiet().into()),
                         strikethrough: Some(StrikethroughStyle {
                             thickness: px(1.),
                             color: None,
@@ -1304,7 +1492,7 @@ impl Built<'_> {
                             self.add(label, style);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                     }
@@ -1332,7 +1520,7 @@ impl Built<'_> {
                             self.push(&label, style, false);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                         None => self.push(&label, style, false),
@@ -1442,6 +1630,7 @@ mod tests {
     use gpui::TextStyle;
 
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_OPEN, CODE_ROOM};
 
     fn spans_of(text: &str) -> Vec<Inline> {
         match parse(text, Html::Skip).as_slice() {
@@ -1458,6 +1647,20 @@ mod tests {
             (vec![8., 16., 16.], 20., 16.)
         );
         assert_eq!(collapse([]), (vec![], 0., 0.));
+    }
+
+    // 4rtofl/Gasho.Epic#1310: as a browser's `dir="auto"`.
+    #[test]
+    fn a_block_is_read_from_the_side_its_first_letter_is_read_from() {
+        let sides = |text: &str| -> Vec<_> { parse(text, Html::Skip).iter().map(read_from).collect() };
+        let (left, right) = (Some(LayoutDirection::LeftToRight), Some(LayoutDirection::RightToLeft));
+        assert_eq!(sides("Hello\n\nمرحبا Hello\n\n`cargo` مرحبا"), [left, right, left]);
+        assert_eq!(
+            sides("# שלום\n\n- 1.\n- שלום\n\n> **日本語** שלום"),
+            [right, right, left]
+        );
+        assert_eq!(sides("| 1 | شيء |\n|--|--|\n| a | b |"), [right]);
+        assert_eq!(sides("123\n\n---\n\n```\nlet a;\n```"), [None, None, None]);
     }
 
     #[test]
@@ -1498,6 +1701,7 @@ mod tests {
     fn numbers_count_on_from_the_first_in_the_muted_color_and_bullets_are_the_text_s_but_in_an_ordered_list() {
         let item = |checked| ListItem {
             checked,
+            mark: None,
             blocks: vec![],
         };
         let list = |ordered, start, items| List {
@@ -1518,6 +1722,29 @@ mod tests {
             marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
             None
         );
+    }
+
+    // Its brackets would go to its left, as those of a word of the text's language.
+    #[test]
+    fn inline_code_is_from_left_to_right_in_a_text_read_from_the_right() {
+        let built = inlines(&spans_of("يحذف `f()` الآن"));
+        assert_eq!(built.text.as_ref(), format!("يحذف {CODE_OPEN}f(){CODE_CLOSE} الآن"));
+        assert_eq!(
+            &built.text[built.grounds[0].clone()],
+            format!("{CODE_OPEN}f(){CODE_CLOSE}")
+        );
+        assert_eq!(&built.text[built.pieces[0].range.clone()], "f()");
+    }
+
+    #[test]
+    fn the_number_of_an_item_goes_as_its_list_is_read() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let numbers = |text: &str| match &parse(text, Html::Skip)[0] {
+            Block::List(list) => marker(list, 0, false).unwrap().0,
+            _ => panic!("a list"),
+        };
+        assert_eq!(numbers("1. افتح الملف"), "\u{200f}1. ");
+        assert_eq!(numbers("1. Open the file"), "1. ");
     }
 
     #[test]
@@ -1903,6 +2130,7 @@ mod window_tests {
                     stops: &detail.stops,
                     copied: None,
                     copy_code: std::rc::Rc::new(|_: &str, _: &str, _: &mut gpui::App| {}),
+                    code: &|_, text| super::mono_text(text),
                     reply: reply.then_some(super::Reply {
                         detail,
                         data_table: false,
@@ -1914,6 +2142,8 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: &detail.text_picks,
+                    on_viewer: None,
+                    plugin: None,
                     cx,
                 };
                 md.text_inlines(&spans).links.len()

@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-gpui-ui-kit"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "What every screen of Gasho's native app looks like and moves with: its theme, fonts, icons and moving parts"
+license = "MPL-2.0"
+
+# Not gasho-gpui-core: what needs it stays in gasho-gpui (4rtofl/Gasho.Epic#1876).
+[dependencies]
+# EasyUI's hover colors, transitions and morphing icons (src/anim), themed in Gasho's colors (src/theme.rs).
+egpui = "0.3.9"
+gasho-gpui-primitives = { path = "../primitives" }
+gpui = "0.3.0"
+# GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
+web-time = "1.1"
+
+[features]
+# What Gasho Canary alone draws with: a light theme, and code in colors. The root passes its own on.
+canary = []
+# What the screens' tests read of what was drawn, and a theme of each test's own: for dev-dependencies alone.
+test-support = ["egpui/test-support"]
+
+[dev-dependencies]
+egpui = { version = "0.3.9", features = ["test-support"] }
+gpui = { version = "0.3.0", features = ["test-support"] }
+# The dark themes the colors are tested in, as their plugins' manifests.
+serde_json = "1"
+# The tests look for the app's symbols in the fonts of the web's app (src/fonts.rs): the version already in Cargo.lock.
+ttf-parser = "0.25"

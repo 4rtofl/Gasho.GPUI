@@ -12,12 +12,12 @@ use std::rc::Rc;
 use egpui::{AnimatedNumber, WaveSlider};
 use g2rusl::tree::{Align, Callout, Direction, Gap, Look, NodeId, Part, Shown, Stack, Theme, TimeFormat, Tone};
 use g2rusl::{Format, Piece, Tree, format_number};
-use gasho_gpui::local_time;
 use gasho_gpui::reply_visual::cards::layout;
 use gasho_gpui::usage::{now_ms, parse_iso, relative_time};
+use gasho_gpui::{i18n, local_time};
 use gpui::{
-    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, MouseButton, SharedString, Window, div, prelude::*,
-    px, relative,
+    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, SharedString, Window,
+    div, prelude::*, px, relative,
 };
 
 use super::card::Card;
@@ -220,7 +220,7 @@ impl Ui<'_> {
                         .text_size(px(12.))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(self.colors.warn)
-                        .child("仮の値"),
+                        .child(SharedString::from(i18n::text("g2rusl-guess"))),
                 )
             })
     }
@@ -233,7 +233,9 @@ impl Ui<'_> {
     /// pick.
     pub(super) fn held<E: InteractiveElement>(&self, control: E) -> E {
         let picks = self.md.picks.clone();
-        control.on_mouse_down(MouseButton::Left, move |event, _, _| picks.hold(event.position))
+        control.on_mouse_down(MouseButton::Left, move |event, window, _| {
+            picks.hold(in_window(event.position, window));
+        })
     }
 
     /// The part `id` of the card.
@@ -778,6 +780,12 @@ fn known_icon(name: &str) -> Option<&'static str> {
         .iter()
         .map(|(known, _)| *known)
         .find(|known| *known == name)
+}
+
+/// Where `position` in what is drawn now is in the conversation around it, whose text is picked by that: other than here
+/// where only one of them goes from right to left.
+pub(super) fn in_window(position: Point<Pixels>, window: &Window) -> Point<Pixels> {
+    (window.horizontal_map()).point_in(window.outer_horizontal_map(), position)
 }
 
 /// Whether a card's link opens: an https address alone.

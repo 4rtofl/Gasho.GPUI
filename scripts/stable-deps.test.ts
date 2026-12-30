@@ -14,11 +14,14 @@ const ROOT = new URL("..", import.meta.url);
 
 interface Metadata {
   packages: { id: string; name: string }[];
-  resolve: { root: string; nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
+  resolve: { nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
 }
 
-/** The names of the packages the build `features` links gasho-gpui with: its dependencies, theirs, and on. */
-function linked(features: string[]): Set<string> {
+/**
+ * The names of the packages the build `features` links the package `root` with: its dependencies, theirs, and on. With
+ * `tests`, what its own tests and build script take too.
+ */
+function linked(features: string[], root = "gasho-gpui", tests = false): Set<string> {
   const out = execFileSync("cargo", ["metadata", "--locked", "--format-version", "1", ...features], {
     cwd: ROOT,
     encoding: "utf8",
@@ -28,14 +31,16 @@ function linked(features: string[]): Set<string> {
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
   const names = new Map(metadata.packages.map((p) => [p.id, p.name]));
   const seen = new Set<string>();
-  const next = [metadata.resolve.root];
+  const start = metadata.packages.find((p) => p.name === root)?.id;
+  assert.ok(start, `the workspace has ${root}`);
+  const next = [start];
   while (next.length > 0) {
     const id = next.pop()!;
     if (seen.has(id)) continue;
     seen.add(id);
     for (const dep of nodes.get(id)?.deps ?? []) {
       // What the program is linked with: neither the tests' (dev) nor the build scripts' dependencies.
-      if (dep.dep_kinds.some((k) => k.kind === null)) next.push(dep.pkg);
+      if (dep.dep_kinds.some((k) => k.kind === null) || (tests && id === start)) next.push(dep.pkg);
     }
   }
   return new Set([...seen].map((id) => names.get(id)!));
@@ -52,4 +57,53 @@ test("Gasho is built without gasho-wasm-host and wasmtime", () => {
 test("Gasho Canary runs the app parts with them", () => {
   const canary = linked(["--features", "canary"]);
   for (const name of WASM) assert.ok(canary.has(name), `Gasho Canary links ${name}`);
+});
+
+// 4rtofl/Gasho.GPUI#853's completion condition 5: neither has the Gasho Canary that runs in a page (docs/web-host.md).
+test("the Gasho Canary of a page is built without them", () => {
+  const page = linked(["--features", "canary", "--filter-platform", "wasm32-unknown-unknown"]);
+  assert.ok(page.has("gasho-gpui"));
+  for (const name of WASM) assert.ok(!page.has(name), `the page links ${name}`);
+});
+
+// 4rtofl/Gasho.Epic#1730: the tests' stand-in for gasho-hub (crates/test-support) is a dev-dependency alone.
+test("no build of the app has gasho-gpui-test-support", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    const app = linked(features);
+    assert.ok(app.has("gasho-gpui-core"));
+    assert.ok(!app.has("gasho-gpui-test-support"), `linked with ${features.join(" ") || "the default features"}`);
+  }
+});
+
+// 4rtofl/Gasho.Epic#1867: gasho-gpui-primitives (crates/primitives) is below gasho-gpui-core, and its tests are too.
+test("gasho-gpui-primitives has nothing of gasho-gpui-core", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    assert.ok(linked(features).has("gasho-gpui-primitives"));
+    const primitives = linked(features, "gasho-gpui-primitives", true);
+    for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!primitives.has(name), `gasho-gpui-primitives has ${name}`);
+  }
+});
+
+// 4rtofl/Gasho.Epic#1876: gasho-gpui-ui-kit (crates/ui-kit) is above gasho-gpui-primitives and apart from gasho-gpui-core.
+test("gasho-gpui-ui-kit has nothing of gasho-gpui-core", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    assert.ok(linked(features).has("gasho-gpui-ui-kit"));
+    const uiKit = linked(features, "gasho-gpui-ui-kit", true);
+    assert.ok(uiKit.has("gasho-gpui-primitives"));
+    for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!uiKit.has(name), `gasho-gpui-ui-kit has ${name}`);
+  }
+});
+
+// Its feature test-support keeps what the tests read of what was drawn, and gives each thread colors of its own.
+test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
+  for (const features of [[], ["--features", "canary"]]) {
+    const tree = (edges: string) =>
+      execFileSync("cargo", ["tree", "--locked", "-p", "gasho-gpui", "-e", edges, "--prefix", "none", "-f", "{p} [{f}]", ...features], { cwd: ROOT, encoding: "utf8" })
+        .split("\n")
+        .filter((line) => line.startsWith("gasho-gpui-ui-kit "));
+    const app = tree("normal");
+    assert.ok(app.length > 0);
+    for (const line of app) assert.ok(!line.includes("test-support"), line);
+    assert.ok(tree("normal,dev").some((line) => line.includes("test-support")), "the app's tests have it");
+  }
 });

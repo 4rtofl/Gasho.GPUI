@@ -13,7 +13,8 @@
 //! What it holds is told by [`Activity`]; whether it is open, which steps are, and whether the earlier ones show, is
 //! kept by the card it is in ([`super::reply_card`]), which its presses go to.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, alpha, overlay, rgb};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -21,10 +22,10 @@ use egpui::{
     AIAgentActivity, AIAgentActivityColors, AIAgentActivityVariant, ActivityStatus, AgentActivityDetails,
     AgentActivityIndicator, AgentActivityItemData,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::motion::Spring;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
-use super::Root;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, motion_reduced};
 use super::conversation_pick::TextPicks;
 use super::detail::{chat_px, fold_text, place, tool_label};
@@ -33,6 +34,7 @@ use super::fonts::mono_text;
 use super::icons::icon;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops, act};
 use super::theme::*;
+use super::{Root, trial};
 
 /// The spring by which a step's parts open and close (egpui's own, `SPRING_PHYSICS`): how long a card keeps the parts of
 /// a step that closes.
@@ -163,6 +165,7 @@ pub(super) fn render(
     let key = activity.key;
     let (parts_key, spinner_key, toggled) = (key.clone(), key.clone(), key.clone());
     let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     let layer = layer.cloned();
     let picks = activity.picks;
     let mut timeline = AIAgentActivity::new(SharedString::from(format!("activity-{key}")))
@@ -172,11 +175,12 @@ pub(super) fn render(
         .focusable(true)
         .separator(activity.wide)
         .header_status(status)
-        .empty_text("まだ何もしていません")
+        .empty_text(i18n::text("turns-activity-empty"))
         .expanded_ids(open)
         .on_toggle(move |step, _, cx| {
             // The card is gone with the window: nothing to open.
-            root.update(cx, |root, cx| root.toggle_step(&toggled, step, cx)).ok();
+            root.update(cx, |root, cx| at.on(root, |root| root.toggle_step(&toggled, step, cx)))
+                .ok();
         })
         // 2px past egpui's 12px gap to the chevron, which leaves gasho-web's 10px.
         .title_element(move |step, _, _| {
@@ -230,7 +234,7 @@ pub(super) fn asking_label() -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(AMBER_400))
         .child(div().size(px(6.)).rounded_full().bg(rgb(AMBER_400)))
-        .child("確認待ち")
+        .child(i18n::text("turns-step-asking"))
 }
 
 /// How the steps go, beside the header's title: the session waits for an answer, one runs, the agent waits, or how many
@@ -264,7 +268,7 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
                     .reduced_to(0.),
                     layer,
                 ))
-                .child("実行中")
+                .child(i18n::text("turns-step-running"))
         } else if waiting {
             div()
                 .flex()
@@ -272,12 +276,16 @@ fn header_status(activity: &Activity, layer: Option<&Slots>) -> Div {
                 .gap(px(6.))
                 .text_color(FOREGROUND())
                 .child(div().size(px(6.)).rounded_full().bg(rgb(SKY_400)))
-                .child("待機中")
+                .child(i18n::text("turns-activity-waiting"))
         } else {
-            div().child(format!("{} 件中 {done} 件完了", activity.total))
+            div().child(i18n::text_with(
+                "turns-steps-done",
+                [("count", i18n::plain(activity.total)), ("done", i18n::plain(done))],
+            ))
         })
         .when(errors > 0, |b| {
-            b.child(div().text_color(DESTRUCTIVE()).child(format!("エラー {errors} 件")))
+            let errors = i18n::text_with("turns-step-errors", [("count", i18n::plain(errors))]);
+            b.child(div().text_color(DESTRUCTIVE()).child(errors))
         })
 }
 
@@ -314,9 +322,9 @@ fn peek_line((key, stop): (&str, &Stop), before: usize, all: bool, scale: f32, c
             }),
         )
         .child(if all {
-            "たたむ".to_owned()
+            i18n::text("turns-activity-less")
         } else {
-            format!("ほか {before} 件の作業")
+            i18n::text_with("turns-activity-more", [("count", i18n::plain(before))]).into()
         })
         .hover_group(PEEK_GROUP)
         .hover_now(|s| s.text_color(FOREGROUND()))
@@ -344,7 +352,7 @@ fn colors(c: &mut AIAgentActivityColors) {
     c.success_background = alpha(EMERALD, 0x26).into();
     c.error = DESTRUCTIVE().into();
     c.error_background = alpha(RED_500, 0x33).into();
-    c.cancelled_border = rgba(0xffffff14).into();
+    c.cancelled_border = overlay(0x14).into();
     c.chevron = alpha(MUTED_FG(), 0x99).into();
     c.chevron_hover = FOREGROUND().into();
 }
@@ -383,14 +391,14 @@ fn activity_status(status: Status) -> ActivityStatus {
 
 /// What a step's state is called (`STATUS_LABELS`), as its circle's `title` says: one under way waits while the session
 /// waits for an answer (`asking`).
-fn status_label(status: ActivityStatus, asking: bool) -> &'static str {
-    match status {
-        ActivityStatus::Running if asking => "確認待ち",
-        ActivityStatus::Running => "実行中",
-        ActivityStatus::Success => "成功",
-        ActivityStatus::Error => "エラー",
-        _ => "結果なし",
-    }
+fn status_label(status: ActivityStatus, asking: bool) -> Cow<'static, str> {
+    i18n::text(match status {
+        ActivityStatus::Running if asking => "turns-step-asking",
+        ActivityStatus::Running => "turns-step-running",
+        ActivityStatus::Success => "turns-step-success",
+        ActivityStatus::Error => "turns-step-error",
+        _ => "turns-step-no-result",
+    })
 }
 
 /// What a step's line says, in the weight and color its line has.
@@ -406,7 +414,12 @@ fn title(title: &Title) -> Div {
         Title::Said(said) => row.child(div().min_w_0().truncate().child(clip(said, 200))),
         Title::Call { name, summary } => row.children(tool_label(name, summary)),
         Title::Skill(line) => row
-            .child(div().flex_none().text_color(MUTED_FG()).child("スキル"))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text("turns-skill")),
+            )
             .child(
                 div()
                     .flex_1()
@@ -448,8 +461,8 @@ fn step_parts(key: &str, parts: &[Part], picks: &TextPicks, scale: f32) -> Div {
                         .p(px(10.))
                         .rounded(px(RADIUS_LG))
                         .border_1()
-                        .border_color(rgba(0xffffff0a))
-                        .bg(alpha(SURFACE_RAISED(), 0x80)),
+                        .border_color(overlay(0x0a))
+                        .bg(alpha(HIGHLIGHT(), 0x80)),
                 )
         }))
 }
