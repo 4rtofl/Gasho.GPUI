@@ -58,6 +58,8 @@ mod leaving;
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
 mod list;
+/// How long the notices and the toasts show, how many, and where (4rtofl/Gasho.GPUI#1128).
+mod notices;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).

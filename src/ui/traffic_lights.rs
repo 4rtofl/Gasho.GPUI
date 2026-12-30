@@ -85,6 +85,12 @@ pub(super) fn show_for_test(shown: bool) {
     PLACE.set(None);
 }
 
+/// Keeps room in `place`, as [`lay`] finds it for a window.
+#[cfg(test)]
+pub(super) fn place_for_test(place: Option<Place>) {
+    PLACE.set(place);
+}
+
 /// Whether macOS draws the three buttons over the app: there, where the system's titlebar is hidden.
 #[cfg(not(target_family = "wasm"))]
 fn over_the_app() -> bool {
