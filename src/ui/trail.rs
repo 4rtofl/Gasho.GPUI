@@ -6,9 +6,9 @@
 //! hash (`lib/route.ts`'s `go`): a move to another place adds the one left to the trail, and lets go of those gone back
 //! from; a move that replaces the place, as gasho-web's `go(…, { replace: true })`, adds nothing.
 
-use gpui::{Context, Keystroke};
+use gpui::Context;
 
-use super::{Root, Route, Screen, SidePanel, reading};
+use super::{Root, Route, Screen, SidePanel};
 
 /// Where the screen is, as gasho-web's hash holds it: the page, and the panel beside a session's conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,25 +58,6 @@ impl Way {
         match self {
             Self::Back => Self::Forward,
             Self::Forward => Self::Back,
-        }
-    }
-
-    /// A browser's keys for it: Alt+←/→ (the other way round where the screens are read from right to left), or ⌘[ / ⌘]
-    /// on macOS, whose Option+←/→ move by words in a field.
-    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
-        let m = keystroke.modifiers;
-        let (held, back, forward) = if cfg!(target_os = "macos") {
-            (m.platform, "[", "]")
-        } else {
-            (m.alt, "left", "right")
-        };
-        if !held || m.number_of_modifiers() != 1 {
-            return None;
-        }
-        match reading::along(&keystroke.key) {
-            key if key == back => Some(Self::Back),
-            key if key == forward => Some(Self::Forward),
-            _ => None,
         }
     }
 }
@@ -157,7 +138,9 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use gasho_gpui::i18n::{ARABIC, use_language_on_this_thread};
+    use gpui::Keystroke;
 
+    use super::super::key_bindings::KeyBindings;
     use super::*;
 
     #[test]
@@ -177,7 +160,8 @@ mod tests {
 
     #[test]
     fn a_browser_s_keys_go_back_and_forward() {
-        let key = |key: &'static str| Way::of_key(&Keystroke::parse(key).unwrap());
+        let keys = KeyBindings::default();
+        let key = |key: &'static str| keys.way(&Keystroke::parse(key).unwrap());
         if cfg!(target_os = "macos") {
             assert_eq!(key("cmd-["), Some(Way::Back));
             assert_eq!(key("cmd-]"), Some(Way::Forward));
