@@ -233,6 +233,25 @@ fn a_sound_stopped_fades_out_at_once_and_starts_again_from_its_start() {
     assert!(!synth.is_silent(0.));
 }
 
+// 完了の条件 2: what goes out as it stops is no silence, however few of its frames are asked for at once.
+#[test]
+fn the_silence_after_a_sound_is_counted_from_the_last_of_it() {
+    for part in [100, 256, 1000, 4096] {
+        let mut synth = started(Score::of(&sound(vec![note(440., 0., 4., Wave::Sine)], true, None)));
+        hear(&mut synth, 0.5);
+        synth.stop();
+        let (mut given, mut last) = (0, 0);
+        while !synth.is_silent(0.05) {
+            let mut out = vec![0.; part];
+            synth.fill(&mut out, 1, RATE);
+            last = out.iter().rposition(|side| *side != 0.).map_or(last, |at| given + at);
+            given += part;
+        }
+        assert!(last > 0 && given - last > at(0.05), "{part}: {last} of {given}");
+        assert!(given < at(0.05) + 3 * at(0.02) + 2 * part, "{part}: {given}");
+    }
+}
+
 #[test]
 fn every_channel_past_the_second_is_silent() {
     let mut synth = started(once(vec![note(440., 0., 1., Wave::Sine)]));

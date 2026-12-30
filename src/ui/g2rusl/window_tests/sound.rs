@@ -113,11 +113,23 @@ fn look(root: &Entity<Root>, cx: &mut VisualTestContext) {
     settle(root, cx);
 }
 
-/// What the device plays in `seconds`, as the window goes on.
-fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> Vec<f32> {
+/// The frames the device asks for at a time, and those it holds as it does: 20ms and 80ms.
+const PART: usize = RATE as usize / 50;
+const HELD: usize = PART * 4;
+
+/// What the device is given of the next `seconds`, holding `held` frames as it asks for more.
+fn given(seconds: f32, held: usize) -> Vec<f32> {
     let mut out = vec![0.; (seconds * RATE as f32) as usize];
     let source = PLAYED.with_borrow(|played| played.last().expect("a device").0.clone());
-    lock(&source).fill(&mut out, 1, RATE);
+    for part in out.chunks_mut(PART) {
+        lock(&source).fill(part, 1, RATE, held);
+    }
+    out
+}
+
+/// What the device plays in `seconds`, as the window goes on.
+fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> Vec<f32> {
+    let out = given(seconds, HELD);
     look(root, cx);
     out
 }
@@ -267,6 +279,39 @@ fn a_sound_that_does_not_repeat_is_off_once_it_ended() {
         assert!(words().contains("0 秒"), "back at its start: {}", words());
         hear(&root, cx, 0.3);
         assert!(let_go());
+    }
+}
+
+// 完了の条件 2: a device that is let go plays no more of what it holds, which is much for one far away (Bluetooth).
+#[test]
+fn a_device_is_let_go_once_it_played_all_it_was_given() {
+    for held in [PART, HELD, RATE as usize / 2] {
+        for pressed in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = with_sound(&mut app, ONCE);
+            click(&root, cx, "g2-on");
+            let mut out = given(0.2, held);
+            if pressed {
+                click(&root, cx, "g2-on");
+                assert!(!is_on("on"));
+            }
+            while !let_go() {
+                // The last of it was given `held` frames ago, or less.
+                let last = out.iter().rposition(|side| side.abs() > 0.).expect("a sound");
+                assert!(
+                    is_on("on") || pressed || last + held < out.len(),
+                    "{held}: off as it is heard"
+                );
+                assert!(out.len() < 3 * RATE as usize, "{held}, {pressed}: never let go");
+                out.extend(given(0.02, held));
+                look(&root, cx);
+            }
+            let last = out.iter().rposition(|side| side.abs() > 0.).expect("a sound");
+            assert!(last + held < out.len(), "{held}, {pressed}: {last} of {}", out.len());
+            if !pressed {
+                assert!(last > RATE as usize * 49 / 100, "all of it: {last}");
+            }
+        }
     }
 }
 
