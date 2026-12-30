@@ -2500,6 +2500,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2rusl"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff#32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gasho-gpui"
 version = "0.1.0"
 dependencies = [
@@ -2519,6 +2528,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures",
+ "g2rusl",
  "gasho-gpui-core",
  "gasho-gpui-primitives",
  "gasho-gpui-test-support",
@@ -2564,6 +2574,7 @@ dependencies = [
  "fluent-bundle",
  "futures",
  "futures-lite",
+ "g2rusl",
  "gasho-gpui-protocol",
  "gasho-gpui-test-support",
  "gasho-wasm-host",

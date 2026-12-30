@@ -46,6 +46,8 @@ mod file_reads_tests;
 pub mod file_viewer;
 mod files_panel;
 mod footer;
+#[cfg(feature = "canary")]
+mod g2rusl;
 mod gauge;
 mod graph_panel;
 mod heatmap;
@@ -679,7 +681,7 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
     texts
         .iter()
         .filter_map(|block| match block {
-            TranscriptBlock::Text { text } => Some(text.lines()),
+            TranscriptBlock::Text { text, .. } => Some(text.lines()),
             _ => None,
         })
         .flatten()
@@ -2335,6 +2337,8 @@ impl Root {
             eprintln!("Gasho の設定を写せませんでした: {e}");
         }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
+        #[cfg(feature = "canary")]
+        g2rusl::remember(saved.as_ref().map_or(&[], |c| &c.sent_cards));
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(&trial::theme_at_start(saved.as_ref()));
         #[cfg(feature = "canary")]
@@ -3236,6 +3240,7 @@ impl Root {
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
                     {
+                        g2rusl::answered(self, &request_id, &result, cx);
                         self.scheduled_result(&request_id, &result, cx);
                         self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
@@ -3379,24 +3384,32 @@ impl Root {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
         if let Some(detail) = &live.detail {
-            let scroll = if live.shown_turns().is_some() {
-                &detail.paging.scroll
+            // Out from under the message box, which lies over the end of either, with what is said over it.
+            let (scroll, covered) = if live.shown_turns().is_some() {
+                (&detail.paging.scroll, px(detail::under_composer(live)))
             } else {
-                &detail.scroll
+                (&detail.scroll, detail.composer_height + detail.offline_room.get())
             };
-            self.reveal_in_conversation(detail, scroll, window, cx);
+            self.reveal_in_conversation(detail, scroll, covered, window, cx);
         }
         if let Some(detail) = trial::beside(&live.subtasks) {
-            self.reveal_in_conversation(detail, &detail.scroll, window, cx);
+            self.reveal_in_conversation(detail, &detail.scroll, px(0.), window, cx);
         }
     }
 
-    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls, or of what is asked
-    /// in it.
-    fn reveal_in_conversation(&self, detail: &Detail, scroll: &ScrollHandle, window: &Window, cx: &App) {
+    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls with something over its
+    /// last `covered` pixels, or of what is asked in it.
+    fn reveal_in_conversation(
+        &self,
+        detail: &Detail,
+        scroll: &ScrollHandle,
+        covered: Pixels,
+        window: &Window,
+        cx: &App,
+    ) {
         let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
         if let Some(stop) = stop {
-            tab_stops::reveal(stop.bounds(), [scroll]);
+            tab_stops::reveal_above(stop.bounds(), scroll, covered);
         } else if let Some(stop) = detail.over.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         } else if let Some((focus, inner)) = detail.focused_question(window) {
@@ -8746,7 +8759,11 @@ mod tests {
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
-                        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+                        blocks: vec![TranscriptBlock::Text {
+                            text: text.into(),
+                            cards: Vec::new(),
+                        }]
+                        .into(),
                         ..TranscriptEntry::default()
                     })
                     .to_vec();
@@ -8806,6 +8823,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            sent_cards: Vec::new(),
                             island_header: false,
                             language: None,
                             plugin_kept: Default::default(),
