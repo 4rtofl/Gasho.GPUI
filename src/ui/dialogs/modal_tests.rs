@@ -939,6 +939,77 @@ fn tab_brings_each_control_into_view_in_a_low_window() {
     });
 }
 
+// Tab goes to the radio buttons as one; the arrows move among them.
+#[test]
+fn the_arrows_bring_each_radio_button_into_view_in_a_low_window() {
+    let kind = KINDS.iter().find(|kind| kind.id == "reaction").expect("it has them");
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    cx.simulate_resize(size(px(1200.), px(200.)));
+    open(&root, cx, kind);
+    while !matches!(at(&root, cx), Some(Stop::Control(Control::Choices(_)))) {
+        tab(&root, cx, false);
+    }
+    let mut rows = Vec::new();
+    for _ in 0..40 {
+        press(&root, cx, "right");
+        let picked = root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
+            Some(Dialog::Reaction(d)) => {
+                (d.emoji.as_ref()).and_then(|emoji| d.choices().iter().position(|e| e == emoji))
+            }
+            _ => panic!("it is open"),
+        });
+        // Back at the first, which is of none.
+        let Some(picked) = picked else {
+            break;
+        };
+        let drawn = cx
+            .debug_bounds(Box::leak(format!("reaction-emoji-{picked}").into_boxed_str()))
+            .expect("it is drawn");
+        let seen = drawn.top() >= px(16.) && drawn.bottom() <= px(200. - 16.);
+        assert!(seen, "{picked} is at {drawn:?}");
+        rows.push(picked);
+    }
+    assert!(rows.len() > 8, "more than a row: {rows:?}");
+    leave(&root, cx);
+}
+
+// Closed by the window's keys, the focus being under it, or by its answer: not by the [`ModalHost`] itself.
+#[test]
+fn one_closed_from_outside_leaves_nothing_to_the_next() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    for by_answer in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        let message = message_box(&root, cx);
+        tab(&root, cx, true);
+        let first = if by_answer { &KINDS[1] } else { launcher };
+        open(&root, cx, first);
+        if by_answer {
+            root.update(cx, |root, cx| {
+                root.live_mut().expect("it is connected").drop_dialog(cx);
+                cx.notify();
+            });
+            settle(&root, cx);
+        } else {
+            press(&root, cx, "escape");
+        }
+        assert!(!is_open(&root, cx));
+
+        cx.update(|window, cx| window.focus(&message, cx));
+        settle(&root, cx);
+        open(&root, cx, launcher);
+        tab(&root, cx, false);
+        press(&root, cx, "escape");
+        assert!(!is_open(&root, cx));
+        assert!(
+            on_message(&root, cx),
+            "not to what opened the first, by its answer: {by_answer}"
+        );
+        leave(&root, cx);
+    }
+}
+
 // Opened over a button of the conversation, the launch form leaves it the focus: Tab comes into the form all the same.
 #[test]
 fn tab_comes_into_the_launch_form_from_a_button_under_it() {

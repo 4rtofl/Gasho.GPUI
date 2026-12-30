@@ -79,7 +79,7 @@ impl ReactionDialog {
 
     /// The emoji offered: one it was given elsewhere (`gasho-daemon automation edit --emoji`) has a cell of its own at
     /// the end (gasho-web's `choices`).
-    fn choices(&self) -> Vec<SharedString> {
+    pub(super) fn choices(&self) -> Vec<SharedString> {
         let was = self.was.as_ref().and_then(|(_, emoji)| emoji.as_deref());
         let elsewhere = was.filter(|emoji| !EMOJIS.contains(emoji));
         (EMOJIS.into_iter().chain(elsewhere))
