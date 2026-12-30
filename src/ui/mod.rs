@@ -33,6 +33,7 @@ mod detail;
 mod devices;
 mod dialogs;
 mod dock_panel;
+mod effects;
 mod effort_slider;
 mod enter;
 mod file_reads;
@@ -59,6 +60,8 @@ mod key_bindings;
 mod key_tests;
 mod launcher;
 mod lazy_rows;
+#[cfg(all(test, target_os = "linux"))]
+mod machines_tests;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
@@ -3162,7 +3165,7 @@ impl Root {
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
-                let message = live.machines.apply(message);
+                let message = live.machines_take(message);
                 if let Some(known) = known {
                     let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
                     Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
@@ -3208,9 +3211,6 @@ impl Root {
                     });
                     live.remember_starting(machine, result, cx.background_executor().now());
                 }
-                for machine in live.machines.take_stale() {
-                    live.send(&ClientToHub::MachineGet { machine }).ok();
-                }
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
@@ -3226,10 +3226,8 @@ impl Root {
                     ) => Some((request_id.clone(), result.clone())),
                     _ => None,
                 };
-                // A year of tokens per day for the home's heatmap, again on each connection.
                 if snapshot {
                     live.list_unread = false;
-                    live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) => live
