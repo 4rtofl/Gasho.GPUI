@@ -75,7 +75,7 @@ pub(super) fn render(
         .text_color(MUTED_FG());
     let Some((machine, session)) = live.open_session() else {
         // The working server no longer has it: where it was is all there is to say.
-        return row.child(div().min_w_0().truncate().child(detail.transcript.machine.clone()));
+        return row.child(div().min_w_0().truncate().child(detail.transcript().machine.clone()));
     };
     let shown = Shown {
         repo: width >= REPO_FROM,

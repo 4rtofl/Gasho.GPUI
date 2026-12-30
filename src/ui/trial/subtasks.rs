@@ -15,12 +15,13 @@ use std::time::Duration;
 
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
+use gasho_gpui::store::conversation::{self, Page};
 use gasho_gpui::trial::orchestration::subtasks::Stops;
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, ScrollHandle, Task, Window};
 use web_time::Instant;
 
-use super::super::{Answer, Detail, Live, Loading, MediaState, Root, SidePanel};
+use super::super::{Answer, Detail, Live, MediaState, Root, SidePanel};
 
 mod list;
 mod panel;
@@ -148,27 +149,22 @@ pub(in crate::ui) fn beside(subtasks: &Subtasks) -> Option<&Detail> {
 
 /// The session whose conversation is in the panel, by its working server and id.
 pub(in crate::ui) fn subtask_talk(subtasks: &Subtasks) -> Option<(String, String)> {
-    let transcript = &subtasks.beside.as_ref()?.transcript;
+    let transcript = subtasks.beside.as_ref()?.transcript();
     Some((transcript.machine.clone(), transcript.session_id.clone()))
 }
 
 /// The connection was lost: the answers waited for do not come.
-pub(in crate::ui) fn subtasks_lost(subtasks: &mut Subtasks) {
+pub(in crate::ui) fn subtasks_lost(live: &mut Live) {
+    let subtasks = &mut live.subtasks;
     subtasks.stops.lost(&result_lost());
     // The images are read again as it is back.
     subtasks.media = MediaState::default();
-    if let Some(detail) = &mut subtasks.beside {
-        detail.connection_lost();
-        detail.github_refs_lost();
-    }
+    live.on_subtask(Live::detail_connection_lost);
 }
 
 /// A new connection: the conversation in the panel may have grown meanwhile ([`Live::snapshot_for_detail`]).
 pub(in crate::ui) fn reload_subtask(live: &mut Live) {
-    if let Some(detail) = &mut live.subtasks.beside {
-        detail.loading = None;
-        live.on_subtask(|live| live.load(Loading::Last));
-    }
+    live.on_subtask(Live::load_again);
 }
 
 /// Takes what gasho-hub said of the conversation in the panel, or of a stop of a subtask: whether it was of those.
@@ -195,7 +191,7 @@ pub(in crate::ui) fn subtask_message(root: &mut Root, message: &HubToClient, cx:
         }
         | HubToClient::TranscriptAppend {
             machine, session_id, ..
-        } => detail.transcript.is_for(machine, session_id),
+        } => detail.transcript().is_for(machine, session_id),
         HubToClient::CommandResult { request_id, .. } => {
             let answers = |a: &Answer| matches!(a, Answer::Sending { request_id: sent, .. } if sent == request_id);
             detail.answers.values().any(answers) || detail.stopping.as_ref().is_some_and(|(sent, _)| sent == request_id)
@@ -251,12 +247,12 @@ impl Live {
         let listed = self.machines.session(machine, session).is_some();
         let mut opened = Detail::new(machine, session, !listed);
         if let Some(kept) = self.hidden.show(machine, session, Instant::now()) {
-            opened.transcript = kept;
+            opened.conversation = conversation::Conversation::new(kept);
         }
         self.subtasks.beside = Some(opened);
         self.sync_watch();
         if listed {
-            self.on_subtask(|live| live.load(Loading::Last));
+            self.on_subtask(|live| live.load(Page::Latest));
         }
     }
 
@@ -265,7 +261,7 @@ impl Live {
         let Some(detail) = self.subtasks.beside.take() else {
             return false;
         };
-        self.hidden.hide(detail.transcript, Instant::now());
+        self.hidden.hide(detail.conversation.into_transcript(), Instant::now());
         true
     }
 }

@@ -370,7 +370,7 @@ impl Root {
         if ask.is_empty() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
+        let machine = detail.transcript().machine.clone();
         let sent = live.send(&ClientToHub::GitHubRefs {
             request_id: request_id.clone(),
             machine,

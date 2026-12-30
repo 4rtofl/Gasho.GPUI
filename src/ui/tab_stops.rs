@@ -877,10 +877,11 @@ pub(super) mod session_tests {
                 .unwrap();
                 live.machines.received = true;
             }
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(entries).unwrap();
             transcript.revision += 1;
+            drop(transcript);
             root
         });
         root.update(cx, |root, cx| root.sync_forms(cx));
@@ -954,7 +955,7 @@ pub(super) mod session_tests {
             connect_for_test(root, &url, cx);
             // What was asked as it connected is not waited for: the conversation is as the test has it.
             if let Some(detail) = root.detail_mut() {
-                detail.loading = None;
+                detail.set_idle();
             }
         });
         next

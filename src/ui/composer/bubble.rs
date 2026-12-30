@@ -94,7 +94,7 @@ pub(in crate::ui) fn said(
 
 /// The bubble that says `said`, over the left of the message box; with nothing to say, what it said last as it goes.
 pub(super) fn render(said: Option<Said>, detail: &Detail, cx: &Context<Root>) -> Moving {
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let key = format!("composer-bubble-{}-{}", transcript.machine, transcript.session_id).into();
     over_box(key, said, &detail.last_said, |press, button, enabled| match press {
         Press::PutBack => (detail.over.stop("bubble-put-back", cx))
