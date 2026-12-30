@@ -53,7 +53,7 @@ impl Root {
                 window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble
                         && event.source == gpui::ScrollSource::Touch
-                        && event.delta.pixel_delta(px(1.)).x != px(0.)
+                        && event.delta.pixel_delta(gpui::px(1.)).x != gpui::px(0.)
                         && bounds.contains(&event.position)
                     {
                         cx.stop_propagation();
