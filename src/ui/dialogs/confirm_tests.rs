@@ -18,7 +18,7 @@ use super::super::INPUT;
 use super::super::connection_tests::{connected, hub};
 use super::super::detail::layer_tests::Written;
 use super::super::devices::{UpdateAsk, UpdateDialog};
-use super::super::parts::{run_until, window_for_test};
+use super::super::parts::{drawn, run_until, window_for_test};
 use super::super::reconnect::tests::end;
 use super::super::test_hub::{Reply, ws_hub};
 use super::super::tests::{connect_for_test, hub_event, root_for_test};
@@ -484,6 +484,128 @@ fn one_opened_over_another_of_its_kind_does_not_come_in_again() {
     leave(&root, cx);
 }
 
+// Whichever takes the place of whichever, in the frame it does one is drawn, never both and never none.
+#[test]
+fn one_that_takes_the_place_of_another_is_drawn_alone_from_the_first_frame() {
+    let (written, mut app) = app();
+    let (root, cx, _next) = window(&mut app, ALL);
+    for (first, then) in ASKS.iter().zip(ASKS.iter().cycle().skip(1)) {
+        open(&root, cx, first.open);
+        written.clear();
+        root.update(cx, then.open);
+        cx.run_until_parked();
+        assert!(written.drew(then.title), "{}", then.title);
+        assert!(backdrops(cx).len() <= 1, "{} over {}", then.title, first.title);
+        settle(&root, cx);
+        drawn_now(&written, &root, cx);
+        // The whole line: a title may have another in it.
+        assert!(!written.drew(first.title), "{}", first.title);
+        assert_eq!(backdrops(cx).len(), 1, "{}", then.title);
+        press(&root, cx, "escape");
+        assert!(!is_open(&root, cx), "{}", then.title);
+        assert_eq!(backdrops(cx).len(), 0, "{}", then.title);
+    }
+    leave(&root, cx);
+}
+
+// The focus comes back once, as it closes, however often it is drawn after that; and goes from the message box once.
+#[test]
+fn the_focus_goes_to_each_once_and_comes_back_once() {
+    for asks in ASKS {
+        let (_, mut app) = app();
+        let (root, cx, next) = window(&mut app, ALL);
+        let message = message_box(&root, cx);
+        let moved = Rc::new(std::cell::Cell::new((0, 0)));
+        let _heard = cx.update(|window, cx| {
+            root.update(cx, |_, cx| {
+                let (left, came) = (moved.clone(), moved.clone());
+                [
+                    cx.on_blur(&message, window, move |_, _, _| left.update(|(l, c)| (l + 1, c))),
+                    cx.on_focus(&message, window, move |_, _, _| came.update(|(l, c)| (l, c + 1))),
+                ]
+            })
+        });
+        let draws = |cx: &mut VisualTestContext| (0..3).for_each(|_| draw(&root, cx));
+        open(&root, cx, asks.open);
+        draws(cx);
+        assert_eq!(moved.get(), (1, 0), "{}", asks.title);
+        press(&root, cx, "escape");
+        draws(cx);
+        assert_eq!(moved.get(), (1, 1), "{}", asks.title);
+
+        open(&root, cx, asks.open);
+        press(&root, cx, "tab enter");
+        let request = next();
+        draws(cx);
+        assert_eq!(moved.get(), (2, 1), "{}", asks.title);
+        answers(&root, cx, &request, json!({"ok": true}));
+        assert!(!is_open(&root, cx), "{}", asks.title);
+        draws(cx);
+        assert_eq!(moved.get(), (2, 2), "{}", asks.title);
+        leave(&root, cx);
+    }
+}
+
+// Open or not, nothing is drawn by itself: the window drawn once more is drawn once.
+#[test]
+fn nothing_is_drawn_again_while_each_stays_as_it_is() {
+    for asks in ASKS {
+        let (_, mut app) = app();
+        let (root, cx, next) = window(&mut app, ALL);
+        let overlay = root.read_with(cx, |root, _| root.overlay.entity_id());
+        let times = || (drawn::times(root.entity_id()), drawn::times(overlay));
+        let mut stays = |what: &str, cx: &mut VisualTestContext| {
+            let before = times();
+            cx.run_until_parked();
+            assert_eq!(times(), before, "{what}: {}", asks.title);
+            draw(&root, cx);
+            let (root_before, overlay_before) = before;
+            let (root_now, overlay_now) = times();
+            assert_eq!(root_now, root_before + 1, "{what}: {}", asks.title);
+            assert!(overlay_now <= overlay_before + 1, "{what}: {}", asks.title);
+        };
+        stays("before", cx);
+        open(&root, cx, asks.open);
+        stays("open", cx);
+        press(&root, cx, "tab enter");
+        answers(&root, cx, &next(), json!({"ok": false, "error": "だめでした"}));
+        stays("failed", cx);
+        press(&root, cx, "escape");
+        stays("closed", cx);
+        leave(&root, cx);
+    }
+}
+
+// What the one before waited for ends with it: the one opened as soon as it was answered neither closes nor says
+// anything of it.
+#[test]
+fn one_opened_as_another_is_answered_is_left_as_it_is() {
+    for (asks, then) in ASKS.iter().zip(ASKS.iter().cycle().skip(1)) {
+        for ok in [true, false] {
+            let (written, mut app) = app();
+            let (root, cx, next) = window(&mut app, ALL);
+            open(&root, cx, asks.open);
+            press(&root, cx, "tab enter");
+            let event = json!({
+                "type": "command.result", "requestId": next()["requestId"], "machine": "m1",
+                "result": {"ok": ok, "error": "だめでした"}
+            });
+            root.update(cx, |root, cx| {
+                root.ws_event(hub_event(event), cx);
+                (then.open)(root, cx);
+            });
+            settle(&root, cx);
+            assert!(is_open(&root, cx) && !waits(&root, cx), "{}", then.title);
+            assert!(drew(&written, &root, cx, then.title), "{}", then.title);
+            assert!(!written.drew("だめでした"), "{}", then.title);
+            assert_eq!(backdrops(cx).len(), 1, "{}", then.title);
+            press(&root, cx, "escape");
+            assert!(!is_open(&root, cx), "{}", then.title);
+            leave(&root, cx);
+        }
+    }
+}
+
 // In a window lower than the dialog, Tab brings the button it comes to into view (decided for 4rtofl/Gasho.GPUI#1130:
 // the dialogs did not before).
 #[test]
@@ -492,13 +614,16 @@ fn tab_brings_the_button_of_a_dialog_taller_than_the_window_into_view() {
     let (root, cx, _next) = window(&mut app, ALL);
     cx.simulate_resize(size(px(1000.), px(240.)));
     open(&root, cx, open_remove);
+    // Whether the red button, painted in parts for its round corners, is whole in the window.
     let in_view = |cx: &mut VisualTestContext| {
         let red = theme::to_hex(rgb(DANGER));
         let quads = cx.update(|window, _| window.painted_quads());
-        quads.iter().any(|quad| {
-            let button = (quad.background.as_solid()).is_some_and(|color| theme::to_hex(color.into()) == red);
-            button && quad.bounds.intersect(&quad.content_mask.bounds) == quad.bounds
-        })
+        let parts = quads
+            .iter()
+            .filter(|quad| (quad.background.as_solid()).is_some_and(|color| theme::to_hex(color.into()) == red));
+        let shown = parts.map(|quad| (quad.bounds, quad.bounds.intersect(&quad.content_mask.bounds)));
+        let shown = shown.reduce(|(whole, seen), (_, part)| (whole, seen.union(&part)));
+        shown.is_some_and(|(whole, seen)| whole == seen)
     };
     assert!(!in_view(cx), "it is under the window's foot");
     press(&root, cx, "tab");
@@ -546,6 +671,7 @@ const ALL: &[&str] = &[
     "session.end",
     "daemon.update",
     "worktree.remove",
+    "plugin.update",
 ];
 
 /// Lets the connection go, for its thread to end before the test does.
@@ -553,5 +679,68 @@ fn leave(root: &Entity<Root>, cx: &mut VisualTestContext) {
     let client = root.update(cx, |root, _| root.live_mut().and_then(|live| live.ws.take()));
     if let Some((client, _)) = client {
         client.stop();
+    }
+}
+
+/// Those that wait for no answer: they close as they are confirmed, and what they do goes on without them.
+const AT_ONCE: &[Asks] = &[
+    Asks {
+        sends: "plugin.update",
+        open: |root, cx| {
+            let machines = &mut root.live_mut().expect("connected").machines;
+            machines.plugins =
+                serde_json::from_value(json!([{"id": "a", "manifest": {"name": "a", "version": "1.0.0"}}]))
+                    .expect("a plugin");
+            machines.catalog = serde_json::from_value(
+                json!({"repo": "r", "checkedAt": 1, "plugins": [{"id": "a", "version": "1.1.0", "api": "1.0"}]}),
+            )
+            .expect("a catalog");
+            let targets = gasho_gpui::plugin::update_targets(&machines.plugins, machines.catalog.as_ref());
+            root.go(Route::Plugins, cx);
+            root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
+        },
+        title: "1 個のプラグインを更新しますか？",
+        run: "更新する",
+        waiting: "",
+    },
+    #[cfg(feature = "canary")]
+    Asks {
+        sends: "worktree.remove",
+        open: open_remove,
+        title: "worktree を削除しますか？",
+        run: "削除する",
+        waiting: "",
+    },
+    #[cfg(feature = "canary")]
+    Asks {
+        sends: "worktree.remove",
+        open: |root, cx| root.open_bulk_remove(&[worktree::key("m1", "/repo-wt")], cx),
+        title: "1 件の worktree を削除しますか？",
+        run: "1 件を削除する",
+        waiting: "",
+    },
+];
+
+// 完了の条件 1: these too are opened, left by Esc, and done by the keys once.
+#[test]
+fn each_that_waits_for_no_answer_closes_as_it_is_confirmed() {
+    for asks in AT_ONCE {
+        let (written, mut app) = app();
+        let (root, cx, next) = window(&mut app, ALL);
+        open(&root, cx, asks.open);
+        assert!(drew(&written, &root, cx, asks.title), "{}", asks.title);
+        assert!(written.drew(asks.run), "{}", asks.run);
+        assert_eq!(backdrops(cx).len(), 1, "{}", asks.title);
+        press(&root, cx, "escape");
+        assert!(!is_open(&root, cx), "{}", asks.title);
+        assert_eq!(backdrops(cx).len(), 0, "{}", asks.title);
+
+        // What is sent first is what this one sends: the one left sent nothing.
+        open(&root, cx, asks.open);
+        press(&root, cx, "tab enter");
+        assert_eq!(next()["type"], asks.sends);
+        assert!(!is_open(&root, cx), "{}", asks.title);
+        assert_eq!(backdrops(cx).len(), 0, "{}", asks.title);
+        leave(&root, cx);
     }
 }
