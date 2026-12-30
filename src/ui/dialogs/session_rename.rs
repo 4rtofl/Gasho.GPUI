@@ -97,6 +97,7 @@ pub(super) fn render(
             )
             .child(
                 notice_box(AMBER)
+                    .debug_selector(|| "session-rename-notice".into())
                     .mt_3()
                     .text_color(rgb(AMBER_200))
                     .child(notice.clone()),
@@ -251,6 +252,8 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::super::super::{parts::window_for_test, tests::root_for_test};
     use super::*;
 
     fn dialog() -> SessionRename {
@@ -310,6 +313,37 @@ mod tests {
         assert_eq!(
             rename_says(QWEN),
             "Gasho での名前を変えます。Qwen Code の会話の題名は、そのまま残ります。"
+        );
+    }
+    // What the answer warns of is in a box of its own in place of the form, as high as its lines.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn the_warning_of_the_answer_is_in_a_box_as_wide_as_the_dialog(app: &mut gpui::TestAppContext) {
+        use gpui::px;
+
+        let (root, cx) = window_for_test(app, |cx| root_for_test("m1", "s1", cx));
+        let mut lay = |notice: String| {
+            let dialog = SessionRename {
+                notice: Some(notice.into()),
+                ..dialog()
+            };
+            root.update(cx, |root, cx| root.open_dialog(Dialog::SessionRename(dialog), cx));
+            cx.run_until_parked();
+            let notice = cx.debug_bounds("session-rename-notice").expect("the box is drawn");
+            let dialog = cx.debug_bounds("session-rename-dialog").expect("the dialog is drawn");
+            let title = cx.debug_bounds("dialog-title").expect("its title is drawn");
+            // `p-5` and the dialog's line.
+            assert_eq!(notice.left() - dialog.left(), px(21.));
+            assert_eq!(dialog.right() - notice.right(), px(21.));
+            // Under the line that says it was renamed.
+            assert_eq!(notice.top() - title.bottom(), px(8. + 20. + 12.));
+            notice.size.height
+        };
+        assert_eq!(lay("作業が終わってから伝えます。".into()), px(16. + 20.));
+        assert_eq!(lay("終わってから。\n".repeat(3).trim_end().into()), px(16. + 60.));
+        assert!(
+            lay("作業が終わってから伝えます。".repeat(5)) > px(16. + 20.),
+            "it goes on in more lines"
         );
     }
 }

@@ -421,6 +421,8 @@ pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>
 }
 
 #[cfg(all(test, target_os = "linux"))]
+mod band_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 
 #[cfg(test)]
