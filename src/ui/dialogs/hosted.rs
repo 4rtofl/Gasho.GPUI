@@ -181,8 +181,10 @@ impl Root {
         }
         let host = self.modal_host(cx);
         let confirms = self.overlay.read(cx).dialog.as_ref().is_some_and(Dialog::confirms);
-        // One opened from a menu keeps the menu's opener, which [`Self::sync_menu_focus`] gave it before.
-        if confirms && self.dialog_opener.is_none() {
+        // One opened from a menu keeps the menu's opener, which [`Self::sync_menu_focus`] gave it before. The launch form
+        // has its own, from [`Self::focus_opened_dialog`].
+        let dialog = matches!(wanted, Some((Opened::Dialog(_), _)));
+        if dialog && self.dialog_opener.is_none() {
             self.dialog_opener = window.focused(cx);
         }
         let opener = self.dialog_opener.clone();

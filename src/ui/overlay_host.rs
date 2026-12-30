@@ -4,9 +4,10 @@
 
 //! What opens over the whole window as a view of its own, as the 端末 screen is ([`super::devices::DevicesView`]): the
 //! command palette, the clone palette and the dialogs, with what is typed and picked in them. It stays as long as the
-//! window, and [`super::parts::Shell`] draws it while something of it is open. It draws the dialog the launch form is in, but the
-//! form is a view of its own ([`super::launcher::LaunchFormView`]), and a plugin's detail is drawn by [`super::parts::Parts`]. What had the
-//! focus as they opened, and the focus of the controls, which the launch forms have too, are [`Root`]'s.
+//! window, and [`super::parts::Shell`] draws it while something of it is open. It draws the dialog the launch form is in,
+//! but the form is a view of its own ([`super::launcher::LaunchFormView`]), and a plugin's detail is drawn by
+//! [`super::parts::Parts`]. What had the focus as they opened, and the focus of the controls, which the launch forms have
+//! too, are [`Root`]'s.
 
 use std::ops::Index;
 
