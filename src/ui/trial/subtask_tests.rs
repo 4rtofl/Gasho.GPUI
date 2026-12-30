@@ -282,6 +282,7 @@ mod canary {
     }
 
     /// The ground and the border painted on the box of `selector` with the pointer over it, as 0xRRGGBBAA: 0 without one.
+    /// gpui paints a border on a ground it cannot be seen by, of the border's color at no opacity: that is none.
     fn under_pointer(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) -> (u32, u32) {
         let place = at(cx, selector);
         cx.simulate_mouse_move(place.center(), None, Modifiers::none());
@@ -291,7 +292,8 @@ mod canary {
             .filter(|b| near(b.bounds.left(), place.left()) && near(b.bounds.right(), place.right()))
             .filter(|b| near(b.bounds.top(), place.top()) && near(b.bounds.bottom(), place.bottom()))
             .fold((0, 0), |(ground, border), b| {
-                (ground.max(b.ground), border.max(b.border))
+                let seen = if b.ground & 0xff == 0 { 0 } else { b.ground };
+                (ground.max(seen), border.max(b.border))
             })
     }
 
