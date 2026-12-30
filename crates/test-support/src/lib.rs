@@ -242,10 +242,13 @@ fn write_reply(mut stream: TcpStream, reply: Reply) {
     let _ = stream.write_all(out.as_bytes());
 }
 
-/// A URL nothing listens at.
+/// A URL nothing listens at, nor will but [`Server::start_at`]. A port let go of may be given to the server of another
+/// test: a connection left open there keeps it until the tests end, and new ones are refused all the same.
 pub fn closed_url() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
+    let addr = listener.local_addr().unwrap();
+    std::mem::forget((TcpStream::connect(addr).unwrap(), listener.accept().unwrap()));
+    format!("http://{addr}")
 }
 
 /// An empty folder of the test's own under the system's temporary folder.
@@ -287,8 +290,18 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
 
 #[cfg(test)]
 mod tests {
-    use super::ws_hub;
-    use std::{thread, time::Duration};
+    use super::{Server, closed_url, health, ws_hub};
+    use std::{io::ErrorKind, net::TcpStream, thread, time::Duration};
+
+    #[test]
+    fn a_closed_url_refuses_connections_until_a_server_starts_there() {
+        let url = closed_url();
+        let connect = || TcpStream::connect(url.trim_start_matches("http://"));
+        assert_eq!(connect().unwrap_err().kind(), ErrorKind::ConnectionRefused);
+        let server = Server::start_at(&url, |_| health(1));
+        assert_eq!(server.url, url);
+        connect().unwrap();
+    }
 
     #[test]
     fn ws_hub_hears_what_is_sent_after_more_than_five_silent_seconds() {

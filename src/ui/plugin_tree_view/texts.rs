@@ -215,6 +215,7 @@ impl Drawing {
             copy_code,
             code: &|_, text| mono_text(text),
             fence: None,
+            paragraph: None,
             peeks: None,
             pictures: Some(Pictures {
                 read: &read,

@@ -15,7 +15,8 @@ use std::rc::Rc;
 
 use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
-    self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
+    self, DaemonStateText as _, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll,
+    UpdateTarget,
 };
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected, result_lost};
 use gpui::{

@@ -22,7 +22,7 @@ ael.Decision("hub_only_connection") {
 ael.Decision("handwritten_protocol_types") {
     title = "protocol の型を手で写す"
     statement = "/ws/client の HubToClient・ClientToHub は、gasho-web の packages/protocol を写し、crate gasho-gpui-protocol（crates/protocol）に手で書く。core が元の名前のまま再輸出する。"
-    description = "4rtofl/Gasho.GPUI#1・#2 で決めた。置き場を crates/protocol にすることは、4rtofl/Gasho.Epic#2028 で決めた（2026-12-30）。crate を足したのが 4rtofl/Gasho.GPUI#1095 で、core に残る型は #1096・#1097 で移す。リポジトリをまたぐ共有の型の置き場は 4rtofl/Gasho.Epic#2037、共有の型への置き換えは 4rtofl/Gasho.GPUI#2 で扱う。"
+    description = "4rtofl/Gasho.GPUI#1・#2 で決めた。置き場を crates/protocol にすることは、4rtofl/Gasho.Epic#2028 で決めた（2026-12-30）。4rtofl/Gasho.GPUI#1095 で crate を足し、#1096・#1097 で core から型を移した。リポジトリをまたぐ共有の型の置き場は 4rtofl/Gasho.Epic#2037、共有の型への置き換えは 4rtofl/Gasho.GPUI#2 で扱う。"
     rationale = "使える protocol の crate がまだ無い。Gasho.Daemon の仮の gasho-protocol は gasho-daemon との間の型しかなく、HubToClient・ClientToHub を持たない。"
     governs = [ref.component("protocol"), ref.component("screen_state"), ref.interface("hub_api")]
     motivated_by = [ref.requirement("work_with_sessions")]

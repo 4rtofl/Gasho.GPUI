@@ -248,10 +248,11 @@ impl.Bind(ref.component("edition")) {
 ael.Component("screen_state") {
     title = "画面に出す状態"
     statement = "gasho-hub から届いたメッセージを当てて、マシン・セッション・会話・ホームの各カードに出す状態を組み立てる。"
-    description = "crates/core/src/state.rs が /ws/client の型（手で書いた HubToClient・ClientToHub）と、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。crates/core/src/just_chat.rs は、組み込みの Chat が使うプラグイン just-chat の名前・API の版・会話の状態の判断を持つ（decision.just_chat_in_core）。crates/core/src/trial.rs と crates/core/src/trial/ は、trial の機能を持つか（Gasho Canary だけが持つ。docs/canary.md）を答える。"
+    description = "crates/core/src/state.rs が、/ws/client の型（crates/protocol の HubToClient・ClientToHub）を元の名前のまま再輸出し、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。crates/core/src/just_chat.rs は、組み込みの Chat が使うプラグイン just-chat の名前・API の版・会話の状態の判断を持つ（decision.just_chat_in_core）。crates/core/src/trial.rs と crates/core/src/trial/ は、trial の機能を持つか（Gasho Canary だけが持つ。docs/canary.md）を答える。"
     parent = ref.component("core")
     satisfies = [ref.requirement("work_with_sessions")]
     uses = [
+        ael.Use(ref.component("protocol_crate")) {purpose = "gasho-hub とやりとりする JSON の型を読み、元の名前のまま再輸出する。"}
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
         ael.Use(ref.component("digits")) {purpose = "ホームのカードと PR のカードの数を、桁を区切って書く。"}
@@ -367,7 +368,7 @@ impl.Bind(ref.component("digits")) {
 ael.Component("image_view") {
     title = "画像の拡大と移動"
     statement = "ファイルパネルの画像の置き場所・ホイールとドラッグでの拡大と移動・同じフォルダーの画像の行き来を求める。"
-    description = "gasho-web の lib/image-preview（Image Preview プラグイン 1.1.0、4rtofl/Gasho.Epic#222）の写し。pure_logic の禁止を受け継ぐが、今は crates/core/src/state.rs の DirEntry を読んでいる（.ael/changes/image_view_reads_dir_entry.k）。"
+    description = "gasho-web の lib/image-preview（Image Preview プラグイン 1.1.0、4rtofl/Gasho.Epic#222）の写し。pure_logic の禁止を受け継ぐが、今は crates/core/src/state.rs が再輸出する DirEntry を読んでいる（.ael/changes/image_view_reads_dir_entry.k）。"
     parent = ref.component("pure_logic")
 }
 

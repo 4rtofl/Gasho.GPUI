@@ -12,9 +12,9 @@ use std::borrow::Cow;
 
 use crate::i18n;
 use crate::state::{
-    ANTIGRAVITY, ANTIGRAVITY_HUB_VERSION, AntigravityAbsence, CLAUDE, CODEX, LatestVersions, MachineInfo, OTHER_AGENTS,
-    ServerInfo, UpdateFailure, UpdateInfo, UpdateProgress, UpdateRollback, agent_login_command, agent_name,
-    agent_status_label,
+    ANTIGRAVITY, ANTIGRAVITY_HUB_VERSION, AntigravityAbsence, CLAUDE, CODEX, LatestVersions, MachineAgents as _,
+    MachineInfo, OTHER_AGENTS, ServerInfo, UpdateFailure, UpdateInfo, UpdateProgress, UpdateRollback,
+    agent_login_command, agent_name, agent_status_label,
 };
 use crate::usage::{elapsed_time, relative_time};
 use crate::version::version_key;
