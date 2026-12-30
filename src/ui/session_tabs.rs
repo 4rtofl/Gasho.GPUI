@@ -27,7 +27,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::folders::daemon_at_least;
+#[cfg(not(feature = "canary"))]
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
@@ -37,24 +39,30 @@ use gasho_gpui::state::{
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, WorktreeEntry, basename, shown_status};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::worktree::basename;
+use gasho_gpui::worktree::{self, WorktreeEntry, shown_status};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
     prelude::*, px, size,
 };
 
+#[cfg(not(feature = "canary"))]
+use super::SidePanel;
 use super::accounts::{account_choice_name, account_name};
-use super::anim::{
-    self, GroupHoverExt, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon,
-};
+#[cfg(not(feature = "canary"))]
+use super::anim::GroupHoverExt;
+use super::anim::{self, HoverColors, HoverColorsExt, Hovered, PressExt, Pressed, Slots, mix_oklab, pressed_icon};
 use super::badge;
+#[cfg(not(feature = "canary"))]
 use super::builtin_plugins::TERMINAL_TEST;
+#[cfg(not(feature = "canary"))]
 use super::detail::View;
 use super::dialogs::Menu;
 use super::focus_ring::focus_visible;
 use super::icons::icon;
-use super::parts::RootLayers;
+use super::parts::TabsLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
@@ -62,7 +70,9 @@ use super::tab_stops::{KeyedExt, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::touch;
-use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
+use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
+
+pub(super) mod view;
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
 /// each worktree's were left in.
@@ -307,12 +317,12 @@ pub(super) fn route_after_removal(machine: &MachineInfo, session: &SessionInfo) 
 
 impl Root {
     /// The open worktree's tabs, as [`tab_lists`] gives them.
-    fn tab_ids(&self) -> Option<(String, Tabs, Tabs)> {
+    fn tab_ids(&self, cx: &App) -> Option<(String, Tabs, Tabs)> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
         let (machine, open) = tabbed(live)?;
-        Some(tab_lists(machine, open, &self.tab_sort))
+        Some(tab_lists(machine, open, self.tabs(cx)))
     }
 
     /// Opens the tab of the open worktree that `key` goes to, in the order they show: whether there was one
@@ -332,7 +342,7 @@ impl Root {
             .map(|(_, s)| s.session_id.clone())
             .unwrap_or_default();
         let Some(to) = self
-            .tab_ids()
+            .tab_ids(cx)
             .and_then(|(_, _, shown)| key.pick(&shown.flat(), &open).cloned())
         else {
             return false;
@@ -344,51 +354,55 @@ impl Root {
     }
 
     /// The mouse pressed the tab of `id` at `at`: it is dragged once the pointer moves, among the tabs of its list.
-    fn press_tab(&mut self, id: &str, at: Point<Pixels>) {
-        if let Some((worktree, _, shown)) = self.tab_ids()
+    fn press_tab(&mut self, id: &str, at: Point<Pixels>, cx: &mut App) {
+        if let Some((worktree, _, shown)) = self.tab_ids(cx)
             && let Some(kind) = shown.kind(id)
         {
             let list = TabList { worktree, kind };
-            self.tab_sort.sort.press(list, id, shown.list(kind).to_vec(), 0, at);
+            let ids = shown.list(kind).to_vec();
+            self.update_tabs(cx, |tabs| tabs.sort.press(list, id, ids, 0, at));
         }
     }
 
     /// The pointer moved to `at`, the button held.
     pub(super) fn drag_tab(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.tab_sort.sort.pointer(at) {
-            cx.notify();
+        if self.update_tabs(cx, |tabs| tabs.sort.pointer(at)) {
+            self.tabs_show(cx);
         }
     }
 
     /// The button was let go: the order the tabs were dragged into is kept for their worktree (gasho-web's
     /// `rememberSessions`), unless it is the one they started in, each list in its place.
     pub(super) fn release_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(dropped) = self.tab_sort.sort.release() {
+        if let Some(dropped) = self.update_tabs(cx, |tabs| tabs.sort.release()) {
             let next = self
-                .tab_ids()
+                .tab_ids(cx)
                 .filter(|(key, ..)| *key == dropped.list.worktree)
                 .and_then(|(key, started, shown)| {
                     let list = dropped.next(shown.list(dropped.list.kind))?;
                     Some((key, started.flat(), shown.with(dropped.list.kind, list)))
                 });
             if let Some((key, started, next)) = next {
-                let kept = (next != started).then(|| worktree::remember_order(next, self.tab_sort.saved(&key)));
-                self.keep_tab_order(key, kept);
+                let kept = (next != started).then(|| worktree::remember_order(next, self.tabs(cx).saved(&key)));
+                self.keep_tab_order(key, kept, cx);
             }
-            cx.notify();
+            self.tabs_show(cx);
         }
-        self.tab_sort.sort.clicked();
+        self.update_tabs(cx, |tabs| tabs.sort.clicked());
     }
 
     /// Keeps `order` for the tabs of the worktree `key` in this app's settings; none: the order they started in.
-    fn keep_tab_order(&mut self, key: String, order: Option<Vec<String>>) {
-        match order {
-            Some(order) => self.tab_sort.order.insert(key, order),
-            None => self.tab_sort.order.remove(&key),
-        };
-        let order = self.tab_sort.order.clone();
+    fn keep_tab_order(&mut self, key: String, order: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let order = self.update_tabs(cx, |tabs| {
+            match order {
+                Some(order) => tabs.order.insert(key, order),
+                None => tabs.order.remove(&key),
+            };
+            tabs.order.clone()
+        });
         if let Err(e) = self.save_config(|saved| saved.tab_order = order) {
             self.notice = Some(i18n::text_with("tabs-order-not-saved", [("error", e.into())]).into());
+            cx.notify();
         }
     }
 
@@ -403,7 +417,7 @@ impl Root {
         let Some((m, s)) = live.machines.session(machine, session_id) else {
             return;
         };
-        let (key, _, shown) = tab_lists(m, s, &self.tab_sort);
+        let (key, _, shown) = tab_lists(m, s, self.tabs(cx));
         let before = [&shown.pinned, &shown.others, &shown.reaction];
         let before: Vec<String> = before.into_iter().flatten().cloned().collect();
         let but = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
@@ -422,15 +436,16 @@ impl Root {
         });
         match sent {
             Ok(request_id) => {
-                let kept = worktree::remember_order(order, self.tab_sort.saved(&key));
-                self.tab_sort.pinning.push(Pinning {
+                let kept = worktree::remember_order(order, self.tabs(cx).saved(&key));
+                let pinning = Pinning {
                     request_id,
                     machine: machine.to_owned(),
                     session_id: session_id.to_owned(),
                     before,
                     pinned,
-                });
-                self.keep_tab_order(key, Some(kept));
+                };
+                self.update_tabs(cx, |tabs| tabs.pinning.push(pinning));
+                self.keep_tab_order(key, Some(kept), cx);
             }
             Err(e) => self.notice = Some(e),
         }
@@ -440,11 +455,13 @@ impl Root {
     /// The answer to a `session.pin`, if `request_id` is one's (gasho-web's `pinSession`): refused, its tab alone goes
     /// back where it was among those of its list (4rtofl/Gasho.Web#370), and why shows at the top of the screen.
     pub(super) fn pin_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let pinning = &mut self.tab_sort.pinning;
-        let Some(at) = pinning.iter().position(|p| p.request_id == request_id) else {
+        let answered = self.update_tabs(cx, |tabs| {
+            let at = tabs.pinning.iter().position(|p| p.request_id == request_id)?;
+            Some(tabs.pinning.remove(at))
+        });
+        let Some(pinning) = answered else {
             return;
         };
-        let pinning = pinning.remove(at);
         if result.ok {
             return;
         }
@@ -452,7 +469,7 @@ impl Root {
             Screen::Connected(live) => live.machines.session(&pinning.machine, &pinning.session_id),
             _ => None,
         }
-        .map(|(m, s)| tab_lists(m, s, &self.tab_sort));
+        .map(|(m, s)| tab_lists(m, s, self.tabs(cx)));
         if let Some((key, started, mut shown)) = tabs {
             for kind in [TabKind::Pinned, TabKind::Others, TabKind::Reaction] {
                 let list = shown.list_mut(kind);
@@ -461,8 +478,8 @@ impl Root {
                 }
             }
             let next = shown.flat();
-            let kept = (next != started.flat()).then(|| worktree::remember_order(next, self.tab_sort.saved(&key)));
-            self.keep_tab_order(key, kept);
+            let kept = (next != started.flat()).then(|| worktree::remember_order(next, self.tabs(cx).saved(&key)));
+            self.keep_tab_order(key, kept, cx);
         }
         let failed = if pinning.pinned {
             "tabs-not-pinned"
@@ -476,22 +493,28 @@ impl Root {
 
     /// Esc while a tab is dragged: the order goes back. Whether one was, as Esc then does nothing else.
     pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.tab_sort.sort.cancel();
+        let cancelled = self.update_tabs(cx, |tabs| tabs.sort.cancel());
         if cancelled {
-            cx.notify();
+            self.tabs_show(cx);
         }
         cancelled
     }
 
     /// Before the tabs are drawn: the one dragged follows the pointer again, and what the keys are at is found.
-    pub(super) fn tab_sorting_frame(&mut self, window: &mut Window, cx: &App) {
-        self.tab_sort.keyed = (self.tab_sort.stops.focused_stop(window))
+    fn tab_sorting_frame(&mut self, window: &mut Window, cx: &mut App) {
+        let keyed = (self.tabs(cx).stops.focused_stop(window))
             .map(|stop| stop.focus)
             .filter(|focus| focus_visible(focus, window, cx));
-        if self.tab_sort.sort.frame(cx.background_executor().now()) {
+        let now = cx.background_executor().now();
+        let moves = self.update_tabs(cx, |tabs| {
+            tabs.keyed = keyed;
+            let moves = tabs.sort.frame(now);
+            tabs.sort.drawing();
+            moves
+        });
+        if moves {
             window.request_animation_frame();
         }
-        self.tab_sort.sort.drawing();
     }
 }
 
@@ -567,6 +590,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
 }
 
 /// A round button of an icon, in the muted color that brightens under the mouse.
+#[cfg(not(feature = "canary"))]
 pub fn icon_button(
     id: impl Into<gpui::ElementId>,
     name: &'static str,
@@ -577,6 +601,7 @@ pub fn icon_button(
 }
 
 /// [`icon_button`] without its icon.
+#[cfg(not(feature = "canary"))]
 fn icon_box(id: impl Into<gpui::ElementId>, box_px: f32) -> Hovered<gpui::Stateful<gpui::Div>> {
     icon_face(id, box_px).hover_now(lit_icon_box)
 }
@@ -597,7 +622,7 @@ fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>
         })
 }
 
-/// [`icon_box`] at rest.
+/// The box of a button of an icon, at rest.
 fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -612,6 +637,7 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
 }
 
 /// [`icon_box`] under the pointer.
+#[cfg(not(feature = "canary"))]
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
     b.bg(HIGHLIGHT()).text_color(FOREGROUND())
 }
@@ -736,7 +762,7 @@ pub fn render_tabs(
     // What goes before the toggle.
     beside: Option<AnyElement>,
     popover: Option<Popover>,
-    layers: RootLayers,
+    layers: TabsLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
     room: bool,
     narrow: bool,
@@ -788,7 +814,7 @@ pub fn render_tabs(
                     live,
                     &unread,
                     sort,
-                    layers.root,
+                    layers.tabs,
                     cx,
                 )
                 .when(sort.sort.lifted(&list, &id), |b| {
@@ -811,7 +837,9 @@ pub fn render_tabs(
                 // With the mouse, as gasho-web's.
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.press_tab(&pressed, event.position, cx)
+                    }),
                 )
                 .children(super::trial::tab_bubble(live, open_id, &machine.id, &id, cx));
                 let kind = list.kind;
@@ -904,7 +932,7 @@ pub(super) fn render_worktree_tabs(
     machine: &MachineInfo,
     sort: &TabSort,
     popover: Option<Popover>,
-    layers: RootLayers,
+    layers: TabsLayers,
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
@@ -958,7 +986,7 @@ fn tab_bar(
     tabbed: Tabbed,
     sort: &TabSort,
     scrolls: bool,
-    layers: RootLayers,
+    layers: TabsLayers,
     room: bool,
     narrow: bool,
     cx: &Context<Root>,
@@ -994,7 +1022,7 @@ fn tab_bar(
         can_launch && machine.is_some_and(has)
     });
     let launch = if launching {
-        let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
+        let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.tabs);
         row_button("tabs-launch", false, false, move |_| spinner)
     } else {
         row_button("tabs-launch", can_launch, false, |color| {
@@ -1062,7 +1090,7 @@ fn tab_bar(
                         machine,
                         folder.as_deref(),
                         marks,
-                        layers.popovers,
+                        layers.popover,
                         cx,
                     )))
                 }),
@@ -1137,14 +1165,14 @@ fn wheel_across(scroll: ScrollHandle, cx: &Context<Root>) -> impl IntoElement + 
     div()
         .absolute()
         .inset_0()
-        .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+        .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
             let offset = scroll.offset();
             let by = wheel_scroll_by(event, offset.x, scroll.max_offset().x);
             if by != Pixels::ZERO {
                 // Drawn again, it comes back to the end it went past.
                 scroll.set_offset(point(offset.x + by, offset.y));
                 cx.stop_propagation();
-                cx.notify();
+                this.tabs_show(cx);
             }
         }))
 }
@@ -1305,7 +1333,7 @@ fn render_tab(
                 .tooltip(super::tooltip::text(title))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // Not the click that ends a drag.
-                    if !active && !this.tab_sort.sort.swallows_click() {
+                    if !active && !this.tabs(cx).sort.swallows_click() {
                         this.open_session(&open_m, &open_s, cx);
                     }
                 }))
@@ -1386,7 +1414,7 @@ fn render_tab(
                     .tooltip(super::tooltip::text(close_title))
                     .when(can_close, |b| {
                         b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.tab_sort.sort.swallows_click() {
+                            if !this.tabs(cx).sort.swallows_click() {
                                 this.close_tab(&close_m, &close_s, cx);
                             }
                         }))
@@ -1687,7 +1715,7 @@ fn render_history(
                     let stop = history.stops.stop_in(row.clone(), &history.scroll, cx);
                     let when = relative_time(c.last_activity_at, now);
                     let second = match history_place(&c.cwd, folder) {
-                        Some(place) => format!("{when} · {place}"),
+                        Some(place) => i18n::in_a_row([when.as_str(), place]),
                         None => when,
                     };
                     div()
@@ -1797,15 +1825,17 @@ fn render_history(
         })
 }
 
+/// The header of Gasho. Gasho Canary's is `session_header`'s.
+#[cfg(not(feature = "canary"))]
 pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let over = view.layers.root;
+    let over = view.layer;
     // The window is narrow: the top bar has the session's name and state.
     let narrow = view.narrow;
     let open = live.open_session();
     let name = open.map_or_else(|| detail.transcript.session_id.clone(), |(_, s)| display_name(s));
     let machine_name = open.map_or_else(|| detail.transcript.machine.clone(), |(m, _)| m.name.clone());
     let place = match open {
-        Some((_, s)) => format!("{machine_name} · {}", s.cwd),
+        Some((_, s)) => i18n::in_a_row([&machine_name, &s.cwd]),
         None => machine_name,
     };
     let mark = open
@@ -1906,7 +1936,6 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                             .flex()
                             .items_center()
                             .gap_1()
-                            .children(super::trial::browser_button(view.panel, session, cx))
                             .when(super::terminal::added(TERMINAL_TEST, &live.machines.plugins), |b| {
                                 b.child(icon_button("header-terminal-test", "terminal", 28., 14.).on_click(
                                     cx.listener(|root, _, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
@@ -1921,7 +1950,7 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                 }),
         )
         .when_some(open, |b, (machine, session)| {
-            let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, &view.tabs.stops, cx);
+            let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, view.stops, cx);
             let repos_open = view.popover == Some(Popover::Repos);
             b.child(render_meta(machine, session, view.panel, repos_open, plugins, cx))
         })
@@ -1943,6 +1972,7 @@ pub(super) fn status_badge(
 
 /// What the session is in, under its name (gasho-web's line of the header): its repositories, or its repository and
 /// branch, its files, its pull requests, when it was last used, its cost.
+#[cfg(not(feature = "canary"))]
 fn render_meta(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -2132,23 +2162,111 @@ fn render_meta(
         })
         .children(plugins_before(1000.))
         .when_some(session.cost_usd, |b, cost| {
-            b.child(item().child(i18n::text_with("tabs-cost", [("cost", format!("{cost:.2}").into())])))
+            b.child(item().child(i18n::text_with(
+                "tabs-cost",
+                [("cost", i18n::decimal(&format!("{cost:.2}")).into())],
+            )))
         })
         .children(plugins.map(|(_, item)| item))
 }
 
-/// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
-/// picking one opens it on GitHub.
+/// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder.
+#[cfg(not(feature = "canary"))]
 fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            div()
+                .id("meta-repos")
+                .debug_selector(|| "meta-repos".into())
+                .cursor_pointer()
+                .when(open, |b| b.text_color(FOREGROUND()))
+                .tooltip(tooltip::text(i18n::text("tabs-repos-tip")))
+                .hover_now(|b| b.text_color(FOREGROUND()).underline())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
+                .child(i18n::text("tabs-repos")),
+        )
+        .when(open, |b| b.child(repo_list(repos, 16., 1, cx)))
+}
+
+/// The repositories in the session's folder, 6px under what opened them, `under` px high: picking one opens it on
+/// GitHub. It is drawn at `priority` among what is deferred.
+pub(super) fn repo_list(
+    repos: &[SessionRepo],
+    under: f32,
+    priority: usize,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let rows = repo_rows(repos, |row, _, url| {
+        row.on_click(cx.listener(move |this, _, _, cx| {
+            cx.open_url(&url);
+            this.close_popover(cx);
+        }))
+        .into_any_element()
+    });
+    deferred(touch::fit(
+        div()
+            .id("repos-popover")
+            .debug_selector(|| "repos-popover".into())
+            .absolute()
+            .top(px(under + 6.))
+            .left_0()
+            .w(px(320.))
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(SURFACE())
+            .shadow(TwShadow::Xl.layers())
+            .tw_text_sm()
+            .text_color(FOREGROUND())
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb(px(6.))
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(i18n::text_with(
+                        "tabs-repos-count",
+                        [("count", i18n::plain(repos.len()))],
+                    )),
+            )
+            .child(
+                div()
+                    .id("repos-list")
+                    // The popover's heading, padding and border, and its margin, beside it.
+                    .max_h(touch::at_most(320., 60.))
+                    .scroll_down()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            ),
+        8.,
+    ))
+    .with_priority(priority)
+}
+
+/// A row for each of the repositories: one on GitHub, of its place in the list and its page, is what `opens` makes of
+/// it; the others tell they are not there.
+pub(super) fn repo_rows(
+    repos: &[SessionRepo],
+    opens: impl Fn(Hovered<Stateful<gpui::Div>>, usize, String) -> AnyElement,
+) -> Vec<AnyElement> {
     let text = |repo: &SessionRepo, muted: bool| {
-        let detail = [
-            repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
-            repo.branch.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let detail = i18n::in_a_row(
+            [
+                repo.github.as_ref().map(|g| format!("{}/{}", g.owner, g.name)),
+                repo.branch.clone(),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         div()
             .flex_1()
             .min_w_0()
@@ -2165,7 +2283,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
             })
     };
-    let rows = repos.iter().enumerate().map(|(i, repo)| {
+    let row = |(i, repo): (usize, &SessionRepo)| {
         let row = div().flex().items_center().gap_2().px_2().py(px(6.));
         match repo
             .github
@@ -2173,19 +2291,17 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
             .map(|g| g.url.clone())
             .filter(|url| !url.is_empty())
         {
-            Some(url) => row
-                .id(("repo-pick", i))
-                .debug_selector(move || format!("repo-pick-{i}"))
-                .rounded(px(RADIUS_LG))
-                .cursor_pointer()
-                .hover_now(|b| b.bg(HIGHLIGHT()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.open_url(&url);
-                    this.close_popover(cx);
-                }))
-                .child(text(repo, false))
-                .child(icon("external-link", 14., MUTED_FG()))
-                .into_any_element(),
+            Some(url) => {
+                let row = row
+                    .id(("repo-pick", i))
+                    .debug_selector(move || format!("repo-pick-{i}"))
+                    .rounded(px(RADIUS_LG))
+                    .cursor_pointer()
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
+                    .child(text(repo, false))
+                    .child(icon("external-link", 14., MUTED_FG()));
+                opens(row, i, url)
+            }
             None => row
                 .id(("repo-pick", i))
                 .debug_selector(move || format!("repo-pick-{i}"))
@@ -2200,70 +2316,8 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 )
                 .into_any_element(),
         }
-    });
-    div()
-        .relative()
-        .flex_none()
-        .child(
-            div()
-                .id("meta-repos")
-                .debug_selector(|| "meta-repos".into())
-                .cursor_pointer()
-                .when(open, |b| b.text_color(FOREGROUND()))
-                .tooltip(tooltip::text(i18n::text("tabs-repos-tip")))
-                .hover_now(|b| b.text_color(FOREGROUND()).underline())
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Repos, cx)))
-                .child(i18n::text("tabs-repos")),
-        )
-        .when(open, |b| {
-            b.child(
-                deferred(touch::fit(
-                    div()
-                        .id("repos-popover")
-                        .debug_selector(|| "repos-popover".into())
-                        .absolute()
-                        .top(px(16. + 6.))
-                        .left_0()
-                        .w(px(320.))
-                        .flex()
-                        .flex_col()
-                        .p(px(6.))
-                        .rounded(px(RADIUS_XL))
-                        .border_1()
-                        .border_color(border())
-                        .bg(SURFACE())
-                        .shadow(TwShadow::Xl.layers())
-                        .tw_text_sm()
-                        .text_color(FOREGROUND())
-                        .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-                        .child(
-                            div()
-                                .px_2()
-                                .pt_1()
-                                .pb(px(6.))
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child(i18n::text_with(
-                                    "tabs-repos-count",
-                                    [("count", i18n::plain(repos.len()))],
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id("repos-list")
-                                // The popover's heading, padding and border, and its margin, beside it.
-                                .max_h(touch::at_most(320., 60.))
-                                .scroll_down()
-                                .flex()
-                                .flex_col()
-                                .children(rows),
-                        ),
-                    8.,
-                ))
-                .with_priority(1),
-            )
-        })
+    };
+    repos.iter().enumerate().map(row).collect()
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -2634,7 +2688,7 @@ mod history {
             root.launch_in_worktree_as(None, None, cx);
             assert_eq!(live(root).tab_launch_error.as_deref(), why);
             root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launch form");
+            let launcher = root.launcher(cx).expect("the launch form");
             assert_eq!(launcher.error.as_deref(), why);
         });
     }
@@ -2872,6 +2926,7 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -2920,7 +2975,7 @@ mod dragging {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.path = Ok(path.to_owned());
-            root.tab_sort = TabSort::new(saved.tab_order);
+            root.update_tabs(cx, |tabs| *tabs = TabSort::new(saved.tab_order));
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
@@ -2964,6 +3019,27 @@ mod dragging {
         let kept = config::load(&path).unwrap().unwrap().outside_dismissed;
         assert!(!kept.is_visible(&repo(), &ids(&["o1"])));
         assert!(kept.is_visible(&repo(), &ids(&["o1", "o2"])));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1310: the first tab on the right, and a tab dragged over the others there.
+    #[test]
+    fn the_tabs_lie_from_the_right_and_are_dragged_so_where_the_language_is_read_from_the_right() {
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::HEBREW);
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        assert_eq!(shown(cx, &S), ["s3", "s2", "s1"]);
+        let (s1, s3) = (tab(cx, "s1"), tab(cx, "s3"));
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        let to = s1.center() + point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        assert_eq!(tab(cx, "s3").origin, s1.origin, "no further than the first");
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3026,7 +3102,7 @@ mod dragging {
             cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
             // Not yet 4 pixels away: not dragged.
             cx.simulate_mouse_move(s3.center() - point(px(3.), px(0.)), held, none);
-            assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+            assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
             // Past the first tab and below the row: it follows the pointer sideways only, no further than the first
             // tab, and takes its place at once.
             let to = s1.center() + point(px(-10.), px(30.));
@@ -3034,11 +3110,11 @@ mod dragging {
             cx.simulate_mouse_move(to, held, none);
             assert_eq!(tab(cx, "s3").origin, s1.origin);
             // The others make room: s1 is laid out where s2 was.
-            let laid = root.read_with(cx, |root, _| root.tab_sort.sort.laid(&others(), "s1"));
+            let laid = root.read_with(cx, |root, cx| root.tabs(cx).sort.laid(&others(), "s1"));
             assert_eq!(laid.map(|b| b.origin), Some(tab_before_s2));
             assert_eq!(
-                root.read_with(cx, |root, _| root
-                    .tab_sort
+                root.read_with(cx, |root, cx| root
+                    .tabs(cx)
                     .sort
                     .order(&others())
                     .map(<[String]>::to_vec)),
@@ -3068,9 +3144,9 @@ mod dragging {
         cx.simulate_mouse_down(s2.center(), MouseButton::Left, none);
         cx.simulate_mouse_move(s1.center() + point(px(10.), px(0.)), held, none);
         cx.simulate_mouse_move(s1.center(), held, none);
-        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         cx.simulate_keystrokes("escape");
-        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         cx.simulate_mouse_up(s1.center(), MouseButton::Left, none);
         assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
 
@@ -3095,7 +3171,7 @@ mod dragging {
         let (s1, s4) = (tab(cx, "s1"), tab(cx, "s4"));
         cx.simulate_mouse_down(s4.center(), MouseButton::Left, none);
         cx.simulate_mouse_move(s4.center() - point(px(10.), px(0.)), held, none);
-        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
 
         let rest: Vec<Value> = ["s1", "s3", "s4"].iter().map(|id| json!({"sessionId": id})).collect();
         root.update(cx, |root, cx| {
@@ -3129,9 +3205,9 @@ mod dragging {
         cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
         cx.simulate_mouse_move(s2.center(), held, none);
         cx.simulate_mouse_move(s2.center(), held, none);
-        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         cx.simulate_keystrokes("escape");
-        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         assert!(cx.update(|window, _| window.last_input_was_keyboard()));
         cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
         settle(&root, cx);
@@ -3159,7 +3235,7 @@ mod dragging {
         cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
         cx.simulate_mouse_move(s1.center(), held, Modifiers::none());
         root.update(cx, |root, cx| root.window_activation_changed(false, cx));
-        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -3208,7 +3284,7 @@ mod dragging {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &path, &sessions, 900.);
         let row = cx.debug_bounds("tabs").expect("the tabs' row");
-        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x);
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.tabs(cx).scroll.offset().x);
         assert_eq!(offset(cx), px(0.));
         assert!(tab(cx, "s12").right() > row.right(), "out of view");
         let open = |cx: &mut VisualTestContext, id: &str| {
@@ -3287,7 +3363,7 @@ mod dragging {
         // The "+" comes after the tabs, out of view with them.
         let launch = cx.debug_bounds("tabs-launch").expect("the tabs' +");
         assert!(launch.left() > tab(cx, "s12").right());
-        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.tab_sort.scroll.offset());
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.tabs(cx).scroll.offset());
         assert_eq!(offset(cx), point(px(0.), px(0.)));
         let held = Some(MouseButton::Left);
         cx.simulate_mouse_down(first.center(), MouseButton::Left, Modifiers::none());
@@ -3313,7 +3389,7 @@ mod dragging {
             ..Default::default()
         });
         cx.run_until_parked();
-        root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x)
+        root.read_with(cx, |root, cx| root.tabs(cx).scroll.offset().x)
     }
 
     // gasho-web's `useWheelScroll` on the tabs: a mouse's wheel turned down over them scrolls them right and up left, a
@@ -3356,16 +3432,16 @@ mod dragging {
             ..Default::default()
         });
         cx.run_until_parked();
-        let offset = root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x);
+        let offset = root.read_with(cx, |root, cx| root.tabs(cx).scroll.offset().x);
         assert_eq!(offset, shifted, "not over the header's button");
 
         root.update(cx, |root, cx| {
-            root.tab_sort.scroll.set_offset(Point::default());
+            root.tabs(cx).scroll.set_offset(Point::default());
             cx.notify();
         });
         cx.run_until_parked();
         assert_eq!(wheel(&root, cx, lines(3.), none), px(0.), "at the left end");
-        let max = root.read_with(cx, |root, _| root.tab_sort.scroll.max_offset().x);
+        let max = root.read_with(cx, |root, cx| root.tabs(cx).scroll.max_offset().x);
         assert!(max > px(48.), "{max:?}");
         assert_eq!(wheel(&root, cx, lines(-1000.), none), -max, "to the right end");
         assert_eq!(wheel(&root, cx, lines(-1.), none), -max, "at it");
@@ -3549,7 +3625,7 @@ mod dragging {
         let s1 = tab(cx, "s1").center();
         drag(&root, cx, "s2", s1);
         assert_eq!(saved(&path), BTreeMap::new());
-        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.tabs(cx).sort.dragging()));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3923,6 +3999,7 @@ mod dragging {
 #[cfg(all(test, target_os = "linux"))]
 mod header_tests {
     use std::path::{Path, PathBuf};
+    #[cfg(not(feature = "canary"))]
     use std::time::Duration;
 
     use gasho_gpui::config::{self, Config};
@@ -3932,6 +4009,7 @@ mod header_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::temp_dir;
     use super::super::tests::root_for_test;
+    #[cfg(not(feature = "canary"))]
     use super::super::tooltip::said_over;
     use super::*;
 
@@ -3981,6 +4059,8 @@ mod header_tests {
             .collect()
     }
 
+    // Gasho Canary's header is `session_header`'s, with tests of its own.
+    #[cfg(not(feature = "canary"))]
     const META: [&str; 6] = [
         "meta-repo",
         "meta-repos",
@@ -3992,6 +4072,7 @@ mod header_tests {
 
     // gasho-web's `repoText` and `branch`: the folder's name outside GitHub, no "HEAD" there; a folder of one repository
     // shows it, and no path for its branch; one of several, "複数のリポジトリ…" and "ブランチ…".
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_shows_the_repository_and_branch_as_gasho_web_does() {
         for (session, shown) in [
@@ -4061,8 +4142,10 @@ mod header_tests {
     }
 
     /// Longer than a `title` waits for the pointer to rest.
+    #[cfg(not(feature = "canary"))]
     const TITLE_WAIT: Duration = Duration::from_millis(600);
 
+    #[cfg(not(feature = "canary"))]
     fn titled(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         let at = cx
             .debug_bounds(selector)
@@ -4079,6 +4162,7 @@ mod header_tests {
 
     // gasho-web's `title`s on the header's line: the branch's graph, GitHub, the files, a pull request's repository, and
     // the account; the account after the place, as gasho-web puts it.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_parts_say_what_they_are_under_the_pointer() {
         let mut app = TestAppContext::single();
@@ -4118,6 +4202,7 @@ mod header_tests {
     }
 
     // The `title` of the header's account (`views/session.tsx`): of an API connection, with its model.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_account_says_whether_it_is_an_api_connection() {
         for (account, says) in [
@@ -4148,6 +4233,7 @@ mod header_tests {
     // gasho-web's `BackLink` is an `inline-flex` button on a line of the header's own text (16px, `leading-normal`):
     // that line is 18.5px high, the button 2.5px down it, so that what follows it in the header (`space-y-2`) comes
     // 2.5px lower than under a button of 16px alone.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_header_s_lines_are_where_gasho_web_s_are() {
         let mut app = TestAppContext::single();
@@ -4189,6 +4275,7 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

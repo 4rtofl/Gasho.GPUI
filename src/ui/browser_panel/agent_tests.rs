@@ -11,9 +11,11 @@ use gpui::{Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::parts::drawn::times;
 use super::super::tab_stops::session_tests::hub;
 use super::super::touch::set_for_test;
-use super::tests::{bounds, click, frame, open, redraw, state, tell, window};
+use super::super::{Screen, ws};
+use super::tests::{bounds, browser, click, frame, open, redraw, state, tell, window};
 use super::*;
 
 const PAGE: &str = "http://localhost:3000/list";
@@ -53,7 +55,7 @@ fn at_work(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> V
 
 /// The size a page has in the room there is for it now: the line over it takes some.
 fn fits(root: &Entity<Root>, cx: &mut VisualTestContext) -> Value {
-    let size = root.read_with(cx, |root, _| root.browser_size().unwrap());
+    let size = browser(root, cx).read_with(cx, |browser, _| browser.size().unwrap());
     json!({"width": size.width, "height": size.height})
 }
 
@@ -102,10 +104,9 @@ fn the_cursor_is_over_the_element_the_agent_presses() {
         // Over the whole conversation, the panel being wider.
         tell(&root, cx, frame(3, &asked));
         click(&root, cx, "browser-full");
-        assert!(root.read_with(cx, |root, _| root.browser_space().is_some()));
-        let (place, off) = root.read_with(cx, |root, _| {
-            let area = root.browser.area.unwrap().0;
-            let at = root.browser_space().unwrap().to_window((240., 160.));
+        let (place, off) = browser(&root, cx).read_with(cx, |browser, _| {
+            let area = browser.area.unwrap().0;
+            let at = browser.space().unwrap().to_window((240., 160.));
             (at, (f32::from(area.left()), f32::from(area.top())))
         });
         assert!(points_at(cx, (place.0 - off.0, place.1 - off.1)));
@@ -137,6 +138,70 @@ fn the_cursor_at_rest_draws_nothing_again() {
         wait(&root, cx, ms);
     }
     assert_eq!(asking(cx), of_the_band);
+}
+
+// What the agent does draws the panel alone, and as its cursor goes on its way too: neither the window's state, nor the
+// conversation, nor the tabs, nor the sidebar. Whose the tab is, as it is taken over and given back, does no more.
+#[test]
+fn what_the_agent_does_draws_the_panel_alone() {
+    for width in [1400., 700.] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        cx.simulate_resize(size(px(width), px(900.)));
+        redraw(&root, cx);
+        let sent = hub(&root, cx, &["browser.open"]);
+        root.update(cx, |root, cx| root.toggle_browser(cx));
+        redraw(&root, cx);
+        let asked = sent();
+        tell(
+            &root,
+            cx,
+            json!({"type": "browser.opened", "requestId": asked["requestId"], "machine": "m1", "view": "v1"}),
+        );
+        tell(&root, cx, tabs("t1", acting()));
+        let page = fits(&root, cx);
+        tell(&root, cx, frame(1, &page));
+        tell(&root, cx, presses((40., 60.), 0));
+        // What moves as the panel opens, and the cursor's words, are done.
+        for _ in 0..5 {
+            wait(&root, cx, 1000);
+        }
+
+        let panel = browser(&root, cx).entity_id();
+        let others = root.read_with(cx, |root, _| {
+            [
+                root.conversation_shown(),
+                root.tabs_view.entity_id(),
+                root.sidebar_view.entity_id(),
+            ]
+        });
+        let count = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            ((times(root.entity_id()), others.map(times)), times(panel))
+        };
+        let message = |told: Value| ws::Event::Message(serde_json::from_value(told).expect("a message of gasho-hub's"));
+
+        let before = count(cx);
+        root.update(cx, |root, cx| root.ws_event(message(presses((240., 160.), 400)), cx));
+        let mut last = count(cx);
+        assert!(last.1 > before.1, "it sets off, {width} wide");
+        // On its way, frame after frame; there, as it presses; and as its words go and it comes to rest.
+        for ms in [100, 100, 100, 150, 700, 400, 400, 400] {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            let now = count(cx);
+            assert_eq!(now.0, before.0, "{width} wide");
+            last = now;
+        }
+        assert!(last.1 > before.1 + 4, "it is drawn on its way, {width} wide");
+        for told in [held(), acting()] {
+            root.update(cx, |root, cx| root.ws_event(message(tabs("t1", told)), cx));
+            let now = count(cx);
+            assert_eq!(now.0, before.0, "{width} wide");
+            assert!(now.1 > last.1);
+            last = now;
+        }
+    }
 }
 
 // 2: once the agent is done, or its tab taken over, neither the cursor nor the marks are there.
@@ -222,7 +287,7 @@ fn the_page_is_the_person_s_only_between_taking_over_and_giving_back() {
     // The agent begins with a button and a key down, and a word being composed.
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     assert_eq!(hub()["input"]["action"], "down");
-    let page = root.read_with(cx, |root, _| root.browser.page.clone());
+    let page = browser(&root, cx);
     page.update_in(cx, |page, window, cx| {
         page.replace_and_mark_text_in_range(None, "に", None, window, cx);
     });
@@ -249,7 +314,7 @@ fn the_page_is_the_person_s_only_between_taking_over_and_giving_back() {
     for name in ["browser-back", "browser-reload", "browser-address"] {
         click(&root, cx, name);
     }
-    assert!(!root.read_with(cx, |root, _| root.browser.editing));
+    assert!(!page.read_with(cx, |browser, _| browser.editing));
 
     // Its first word is that the person takes over, and it shows at once.
     click(&root, cx, "browser-take");
@@ -379,6 +444,22 @@ fn the_tab_taken_over_stays_so_as_the_connection_is_back() {
     let sent = again(&root, cx);
     click(&root, cx, "browser-give");
     assert_eq!(sent()["to"], "agent");
+}
+
+// 4: of who was signed in, no tab taken over is remembered.
+#[test]
+fn no_tab_stays_taken_over_once_the_registration_ended() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let sent = hub(&root, cx, &["browser.open", "browser.control"]);
+    at_work(&root, cx, &sent);
+    click(&root, cx, "browser-take");
+    assert_eq!(sent()["to"], "user");
+    let taken = |cx: &mut VisualTestContext| browser(&root, cx).read_with(cx, |browser, _| browser.taken.len());
+    assert_eq!(taken(cx), 1);
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Unauthorized, cx));
+    redraw(&root, cx);
+    assert_eq!(taken(cx), 0);
 }
 
 // What the person may do while the agent has the tab: comments are put on its elements, and the text is copied.

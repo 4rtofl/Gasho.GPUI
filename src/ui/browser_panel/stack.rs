@@ -17,26 +17,26 @@ use super::super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
-use super::super::{Root, tooltip};
-use super::look::{panel_width, tool};
-use super::{BarMenu, bubble};
+use super::look::tool;
+use super::{BarMenu, Browser, bubble};
 
 pub(super) const WIDTH: f32 = 264.;
 /// Under this width of the page beside it, the stack lies over the page.
 const PAGE_WIDTH: f32 = 320.;
 const MENU: f32 = 208.;
 
-/// Whether the stack, were it open, would lie over the page.
-pub(super) fn lies_over(root: &Root) -> bool {
-    panel_width(root) - WIDTH < PAGE_WIDTH
+/// Whether the stack, open in a panel `panel` wide with it, lies over the page.
+pub(super) fn lies_over(panel: f32) -> bool {
+    panel - WIDTH < PAGE_WIDTH
 }
 
 /// 「コメントを追加」 (`wide`, with its name), and the arrow that opens its menu; `has_page`, there is one to comment on.
-pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let picking = root.picking();
-    let open = root.browser.menu == Some(BarMenu::Comments);
-    let count = root.comments_shown().len();
+pub(super) fn split(browser: &Browser, has_page: bool, wide: bool, cx: &Context<Browser>) -> impl IntoElement + use<> {
+    let picking = browser.picking();
+    let open = browser.menu == Some(BarMenu::Comments);
+    let count = browser.comments_shown().len();
     let title = if picking {
         i18n::text("browser-comment-end")
     } else {
@@ -74,7 +74,7 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
                         .when(!has_page, |b| b.opacity(0.5))
                         .when(has_page, |b| {
                             b.cursor_pointer()
-                                .on_click(cx.listener(|root, _, _, cx| root.toggle_picking(cx)))
+                                .on_click(cx.listener(|browser, _, _, cx| browser.toggle_picking(cx)))
                         })
                         .when(picking || !wide, |b| b.tooltip(tooltip::text(title)))
                         .hover_now(move |b| if has_page { b.bg(SURFACE_RAISED()) } else { b })
@@ -89,7 +89,7 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
                         .border_color(border_hover())
                         .cursor_pointer()
                         .when(open, |b| b.bg(SURFACE_RAISED()))
-                        .on_click(cx.listener(|root, _, _, cx| root.toggle_browser_menu(BarMenu::Comments, cx)))
+                        .on_click(cx.listener(|browser, _, _, cx| browser.toggle_menu(BarMenu::Comments, cx)))
                         .hover_now(|b| b.bg(SURFACE_RAISED()))
                         .when(count > 0, |b| {
                             b.child(
@@ -115,7 +115,7 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
                         )),
                 ),
         )
-        .when(open, |b| b.child(div().absolute().inset_0().child(menu(root, cx))))
+        .when(open, |b| b.child(div().absolute().inset_0().child(menu(browser, cx))))
 }
 
 pub(super) fn menu_row(id: &'static str, label: impl Into<SharedString>, enabled: bool) -> Hovered<Stateful<Div>> {
@@ -138,42 +138,36 @@ pub(super) fn menu_row(id: &'static str, label: impl Into<SharedString>, enabled
         .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
 }
 
-fn menu(root: &Root, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let stack = if root.browser.comments.shown {
+fn menu(browser: &Browser, cx: &Context<Browser>) -> impl IntoElement + use<> {
+    let stack = if browser.comments.shown {
         "browser-comments-hide"
     } else {
         "browser-comments-show"
     };
-    let can = root.can_post_comments();
+    let can = browser.can_post_comments();
     let rows = vec![
         menu_row("browser-comment-stack", i18n::text(stack), true)
-            .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx)))
+            .on_click(cx.listener(|browser, _, _, cx| browser.toggle_stack(cx)))
             .into_any_element(),
         menu_row("browser-comment-post-all", i18n::text("browser-comments-post-all"), can)
             .when(can, |b| {
-                b.on_click(cx.listener(|root, _, _, cx| root.post_all_comments(cx)))
+                b.on_click(cx.listener(|browser, _, _, cx| browser.post_all_comments(cx)))
             })
             .into_any_element(),
     ];
-    AnchoredList::new(
-        "browser-comment-menu",
-        Side::Roomier,
-        MENU,
-        &root.browser.menu_scroll,
-        rows,
-    )
-    .on_mouse_down_out(cx.listener(|root, _, _, cx| root.dismiss_browser_menu(cx)))
+    AnchoredList::new("browser-comment-menu", Side::Roomier, MENU, &browser.menu_scroll, rows)
+        .on_mouse_down_out(cx.listener(|browser, _, _, cx| browser.dismiss_menu(cx)))
 }
 
 /// The stack at the panel's right: beside the page, or `over` it where there is no room for both.
-pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement {
-    let comments = root.comments_shown();
-    let url = (root.browser.open().and_then(|open| open.page())).map_or("", |tab| tab.url.as_str());
+pub(super) fn render(browser: &Browser, over: bool, cx: &Context<Browser>) -> AnyElement {
+    let comments = browser.comments_shown();
+    let url = (browser.open().and_then(|open| open.page())).map_or("", |tab| tab.url.as_str());
     let rows: Vec<AnyElement> = (comments.iter().enumerate())
-        .map(|(i, comment)| render_row(root, i + 1, comment, same_page(&comment.element.url, url), cx))
+        .map(|(i, comment)| render_row(browser, i + 1, comment, same_page(&comment.element.url, url), cx))
         .collect();
-    let can = root.can_post_comments();
-    let scroll = &root.browser.comments.scroll;
+    let can = browser.can_post_comments();
+    let scroll = &browser.comments.scroll;
     let empty = rows.is_empty();
     div()
         .id("browser-stack")
@@ -223,7 +217,7 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
                         false,
                         true,
                     )
-                    .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx))),
+                    .on_click(cx.listener(|browser, _, _, cx| browser.toggle_stack(cx))),
                 ),
         )
         .child(
@@ -257,7 +251,7 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
                         .rounded(px(RADIUS_LG))
                         .tw_text_xs()
                         .when(can, |b| {
-                            b.on_click(cx.listener(|root, _, _, cx| root.post_all_comments(cx)))
+                            b.on_click(cx.listener(|browser, _, _, cx| browser.post_all_comments(cx)))
                         }),
                 ),
             )
@@ -265,12 +259,12 @@ pub(super) fn render(root: &Root, over: bool, cx: &Context<Root>) -> AnyElement 
         .into_any_element()
 }
 
-fn render_row(root: &Root, count: usize, comment: &Comment, here: bool, cx: &Context<Root>) -> AnyElement {
+fn render_row(browser: &Browser, count: usize, comment: &Comment, here: bool, cx: &Context<Browser>) -> AnyElement {
     let id = comment.id.clone();
     let name = SharedString::from(format!("browser-stack-{id}"));
     let seen = name.clone();
     let on_its_way = !comment.is_kept() && !comment.is_unknown();
-    let lit = (root.browser.comments.bubble.as_ref()).is_some_and(|bubble| bubble.id == id);
+    let lit = (browser.comments.bubble.as_ref()).is_some_and(|bubble| bubble.id == id);
     let place = (!here).then(|| {
         let (host, rest) = address::parts(&comment.element.url);
         format!("{host}{rest}")
@@ -293,15 +287,15 @@ fn render_row(root: &Root, count: usize, comment: &Comment, here: bool, cx: &Con
         .when(lit, |b| b.bg(SURFACE_RAISED()))
         // On its way: there is nothing to do with it until it is known whether it was taken.
         .when(on_its_way, |b| b.opacity(0.5))
-        .on_click(cx.listener(move |root, _, _, cx| root.open_comment(&opened, cx)))
-        .on_hover(cx.listener(move |root, over: &bool, _, cx| {
-            let now = &mut root.browser.comments.hovered;
+        .on_click(cx.listener(move |browser, _, _, cx| browser.open_comment(&opened, cx)))
+        .on_hover(cx.listener(move |browser, over: &bool, _, cx| {
+            let now = &mut browser.comments.hovered;
             if *over {
                 *now = Some(hovered.clone());
             } else {
                 now.take_if(|now| *now == hovered);
             }
-            root.browser_changed(cx);
+            cx.notify();
         }))
         .child(bubble::number(count, false))
         .child(
@@ -343,9 +337,9 @@ fn render_row(root: &Root, count: usize, comment: &Comment, here: bool, cx: &Con
                     .rounded(px(RADIUS_MD))
                     .opacity(0.)
                     .tooltip(tooltip::text(i18n::text("browser-comment-delete")))
-                    .on_click(cx.listener(move |root, _, _, cx| {
+                    .on_click(cx.listener(move |browser, _, _, cx| {
                         cx.stop_propagation();
-                        root.delete_comment(&deleted, cx);
+                        browser.delete_comment(&deleted, cx);
                     }))
                     .child(icon("trash-2", 14., MUTED_FG()))
                     .hover_now(|b| b.bg(SURFACE_HOVER()))

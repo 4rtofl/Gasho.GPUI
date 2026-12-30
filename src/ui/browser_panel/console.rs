@@ -12,14 +12,13 @@ use gasho_gpui::browser::console::{Entry, Level, Read, text};
 use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, ScrollHandle, Task, div, prelude::*, px};
 
-use super::super::Root;
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
-use super::ANSWERED;
 use super::look::tool;
+use super::{ANSWERED, Browser};
 
 const HEIGHT: f32 = 188.;
 /// How often it is read again while it is seen.
@@ -55,14 +54,14 @@ impl Console {
     }
 }
 
-impl Root {
+impl Browser {
     /// How many errors the Console of the page shown has.
     pub(super) fn console_errors(&self) -> u32 {
-        (self.browser.open().and_then(|open| open.page())).map_or(0, |tab| tab.errors)
+        (self.open().and_then(|open| open.page())).map_or(0, |tab| tab.errors)
     }
 
     pub(super) fn toggle_console(&mut self, cx: &mut Context<Self>) {
-        let console = &mut self.browser.console;
+        let console = &mut self.console;
         console.shown = !console.shown;
         console.forget();
         console.reading = console.shown.then(|| {
@@ -70,7 +69,7 @@ impl Root {
                 loop {
                     cx.background_executor().timer(AGAIN).await;
                     let read = this.update(cx, |this, cx| {
-                        if this.browser.open().is_some_and(|open| open.seen) {
+                        if this.open().is_some_and(|open| open.seen) {
                             this.read_console(false, cx);
                         }
                     });
@@ -81,17 +80,16 @@ impl Root {
             })
         });
         self.sync_console(cx);
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// Reads the Console open, where the page or its errors are others than those read.
     pub(super) fn sync_console(&mut self, cx: &mut Context<Self>) {
-        if !self.browser.console.shown {
+        if !self.console.shown {
             return;
         }
-        let now =
-            (self.browser.open().and_then(|open| open.page())).map(|tab| (tab.id.clone(), tab.url.clone(), tab.errors));
-        let console = &mut self.browser.console;
+        let now = (self.open().and_then(|open| open.page())).map(|tab| (tab.id.clone(), tab.url.clone(), tab.errors));
+        let console = &mut self.console;
         if console.of == now {
             return;
         }
@@ -109,21 +107,21 @@ impl Root {
 
     /// Asks for what the Console has; `new`, there is more than what is being read.
     fn read_console(&mut self, new: bool, cx: &mut Context<Self>) {
-        if self.browser.console.asked.is_some() {
-            self.browser.console.again |= new;
+        if self.console.asked.is_some() {
+            self.console.again |= new;
             return;
         }
-        let Some((view, tab)) = (self.browser.open()).and_then(|open| Some((open.id.clone(), open.page()?.id.clone())))
-        else {
+        let Some((view, tab)) = (self.open()).and_then(|open| Some((open.id.clone(), open.page()?.id.clone()))) else {
             return;
         };
         let request = self.request_id();
-        self.browser.console.asked = Some(request.clone());
-        self.browser_send(Request::ConsoleGet {
+        self.console.asked = Some(request.clone());
+        let ask = Request::ConsoleGet {
             view,
             request_id: request.clone(),
             tab,
-        });
+        };
+        self.send(ask, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED).await;
             this.update(cx, |this, cx| {
@@ -138,21 +136,21 @@ impl Root {
 
     /// Whether `request` is what is waited for: it is no more.
     fn console_answered(&mut self, request: &str) -> bool {
-        (self.browser.console.asked.take_if(|asked| asked == request)).is_some()
+        (self.console.asked.take_if(|asked| asked == request)).is_some()
     }
 
     fn read_console_again(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.browser.console.again) {
+        if std::mem::take(&mut self.console.again) {
             self.read_console(false, cx);
         }
     }
 
     pub(super) fn console_read(&mut self, read: Read, cx: &mut Context<Self>) {
-        if self.browser.view_mut(&read.view).is_none() || !self.console_answered(&read.request_id) {
+        if self.view_mut(&read.view).is_none() || !self.console_answered(&read.request_id) {
             return;
         }
-        let shown = (self.browser.open().and_then(|open| open.page())).is_some_and(|tab| tab.id == read.tab);
-        let console = &mut self.browser.console;
+        let shown = (self.open().and_then(|open| open.page())).is_some_and(|tab| tab.id == read.tab);
+        let console = &mut self.console;
         if shown && (console.entries != read.entries || console.error != read.error) {
             let follows = console.entries.is_empty() || console.at_end();
             if read.error.is_none() {
@@ -162,20 +160,20 @@ impl Root {
             if follows {
                 console.scroll.scroll_to_bottom();
             }
-            self.browser_changed(cx);
+            cx.notify();
         }
         self.read_console_again(cx);
     }
 
     pub(super) fn console_refused(&mut self, request: &str, error: String, cx: &mut Context<Self>) {
         if self.console_answered(request) {
-            self.browser.console.error = Some(error);
-            self.browser_changed(cx);
+            self.console.error = Some(error);
+            cx.notify();
         }
     }
 
     fn attach_console(&mut self, cx: &mut Context<Self>) {
-        let console = &self.browser.console;
+        let console = &self.console;
         let Some((_, url, _)) = console.of.as_ref().filter(|_| !console.entries.is_empty()) else {
             return;
         };
@@ -185,14 +183,14 @@ impl Root {
 }
 
 /// The button of the bar, with how many errors there are.
-pub(super) fn console_button(root: &Root, has_page: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let errors = root.console_errors();
+pub(super) fn console_button(browser: &Browser, has_page: bool, cx: &Context<Browser>) -> impl IntoElement + use<> {
+    let errors = browser.console_errors();
     let title = if errors > 0 {
         i18n::text_with("browser-console-errors", [("count", errors.into())])
     } else {
         "Console".into()
     };
-    let shown = root.browser.console.shown;
+    let shown = browser.console.shown;
     div()
         .relative()
         .flex_none()
@@ -206,7 +204,7 @@ pub(super) fn console_button(root: &Root, has_page: bool, cx: &Context<Root>) ->
                 has_page,
             )
             .when(has_page, |b| {
-                b.on_click(cx.listener(|root, _, _, cx| root.toggle_console(cx)))
+                b.on_click(cx.listener(|browser, _, _, cx| browser.toggle_console(cx)))
             }),
         )
         .when(errors > 0, |b| {
@@ -236,8 +234,8 @@ pub(super) fn error_count(errors: u32) -> Div {
         })
 }
 
-pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
-    let console = &root.browser.console;
+pub(super) fn render(browser: &Browser, cx: &Context<Browser>) -> AnyElement {
+    let console = &browser.console;
     let can = !console.entries.is_empty();
     let small = (28., 14., RADIUS_MD);
     let said = |text: String| {
@@ -300,7 +298,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
                         .when(!can, |b| b.opacity(0.5))
                         .when(can, |b| {
                             b.cursor_pointer()
-                                .on_click(cx.listener(|root, _, _, cx| root.attach_console(cx)))
+                                .on_click(cx.listener(|browser, _, _, cx| browser.attach_console(cx)))
                         })
                         .hover_now(move |b| if can { b.bg(SURFACE_RAISED()) } else { b })
                         .child(icon("paperclip", 12., FOREGROUND()))
@@ -315,7 +313,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
                         false,
                         true,
                     )
-                    .on_click(cx.listener(|root, _, _, cx| root.toggle_console(cx))),
+                    .on_click(cx.listener(|browser, _, _, cx| browser.toggle_console(cx))),
                 ),
         )
         .child(

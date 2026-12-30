@@ -42,7 +42,7 @@ pub fn short_tokens(n: u64) -> String {
             format!("{}", v.round())
         } else {
             let s = format!("{v:.1}");
-            s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
+            i18n::decimal(s.strip_suffix(".0").unwrap_or(&s))
         }
     };
     match n {
@@ -63,7 +63,8 @@ pub fn memory_percent(memory: &MachineMemory) -> u32 {
 /// "17.0 / 32.0 GB".
 pub fn memory_amount(memory: &MachineMemory) -> String {
     const GB: f64 = 1024. * 1024. * 1024.;
-    format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)
+    let amount = format!("{:.1} / {:.1}", memory.used / GB, memory.total / GB);
+    i18n::bytes("number-gigabytes", &amount)
 }
 
 /// The memory's level: from 80% a caution, from 90% a warning, as gasho-web's meters color it.
@@ -286,10 +287,10 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     };
     let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
-        rows.iter()
-            .map(|r| format!("{} {}%", r.short_label(false), clamp_percent(r.percent)))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        i18n::in_a_row(rows.iter().map(|r| {
+            let percent = format!("{}%", clamp_percent(r.percent));
+            format!("{} {}", r.short_label(false), i18n::apart(&percent))
+        }))
     })
 }
 
@@ -346,9 +347,12 @@ pub fn antigravity_usage_lines(known: Option<&MachineUsage>, now: f64) -> Vec<St
             };
             let parts: Vec<_> = antigravity_rows(Some(&one), None)
                 .iter()
-                .filter_map(|r| Some(format!("{} {}%", r.short_label(false), r.shown_percent(now)?)))
+                .filter_map(|r| {
+                    let percent = format!("{}%", r.shown_percent(now)?);
+                    Some(format!("{} {}", r.short_label(false), i18n::apart(&percent)))
+                })
                 .collect();
-            (!parts.is_empty()).then(|| format!("{} {}", g.name, parts.join(" · ")))
+            (!parts.is_empty()).then(|| format!("{} {}", i18n::starting(&g.name), i18n::in_a_row(parts)))
         })
         .collect()
 }
@@ -638,7 +642,7 @@ pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) ->
         format!("{}:{:02}", minute / 60, minute % 60)
     } else {
         let (_, month, date) = civil_from_days(day);
-        format!("{month}/{date}")
+        i18n::dates::month_day_in_figures(month, &date.to_string())
     };
     i18n::text_with("usage-reset-until", [("time", until.into())])
 }

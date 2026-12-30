@@ -12,9 +12,8 @@
 use gasho_gpui::browser::{Element, Found, Request, same_page};
 use gpui::{Context, MouseButton, MouseDownEvent};
 
-use super::super::Root;
-use super::ANSWERED;
 use super::page::at;
+use super::{ANSWERED, Browser};
 
 #[derive(Default)]
 pub(super) struct Pick {
@@ -43,14 +42,14 @@ struct Place {
     pressed: bool,
 }
 
-impl Root {
+impl Browser {
     pub(super) fn picking(&self) -> bool {
-        self.browser.open().is_some_and(|open| open.pick.is_some())
+        self.open().is_some_and(|open| open.pick.is_some())
     }
 
     /// Whether the mouse and the keys are kept from the page.
     pub(super) fn page_is_held(&self) -> bool {
-        self.picking() || self.browser.comments.bubble.is_some()
+        self.picking() || self.comments.bubble.is_some()
     }
 
     /// 「コメントを追加」: an element is to be picked, or no more.
@@ -58,46 +57,46 @@ impl Root {
         if self.keep_writing(cx) {
             return;
         }
-        if self.browser.comments.bubble.is_some() {
+        if self.comments.bubble.is_some() {
             self.close_comment_bubble(cx);
         }
         if self.picking() {
             self.end_picking(cx);
             return;
         }
-        if self.browser.open().and_then(|open| open.page()).is_none() {
+        if self.open().and_then(|open| open.page()).is_none() {
             return;
         }
         self.release_page(cx);
-        self.answer_select(false);
-        self.browser.menu = None;
-        self.browser.editing = false;
-        self.browser.focus_page = true;
-        if let Some(open) = self.browser.open_mut() {
+        self.answer_select(false, cx);
+        self.menu = None;
+        self.editing = false;
+        self.focus_page = true;
+        if let Some(open) = self.open_mut() {
             open.pick = Some(Pick::default());
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     pub(super) fn end_picking(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = self.browser.open_mut() {
+        if let Some(open) = self.open_mut() {
             open.pick = None;
         }
-        self.browser.focus_page = true;
-        self.browser_changed(cx);
+        self.focus_page = true;
+        cx.notify();
     }
 
     fn pick_mut(&mut self) -> Option<&mut Pick> {
-        self.browser.open_mut()?.pick.as_mut()
+        self.open_mut()?.pick.as_mut()
     }
 
     /// The mouse is at `at` of the window, `over` the page's place or out of it.
     pub(super) fn pick_moved(&mut self, at: (f32, f32), over: bool, cx: &mut Context<Self>) {
         // The element a comment is written on keeps its edge.
-        if self.browser.comments.bubble.is_some() {
+        if self.comments.bubble.is_some() {
             return;
         }
-        let place = (self.browser_space())
+        let place = (self.space())
             .filter(|space| over && space.holds(at))
             .map(|space| space.to_page(at));
         let Some(pick) = self.pick_mut() else { return };
@@ -107,7 +106,7 @@ impl Root {
             None => {
                 pick.next.take_if(|next| !next.pressed);
                 if pick.over.take().is_some() {
-                    self.browser_changed(cx);
+                    cx.notify();
                 }
             }
         }
@@ -119,11 +118,11 @@ impl Root {
         if event.button != MouseButton::Left || self.keep_writing(cx) {
             return;
         }
-        if self.browser.comments.bubble.is_some() {
+        if self.comments.bubble.is_some() {
             self.close_comment_bubble(cx);
         }
-        self.browser.focus_page = true;
-        let place = (self.browser_space())
+        self.focus_page = true;
+        let place = (self.space())
             .filter(|space| space.holds(at(event.position)))
             .map(|space| space.to_page(at(event.position)));
         if let Some(at) = place
@@ -131,7 +130,7 @@ impl Root {
         {
             self.ask_element(Place { at, pressed: true }, cx);
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// The page is scrolled: which element is under the mouse is asked again as it is drawn.
@@ -139,7 +138,7 @@ impl Root {
         if let Some(pick) = self.pick_mut() {
             pick.scrolled = true;
             if pick.over.take().is_some() {
-                self.browser_changed(cx);
+                cx.notify();
             }
         }
     }
@@ -154,14 +153,11 @@ impl Root {
     }
 
     fn ask_element(&mut self, place: Place, cx: &mut Context<Self>) {
-        let Some(tab) = (self.browser.open())
-            .and_then(|open| open.page())
-            .map(|tab| tab.id.clone())
-        else {
+        let Some(tab) = (self.open()).and_then(|open| open.page()).map(|tab| tab.id.clone()) else {
             return;
         };
         let request = self.request_id();
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         let view = open.id.clone();
         let Some(pick) = &mut open.pick else { return };
         if pick.asked.is_some() {
@@ -175,13 +171,14 @@ impl Root {
             tab: tab.clone(),
             pressed: place.pressed,
         });
-        self.browser_send(Request::ElementGet {
+        let ask = Request::ElementGet {
             view,
             request_id: request.clone(),
             tab,
             x: place.at.0,
             y: place.at.1,
-        });
+        };
+        self.send(ask, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ANSWERED).await;
             this.update(cx, |this, cx| {
@@ -206,7 +203,7 @@ impl Root {
     }
 
     pub(super) fn element_found(&mut self, found: Found, cx: &mut Context<Self>) {
-        if self.browser.view_mut(&found.view).is_none() {
+        if self.view_mut(&found.view).is_none() {
             return;
         }
         let Some(asked) = self.element_answered(&found.request_id) else {
@@ -214,7 +211,7 @@ impl Root {
         };
         // Of the page shown now: the tab may have gone to another since it was asked.
         let element = found.element.filter(|element| {
-            (self.browser.open().and_then(|open| open.page()))
+            (self.open().and_then(|open| open.page()))
                 .is_some_and(|tab| tab.id == asked.tab && found.tab == asked.tab && same_page(&tab.url, &element.url))
         });
         if asked.pressed {
@@ -223,12 +220,11 @@ impl Root {
                 return;
             }
             if let Some(error) = found.error {
-                self.notice = Some(error.into());
-                cx.notify();
+                self.say(error.into(), cx);
             }
         } else if let Some(pick) = self.pick_mut() {
             pick.over = element.filter(|_| pick.mouse.is_some() && !pick.scrolled);
-            self.browser_changed(cx);
+            cx.notify();
         }
         self.ask_next_element(cx);
     }
@@ -238,8 +234,7 @@ impl Root {
             return;
         };
         if asked.pressed {
-            self.notice = Some(error.into());
-            cx.notify();
+            self.say(error.into(), cx);
         }
         self.ask_next_element(cx);
     }

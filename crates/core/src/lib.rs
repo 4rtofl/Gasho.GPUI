@@ -11,9 +11,6 @@
 /// Whether this crate is built as Gasho Canary's (the feature `canary`).
 pub const CANARY: bool = cfg!(feature = "canary");
 
-/// Whether this crate is built with Just Chat (the feature `just-chat`).
-pub const JUST_CHAT: bool = cfg!(feature = "just-chat");
-
 pub mod api_account;
 #[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
@@ -22,6 +19,7 @@ pub mod app_icon;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod app_part;
 pub mod attachment;
+pub mod auth_session;
 pub mod automation;
 pub mod base64;
 // The IntegratedBrowser: Gasho Canary's alone (docs/canary.md).
@@ -29,15 +27,17 @@ pub mod base64;
 pub mod browser;
 pub mod bulk_update;
 pub mod calendar;
-#[cfg(feature = "just-chat")]
 pub mod chat_availability;
 pub mod cloneable;
 pub mod config;
+pub mod connection_controller;
 pub mod dashboard;
 pub mod devices_cards;
 pub mod digits;
 pub mod edition;
 pub mod emoji;
+pub mod file_editor;
+pub mod file_router;
 pub mod file_text;
 pub mod folders;
 pub mod github_refs;
@@ -46,11 +46,14 @@ pub mod http;
 pub mod hub;
 pub mod i18n;
 pub mod image_view;
+pub mod just_chat;
 pub mod launch;
 pub mod local_time;
 pub mod markdown;
 pub mod md_looks;
+pub mod media_controller;
 pub mod model;
+pub mod notice_queue;
 pub mod notify;
 pub mod outside;
 pub mod palette;
@@ -76,6 +79,7 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod schedule;
+pub mod selectable_list;
 #[cfg(not(target_family = "wasm"))]
 pub mod self_update;
 pub mod senju;
@@ -85,7 +89,9 @@ pub mod session_list;
 pub mod sidebar_items;
 pub mod slash;
 pub mod state;
+pub mod store;
 pub mod terminal;
+pub mod terminal_controller;
 pub mod transcript_group;
 pub mod trial;
 pub mod turns;

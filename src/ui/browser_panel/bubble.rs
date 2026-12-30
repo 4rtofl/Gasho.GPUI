@@ -12,8 +12,8 @@ use gasho_gpui::browser::{Rect, same_page};
 use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, PathBuilder, SharedString, canvas, div, point, prelude::*, px};
 
-use super::super::Root;
 use super::super::theme::*;
+use super::Browser;
 use super::look::tool;
 use super::page::bounds_of;
 
@@ -86,9 +86,9 @@ fn place(rect: Option<Rect>, page: (f32, f32)) -> Place {
 }
 
 /// Over the page: nothing, while no frame of it is there.
-pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
-    let (area, _) = root.browser.area?;
-    let space = root.browser_space()?;
+pub(super) fn render(browser: &Browser, cx: &Context<Browser>) -> Option<AnyElement> {
+    let (area, _) = browser.area?;
+    let space = browser.space()?;
     let page = (f32::from(area.size.width), f32::from(area.size.height));
     let within = |rect: Rect| {
         let rect = space.rect_to_window(rect);
@@ -98,8 +98,8 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
             ..rect
         }
     };
-    let open = root.browser.open()?;
-    let comments = &root.browser.comments;
+    let open = browser.open()?;
+    let comments = &browser.comments;
     let bubble = comments.bubble.as_ref();
     let picked = match bubble {
         Some(bubble) => bubble.place,
@@ -107,15 +107,15 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
             .and_then(|pick| pick.over.as_ref())
             .map(|over| over.rect),
     };
-    let hovered = (comments.hovered.as_deref()).and_then(|id| root.mark_place(id));
+    let hovered = (comments.hovered.as_deref()).and_then(|id| browser.mark_place(id));
     let url = open.page().map_or("", |tab| tab.url.as_str());
     let mut numbers: Vec<AnyElement> = Vec::new();
     let mut on_same: Vec<&[String]> = Vec::new();
-    for (i, comment) in root.comments_shown().into_iter().enumerate() {
+    for (i, comment) in browser.comments_shown().into_iter().enumerate() {
         if !same_page(&comment.element.url, url) {
             continue;
         }
-        let Some(rect) = root.mark_place(&comment.id).map(within) else {
+        let Some(rect) = browser.mark_place(&comment.id).map(within) else {
             continue;
         };
         if !is_seen(rect, page) {
@@ -146,11 +146,14 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
             .children(hovered.map(|rect| edge(within(rect))))
             .children(picked.map(|rect| edge(within(rect)).debug_selector(|| "browser-picked".into())))
             .children(numbers)
-            .children(
-                bubble.map(|bubble| {
-                    render_bubble(root, bubble.edits.is_some(), place(bubble.place.map(within), page), cx)
-                }),
-            )
+            .children(bubble.map(|bubble| {
+                render_bubble(
+                    browser,
+                    bubble.edits.is_some(),
+                    place(bubble.place.map(within), page),
+                    cx,
+                )
+            }))
             .into_any_element(),
     )
 }
@@ -187,7 +190,7 @@ pub(super) fn number(number: usize, lit: bool) -> Div {
         .child(number.to_string())
 }
 
-fn render_mark(comment: &Comment, count: usize, lit: bool, cx: &Context<Root>) -> impl Styled + IntoElement + use<> {
+fn render_mark(comment: &Comment, count: usize, lit: bool, cx: &Context<Browser>) -> impl Styled + IntoElement + use<> {
     let id = comment.id.clone();
     let name = format!("browser-pin-{id}");
     let seen = name.clone();
@@ -201,11 +204,11 @@ fn render_mark(comment: &Comment, count: usize, lit: bool, cx: &Context<Root>) -
             css_shadow(0., 4., 6., 0., alpha(0x000000, 0x44)),
             css_shadow(0., 0., 0., 2., rgb(0x0a0a0a)),
         ])
-        .on_click(cx.listener(move |root, _, _, cx| root.press_mark(&id, cx)))
+        .on_click(cx.listener(move |browser, _, _, cx| browser.press_mark(&id, cx)))
 }
 
-fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let comments = &root.browser.comments;
+fn render_bubble(browser: &Browser, edits: bool, place: Place, cx: &Context<Browser>) -> impl IntoElement + use<> {
+    let comments = &browser.comments;
     let now = comments.post_now;
     let can = !comments.field.read(cx).text().trim().is_empty();
     let id = comments
@@ -269,7 +272,7 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                         .tw_text_xs()
                         .child(switch("browser-bubble-switch", now, true))
                         .child(i18n::text("browser-comment-post-now"))
-                        .on_click(cx.listener(|root, _, _, cx| root.toggle_post_now(cx))),
+                        .on_click(cx.listener(|browser, _, _, cx| browser.toggle_post_now(cx))),
                 )
                 .child(div().flex_1())
                 .when(edits, |b| {
@@ -282,7 +285,7 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                             false,
                             true,
                         )
-                        .on_click(cx.listener(move |root, _, _, cx| root.delete_comment(&id, cx))),
+                        .on_click(cx.listener(move |browser, _, _, cx| browser.delete_comment(&id, cx))),
                     )
                 })
                 .child(
@@ -291,7 +294,9 @@ fn render_bubble(root: &Root, edits: bool, place: Place, cx: &Context<Root>) -> 
                         .h(px(28.))
                         .rounded(px(RADIUS_LG))
                         .tw_text_xs()
-                        .when(can, |b| b.on_click(cx.listener(|root, _, _, cx| root.put_comment(cx)))),
+                        .when(can, |b| {
+                            b.on_click(cx.listener(|browser, _, _, cx| browser.put_comment(cx)))
+                        }),
                 ),
         )
         .children(place.arrow.map(render_arrow))

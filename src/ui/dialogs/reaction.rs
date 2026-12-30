@@ -7,16 +7,16 @@
 //! Reactions), the glyph it will have, its name, and the emoji, 「絵文字なし」 (its name's initials) first. What it
 //! does is decided in its conversation, after it is made.
 
+use crate::ui::overlay_host::OverlayFields;
 use std::rc::Rc;
 
 use gasho_gpui::automation::{Automation, initials};
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult};
-use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::focus_ring::FocusRingExt;
-use super::super::input::TextInput;
 use super::super::radios::Radios;
 use super::super::reactions::{self, EMOJIS};
 use super::super::select::{OnPick, SelectOption, select};
@@ -137,7 +137,7 @@ const COLUMNS: usize = 8;
 pub(super) fn render(
     live: &Live,
     d: &ReactionDialog,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -188,11 +188,9 @@ pub(super) fn render(
         let at = servers.iter().position(|(id, _)| *id == d.machine);
         let ids: Vec<String> = servers.iter().map(|(id, _)| id.clone()).collect();
         let listener = cx.listener(move |this, &i: &usize, _, cx| {
-            if let (Some(id), Some(Dialog::Reaction(d))) = (ids.get(i), this.live_mut().and_then(|l| l.dialog.as_mut()))
-            {
+            if let (Some(id), Some(Dialog::Reaction(d))) = (ids.get(i), this.overlay.as_mut(cx).dialog.as_mut()) {
                 d.machine = id.clone();
                 d.error = None;
-                cx.notify();
             }
         });
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
@@ -219,9 +217,8 @@ pub(super) fn render(
         &focus.panel,
         cx,
         move |this, i, cx| {
-            if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {
+            if let Some(Dialog::Reaction(d)) = this.overlay.as_mut(cx).dialog.as_mut() {
                 d.emoji = i.checked_sub(1).map(|i| offered[i].to_string());
-                cx.notify();
             }
         },
     )
@@ -350,7 +347,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.modal_busy() {
+        if live.modal_busy(cx) {
             return;
         }
         let (machine, id, name, emoji) = match &editing {
@@ -389,7 +386,9 @@ impl Root {
         };
         let opener = self.dialog_opener_now(window, cx);
         self.set_value(REACTION_NAME, &name, cx);
-        self.inputs[REACTION_NAME].update(cx, |input, cx| input.select_all(cx));
+        self.field(REACTION_NAME, cx)
+            .clone()
+            .update(cx, |input, cx| input.select_all(cx));
         self.open_dialog(Dialog::Reaction(dialog), cx);
         self.dialog_opener = opener;
         window.focus(&self.focus(REACTION_NAME, cx), cx);
@@ -397,10 +396,9 @@ impl Root {
 
     /// The dialog's name was typed: its glyph follows it, and why it was refused goes (gasho-web's `setError`).
     pub(in crate::ui) fn reaction_name_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::Reaction(d)) = &mut self.overlay.as_mut(cx).dialog {
             d.error = None;
         }
-        cx.notify();
     }
 
     /// The dialog's 「作成する」 or 「変更する」, or Enter in its field.
@@ -408,11 +406,11 @@ impl Root {
         if self.composing(&[REACTION_NAME], cx) {
             return;
         }
-        let typed = self.inputs[REACTION_NAME].read(cx).text().to_owned();
+        let typed = self.field(REACTION_NAME, cx).read(cx).text().to_owned();
         let Some(Screen::Connected(live)) = Some(&self.screen) else {
             return;
         };
-        let Some(Dialog::Reaction(d)) = live.dialog.as_ref() else {
+        let Some(Dialog::Reaction(d)) = live.dialog(cx) else {
             return;
         };
         if !d.ready(&typed, d.automations(live)) {
@@ -439,7 +437,7 @@ impl Root {
                 }
             }
         });
-        if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::Reaction(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);

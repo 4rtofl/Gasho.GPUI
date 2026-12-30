@@ -71,7 +71,7 @@ impl Root {
         params: BTreeMap<String, String>,
         cx: &mut Context<Self>,
     ) {
-        let here = self.live_mut().and_then(|live| match (&live.route, &live.dialog) {
+        let here = self.live_mut().and_then(|live| match (&live.route, live.dialog(cx)) {
             // Asked for in the detail of a plugin, over the screen, it opens.
             (_, Some(dialog)) if detail_in(dialog).is_some() => None,
             (Route::Plugin(place), _) => Some(place).filter(|place| place.plugin == plugin).cloned(),
@@ -95,7 +95,10 @@ impl Root {
     /// for one this app does not know.
     pub(super) fn open_gasho_screen(&mut self, name: &str, plugin: &str, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
-        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
+        live.overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|dialog| detail_in(dialog).is_some());
         let to = if name == "home" { Route::Home } else { Route::Plugins };
         self.go(to, cx);
         if !matches!(name, "home" | "plugins") {

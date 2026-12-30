@@ -312,10 +312,10 @@ impl Settings {
     }
 }
 
-/// The tags typed in a field, with 、 or a comma between them: each once.
+/// The tags typed in a field, with 、 or a comma between them, the Arabic one too: each once.
 pub fn split_tags(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    text.split(crate::not_shown!(['、', ',', '，']))
+    text.split(crate::not_shown!(['、', ',', '，', '،']))
         .map(str::trim)
         .filter(|tag| !tag.is_empty() && seen.insert(*tag))
         .map(str::to_owned)

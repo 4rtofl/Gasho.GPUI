@@ -31,6 +31,8 @@ home-sent = Prompts sent
 home-tokens = Tokens
 # Under the number of the sessions in a state, which: { $names } is two of them, { $count } how many more there are.
 home-names-more = { $names } and { $count } more
+# In place of the names of the sessions, where none is in the state.
+home-names-none = None
 home-last-day = Last 24 hours
 home-last-day-both = Last 24 hours (Claude Code and Codex)
 home-last-day-subagents = Last 24 hours (including subagents)
@@ -53,6 +55,8 @@ home-queued = { $count } queued
 home-session-tokens = { $total } tokens
 home-session-tokens-with = Tokens this session has used so far (including subagents)
 home-session-tokens-without = Tokens this session has used so far (not including subagents)
+# What a session has cost, on its card. { $cost }: US dollars, such as 1.27.
+home-cost = ${ $cost }
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = Permission request
 home-needs-answer = Waiting for an answer

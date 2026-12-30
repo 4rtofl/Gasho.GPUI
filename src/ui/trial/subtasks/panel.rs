@@ -13,7 +13,7 @@ use gpui::{AnyElement, Context, Div, MouseButton, MouseDownEvent, SharedString, 
 use super::super::super::anim::Slots;
 use super::super::super::clock::Clock;
 use super::super::super::composer::{render_requests, screen_cards};
-use super::super::super::detail::{TranscriptView, offline_over_box, render_transcript_area};
+use super::super::super::detail::{TranscriptLook, offline_over_box, render_transcript_area};
 use super::super::super::dock_panel::{Heading, panel_button};
 use super::super::super::reply_card::{CardsOf, cards_of_post};
 use super::super::super::tab_stops::act;
@@ -122,12 +122,12 @@ fn conversation(
     detail.text_picks.forget_drawn();
     detail.card_picks.forget_drawn();
     let tall = px(root.sidebar.window_height);
-    let view = TranscriptView {
+    let view = TranscriptLook {
         popover: None,
         chat_text_size: root.chat_text_size,
         pending: &[],
         working: None,
-        page_query: None,
+        pages: false,
         // The panel is as narrow as a phone.
         narrow: true,
         window_height: tall,
@@ -138,8 +138,9 @@ fn conversation(
             ..cards_of_post(machine, session, detail)
         }),
         wide: false,
-        covered: false,
+        under_panel: false,
         ends: Default::default(),
+        covered: 0.,
     };
     let clock = Clock::new(now_ms());
     let transcript = render_transcript_area(live, detail, &view, &clock, cx);

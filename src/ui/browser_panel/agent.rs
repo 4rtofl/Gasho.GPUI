@@ -12,15 +12,15 @@ use gasho_gpui::browser::cursor::{Cursor, Words};
 use gasho_gpui::browser::input::Pace;
 use gasho_gpui::browser::{Agent, AgentState, Control, Request, State};
 use gasho_gpui::i18n;
-use gasho_gpui::state::{CLAUDE, agent_speaker};
+use gasho_gpui::state::{CLAUDE, SessionInfo, agent_speaker};
 use gpui::{AnyElement, Context, FontWeight, Hsla, Transformation, Window, div, point, prelude::*, px, radians, size};
 
-use super::super::anim::{Slots, motion_reduced};
+use super::super::anim::motion_reduced;
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::session_tabs::{agent_icon, mark_of};
 use super::super::theme::*;
-use super::super::{Root, Screen};
+use super::host::Around;
 use super::pointer::Shown;
 use super::{Browser, Open};
 
@@ -64,21 +64,13 @@ impl Browser {
     }
 }
 
-impl Root {
-    /// The agent of the session whose browser it is.
-    fn browser_agent(&self) -> &str {
-        let session = match &self.screen {
-            Screen::Connected(live) => (self.panel_session()).and_then(|(m, s)| live.machines.session(m, s)),
-            _ => None,
-        };
-        session.map_or(CLAUDE, |(_, session)| session.agent())
-    }
-
+/// What is told of the agent, and who has its tab.
+impl Browser {
     /// The state of the view told: `first`, the first of it. Once it is taken in, what the agent's having the tab, or
     /// not, leaves to do.
     pub(super) fn agent_told(&mut self, first: bool, cx: &mut Context<Self>) {
-        let Some(of) = self.browser.of.clone() else { return };
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(of) = self.of.clone() else { return };
+        let Some(open) = self.open_mut() else { return };
         open.agent_was = open.agent().cloned();
         let agent = open.agent().map(|agent| agent.state);
         open.pointer.take_if(|pointer| {
@@ -87,16 +79,18 @@ impl Root {
                 .as_ref()
                 .is_some_and(|state| points(state, &pointer.shown.tab))
         });
+        let view = open.id.clone();
         // A view opened again says so within the time gasho-daemon waits for it, or the agent goes on.
         match agent {
-            Some(AgentState::Held) if first && self.browser.taken.contains(&of) => {
-                self.send_control(Control::User);
+            Some(AgentState::Held) if first && self.taken.contains(&of) => {
+                let to = Control::User;
+                self.send(Request::Control { view, to }, cx);
             }
             None => {
-                self.browser.taken.remove(&of);
+                self.taken.remove(&of);
             }
             Some(AgentState::Acting) if first => {
-                self.browser.taken.remove(&of);
+                self.taken.remove(&of);
             }
             _ => {}
         }
@@ -106,10 +100,10 @@ impl Root {
     /// Lets go of what the person has begun in the page the agent operates now, with no word of it: gasho-daemon has
     /// done so there.
     fn leave_page_to_agent(&mut self, cx: &mut Context<Self>) {
-        if !self.browser.agent_acts() {
+        if !self.agent_acts() {
             return;
         }
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         open.composing = None;
         open.select = None;
         open.held.clear();
@@ -118,48 +112,52 @@ impl Root {
         open.pace = Pace::default();
         open.pacing = None;
         if !open.adding {
-            self.browser.editing = false;
+            self.editing = false;
         }
-        self.browser_changed(cx);
+        cx.notify();
     }
 
-    fn send_control(&self, to: Control) -> bool {
-        let Some(view) = self.browser.open().map(|open| open.id.clone()) else {
-            return false;
-        };
-        self.browser_send(Request::Control { view, to })
-    }
-
-    /// 「操作を代わる」, and 「Claude に返す」: shown at once, until gasho-daemon tells how it is.
-    pub(super) fn control_browser(&mut self, to: Control, cx: &mut Context<Self>) {
-        let Some(of) = self.browser.of.clone() else { return };
+    /// 「操作を代わる」, and 「Claude に返す」: shown as soon as it is sent, until gasho-daemon tells how it is.
+    fn control(&mut self, to: Control, cx: &mut Context<Self>) {
         if to == Control::Agent {
             self.release_page(cx);
         }
-        if !self.send_control(to) {
+        let Some(view) = self.open().map(|open| open.id.clone()) else {
             return;
-        }
+        };
+        self.ask(cx, move |root, cx| {
+            let view_of = view.clone();
+            if root.browser_send(Request::Control { view, to }) {
+                (root.browser(cx)).update(cx, |browser, cx| browser.control_asked(&view_of, to, cx));
+            }
+        });
+    }
+
+    fn control_asked(&mut self, view: &str, to: Control, cx: &mut Context<Self>) {
+        let Some(of) = self.of.clone().filter(|_| self.view_mut(view).is_some()) else {
+            return;
+        };
         let (taken, now) = match to {
             Control::User => {
-                self.browser.focus_page = true;
-                (!self.browser.taken.insert(of), AgentState::Held)
+                self.focus_page = true;
+                (!self.taken.insert(of), AgentState::Held)
             }
-            Control::Agent => (self.browser.taken.remove(&of), AgentState::Acting),
+            Control::Agent => (self.taken.remove(&of), AgentState::Acting),
         };
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(open) = self.open_mut() else { return };
         open.taken_was = taken;
         open.pointer = None;
         if let Some(agent) = open.state.as_mut().and_then(|state| state.agent.as_mut()) {
             agent.state = now;
         }
         self.leave_page_to_agent(cx);
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// What was asked of who has the tab was refused: it is as gasho-daemon last told, which may be after it was asked.
     pub(super) fn control_refused(&mut self, cx: &mut Context<Self>) {
-        let Some(of) = self.browser.of.clone() else { return };
-        let Some(open) = self.browser.open_mut() else { return };
+        let Some(of) = self.of.clone() else { return };
+        let Some(open) = self.open_mut() else { return };
         let agent = open.agent_was.clone();
         let held = (agent.as_ref()).is_some_and(|agent| agent.state == AgentState::Held);
         let taken = open.taken_was && held;
@@ -167,20 +165,20 @@ impl Root {
             state.agent = agent;
         }
         if taken {
-            self.browser.taken.insert(of);
+            self.taken.insert(of);
         } else {
-            self.browser.taken.remove(&of);
+            self.taken.remove(&of);
         }
         self.leave_page_to_agent(cx);
-        self.browser_changed(cx);
+        cx.notify();
     }
 
     /// Where the agent's cursor goes next. One of another tab than the agent's is passed over.
-    pub(super) fn browser_cursor(&mut self, told: Cursor, cx: &mut Context<Self>) {
+    pub(super) fn agent_points(&mut self, told: Cursor, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let still = motion_reduced(cx);
-        let space = self.browser_space();
-        let Some(open) = self.browser.view_mut(&told.view) else {
+        let space = self.space();
+        let Some(open) = self.view_mut(&told.view) else {
             return;
         };
         if !open.state.as_ref().is_some_and(|state| points(state, &told.tab)) {
@@ -195,14 +193,13 @@ impl Root {
         let view = told.view;
         open.pointer = Some(Pointer {
             shown,
-            // It is drawn again as each thing that moves of it begins, and draws itself on from there.
+            // It is drawn again as each thing that moves of it begins, and draws itself on from there: the panel alone.
             _changes: cx.spawn(async move |this, cx| {
                 loop {
                     let wait = this.update(cx, |this, cx| {
                         let now = cx.background_executor().now();
-                        let open = this.browser.view_mut(&view)?;
-                        let wait = open.pointer.as_ref()?.shown.wait(now);
-                        this.browser_changed(cx);
+                        let wait = this.view_mut(&view)?.pointer.as_ref()?.shown.wait(now);
+                        cx.notify();
                         wait
                     });
                     let Ok(Some(wait)) = wait else { break };
@@ -211,6 +208,11 @@ impl Root {
             }),
         });
     }
+}
+
+/// Whether the agent of `session` operates its browser, as gasho-hub tells while no view is open on it.
+pub(in crate::ui) fn at_work(session: &SessionInfo) -> bool {
+    (session.browser.as_ref()).is_some_and(|browser| browser.agent == Some(AgentState::Acting))
 }
 
 /// Whether the agent has its cursor in `tab`.
@@ -225,9 +227,9 @@ fn color(agent: &str) -> Hsla {
 }
 
 /// The mark, in the place of its icon, of the tab `id` the agent operates.
-pub(super) fn tab_mark(root: &Root, id: &str) -> Option<AnyElement> {
-    root.browser.open().filter(|open| open.acts_in(id))?;
-    let agent = root.browser_agent();
+pub(super) fn tab_mark(browser: &Browser, around: &Around, id: &str) -> Option<AnyElement> {
+    browser.open().filter(|open| open.acts_in(id))?;
+    let agent = &around.agent;
     let seen = format!("browser-tab-agent-{id}");
     let mark =
         mark_of(agent, 14.).unwrap_or_else(|| div().flex_none().child(icon("mouse-pointer-2", 14., color(agent))));
@@ -235,7 +237,7 @@ pub(super) fn tab_mark(root: &Root, id: &str) -> Option<AnyElement> {
 }
 
 /// Over the button that opens the browser: the mark of the agent at work in it.
-pub(super) fn header_mark(agent: &str) -> impl IntoElement + use<> {
+pub(in crate::ui) fn header_mark(agent: &str) -> impl IntoElement + use<> {
     div()
         .debug_selector(|| "header-browser-agent".into())
         .absolute()
@@ -248,16 +250,23 @@ pub(super) fn header_mark(agent: &str) -> impl IntoElement + use<> {
 }
 
 /// The line over the page of the tab the agent works in: who operates it, and the button that changes that.
-pub(super) fn band(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<AnyElement> {
-    let open = root.browser.open()?;
+pub(super) fn band(browser: &Browser, around: &Around, cx: &Context<Browser>) -> Option<AnyElement> {
+    let open = browser.open()?;
     let agent = open
         .agent()
         .filter(|agent| open.tab().is_some_and(|tab| tab.id == agent.tab))?;
-    let speaker = agent_speaker(root.browser_agent());
+    let speaker = agent_speaker(&around.agent);
     let of_agent = |id| i18n::text_with(id, [("agent", speaker.into())]);
     let (mark, says, id, label, to) = match agent.state {
         AgentState::Acting => (
-            spinning("browser-agent-works", "loader-circle", 14., rgb(SKY_400), 1., layer),
+            spinning(
+                "browser-agent-works",
+                "loader-circle",
+                14.,
+                rgb(SKY_400),
+                1.,
+                &around.layer,
+            ),
             of_agent("browser-agent-acting"),
             "browser-take",
             i18n::text("browser-agent-take").into(),
@@ -290,7 +299,7 @@ pub(super) fn band(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Any
             .child(
                 panel_button(id, true)
                     .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |root, _, _, cx| root.control_browser(to, cx)))
+                    .on_click(cx.listener(move |browser, _, _, cx| browser.control(to, cx)))
                     .child(label),
             )
             .into_any_element(),
@@ -298,31 +307,31 @@ pub(super) fn band(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Any
 }
 
 /// The edge of the page the agent operates.
-pub(super) fn edge(root: &Root) -> Option<AnyElement> {
-    root.browser.agent_acts().then(|| {
+pub(super) fn edge(browser: &Browser, around: &Around) -> Option<AnyElement> {
+    browser.agent_acts().then(|| {
         div()
             .debug_selector(|| "browser-edge".into())
             .absolute()
             .inset_0()
             .border_2()
-            .border_color(color(root.browser_agent()))
+            .border_color(color(&around.agent))
             .into_any_element()
     })
 }
 
 /// The agent's cursor over the page, which asks for frames only while something of it moves.
-pub(super) fn cursor(root: &Root, window: &Window, cx: &Context<Root>) -> Option<AnyElement> {
-    let open = root.browser.open().filter(|open| open.acts())?;
+pub(super) fn cursor(browser: &Browser, around: &Around, window: &Window, cx: &Context<Browser>) -> Option<AnyElement> {
+    let open = browser.open().filter(|open| open.acts())?;
     let shown = &open.pointer.as_ref()?.shown;
-    let space = root.browser_space()?;
-    let area = root.browser.area?.0;
+    let space = browser.space()?;
+    let area = browser.area?.0;
     let (now, still) = (cx.background_executor().now(), motion_reduced(cx));
     if shown.moves(now, still) {
         window.request_animation_frame();
     }
     let look = shown.look(&space, now, still);
     let (x, y) = (look.at.0 - f32::from(area.left()), look.at.1 - f32::from(area.top()));
-    let color = color(root.browser_agent());
+    let color = color(&around.agent);
     // The icon turns and shrinks about its tip, and gpui does so about its middle.
     let turned = {
         let (from_middle, (sin, cos)) = (TIP - CURSOR / 2., look.turn.to_radians().sin_cos());

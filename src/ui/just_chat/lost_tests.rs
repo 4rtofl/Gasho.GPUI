@@ -57,8 +57,12 @@ fn window(
             }))
             .unwrap()
         });
-        live.chat.lists.insert("m1".into(), Ok(chats.into()));
-        live.chat.select(Page::Chat(Key::new("m1", "c1")));
+        root.just_chat
+            .as_mut(cx)
+            .page
+            .lists
+            .insert("m1".into(), Ok(chats.into()));
+        root.just_chat.as_mut(cx).page.select(Page::Chat(Key::new("m1", "c1")));
         root.ws_event(snapshot(), cx);
         sent
     });
@@ -144,7 +148,10 @@ fn a_chat_says_over_its_box_that_a_text_may_not_have_been_sent_and_puts_nothing_
         assert!(cx.debug_bounds("bubble-put-back").is_none(), "{width}");
         root.read_with(cx, |root, cx| {
             assert_eq!(root.value(INPUT, cx), "", "{width}");
-            assert!(root.unsent.is_empty() && root.pending_inputs.is_empty(), "{width}");
+            assert!(
+                root.composer.read(cx).unsent.is_empty() && root.pending_inputs.is_empty(),
+                "{width}"
+            );
         });
     }
 }
@@ -189,5 +196,7 @@ fn what_a_chat_says_of_a_text_that_may_not_have_been_sent_shows_in_no_other_chat
     assert_eq!(said(&root, cx), None);
     open(&root, cx, "c1", "s1");
     assert_eq!(said(&root, cx), None);
-    root.read_with(cx, |root, _| assert!(root.unsent.is_empty(), "nothing is kept"));
+    root.read_with(cx, |root, cx| {
+        assert!(root.composer.read(cx).unsent.is_empty(), "nothing is kept")
+    });
 }

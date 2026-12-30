@@ -617,7 +617,7 @@ fn there(selector: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
 
 /// Whether the panel beside the page lies over it.
 fn lies_over(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.read_with(cx, |root, _| root.dock_in(root.room()).overlay)
+    root.read_with(cx, |root, cx| root.dock_in(root.room(), cx).overlay)
 }
 
 /// 4rtofl/Gasho.GPUI#1047 (10): the buttons of the bar over a page as wide as the window lay under the window's own. They

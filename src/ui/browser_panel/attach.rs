@@ -9,7 +9,8 @@ use gasho_gpui::attachment::IncomingFile;
 use gasho_gpui::browser::address;
 use gpui::Context;
 
-use super::super::{Root, decode_thumbnail};
+use super::super::decode_thumbnail;
+use super::Browser;
 
 /// The first of `stem.ext`, `stem-2.ext` and so on that is not `taken`.
 fn free_name(stem: &str, ext: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -32,10 +33,10 @@ fn stem_of(url: &str) -> String {
     (if name.is_empty() { "page" } else { name }).to_owned()
 }
 
-impl Root {
+impl Browser {
     /// The camera: the page as it is drawn goes in the message box.
     pub(super) fn attach_page(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = self.browser.open() else { return };
+        let Some(open) = self.open() else { return };
         let (Some(tab), Some(drawn)) = (open.page(), &open.frame) else {
             return;
         };
@@ -57,7 +58,7 @@ impl Root {
         mut bytes: Vec<u8>,
         cx: &mut Context<Self>,
     ) {
-        let Some((machine, session)) = self.browser.of.clone() else {
+        let Some((machine, session)) = self.of.clone() else {
             return;
         };
         let svg = cx.svg_renderer();
@@ -65,10 +66,11 @@ impl Root {
             let thumb = decode_thumbnail(Some(&mime), &mut bytes, &svg);
             (mime, bytes, thumb)
         });
-        cx.spawn(async move |this, cx| {
+        let root = self.root.clone();
+        cx.spawn(async move |_, cx| {
             let (mime, bytes, thumb) = read.await;
-            this.update(cx, |this, cx| {
-                let taken = this
+            root.update(cx, |root, cx| {
+                let taken = root
                     .detail_ref()
                     .map(|detail| detail.attachments.names())
                     .unwrap_or_default();
@@ -78,16 +80,19 @@ impl Root {
                     dedup: None,
                     bytes,
                 };
-                this.finish_attach(&machine, &session, vec![(file, thumb)], Vec::new(), cx);
+                root.finish_attach(&machine, &session, vec![(file, thumb)], Vec::new(), cx);
             })
             .ok();
         })
         .detach();
-        if self.panel_alone() {
-            self.close_panel(cx);
-        } else if self.browser.full {
-            self.toggle_browser_full(cx);
-        }
+        let full = self.full;
+        self.ask(cx, move |root, cx| {
+            if root.panel_alone() {
+                root.close_panel(cx);
+            } else if full {
+                root.browser(cx).update(cx, Browser::toggle_full);
+            }
+        });
     }
 }
 

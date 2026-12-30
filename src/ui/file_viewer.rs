@@ -83,7 +83,9 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
+use super::{
+    Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, reading, rich_text, tooltip, trial, window_controls,
+};
 
 pub(super) use self::views::PanelView;
 
@@ -385,11 +387,12 @@ pub(super) fn is_mail(detail: &Detail) -> bool {
 
 /// Whether the text or the pages of the file open in the Viewer have the keys, or, while nothing is open over the
 /// window, what the file panel draws one as.
-pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
+pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
     let Some(detail) = root.detail_ref() else {
         return false;
     };
-    let source = root.files.source;
+    let files = &root.dock.read(cx).files;
+    let source = files.source;
     match &detail.file_viewing.open {
         Some(viewer) => match &viewer.stage {
             Stage::Pages(pane) => pane.is_focused(window),
@@ -401,8 +404,8 @@ pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
                 && !detail.viewing()
                 && matches!(root.panel, SidePanel::File { .. })
                 // Nor while the text is edited.
-                && root.panel_file_input().is_none()
-                && root.files.view.has_keys(&root.files.stops, window)
+                && root.panel_file_input(cx).is_none()
+                && files.view.has_keys(&files.stops, window)
         }
     }
 }
@@ -411,9 +414,9 @@ pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
 pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
     let viewing = &root.detail_ref()?.file_viewing;
     let viewer = viewing.open.as_ref()?;
-    let source = root.files.source;
-    if let Some(pane) = viewer.stage.text(source) {
-        return pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap);
+    let files = &root.dock.read(cx).files;
+    if let Some(pane) = viewer.stage.text(files.source) {
+        return pane.picked(draws_markdown(&viewer.name, files), files.wrap);
     }
     if let Stage::Mail(pane) = &viewer.stage {
         // Under an image of the mail, it is not seen.
@@ -421,7 +424,7 @@ pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
         return seen?.picked(false, true);
     }
     // An empty cell leaves what was copied before.
-    Some(viewer.stage.table(source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
+    Some(viewer.stage.table(files.source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
 }
 
 /// Closes the file open and those that hold it.
@@ -445,9 +448,10 @@ impl Root {
         };
         let (machine, _) = live.open_session()?;
         let detail = live.detail.as_ref().filter(|_| machine.connected)?;
+        let connected = self.connection.connected()?;
         Some(Remote {
-            server: live.connected.server.clone(),
-            device: live.connected.device.clone(),
+            server: connected.server.clone(),
+            device: connected.device.clone(),
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: path.to_owned(),
@@ -625,8 +629,8 @@ impl Root {
     }
 
     /// The text open, a file's own or a mail's, also that of a file that may be drawn as what it says.
-    fn viewed_text(&mut self) -> Option<&mut TextPane> {
-        let source = self.files.source;
+    fn viewed_text(&mut self, cx: &App) -> Option<&mut TextPane> {
+        let source = self.dock.read(cx).files.source;
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
@@ -664,9 +668,9 @@ impl Root {
     }
 
     /// The table shown, whatever file it is of.
-    fn viewed_table(&self) -> Option<&Entity<TablePane>> {
+    fn viewed_table(&self, cx: &App) -> Option<&Entity<TablePane>> {
         let viewer = self.detail_ref()?.file_viewing.open.as_ref()?;
-        viewer.stage.table(self.files.source)
+        viewer.stage.table(self.dock.read(cx).files.source)
     }
 
     /// The keys that pick another cell of the table, whatever has the focus while the Viewer is open: whether `keystroke`
@@ -677,7 +681,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let table = self.viewed_table().cloned();
+        let table = self.viewed_table(cx).cloned();
         table.is_some_and(|table| table.update(cx, |table, cx| table.key_down(keystroke, window, cx)))
     }
 
@@ -833,8 +837,8 @@ impl Root {
 
     /// The panel is about to read its file again by itself, its working server being back. Pressed while that was away,
     /// maybe minutes ago, the file does not open over what the person has gone on to.
-    pub(super) fn panel_file_read_again(&mut self) {
-        if self.files.loading {
+    pub(super) fn panel_file_read_again(&mut self, cx: &App) {
+        if self.dock.read(cx).files.loading {
             return;
         }
         if let Some(detail) = self.detail_mut() {
@@ -855,7 +859,13 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let text = self
+            .dock
+            .read(cx)
+            .files
+            .file
+            .as_ref()
+            .and_then(|file| file.text.as_deref());
         let paged = Format::of(path).is_some_and(|format| text.is_some_and(|text| format.is_in(text)));
         let shown = shown && !paged && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
@@ -908,10 +918,10 @@ impl Root {
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     // A PDF that is all text, or an eml, can be opened on what was written of it before.
-                    && this.panel_file_input().is_none()
+                    && this.panel_file_input(cx).is_none()
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
-                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
+                    && !(this.modal_open(cx) || trial::plugin_dialog_open(this) || this.keys_beside_popover(cx))
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
                     && this
@@ -1088,14 +1098,13 @@ fn render_stage(
         .border_1()
         .border_color(border())
         .text_color(FOREGROUND());
-    let source = root.files.source;
+    let files = &root.dock.read(cx).files;
+    let source = files.source;
     if let Some(view) = viewer.stage.view(source) {
         return stage.bg(SURFACE()).child(view.drawn());
     }
     if let Some(pane) = viewer.stage.text(source) {
-        return stage
-            .bg(SURFACE())
-            .child(pane.render(&viewer.name, &root.files, detail, cx));
+        return stage.bg(SURFACE()).child(pane.render(&viewer.name, files, detail, cx));
     }
     let said = match &viewer.stage {
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
@@ -1105,7 +1114,11 @@ fn render_stage(
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
-        Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
+        Stage::Pages(pane) => {
+            // Each page is drawn in parts, put where they are from its left.
+            let pages = reading::left_to_right(pane.render(cx));
+            return stage.bg(SURFACE()).p(px(4.)).child(pages);
+        }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         _ => i18n::text("viewer-loading").into(),
@@ -1160,8 +1173,9 @@ fn render_info(
     // The bytes of a file held by another are here already.
     let online = online || viewer.inner.is_some();
     // Whether it has a text to be shown one way or another, and whether it is also drawn as what it says.
-    let text_options =
-        |drawn: bool| view_options_on_viewer(&root.files, drawn, &detail.viewer_stops, cx).into_any_element();
+    let text_options = |drawn: bool| {
+        view_options_on_viewer(&root.dock.read(cx).files, drawn, &detail.viewer_stops, cx).into_any_element()
+    };
     let options = match &viewer.stage {
         Stage::Text(_) => Some(text_options(is_markdown(&viewer.name))),
         Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),

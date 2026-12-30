@@ -11,7 +11,8 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::super::parts::{PaintedBox, painted_boxes, run_until};
+use super::super::anim::set_motion_reduced;
+use super::super::parts::{PaintedBox, drawn, painted_boxes, run_until};
 use super::super::registered_again::tests::registered_again;
 use super::super::tab_stops::session_tests::hub;
 use super::super::theme::{
@@ -19,8 +20,8 @@ use super::super::theme::{
     builtin::BuiltinTheme,
 };
 use super::super::touch::set_for_test;
-use super::super::{INPUT, Pending, PendingState, now_ms, trial, ws};
-use super::tests::{bounds, click, frame, on_page, open, redraw, state, tell, window};
+use super::super::{INPUT, Pending, PendingState, Screen, SidePanel, now_ms, trial, ws};
+use super::tests::{bounds, browser, click, frame, on_page, open, redraw, state, tell, window};
 use super::*;
 
 const PAGE: &str = "http://localhost:3000/list?key=secret#top";
@@ -64,7 +65,7 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, (x, y): (f32, f32)) {
 
 /// Picks the element at `x`, `y` of the page, which is `name`, for a comment. `hub` tells of the elements asked for.
 fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value, name: &str, at: (f32, f32)) {
-    if !root.read_with(cx, |root, _| root.picking()) {
+    if !picking(root, cx) {
         click(root, cx, "browser-comment");
     }
     press(root, cx, (at.0 + 5., at.1 + 5.));
@@ -85,10 +86,24 @@ fn write(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     redraw(root, cx);
 }
 
+fn picking(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    browser(root, cx).read_with(cx, |browser, _| browser.picking())
+}
+
+/// How many comments of the stack are not sent.
+fn kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+    browser(root, cx).read_with(cx, |browser, _| browser.comments_kept())
+}
+
+/// How many messages wait for what came of them.
+fn on_their_way(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
+    root.read_with(cx, |root, cx| root.composer.read(cx).sending_inputs.len())
+}
+
 /// The texts of the comments in the stack of the session shown.
 fn stack(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
-    root.read_with(cx, |root, _| {
-        root.comments_shown()
+    browser(root, cx).read_with(cx, |browser, _| {
+        (browser.comments_shown())
             .iter()
             .map(|comment| comment.text.clone())
             .collect()
@@ -97,7 +112,7 @@ fn stack(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
 
 /// What was typed into the bubble.
 fn written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.browser.comments.field.read(cx).text().to_owned())
+    browser(root, cx).read_with(cx, |browser, cx| browser.comments.field.read(cx).text().to_owned())
 }
 
 fn post_all(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -184,11 +199,11 @@ fn an_element_picked_has_a_bubble_and_the_page_hears_nothing_of_the_picking() {
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
     assert_eq!(cx.debug_bounds("browser-bubble"), None);
-    assert!(root.read_with(cx, |root, _| root.picking()));
+    assert!(picking(&root, cx));
     assert_eq!(hub()["marks"], json!([]));
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
-    assert!(root.read_with(cx, |root, _| !root.picking() && root.browser_shown()));
+    assert!(!picking(&root, cx) && root.read_with(cx, |root, _| root.browser_shown()));
     cx.simulate_mouse_down(at(50., 60.), MouseButton::Left, Modifiers::default());
     assert_eq!(hub()["type"], "browser.input", "the first the page hears");
 }
@@ -220,7 +235,7 @@ fn an_answer_that_comes_late_gives_no_bubble_to_another_element() {
     tell(&root, cx, state(tabs, "t2"));
     tell(&root, cx, found(&asked, "a", (100., 70.)));
     assert_eq!(cx.debug_bounds("browser-bubble"), None);
-    assert!(!root.read_with(cx, |root, _| root.picking()), "of the tab left");
+    assert!(!picking(&root, cx), "of the tab left");
 }
 
 // 1: of the picking, the list of a `<select>` and what an IME composes, the picking has the keys and the mouse: it
@@ -247,13 +262,13 @@ fn the_picking_gives_up_a_select_s_list_and_what_is_composed() {
     let given_up = |id: &str| json!({"type": "browser.select.choose", "view": "v1", "tab": "t1", "id": id});
     click(&root, cx, "browser-body");
     while hub()["input"]["action"] != "up" {}
-    let page = root.read_with(cx, |root, _| root.browser.page.clone());
+    let page = browser(&root, cx);
     page.update_in(cx, |page, window, cx| {
         page.replace_and_mark_text_in_range(None, "にほん", None, window, cx);
     });
     assert_eq!(hub()["input"]["text"], "にほん");
     tell(&root, cx, list("s1"));
-    root.update(cx, |root, cx| root.toggle_picking(cx));
+    page.update(cx, |page, cx| page.toggle_picking(cx));
     redraw(&root, cx);
     let first = [hub(), hub()];
     assert!(first.contains(&given_up("s1")), "{first:?}");
@@ -284,7 +299,7 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
     page_open(&root, cx, &hub);
     // 6: nothing is sent of an empty stack.
     post_all(&root, cx);
-    assert!(root.read_with(cx, |root, _| root.sending_inputs.is_empty()));
+    assert_eq!(on_their_way(&root, cx), 0);
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
 
@@ -300,13 +315,10 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
     cx.simulate_keystrokes("backspace backspace");
     write(&root, cx, "二つ目");
     assert_eq!(stack(&root, cx), ["一つ目", "二つ目"]);
-    assert!(
-        root.read_with(cx, |root, _| root.sending_inputs.is_empty()),
-        "2: nothing is sent"
-    );
+    assert_eq!(on_their_way(&root, cx), 0, "2: nothing is sent");
 
     post_all(&root, cx);
-    assert!(!root.read_with(cx, |root, _| root.picking()));
+    assert!(!picking(&root, cx));
     let sent = hub();
     assert_eq!(
         (&sent["type"], &sent["sessionId"]),
@@ -318,8 +330,8 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
     assert!(place("#a") < place("> 一つ目") && place("#b") > place("> 一つ目"));
     assert!(text.contains(PAGE));
     // Not sent again as the button is pressed again; and still there until it is known to be sent.
-    root.update(cx, |root, cx| root.post_all_comments(cx));
-    assert_eq!(root.read_with(cx, |root, _| root.sending_inputs.len()), 1);
+    browser(&root, cx).update(cx, |browser, cx| browser.post_all_comments(cx));
+    assert_eq!(on_their_way(&root, cx), 1);
     assert_eq!(stack(&root, cx).len(), 2);
     answer(&root, cx, &sent, true);
     assert!(stack(&root, cx).is_empty());
@@ -340,7 +352,7 @@ fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: 
         transcript.turns = serde_json::from_value(turns).unwrap();
         transcript.revision += 1;
         root.pending_inputs.clear();
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.parts.redraw_conversation(cx);
     });
     redraw(root, cx);
 }
@@ -462,11 +474,11 @@ fn commented(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext)
     pick(&root, cx, &hub, "c", (100., 270.));
     cx.simulate_input("三つ目");
     redraw(&root, cx);
-    root.update(cx, |root, _| root.comment_sent_for_test(&session("s2"), "r2"));
+    browser(&root, cx).update(cx, |browser, _| browser.comment_sent_for_test(&session("s2"), "r2"));
     assert_eq!(comments_left(&root, cx), [(2, 1), (1, 0)]);
     assert_eq!(written(&root, cx), "三つ目");
     assert_eq!(
-        root.read_with(cx, |root, _| root.comment_images_for_test(&session("s1"))),
+        browser(&root, cx).read_with(cx, |browser, _| browser.comment_images_for_test(&session("s1"))),
         2
     );
     (root, cx)
@@ -478,17 +490,21 @@ fn session(id: &str) -> (String, String) {
 
 /// Of s1 and of s2, how many comments there are, and how many of them are to be sent.
 fn comments_left(root: &Entity<Root>, cx: &mut VisualTestContext) -> [(usize, usize); 2] {
-    root.read_with(cx, |root, _| {
-        ["s1", "s2"].map(|id| root.comments_left_for_test(&session(id)))
+    browser(root, cx).read_with(cx, |browser, _| {
+        ["s1", "s2"].map(|id| browser.comments_left_for_test(&session(id)))
     })
 }
 
 fn assert_no_comment_is_left(root: &Entity<Root>, cx: &mut VisualTestContext, when: &str) {
     assert_eq!(comments_left(root, cx), [(0, 0); 2], "{when}");
     assert_eq!(written(root, cx), "", "{when}");
-    root.read_with(cx, |root, _| {
-        assert!(root.browser.comments.bubble.is_none(), "{when}");
-        assert!(root.unsent.is_empty() && root.sending_inputs.is_empty(), "{when}");
+    root.read_with(cx, |root, cx| {
+        assert!(root.browser(cx).read(cx).comments.bubble.is_none(), "{when}");
+        let composer = root.composer.read(cx);
+        assert!(
+            composer.unsent.is_empty() && composer.sending_inputs.is_empty(),
+            "{when}"
+        );
     });
 }
 
@@ -517,9 +533,9 @@ fn no_comment_is_left_with_another_server() {
     let mut app = TestAppContext::single();
     let (root, cx) = commented(&mut app);
     root.update(cx, |root, cx| {
-        let server = root.live_mut().unwrap().connected.server.clone();
+        let server = root.connection.connected_for_test().server.clone();
         registered_again(root, "http://127.0.0.1:10", cx);
-        assert_ne!(root.live_mut().unwrap().connected.server, server);
+        assert_ne!(root.connection.connected_for_test().server, server);
     });
     assert_no_comment_is_left(&root, cx, "another server");
 }
@@ -532,7 +548,7 @@ fn the_comments_stay_as_the_connection_comes_back_and_as_the_device_is_registere
         let (root, cx) = commented(&mut app);
         root.update(cx, |root, cx| {
             if again {
-                let server = root.live_mut().unwrap().connected.server.clone();
+                let server = root.connection.connected_for_test().server.clone();
                 registered_again(root, &server, cx);
             } else {
                 root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
@@ -540,9 +556,10 @@ fn the_comments_stay_as_the_connection_comes_back_and_as_the_device_is_registere
             }
         });
         assert_eq!(comments_left(&root, cx), [(3, 2), (1, 0)], "{again}");
-        root.read_with(cx, |root, _| {
-            assert_eq!(root.comment_images_for_test(&session("s1")), 3, "{again}");
-            assert_eq!(root.unsent[&session("s1")].len(), 1, "{again}");
+        root.read_with(cx, |root, cx| {
+            let browser = root.browser(cx).read(cx);
+            assert_eq!(browser.comment_images_for_test(&session("s1")), 3, "{again}");
+            assert_eq!(root.composer.read(cx).unsent[&session("s1")].len(), 1, "{again}");
         });
     }
 }
@@ -562,7 +579,7 @@ fn a_device_used_by_touch_has_no_way_to_the_comments() {
             page_open(&root, cx, &hub);
         }
         // Not even with its stack left open.
-        root.update(cx, |root, cx| root.toggle_stack(cx));
+        browser(&root, cx).update(cx, |browser, cx| browser.toggle_stack(cx));
         redraw(&root, cx);
         for id in [
             "browser-comment",
@@ -573,7 +590,8 @@ fn a_device_used_by_touch_has_no_way_to_the_comments() {
         ] {
             assert_eq!(cx.debug_bounds(id).is_some(), !touch, "{id}");
         }
-        assert_eq!(root.read_with(cx, |root, _| trial::panel_extra(root)) > 0., !touch);
+        let extra = root.read_with(cx, |root, cx| trial::panel_extra(root, root.dock.read(cx), cx));
+        assert_eq!(extra > 0., !touch);
     }
 }
 
@@ -592,7 +610,7 @@ fn a_comment_goes_at_once_with_the_switch_on() {
     let sent = hub();
     assert!(sent["text"].as_str().unwrap().contains("> すぐ直して"), "{sent}");
     assert!(stack(&root, cx).is_empty());
-    assert!(!root.read_with(cx, |root, _| root.picking()));
+    assert!(!picking(&root, cx));
     answer(&root, cx, &sent, true);
     assert!(stack(&root, cx).is_empty());
 
@@ -608,11 +626,7 @@ fn a_comment_goes_at_once_with_the_switch_on() {
             "{:?}",
             root.notice
         );
-        assert_eq!(
-            root.inputs[super::super::INPUT].read(cx).text(),
-            "",
-            "not in the message box"
-        );
+        assert_eq!(root.message_box(cx).read(cx).text(), "", "not in the message box");
     });
 }
 
@@ -625,7 +639,6 @@ fn comments_that_could_not_be_sent_stay_in_the_stack() {
     page_open(&root, cx, &hub);
     pick(&root, cx, &hub, "a", (100., 70.));
     write(&root, cx, "一つ目");
-    let kept = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.comments_kept());
     post_all(&root, cx);
     let sent = hub();
     assert_eq!((stack(&root, cx).len(), kept(&root, cx)), (1, 0));
@@ -634,10 +647,8 @@ fn comments_that_could_not_be_sent_stay_in_the_stack() {
 
     // The connection was lost before the answer: it may have been sent, so it is not sent again by itself.
     let lost = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.update(cx, |root, cx| {
-            root.post_all_comments(cx);
-            root.clear_inflight_inputs();
-        });
+        browser(root, cx).update(cx, |browser, cx| browser.post_all_comments(cx));
+        root.update(cx, |root, cx| root.clear_inflight_inputs(cx));
         redraw(root, cx);
     };
     lost(&root, cx);
@@ -651,7 +662,7 @@ fn comments_that_could_not_be_sent_stay_in_the_stack() {
     cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
     assert!(stack(&root, cx).is_empty());
     root.read_with(cx, |root, cx| {
-        assert!(root.inputs[super::super::INPUT].read(cx).text().contains("> 一つ目"));
+        assert!(root.message_box(cx).read(cx).text().contains("> 一つ目"));
     });
 }
 
@@ -668,17 +679,14 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
     let of = ("m1".to_owned(), "s1".to_owned());
     let left = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         redraw(root, cx);
-        (
-            stack(root, cx).len(),
-            root.read_with(cx, |root, _| root.comments_kept()),
-        )
+        (stack(root, cx).len(), kept(root, cx))
     };
     // Sent, and the connection lost before the answer; what was sent, as gasho-daemon writes it, its files after it.
     let lose = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        browser(root, cx).update(cx, |browser, cx| browser.post_all_comments(cx));
         let text = root.update(cx, |root, cx| {
-            root.post_all_comments(cx);
-            root.clear_inflight_inputs();
-            let unsent = &root.unsent[&of][0];
+            root.clear_inflight_inputs(cx);
+            let unsent = &root.composer.read(cx).unsent[&of][0];
             let mut text = unsent.text.clone();
             for (i, name) in unsent.attachments.names().iter().enumerate() {
                 let path = format!("/home/me/gasho/attachments/s1/20261210T123456-{}-{name}", i + 1);
@@ -695,16 +703,18 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
                 "blocks": [{"type": "text", "text": text}]});
             let transcript = &mut root.detail_mut().unwrap().transcript;
             transcript.entries.push(serde_json::from_value(entry).unwrap());
-            root.settle_open_pending();
-            root.show_settled_comments(cx);
+            root.settle_open_pending(cx);
             assert!(root.pending_inputs.is_empty(), "{text} is delivered");
-            assert!(root.unsent.is_empty(), "it is told of no more once {text} is there");
+            assert!(
+                root.composer.read(cx).unsent.is_empty(),
+                "it is told of no more once {text} is there"
+            );
         });
     };
 
     // As the app does (`Root::input_event`), which the tests' root is without.
     root.update(cx, |root, cx| {
-        cx.subscribe(&root.inputs[INPUT], |root: &mut Root, _, event: &InputEvent, cx| {
+        cx.subscribe(&root.message_box(cx), |root: &mut Root, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Edited) {
                 root.box_rewritten(cx);
             }
@@ -713,7 +723,8 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
     });
     lose(&root, cx);
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.edit_text_at("次", "次".len(), cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.edit_text_at("次", "次".len(), cx));
     });
     assert_eq!(left(&root, cx), (1, 1));
 
@@ -758,9 +769,9 @@ fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box()
     pick(&root, cx, &hub, "a", (100., 70.));
     write(&root, cx, "一つ目");
     let not_sent = |root: &Entity<Root>, cx: &mut VisualTestContext, kept: usize| {
-        root.read_with(cx, |root, _| {
-            assert!(root.sending_inputs.is_empty());
-            assert_eq!(root.comments_kept(), kept);
+        root.read_with(cx, |root, cx| {
+            assert!(root.composer.read(cx).sending_inputs.is_empty());
+            assert_eq!(root.browser(cx).read(cx).comments_kept(), kept);
             let said = root.notice.as_ref().unwrap();
             assert!(said.contains("答えてから"), "{said}");
         });
@@ -768,10 +779,8 @@ fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box()
     post_all(&root, cx);
     not_sent(&root, cx, 1);
     // With 即時投稿 too: it is kept in the stack.
-    root.update(cx, |root, _| {
-        root.notice = None;
-        root.browser.comments.post_now = true;
-    });
+    root.update(cx, |root, _| root.notice = None);
+    browser(&root, cx).update(cx, |browser, _| browser.comments.post_now = true);
     // The band of the notice is gone from over the panel.
     redraw(&root, cx);
     pick(&root, cx, &hub, "b", (100., 170.));
@@ -798,23 +807,21 @@ fn comments_too_long_for_a_message_stay_and_go_once_there_are_fewer() {
     let long = "あ".repeat(3900);
     for i in 0..6 {
         pick(&root, cx, &hub, "a", (100., 40. + 40. * i as f32));
-        root.update(cx, |root, cx| {
-            let field = root.browser.comments.field.clone();
-            field.update(cx, |field, cx| field.set_text(&long, cx));
-        });
+        let field = browser(&root, cx).read_with(cx, |browser, _| browser.comments.field.clone());
+        field.update(cx, |field, cx| field.set_text(&long, cx));
         cx.simulate_keystrokes("enter");
         redraw(&root, cx);
     }
     post_all(&root, cx);
-    root.read_with(cx, |root, _| {
-        assert!(root.sending_inputs.is_empty());
-        assert_eq!((root.comments_shown().len(), root.comments_kept()), (6, 6));
+    assert_eq!((stack(&root, cx).len(), kept(&root, cx)), (6, 6));
+    root.read_with(cx, |root, cx| {
+        assert!(root.composer.read(cx).sending_inputs.is_empty());
         let said = root.notice.as_ref().unwrap();
         assert!(said.contains("20000 文字") && said.contains("減らす"), "{said}");
     });
-    root.update(cx, |root, cx| {
-        root.delete_comment("c6", cx);
-        root.delete_comment("c5", cx);
+    browser(&root, cx).update(cx, |browser, cx| {
+        browser.delete_comment("c6", cx);
+        browser.delete_comment("c5", cx);
     });
     redraw(&root, cx);
     post_all(&root, cx);
@@ -838,13 +845,11 @@ fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_messa
             picks.clone()
         });
         let send = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.update(cx, |root, cx| {
-                if comments {
-                    root.post_all_comments(cx);
-                } else {
-                    root.send_input(cx);
-                }
-            });
+            if comments {
+                browser(root, cx).update(cx, |browser, cx| browser.post_all_comments(cx));
+            } else {
+                root.update(cx, |root, cx| root.send_input(cx));
+            }
             redraw(root, cx);
             hub()
         };
@@ -853,7 +858,8 @@ fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_messa
             write(&root, cx, "一つ目");
         } else {
             root.update(cx, |root, cx| {
-                root.inputs[super::super::INPUT].update(cx, |input, cx| input.set_text("直して", cx));
+                root.message_box(cx)
+                    .update(cx, |input, cx| input.set_text("直して", cx));
             });
         }
         let picks = |root: &Entity<Root>, cx: &mut VisualTestContext| {
@@ -958,7 +964,7 @@ fn comments_on_other_pages_are_in_the_same_stack_and_take_there() {
 
     // No tab is on its page any more: the one shown goes there.
     tell(&root, cx, state(tabs(other), "t1"));
-    root.update(cx, |root, cx| root.open_comment("c1", cx));
+    browser(&root, cx).update(cx, |browser, cx| browser.open_comment("c1", cx));
     let told = hub();
     assert_eq!(
         (&told["type"], &told["tab"], &told["url"]),
@@ -974,7 +980,7 @@ fn enter_while_an_ime_composes_adds_no_comment() {
     let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
     page_open(&root, cx, &hub);
     pick(&root, cx, &hub, "a", (100., 70.));
-    let field = root.read_with(cx, |root, _| root.browser.comments.field.clone());
+    let field = browser(&root, cx).read_with(cx, |browser, _| browser.comments.field.clone());
     field.update_in(cx, |field, window, cx| {
         field.replace_and_mark_text_in_range(None, "なおして", None, window, cx);
     });
@@ -1111,7 +1117,9 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     let hub = hub(&root, cx, &["browser.open", "browser.console.get", "session.input"]);
     page_open(&root, cx, &hub);
     let errors = |n: u32| state(json!([{"id": "t1", "url": PAGE, "title": "", "errors": n}]), "t1");
-    let count = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.console_errors());
+    let count = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        browser(root, cx).read_with(cx, |browser, _| browser.console_errors())
+    };
     assert_eq!(count(&root, cx), 0);
     tell(&root, cx, errors(1));
     assert_eq!(count(&root, cx), 1);
@@ -1128,10 +1136,8 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
     let asked = hub();
     tell(&root, cx, list(&asked, &["一つ目"]));
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            root.browser
-                .console
-                .entries
+        browser(root, cx).read_with(cx, |browser, _| {
+            (browser.console.entries)
                 .iter()
                 .map(|entry| entry.text.clone())
                 .collect::<Vec<_>>()
@@ -1152,9 +1158,69 @@ fn the_console_s_errors_are_counted_and_listed_and_go_in_the_message_box() {
         text.contains("[error] 一つ目") && text.contains("[error] 二つ目"),
         "{text}"
     );
-    assert!(root.read_with(cx, |root, _| root.sending_inputs.is_empty()));
+    assert_eq!(on_their_way(&root, cx), 0);
     click(&root, cx, "browser-console-close");
     assert_eq!(cx.debug_bounds("browser-console"), None);
+}
+
+/// Picking, what is written in the bubble, the marks and the Console draw the panel alone, as what comes of the page
+/// does: neither the window's state, nor the conversation, nor the sidebar.
+#[test]
+fn what_is_done_with_a_comment_draws_the_panel_alone() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| set_motion_reduced(cx, true));
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(
+        &root,
+        cx,
+        &["browser.open", "browser.element.get", "browser.console.get"],
+    );
+    let asked = page_open(&root, cx, &hub);
+    let page = browser(&root, cx);
+    let others = root.read_with(cx, |root, _| [root.conversation_shown(), root.sidebar_view.entity_id()]);
+    let others = [root.entity_id(), others[0], others[1]];
+    // What `act` does draws the panel, and nothing beside it.
+    let draws_it_alone = |what: &str, cx: &mut VisualTestContext, act: &dyn Fn(&mut VisualTestContext)| {
+        redraw(&root, cx);
+        let times = || (others.map(drawn::times), drawn::times(page.entity_id()));
+        let before = times();
+        act(cx);
+        cx.run_until_parked();
+        let after = times();
+        assert_eq!(after.0, before.0, "{what}");
+        assert!(after.1 > before.1, "{what} is drawn");
+    };
+    let told = |message: Value, cx: &mut VisualTestContext| {
+        let event = ws::Event::Message(serde_json::from_value(message).unwrap());
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+    };
+    click(&root, cx, "browser-comment");
+    let at = bounds(cx, "browser-body").origin + point(px(120.), px(80.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    let over = found(&hub(), "a", (100., 70.));
+    draws_it_alone("the element under the mouse", cx, &|cx| told(over.clone(), cx));
+    bounds(cx, "browser-picked");
+    cx.simulate_click(at, Modifiers::default());
+    let pressed = found(&hub(), "a", (100., 70.));
+    tell(&root, cx, pressed);
+    let field = page.read_with(cx, |page, _| page.comments.field.clone());
+    draws_it_alone("what is written", cx, &|cx| {
+        field.update_in(cx, |field, window, cx| {
+            field.replace_text_in_range(None, "直して", window, cx);
+        });
+    });
+    let mark = marked(2, &asked, &[("c1", Some((100., 170.)))]);
+    draws_it_alone("a frame with its mark", cx, &|cx| told(mark.clone(), cx));
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["直して"]);
+
+    click(&root, cx, "browser-console-button");
+    let asked = hub();
+    let read = json!({"type": "browser.console", "view": "v1", "requestId": asked["requestId"], "tab": "t1",
+        "entries": [{"level": "error", "text": "一つ目", "at": 1}]});
+    draws_it_alone("what the Console has", cx, &|cx| told(read.clone(), cx));
+    bounds(cx, "browser-console-entry-0");
 }
 
 /// The boxes painted where `name` is: its ground and its border are each one of their own.
@@ -1215,7 +1281,7 @@ fn the_comments_are_in_the_colors_of_the_theme_picked() {
             Some(NEUTRAL_100().into()),
             "{theme:?}: the names"
         );
-        root.update(cx, |root, cx| root.toggle_browser_menu(BarMenu::Comments, cx));
+        browser(&root, cx).update(cx, |browser, cx| browser.toggle_menu(BarMenu::Comments, cx));
         redraw(&root, cx);
 
         pick(&root, cx, &hub, "a", (100., 70.));
@@ -1231,7 +1297,7 @@ fn the_comments_are_in_the_colors_of_the_theme_picked() {
             cx.simulate_keystrokes("escape");
             redraw(&root, cx);
         }
-        assert!(root.read_with(cx, |root, _| !root.picking()));
+        assert!(!picking(&root, cx));
     }
 }
 
