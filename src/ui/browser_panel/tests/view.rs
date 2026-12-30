@@ -113,7 +113,7 @@ fn no_action_of_the_window_s_takes_a_key_of_the_page_s() {
                 live.route.clone(),
                 root.sidebar.collapsed,
                 root.palette_open(cx),
-                live.launcher_at(LaunchPlacement::Modal).is_some(),
+                live.launcher_at(LaunchPlacement::Modal, cx),
                 root.browser_shown(),
             )
         })

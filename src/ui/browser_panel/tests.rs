@@ -206,9 +206,10 @@ fn the_keys_pressed_in_the_page_are_the_page_s_alone() {
     click(&root, cx, "browser-body");
     pressed(&hub);
     let launches = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            matches!(&root.screen, Screen::Connected(live) if live.launcher_at(LaunchPlacement::Modal).is_some())
-        })
+        root.read_with(
+            cx,
+            |root, cx| matches!(&root.screen, Screen::Connected(live) if live.launcher_at(LaunchPlacement::Modal, cx)),
+        )
     };
     cx.simulate_keystrokes("ctrl-n");
     let told = pressed(&hub);
