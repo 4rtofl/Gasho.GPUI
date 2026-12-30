@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use crate::i18n;
 use crate::state::{
     MachineHookEvent, SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole,
     TranscriptTurn,
@@ -42,15 +43,17 @@ impl TurnState {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Done => "完了",
-            Self::Ask | Self::Wait => "確認",
-            Self::Work | Self::Posting => "作業中",
-            Self::Progress => "途中",
-            Self::None => "",
-            Self::Post => "投稿",
-        }
+    /// None for a turn without a title.
+    pub fn label(self) -> Option<Cow<'static, str>> {
+        Some(i18n::text(match self {
+            Self::Done => "turns-state-done",
+            Self::Ask => "turns-state-ask",
+            Self::Wait => "turns-state-wait",
+            Self::Work | Self::Posting => "turns-state-working",
+            Self::Progress => "turns-state-progress",
+            Self::None => return None,
+            Self::Post => "turns-state-post",
+        }))
     }
 
     /// Claude is at work on it, or waits for the person: the latest turn only.
@@ -273,8 +276,8 @@ pub fn skill_line(name: &str, input: &str) -> Option<String> {
 
 /// What a call of the tool `name` that puts a plan forward (ExitPlanMode) says on its line, in place of the tool and of
 /// its input, the JSON of a long Markdown text. None for another tool.
-pub fn plan_line(name: &str) -> Option<&'static str> {
-    (name == "ExitPlanMode").then_some("計画を出した")
+pub fn plan_line(name: &str) -> Option<Cow<'static, str>> {
+    (name == "ExitPlanMode").then(|| i18n::text("turns-plan-presented"))
 }
 
 /// What the result of a call of [`SKILL_TOOL`] says ("Launching skill: pr-draft"), in words: "pr-draft を始めました"
@@ -286,7 +289,7 @@ pub fn skill_result_text(content: &str) -> Cow<'_, str> {
         .map(|rest| rest.trim_matches(crate::markdown::js_space))
         .filter(|name| !name.is_empty());
     match launched {
-        Some(name) => format!("{name} を始めました").into(),
+        Some(name) => i18n::text_with("turns-skill-started", [("skill", name.into())]).into(),
         None => content.into(),
     }
 }
@@ -429,15 +432,16 @@ pub fn answer_text(summary: &str) -> Option<String> {
             .find(|&at| rest[..at].ends_with(char::is_whitespace))
     });
     let what = by.map_or(rest, |at| &rest[..at]).trim();
-    Some(match kind {
-        "allow" => format!("{what} を許可"),
-        "always" => format!("{what} を今後も許可"),
-        "deny" => format!("{what} を拒否"),
-        "answer" => format!("質問に答えた: {what}"),
-        "approve" => "計画を承認".to_owned(),
-        "revise" => format!("計画の直しを頼んだ: {what}"),
+    let id = match kind {
+        "allow" => "turns-answer-allow",
+        "always" => "turns-answer-always",
+        "deny" => "turns-answer-deny",
+        "answer" => "turns-answer-question",
+        "approve" => return Some(i18n::text("turns-answer-approve").into()),
+        "revise" => "turns-answer-revise",
         _ => return None,
-    })
+    };
+    Some(i18n::text_with(id, [("what", what.into())]))
 }
 
 /// The text of an answer to show, without its first line when that is the mark its title was taken from
@@ -488,20 +492,17 @@ pub fn tick_width(count: usize) -> f32 {
 /// What the pill over the message box says while an earlier page is shown. `away`: the latest turn and its state when
 /// the person left it.
 pub fn pill_label(turns: &[TranscriptTurn], state: TurnState, away: Option<&(String, TurnState)>) -> String {
-    let n = turns.len();
-    match state {
-        TurnState::Work => return format!("{n} 件目を作業中 · 見る"),
-        // What it asks is over the message box, on this page too.
-        TurnState::Wait => return format!("最新（{n} 件目）に戻る"),
-        _ => {}
-    }
     // It ended since the person left it.
     let ended = away.is_some_and(|(uuid, was)| turns.last().is_none_or(|t| t.uuid != *uuid) || was.live());
-    match (ended, state) {
-        (true, TurnState::Ask) => format!("{n} 件目で確認 · 見る"),
-        (true, _) => format!("{n} 件目が完了 · 見る"),
-        _ => format!("最新（{n} 件目）に戻る"),
-    }
+    let id = match (state, ended) {
+        (TurnState::Work, _) => "turns-latest-working",
+        // What it asks is over the message box, on this page too.
+        (TurnState::Wait, _) => "turns-latest",
+        (TurnState::Ask, true) => "turns-latest-ask",
+        (_, true) => "turns-latest-done",
+        _ => "turns-latest",
+    };
+    i18n::text_with(id, [("turn", i18n::plain(turns.len()))])
 }
 
 #[cfg(test)]
@@ -876,7 +877,7 @@ mod tests {
     // 4rtofl/Gasho.Epic#1751, 完了の条件 5.
     #[test]
     fn a_plan_s_line_says_that_it_was_put_forward() {
-        assert_eq!(plan_line("ExitPlanMode"), Some("計画を出した"));
+        assert_eq!(plan_line("ExitPlanMode").as_deref(), Some("計画を出した"));
         assert_eq!(plan_line("Bash"), None);
     }
 

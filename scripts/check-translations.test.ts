@@ -2,10 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What check-translations.ts finds in a small copy of this repository's src/, crates/core/src/ and locales/, committed to a git repository
-// of its own, and that this repository's own pass: node --test scripts/*.test.ts
+// What check-translations.ts finds in a small copy of this repository's src/, crates/core/src/ and locales/, and that this
+// repository's own pass: node --test scripts/*.test.ts
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,8 +25,6 @@ pub static JAPANESE: Language = language!("ja", "日本語");
   "src/home.rs": `fn title() -> SharedString { i18n::text("home-title").into() }
 fn waiting(count: usize) -> String { i18n::text_with("home-waiting", [("count", count.into())]) }
 `,
-  "src/old.rs": 'const OLD: &str = "まだ移していない文";\n',
-  "locales/not-moved.txt": "# The files not moved yet.\nsrc/old.rs\n",
   "locales/ja/home.ftl": `# The heading.
 home-title = ホーム
 home-waiting = 確認待ち { $count } 件
@@ -50,23 +47,10 @@ let roots = 0;
 class Project {
   readonly root = path.join(dir, `root-${roots++}`);
 
-  /** SOURCES with the records of their translations, committed as main. */
+  /** SOURCES with the records of their translations. */
   constructor() {
     for (const [file, text] of Object.entries(SOURCES)) this.write(file, text);
-    this.git("init", "--quiet", "--initial-branch=main");
-    this.commit();
     assert.deepEqual(this.problems({ locked: false }), []);
-    this.commit();
-  }
-
-  git(...args: string[]): void {
-    const as = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
-    execFileSync("git", [...as, ...args], { cwd: this.root, stdio: "pipe" });
-  }
-
-  commit(): void {
-    this.git("add", "--all");
-    this.git("commit", "--quiet", "--message=main");
   }
 
   write(file: string, text: string): void {
@@ -83,9 +67,9 @@ class Project {
     this.write(file, this.read(file).replace(from, to));
   }
 
-  /** As CI runs it, against main, unless told otherwise. */
+  /** As CI runs it, unless told otherwise. */
   problems(options: Parameters<typeof check>[1] = {}): string[] {
-    return check(this.root, { locked: true, base: "main", ...options }).problems;
+    return check(this.root, { locked: true, ...options }).problems;
   }
 }
 
@@ -165,18 +149,18 @@ test("a file of translations that cannot be read fails, with its line", () => {
   }
 });
 
-test("Japanese written in a source file not on the list fails, with its line", () => {
+test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    for (const file of ["src/new.rs", "crates/core/src/new.rs"]) {
+    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/ui-kit/src/new.rs"]) {
       project.write(file, `fn save() {\n    button(${text})\n}\n`);
       only(project.problems(), `${file}:2`, "locales/ja/");
       project.write(file, "");
     }
   }
-  const listed = new Project();
-  listed.edit("src/old.rs", "まだ", "もう一つ、まだ");
-  assert.deepEqual(listed.problems(), []);
+  const project = new Project();
+  project.edit("src/home.rs", 'i18n::text("home-title").into()', '{ i18n::text("home-title"); "ホーム".into() }');
+  only(project.problems(), "src/home.rs:1", "ホーム");
 });
 
 test("Japanese nobody is shown may be written in any source file", () => {
@@ -200,67 +184,22 @@ mod more_tests {
 }
 #[cfg(test)]
 const TEXT: [&str; 2] = ["保存", "}"];
+#[test]
+fn saves() {
+    assert_eq!(save("保存"), "}");
+}
+not_shown! {
+    /// Words looked for in what people write.
+    const WORDS: [&str; 2] = ["費用", "時間"];
+}
+const COLON: char = not_shown!('：');
 `,
   );
   for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:18");
-});
-
-test("a file added to the list of those not moved fails", () => {
-  const project = new Project();
-  project.write("src/new.rs", 'const NEW: &str = "保存";\n');
-  project.write("locales/not-moved.txt", `${project.read("locales/not-moved.txt")}src/new.rs\n`);
-  only(project.problems(), "src/new.rs", "locales/not-moved.txt");
-  project.commit();
-  assert.deepEqual(project.problems(), [], "main has it already");
-});
-
-test("what moved to gasho-gpui-core at once stays on the list, and nothing else is added with it or after it", () => {
-  const project = new Project();
-  project.write("src/later.rs", 'const LATER: &str = "あとで";\n');
-  project.write("locales/not-moved.txt", `${project.read("locales/not-moved.txt")}src/later.rs\n`);
-  project.commit();
-
-  const move = (name: string) => {
-    project.write(`crates/core/src/${name}`, project.read(`src/${name}`));
-    fs.rmSync(path.join(project.root, "src", name));
-  };
-  move("old.rs");
-  only(project.problems({ locked: false, base: "main" }).filter((problem) => problem.includes("old.rs")), "crates/core/src/old.rs:1");
-  project.write("locales/not-moved.txt", "# The files not moved yet.\ncrates/core/src/old.rs\nsrc/later.rs\n");
-  assert.deepEqual(project.problems(), []);
-
-  project.write("crates/core/src/new.rs", 'const NEW: &str = "保存";\n');
-  project.edit("locales/not-moved.txt", "src/later.rs", "crates/core/src/new.rs\nsrc/later.rs");
-  only(project.problems(), "crates/core/src/new.rs is added");
-  fs.rmSync(path.join(project.root, "crates/core/src/new.rs"));
-  project.edit("locales/not-moved.txt", "crates/core/src/new.rs\n", "");
-  project.commit();
-
-  move("later.rs");
-  project.edit("locales/not-moved.txt", "\nsrc/later.rs", "\ncrates/core/src/later.rs");
-  only(project.problems(), "crates/core/src/later.rs is added");
-});
-
-test("a file that came to main past the check can be put on the list", () => {
-  const project = new Project();
-  project.write("src/new.rs", 'const NEW: &str = "保存";\n');
-  project.commit();
-  only(project.problems(), "src/new.rs:1");
-  project.write("locales/not-moved.txt", `${project.read("locales/not-moved.txt")}src/new.rs\n`);
-  assert.deepEqual(project.problems(), []);
-});
-
-test("a file whose texts are moved leaves the list", () => {
-  const project = new Project();
-  project.write("src/old.rs", "");
-  only(project.problems(), "locales/not-moved.txt", "node scripts/check-translations.ts");
-  assert.deepEqual(project.problems({ locked: false }), []);
-  assert.equal(project.read("locales/not-moved.txt"), "# The files not moved yet.\n");
-  assert.deepEqual(project.problems(), []);
+  only(project.problems(), "src/new.rs:27");
 });
 
 test("a text no screen asks for fails", () => {
@@ -305,8 +244,26 @@ test("a file of translations the app does not build in fails", () => {
   only(project.problems({ locked: false }), "about.ftl", "crates/core/src/i18n.rs");
 });
 
+test("a text taken out of any one of the app's languages fails, with the text and the language", () => {
+  const root = path.join(dir, "app");
+  for (const folder of ["src", "locales"]) fs.cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
+  const tags = fs.readdirSync(path.join(root, "locales"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.equal(tags.length, 32);
+  const ids = fs.readFileSync(path.join(root, "locales/ja/common.ftl"), "utf8").match(/^[a-z][\w-]*(?= =)/gm)!;
+  const lost = tags.map((tag, i) => {
+    const file = path.join(root, `locales/${tag}/common.ftl`);
+    const text = fs.readFileSync(file, "utf8");
+    const without = text.replace(new RegExp(`^${ids[i]} =.*\\n(?:[ }].*\\n)*`, "m"), "");
+    assert.notEqual(without, text, `${ids[i]} is in ${tag}`);
+    fs.writeFileSync(file, without);
+    return `${ids[i]} is not in locales/${tag}/:`;
+  });
+  const { problems } = check(root, { locked: true });
+  for (const say of lost) assert.ok(problems.some((problem) => problem.startsWith(say)), say);
+});
+
 test("this repository passes", () => {
-  assert.deepEqual(check(ROOT, { locked: true, base: "HEAD" }), { problems: [], written: [] });
+  assert.deepEqual(check(ROOT, { locked: true }), { problems: [], written: [] });
 });
 
 test("every agent reads the same skill on translating", () => {

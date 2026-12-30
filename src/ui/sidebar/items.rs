@@ -6,13 +6,14 @@
 //! (the trial feature [`SIDEBAR_ITEMS`](gasho_gpui::trial::SIDEBAR_ITEMS), 4rtofl/Gasho.Epic#768), as gasho-web shows them. Off, they are in their first
 //! order and none is hidden.
 
+use gasho_gpui::i18n;
 use gasho_gpui::sidebar_items;
 use gasho_gpui::state::SidebarItems;
+use gpui::SharedString;
 
 use super::super::{Command, Live, Route};
 
 /// gasho-web's id of Just Chat's 「Chat」.
-#[cfg(feature = "just-chat")]
 pub(in crate::ui) const CHAT: &str = "plugin:just-chat:chat";
 
 /// An item of the sidebar above 「設定」.
@@ -22,7 +23,7 @@ pub(in crate::ui) struct Item {
     pub id: &'static str,
     /// The page it is ([`super::route_page`]), which names its row (`nav-<page>`).
     pub page: &'static str,
-    pub label: &'static str,
+    pub label: SharedString,
     pub icon: &'static str,
     /// What picking it does.
     pub open: Command,
@@ -97,10 +98,11 @@ pub(in crate::ui) fn kept(live: &Live) -> Option<&SidebarItems> {
 /// 自動処理).
 pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     let unread = live.machines.unread();
-    let page = |id: &'static str, label: &'static str, icon: &'static str, route: Route, badge: Option<String>| Item {
+    // `label`: the id of its text.
+    let page = |id: &'static str, label: &str, icon: &'static str, route: Route, badge: Option<String>| Item {
         id,
         page: id,
-        label,
+        label: i18n::text(label).into(),
         icon,
         open: Command::Go(route),
         badge,
@@ -108,24 +110,23 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     };
     let mut items = vec![page(
         "home",
-        "ホーム",
+        "sidebar-home",
         "home",
         Route::Home,
         (unread > 0).then(|| unread.to_string()),
     )];
     let mut of_plugins = super::super::trial::plugin_page_items(live);
-    #[cfg(feature = "just-chat")]
     if live.has_chat() {
         let name = live
             .machines
             .plugins
             .iter()
-            .find(|info| info.id == gasho_gpui_just_chat::JustChat::ID)
+            .find(|info| info.id == gasho_gpui::just_chat::JustChat::ID)
             .map_or("Just Chat", |info| info.name());
         of_plugins.push(Item {
             id: CHAT,
             page: "chat",
-            label: "Chat",
+            label: "Chat".into(),
             icon: "message-circle",
             open: Command::Chat,
             badge: None,
@@ -138,14 +139,14 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     items.extend(of_plugins);
     items.push(page(
         "devices",
-        "端末",
+        "sidebar-devices",
         "key-round",
         Route::Devices,
         super::devices_badge(live),
     ));
     items.push(page(
         "plugins",
-        "プラグイン",
+        "sidebar-plugins",
         "puzzle",
         Route::Plugins,
         super::plugins_badge(live),
@@ -154,7 +155,13 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     // the item is not among those shown nor among those ordered in the settings, and the order kept keeps it where it
     // was ([`sidebar_items::full_order`]), for when they are not.
     if !super::super::reactions::shown(live) {
-        items.push(page("automations", "自動処理", "bot", Route::Automations, None));
+        items.push(page(
+            "automations",
+            "sidebar-automations",
+            "bot",
+            Route::Automations,
+            None,
+        ));
     }
     items
 }

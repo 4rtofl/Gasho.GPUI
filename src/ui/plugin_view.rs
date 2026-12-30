@@ -85,18 +85,19 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_host::{Away, Ran};
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
-use gasho_gpui::state::{ClientToHub, HubToClient, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
-use super::{INPUT, Link, Live, Root, Screen, focus_ring};
+use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -106,13 +107,13 @@ pub(super) use view::{PluginView, fitted, room};
 
 /// The most views gasho-hub keeps of a connection.
 const MOST: usize = 200;
-/// Why a view past [`MOST`] is not drawn.
-const TOO_MANY: &str = "開いているプラグインの画面が多すぎます。ほかの画面を閉じてください。";
+/// Why a view past [`MOST`] is not drawn, by its id.
+const TOO_MANY: &str = "plugins-view-too-many";
 /// How long gasho-hub may take to answer for a tree (it cuts one at 15 s), and for an event (63 s).
 const TREE_WAIT: Duration = Duration::from_secs(20);
 const EVENT_WAIT: Duration = Duration::from_secs(75);
-/// Why a part did not answer in time.
-const NO_ANSWER: &str = "時間がかかりすぎたので止めました。";
+/// Why a part did not answer in time, by its id.
+const NO_ANSWER: &str = "plugins-view-timed-out";
 
 /// What was asked of gasho-hub for the view of an instance: a render or an event, by its number.
 enum Asked {
@@ -132,8 +133,10 @@ struct Held {
     _heads: Subscription,
 }
 
-/// The buttons and the tabs that open the views of their places, and what is drawn around them.
-pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
+/// What the plugins put in the header over a session themselves.
+pub(super) use added::header;
+/// The tabs that open the views of their place, and what is drawn around the views.
+pub(super) use panels::{heading, panel, tab_page, tabs};
 
 /// The drafts of a view on their way with a form, each by its key.
 type Drafts = Vec<(String, String)>;
@@ -163,7 +166,9 @@ pub(super) struct Views {
     told: told::Told,
     sent: deeds::Sent,
     /// Where the daemon parts ran last, for the views of a working server that is away.
-    ran: Ran,
+    pub(super) ran: Ran,
+    /// The buttons of the panels over a session.
+    pub(super) header: super::session_header::State,
     places: panels::Places,
     ends: ends::Ends,
     added: added::Added,
@@ -276,8 +281,8 @@ impl Views {
 }
 
 /// The plugin whose detail is over the screen, with the views of its settings in it.
-fn detail_shown(live: &Live) -> Option<&str> {
-    match &live.dialog {
+fn detail_shown<'a>(live: &Live, cx: &'a App) -> Option<&'a str> {
+    match live.dialog(cx) {
         Some(Dialog::PluginDetail(id)) => Some(id),
         _ => None,
     }
@@ -317,7 +322,7 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let app = (self.agent.clone(), cx.weak_entity());
+        let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
         let on_device = self.plugin_on_device();
         let writing = self.live_mut()?.plugin_views.writing.clone();
         let view = cx.new(|cx| {
@@ -508,7 +513,7 @@ impl Root {
                         .map(plugin_views::not_connected);
                     (sources, why.filter(|why| said.as_ref() != Some(why)))
                 }
-                None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
+                None => (Vec::new(), Some(plugin_views::no_part_runs())),
             }
         };
         let files = info.and_then(|info| info.hash.clone());
@@ -522,8 +527,8 @@ impl Root {
             };
             let stopped = match away {
                 Some(Away::Offline) => None,
-                Some(Away::Starting) => Some(plugin_views::STARTING.to_owned()),
-                Some(Away::Old) => Some(plugin_views::OLD_DAEMON.to_owned()),
+                Some(Away::Starting) => Some(plugin_views::starting()),
+                Some(Away::Old) => Some(plugin_views::old_daemon()),
                 None => why,
             };
             view.update(cx, |view, cx| {
@@ -580,7 +585,7 @@ impl Root {
             .filter(|other| other.asked && !other.is_added() && other.parts.current() != Some(&Source::App))
             .count();
         if !view.read(cx).asked && source != Source::App && kept >= MOST {
-            view.update(cx, |view, cx| view.trouble(TOO_MANY.into(), cx));
+            view.update(cx, |view, cx| view.trouble(i18n::text(TOO_MANY).into(), cx));
             return;
         }
         let session = told::session_key(live, &view.read(cx).open.view_for);
@@ -653,10 +658,10 @@ impl Root {
                     .and_then(|live| live.plugin_views.asked.remove(&request_id));
                 match asked {
                     Some(Asked::Render(instance, n)) => {
-                        root.plugin_tree_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_tree_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     Some(Asked::Event(instance, n)) => {
-                        root.plugin_event_said(&instance, n, Err(NO_ANSWER.into()), cx);
+                        root.plugin_event_said(&instance, n, Err(i18n::text(NO_ANSWER).into()), cx);
                     }
                     None => {}
                 }
@@ -736,7 +741,7 @@ impl Root {
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    let over = self.over_plugin_detail();
+                    let over = self.over_plugin_detail(cx);
                     self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
@@ -753,18 +758,18 @@ impl Root {
     /// What the view `instance` asked about is gone: so is the question, with no answer.
     fn plugin_question_gone(&mut self, instance: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut()
-            && matches!(&live.dialog, Some(Dialog::PluginButton(asked)) if asked.instance == instance)
+            && matches!(live.dialog(cx), Some(Dialog::PluginButton(asked)) if asked.instance == instance)
             && !self.back_to_plugin_detail(cx)
             && let Some(live) = self.live_mut()
         {
-            live.dialog = None;
+            live.drop_dialog(cx);
             cx.notify();
         }
     }
 
     /// The person said yes to a `confirm`: the view does what it asked about, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let asked = match self.live_mut().and_then(|l| l.dialog.as_ref()) {
+        let asked = match self.live_mut().and_then(|live| live.dialog(cx)) {
             Some(Dialog::PluginButton(asked)) if !asked.is_shut(cx) => asked.clone(),
             _ => return,
         };
@@ -815,7 +820,7 @@ impl Root {
         };
         let instance = instance.as_str();
         let done = view.read(cx).events.done_as(n);
-        self.plugin_event_from_here(instance, n, done);
+        self.plugin_event_from_here(instance, n, done, cx);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
@@ -972,7 +977,7 @@ impl Root {
             }
         }
         for plugin in plugins {
-            self.plugin_failed_once(&plugin, RESULT_LOST, cx);
+            self.plugin_failed_once(&plugin, &result_lost(), cx);
         }
     }
 
@@ -1058,7 +1063,7 @@ impl Root {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
-                    (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
+                    (None, None) => Err(gasho_gpui::plugin_tree::bad_tree()),
                 };
                 self.plugin_tree_said(&instance, n, tree, cx);
             }
@@ -1108,11 +1113,11 @@ impl Root {
     /// which the app gives the keys when nothing else has them, is not typed in while it is empty.
     fn types(&self, window: &Window, cx: &App) -> bool {
         let waits = || {
-            let input = self.inputs[INPUT].read(cx);
+            let input = self.message_box(cx).read(cx);
             input.text().is_empty() && input.focus_handle(cx).is_focused(window)
         };
         let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-        (in_field && !waits()) || self.terminal_focused(window)
+        (in_field && !waits()) || self.terminal_focused(window, cx)
     }
 
     fn plugin_views(&self) -> Option<&Views> {
@@ -1124,13 +1129,13 @@ impl Root {
 
     /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
     /// ([`PluginView::detail`]) is not under that.
-    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>, cx: &App) -> bool {
         let within =
-            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
+            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live, cx) == detail);
         if within {
-            self.keys_over_dialogs()
+            self.keys_over_dialogs(cx)
         } else {
-            self.own_keys()
+            self.own_keys(cx)
         }
     }
 
@@ -1145,7 +1150,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.is_over_plugin_view(view.read(cx).detail()) {
+        if self.is_over_plugin_view(view.read(cx).detail(), cx) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -1185,7 +1190,7 @@ impl Root {
             views.all().find_map(|view| {
                 let view = view.read(cx);
                 let around = view.window_in_focus(window, cx)?;
-                (!self.is_over_plugin_view(view.detail())).then_some(around)
+                (!self.is_over_plugin_view(view.detail(), cx)).then_some(around)
             })
         });
         let Some(around) = around else { return false };
@@ -1202,7 +1207,7 @@ impl Root {
         let mut within: Vec<_> = views.all().cloned().collect();
         within.retain(|view| {
             let detail = view.read(cx).detail();
-            detail.is_some() && !self.is_over_plugin_view(detail)
+            detail.is_some() && !self.is_over_plugin_view(detail, cx)
         });
         (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
@@ -1220,7 +1225,7 @@ impl Root {
         keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
             || self.close_bubble(cx)
             || self.escape_plugin_panel(window, cx)
-            || (!self.keys_owned() && self.close_page_panel(cx))
+            || (!self.keys_owned(cx) && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.

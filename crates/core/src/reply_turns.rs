@@ -9,7 +9,8 @@
 
 use std::ops::Range;
 
-use crate::markdown::js_space;
+use crate::i18n;
+use crate::markdown::{js_line_end, js_space};
 use crate::state::{CLAUDE, SessionCvp, SessionInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
 use crate::transcript_group::{self, At, Call, Item, Part};
 
@@ -41,8 +42,7 @@ pub fn starts_turn(item: &Item, entries: &[TranscriptEntry]) -> Option<usize> {
         return None;
     };
     let e = &entries[*entry];
-    let message = !(e.unreadable || e.interrupted || e.queued || e.is_sidechain) && e.role == TranscriptRole::User;
-    (message && !e.blocks.iter().all(|b| matches!(b, TranscriptBlock::ToolResult { .. }))).then_some(*entry)
+    (e.sent_by_person() && !(e.unreadable || e.interrupted || e.queued)).then_some(*entry)
 }
 
 /// The items put into turns (`replySegments`). A message the person sent stays a row of its own, and the items after
@@ -452,7 +452,7 @@ fn lazy_until(rest: &str, close: &str, after: impl Fn(&str) -> bool) -> Option<u
     let mut at = 0;
     loop {
         let c = rest[at..].chars().next()?;
-        if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+        if js_line_end(c) {
             return None;
         }
         at = chars.next()?;
@@ -663,9 +663,9 @@ pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> Str
 /// ("CVP（Defense Access）"), else where it was known from.
 pub fn cvp_tip(cvp: &SessionCvp) -> String {
     match cvp.tier.as_deref().and_then(cvp_tier_name) {
-        Some(tier) => format!("CVP（{tier}）"),
-        None if cvp.source == "account" => "アカウントの設定で CVP が有効".to_owned(),
-        None => "CVP が有効".to_owned(),
+        Some(tier) => i18n::text_with("turns-cvp", [("tier", tier.into())]),
+        None if cvp.source == "account" => i18n::text("turns-cvp-account").into(),
+        None => i18n::text("turns-cvp-on").into(),
     }
 }
 

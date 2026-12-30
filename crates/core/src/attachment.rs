@@ -2,16 +2,20 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Composer file attachments: validation, MIME/kind classification, byte formatting and base64 encoding,
-//! matching gasho-web's `ui/prompt-input.tsx` and `views/session.tsx`.
+//! Composer file attachments: validation, MIME/kind classification, and byte formatting, matching gasho-web's
+//! `ui/prompt-input.tsx` and `views/session.tsx`.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::Read;
+use std::fs::{File, Metadata};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+pub use crate::base64::encode as base64_encode;
+
+use crate::i18n;
 use crate::model;
 use crate::state::{InputFile, MachineInfo, SessionInfo, SessionProfile};
 use crate::transcript_group::is_shell_input;
@@ -160,7 +164,7 @@ impl AttachmentQueue {
         }
     }
 
-    /// Validates and appends incoming files, returning inserted ids and an optional combined Japanese error notice.
+    /// Validates and appends incoming files, returning inserted ids and an optional combined error notice.
     /// Already-queued errors from disk reading (`pre_errors`) are merged into the same summary.
     pub fn add_incoming(
         &mut self,
@@ -171,19 +175,17 @@ impl AttachmentQueue {
         if shell_mode {
             return AddOutcome {
                 added_ids: Vec::new(),
-                error: Some("シェルのコマンドには、ファイルを添付できません。".into()),
+                error: Some(i18n::text("composer-attach-shell").into()),
             };
         }
 
         let mut problems = pre_errors;
         let mut added_ids = Vec::new();
-        let max_mb = MAX_FILE_BYTES / (1024 * 1024);
-        let total_mb = MAX_TOTAL_BYTES / (1024 * 1024);
 
         for file in incoming {
             let size = file.bytes.len();
             if size > MAX_FILE_BYTES {
-                problems.push(format!("{} は {max_mb} MB を超えています", file.name));
+                problems.push(too_large(&file.name));
                 continue;
             }
             if let Some(ref key) = file.dedup
@@ -192,11 +194,11 @@ impl AttachmentQueue {
                 continue;
             }
             if self.items.len() >= MAX_FILES {
-                problems.push(format!("添付できるファイルは {MAX_FILES} 個までです"));
+                problems.push(too_many_files());
                 continue;
             }
             if self.total_bytes().saturating_add(size) > MAX_TOTAL_BYTES {
-                problems.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+                problems.push(too_large_together());
                 continue;
             }
             self.next_id += 1;
@@ -250,6 +252,49 @@ impl AttachmentQueue {
     }
 }
 
+/// Why another file is not attached: there are [`MAX_FILES`] already.
+pub fn too_many_files() -> String {
+    i18n::text_with("composer-attach-too-many", [("count", i18n::plain(MAX_FILES))])
+}
+
+/// Why the file `name` is not attached: it is over [`MAX_FILE_BYTES`].
+pub fn too_large(name: &str) -> String {
+    i18n::text_with(
+        "composer-attach-too-large",
+        [("name", name.into()), ("size", i18n::plain(megabytes(MAX_FILE_BYTES)))],
+    )
+}
+
+/// Why another file is not attached: the files would be over [`MAX_TOTAL_BYTES`] together.
+pub fn too_large_together() -> String {
+    i18n::text_with(
+        "composer-attach-too-large-together",
+        [("size", i18n::plain(megabytes(MAX_TOTAL_BYTES)))],
+    )
+}
+
+fn megabytes(bytes: usize) -> usize {
+    bytes / (1024 * 1024)
+}
+
+fn unreadable(name: &str, error: &io::Error) -> String {
+    i18n::text_with(
+        "composer-attach-unreadable",
+        [("name", name.into()), ("error", error.to_string().into())],
+    )
+}
+
+/// Why what `meta` tells of, named `name`, cannot be attached: it is not a file, or too large a one.
+fn refused(name: &str, meta: &Metadata) -> Option<String> {
+    if meta.is_dir() {
+        Some(i18n::text_with("composer-attach-folder", [("name", name.into())]))
+    } else if !meta.is_file() {
+        Some(i18n::text_with("composer-attach-not-a-file", [("name", name.into())]))
+    } else {
+        (meta.len() > MAX_FILE_BYTES as u64).then(|| too_large(name))
+    }
+}
+
 /// Deduplicates error messages in insertion order and summarizes extra count as gasho-web does.
 pub fn summarize_problems(problems: &[String]) -> Option<String> {
     let mut seen = HashSet::new();
@@ -261,7 +306,10 @@ pub fn summarize_problems(problems: &[String]) -> Option<String> {
     }
     let first = uniq.first()?;
     if uniq.len() > 1 {
-        Some(format!("{first}（ほかに {} 件）", uniq.len() - 1))
+        Some(i18n::text_with(
+            "composer-attach-problems",
+            [("first", (*first).into()), ("count", i18n::plain(uniq.len() - 1))],
+        ))
     } else {
         Some((*first).to_owned())
     }
@@ -274,24 +322,17 @@ pub fn read_local_file(path: &Path) -> Result<IncomingFile, String> {
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "file".to_owned());
-    let meta = std::fs::metadata(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
-    if meta.is_dir() {
-        return Err(format!("{name} はフォルダーのため添付できません"));
+    let meta = std::fs::metadata(path).map_err(|e| unreadable(&name, &e))?;
+    if let Some(why) = refused(&name, &meta) {
+        return Err(why);
     }
-    if !meta.is_file() {
-        return Err(format!("{name} は通常のファイルではないため添付できません"));
-    }
-    let max_mb = MAX_FILE_BYTES / (1024 * 1024);
-    if meta.len() > MAX_FILE_BYTES as u64 {
-        return Err(format!("{name} は {max_mb} MB を超えています"));
-    }
-    let file = File::open(path).map_err(|e| format!("{name} を読めませんでした: {e}"))?;
+    let file = File::open(path).map_err(|e| unreadable(&name, &e))?;
     let mut bytes = Vec::with_capacity(meta.len().min(MAX_FILE_BYTES as u64) as usize);
     file.take(MAX_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("{name} を読めませんでした: {e}"))?;
+        .map_err(|e| unreadable(&name, &e))?;
     if bytes.len() > MAX_FILE_BYTES {
-        return Err(format!("{name} は {max_mb} MB を超えています"));
+        return Err(too_large(&name));
     }
     let modified_ms = meta
         .modified()
@@ -324,8 +365,6 @@ pub fn read_local_batch(
     let mut seen_dedup: Vec<DedupKey> = existing_dedup.to_vec();
     let mut count = existing_count;
     let mut total_bytes = existing_bytes;
-    let max_mb = MAX_FILE_BYTES / (1024 * 1024);
-    let total_mb = MAX_TOTAL_BYTES / (1024 * 1024);
 
     for path in paths {
         let name = path
@@ -336,20 +375,12 @@ pub fn read_local_batch(
         let meta = match std::fs::metadata(path) {
             Ok(m) => m,
             Err(e) => {
-                errors.push(format!("{name} を読めませんでした: {e}"));
+                errors.push(unreadable(&name, &e));
                 continue;
             }
         };
-        if meta.is_dir() {
-            errors.push(format!("{name} はフォルダーのため添付できません"));
-            continue;
-        }
-        if !meta.is_file() {
-            errors.push(format!("{name} は通常のファイルではないため添付できません"));
-            continue;
-        }
-        if meta.len() > MAX_FILE_BYTES as u64 {
-            errors.push(format!("{name} は {max_mb} MB を超えています"));
+        if let Some(why) = refused(&name, &meta) {
+            errors.push(why);
             continue;
         }
         let modified_ms = meta
@@ -366,17 +397,17 @@ pub fn read_local_batch(
             continue;
         }
         if count >= MAX_FILES {
-            errors.push(format!("添付できるファイルは {MAX_FILES} 個までです"));
+            errors.push(too_many_files());
             continue;
         }
         if total_bytes.saturating_add(meta.len() as usize) > MAX_TOTAL_BYTES {
-            errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+            errors.push(too_large_together());
             continue;
         }
         match read_local_file(path) {
             Ok(file) => {
                 if total_bytes.saturating_add(file.bytes.len()) > MAX_TOTAL_BYTES {
-                    errors.push(format!("添付できるのは、合わせて {total_mb} MB までです"));
+                    errors.push(too_large_together());
                     continue;
                 }
                 if let Some(ref key) = file.dedup {
@@ -745,7 +776,9 @@ pub fn downsample_bgra_to_bmp(bgra: &[u8], width: u32, height: u32, max_edge: u3
 }
 
 /// Why a shell command with files is not sent.
-pub const SHELL_TAKES_NO_FILES: &str = "シェルのコマンドには、ファイルを添付できません。添付を外してください。";
+pub fn shell_takes_no_files() -> Cow<'static, str> {
+    i18n::text("composer-attach-shell-remove")
+}
 
 /// Whether `text` is a shell input (`!`) with nothing after `!`.
 pub fn empty_shell_input(text: &str) -> bool {
@@ -759,25 +792,26 @@ pub fn is_stop_shown(busy: bool, managed: bool, text: &str, attachments_len: usi
 }
 
 /// Validates whether a message with `text` and `attachments` can be sent now.
-pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool) -> Result<(), &'static str> {
+pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool) -> Result<(), Cow<'static, str>> {
     if over_limit {
-        return Err("入力が長すぎます。20,000 文字までにしてください。");
+        return Err(i18n::text("composer-too-long"));
     }
     let shell = is_shell_input(text);
     if shell {
         if empty_shell_input(text) {
-            return Err("");
+            return Err("".into());
         }
         if !attachments.is_empty() {
-            return Err(SHELL_TAKES_NO_FILES);
+            return Err(shell_takes_no_files());
         }
         return Ok(());
     }
     if text.trim().is_empty() && attachments.is_empty() {
-        return Err("");
+        return Err("".into());
     }
     if attachments.total_bytes() > MAX_TOTAL_BYTES {
-        return Err("添付できるのは、合わせて 10 MB までです。");
+        let size = [("size", i18n::plain(megabytes(MAX_TOTAL_BYTES)))];
+        return Err(i18n::text_with("composer-attach-too-large-to-send", size).into());
     }
     Ok(())
 }
@@ -846,42 +880,18 @@ fn extension_lower(name: &str) -> Option<String> {
 /// Formats a byte count for attachment chips, matching gasho-web's `formatBytes`.
 pub fn format_bytes(n: usize) -> String {
     if n < 1024 {
-        return format!("{n} B");
+        return i18n::bytes("number-bytes", &n.to_string());
     }
     if n < 1024 * 1024 {
         let kb = n as f64 / 1024.0;
-        return if n < 10240 {
-            format!("{kb:.1} KB")
+        let kb = if n < 10240 {
+            format!("{kb:.1}")
         } else {
-            format!("{kb:.0} KB")
+            format!("{kb:.0}")
         };
+        return i18n::bytes("number-kilobytes", &kb);
     }
-    format!("{:.1} MB", n as f64 / 1024.0 / 1024.0)
-}
-
-/// Encodes `bytes` in standard Base64 (RFC 4648 with `=` padding).
-pub fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    i18n::bytes("number-megabytes", &format!("{:.1}", n as f64 / 1024.0 / 1024.0))
 }
 
 /// Returns the filename component of a slash- or backslash-separated remote path.

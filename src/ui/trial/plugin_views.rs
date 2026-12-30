@@ -5,9 +5,10 @@
 //! wasm-plugins in Gasho Canary: the views of plugins of plugin API 2 (`ui/plugin_view.rs`), and, on a computer, the app
 //! parts that draw them.
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo};
 use gpui::{
     AnyElement, App, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
     Point, ScrollHandle, SharedString, Window, div, prelude::*,
@@ -22,7 +23,7 @@ use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::plugin_list::reorder;
 use super::super::sidebar::sorting::SortList;
-use super::super::tab_stops::{Stops, act};
+use super::super::tab_stops::act;
 use super::super::theme::{RED_400, TwText, rgb};
 use super::super::{Live, Root, Screen, SidePanel, plugin_view, terminal};
 
@@ -106,7 +107,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
     if let Some(views) = views(root) {
         views.forget_rooms(cx);
     }
-    root.follow_session_list();
+    root.follow_session_list(cx);
     root.follow_bubble(cx);
     root.follow_unsent(cx);
     root.follow_plugin_pages(cx);
@@ -221,7 +222,7 @@ pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
 /// The view of the settings of the plugin whose detail is open, after why the sidebar does not show its list of the
 /// sessions.
 pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    let detail = live.dialog.as_ref().and_then(plugin_view::pages::detail_in);
+    let detail = live.dialog(cx).and_then(plugin_view::pages::detail_in);
     let trouble = detail.and_then(|id| plugin_list_trouble(live, id));
     let settings = plugin_view::pages::settings(live, cx);
     let Some(trouble) = trouble else { return settings };
@@ -242,12 +243,15 @@ pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<
 }
 
 /// The text fields of [`plugin_settings`].
-pub(in crate::ui) fn plugin_settings_fields(root: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn plugin_settings_fields<'a>(
+    root: &'a Root,
+    cx: &'a App,
+) -> impl Iterator<Item = &'a Entity<TextInput>> {
     let live = match &root.screen {
         Screen::Connected(live) => Some(live),
         _ => None,
     };
-    (live.into_iter()).flat_map(|live| plugin_view::pages::settings_fields(live))
+    (live.into_iter()).flat_map(|live| plugin_view::pages::settings_fields(live, cx))
 }
 
 /// A worktree has the plugins' tabs: the one open last opens again as the app starts.
@@ -277,19 +281,6 @@ pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Roo
 /// The plugin's panel open beside the session that goes on beside another, `session_id` of `machine`.
 pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str, session_id: &str) -> Option<SidePanel> {
     root.plugin_panel_carried_to(machine, session_id)
-}
-
-/// The plugins' items over `session` of `machine`, by their order among Gasho's own: the buttons that open their panels,
-/// of which `panel` is the one open, and what they add to the header, last.
-pub(in crate::ui) fn plugin_buttons(
-    live: &Live,
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    panel: &SidePanel,
-    stops: &Stops,
-    cx: &Context<Root>,
-) -> Vec<(f64, AnyElement)> {
-    plugin_view::buttons(live, machine, session, panel, stops, cx)
 }
 
 /// The plugins' tabs of the open worktree, after `before` others in the row.
@@ -390,7 +381,7 @@ pub(in crate::ui) fn reorder_plugin_list(
     next: Vec<String>,
     cx: &mut Context<Root>,
 ) -> Option<Vec<String>> {
-    if plugin_list_ids(root, list).is_none() {
+    if plugin_list_ids(root, list, cx).is_none() {
         return Some(next);
     }
     reorder(root, list, next, cx);
@@ -398,33 +389,32 @@ pub(in crate::ui) fn reorder_plugin_list(
 }
 
 /// The plugin's categories stay in the order they show (`on`), or go to their latest.
-pub(in crate::ui) fn hold_plugin_list(root: &mut Root, on: bool) {
-    root.hold_session_list(on);
+pub(in crate::ui) fn hold_plugin_list(root: &mut Root, on: bool, cx: &App) {
+    root.hold_session_list(on, cx);
 }
 
 /// Another number for each list of the sessions that shows; none while the worktrees are listed.
-pub(in crate::ui) fn plugin_list_made(root: &Root, live: &Live) -> Option<u64> {
-    match root.session_list_mode(live) {
+pub(in crate::ui) fn plugin_list_made(root: &Root, live: &Live, cx: &App) -> Option<u64> {
+    match root.session_list_mode(live, cx) {
         Mode::Gasho { .. } => None,
         Mode::Pending { .. } => Some(0),
-        Mode::Plugin { .. } => root.session_list(live).map(|shown| shown.made),
+        Mode::Plugin { .. } => root.session_list(live, cx).map(|shown| shown.made),
     }
 }
 
 /// Under the worktrees' title: the plugin whose list they are in place of, which could not be shown.
-pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live) -> Option<SharedString> {
-    let Mode::Gasho { failed, .. } = root.session_list_mode(live) else {
+pub(in crate::ui) fn plugin_list_notice(root: &Root, live: &Live, cx: &App) -> Option<SharedString> {
+    let Mode::Gasho { failed, .. } = root.session_list_mode(live, cx) else {
         return None;
     };
-    let notice =
-        |name: String| format!("{name} の一覧を出せないので、worktree を並べています（理由はプラグインの画面に）。");
+    let notice = |name: String| i18n::text_with("sidebar-list-not-shown", [("plugin", name.into())]);
     failed.map(|name| notice(name).into())
 }
 
 /// Why the sidebar does not show the list of the sessions of `plugin`, for its detail.
 pub(in crate::ui) fn plugin_list_trouble(live: &Live, plugin: &str) -> Option<String> {
     let why = live.plugin_views.list.trouble(&live.machines.plugins, plugin)?;
-    Some(format!("サイドバーのセッションの一覧：{why}"))
+    Some(i18n::text_with("sidebar-list-trouble", [("why", why.into())]))
 }
 
 /// Whether the tabs over a session leave out the sessions, which the sidebar lists.
@@ -441,14 +431,13 @@ pub(in crate::ui) fn no_session(
     cx: &Context<Root>,
 ) -> Vec<AnyElement> {
     if !hides_session_tabs(live) {
-        return vec![super::NO_SESSION.into_any_element()];
+        return vec![i18n::text(super::NO_SESSION).into_any_element()];
     }
     let usable = !live.tab_launching() && machine.is_some_and(|m| m.connected && m.can_launch);
-    let button = dialogs::primary("worktree-launch", "この worktree で新しいセッションを起動", usable);
+    let button = dialogs::primary("worktree-launch", i18n::text("tabs-launch"), usable);
     let launch = usable.then(|| act(cx, |this: &mut Root, _, cx| this.launch_in_worktree(cx)));
     vec![
-        "この worktree にセッションはありません。新しいセッションを起動するか、上の行の左の履歴から過去の会話を開き直せます。"
-            .into_any_element(),
+        i18n::text("app-worktree-empty-without-tabs").into_any_element(),
         div()
             .flex()
             .child(tabs.stops.stop("worktree-launch", cx).button(button, launch))

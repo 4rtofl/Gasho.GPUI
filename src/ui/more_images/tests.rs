@@ -25,13 +25,13 @@ const GREEN: [u8; 4] = [0, 255, 0, 255];
 const BLUE: [u8; 4] = [255, 0, 0, 255];
 const YELLOW: [u8; 4] = [0, 255, 255, 255];
 
-fn read_as(mime: &str, bytes: &[u8]) -> Option<MediaEntry> {
+fn read_as(mime: &str, bytes: &[u8]) -> Option<Came> {
     read(mime, bytes, &SvgRenderer::new(Arc::new(())))
 }
 
 fn image(mime: &str, bytes: &[u8]) -> Arc<RenderImage> {
     match read_as(mime, bytes) {
-        Some(MediaEntry::Loaded(image)) => image,
+        Some(Outcome::Loaded(image)) => image,
         _ => panic!("not read"),
     }
 }
@@ -529,7 +529,7 @@ fn a_heic_is_drawn_upright() {
 #[test]
 fn a_heic_says_why_it_is_not_drawn_on_this_os() {
     for mime in ["image/heic", "image/heif", "application/octet-stream"] {
-        let Some(MediaEntry::Unsupported(mime)) = read_as(mime, UPRIGHT_HEIC) else {
+        let Some(Outcome::Unsupported(mime)) = read_as(mime, UPRIGHT_HEIC) else {
             panic!("drawn as {mime}");
         };
         let why = not_drawn(&mime).expect("why it is not drawn");
@@ -540,7 +540,7 @@ fn a_heic_says_why_it_is_not_drawn_on_this_os() {
 /// Whether it is said that a file `bytes` of type `mime` is broken.
 fn said_broken(mime: &str, bytes: &[u8]) -> bool {
     match read_as(mime, bytes) {
-        Some(MediaEntry::Unsupported(mime)) => {
+        Some(Outcome::Unsupported(mime)) => {
             not_drawn(&mime).is_some_and(|why| why.starts_with("画像を読めませんでした"))
         }
         _ => false,
@@ -582,18 +582,18 @@ fn an_image_not_read_says_why() {
         if cfg!(target_os = "macos") {
             assert!(entry.is_none());
         } else {
-            let Some(MediaEntry::Unsupported(mime)) = entry else {
+            let Some(Outcome::Unsupported(mime)) = entry else {
                 panic!("asked for")
             };
             assert!(not_drawn(&mime).is_some_and(|why| why.contains("HEIC は macOS")));
         }
     }
     assert!(never_drawn("/repo/a.tiff").is_none() && never_drawn("/repo/heic").is_none());
-    let MediaEntry::Unsupported(kept) = not_read(&hub::Error::TooLarge(hub::MAX_MEDIA_BYTES)) else {
+    let Outcome::Unsupported(kept) = not_read(&hub::Error::TooLarge(hub::MAX_MEDIA_BYTES)) else {
         panic!("said to be gone")
     };
     assert!(not_drawn(&kept).is_some_and(|why| why.starts_with("大きすぎる")));
-    assert!(matches!(not_read(&hub::Error::Unreachable), MediaEntry::Failed));
+    assert!(matches!(not_read(&hub::Error::Unreachable), Outcome::Failed));
 }
 
 /// A file named as a HEIC, which this OS does not draw, is read whole only where it starts as one of another format.
@@ -625,7 +625,7 @@ fn a_file_named_as_a_heic_is_read_whole_where_it_is_none() {
         assert_eq!(read.bytes.len(), if whole { file.len() } else { START }, "{start:?}");
         assert_eq!(server.requests().len(), if whole { 2 } else { 1 }, "{start:?}");
         let entry = read_as(&read.mime, &read.bytes);
-        let Some(MediaEntry::Unsupported(mime)) = entry else {
+        let Some(Outcome::Unsupported(mime)) = entry else {
             panic!("{start:?} is drawn")
         };
         assert_eq!(mime == HEIC, !whole, "{start:?} is said to be {mime}");
@@ -642,7 +642,7 @@ fn a_broken_file_is_said_not_to_be_read() {
         ("image/x-icon", SIZES_ICO),
         ("image/tiff", TWO_PAGES_TIFF),
     ];
-    let said = |mime, bytes: &[u8]| !matches!(read_as(mime, bytes), None | Some(MediaEntry::Loaded(_)));
+    let said = |mime, bytes: &[u8]| !matches!(read_as(mime, bytes), None | Some(Outcome::Loaded(_)));
     // Cut short after what tells its size.
     assert!(said("image/avif", &TILES_AVIF[..TILES_AVIF.len() * 4 / 5]));
     assert!(said("image/heic", &UPRIGHT_HEIC[..UPRIGHT_HEIC.len() * 4 / 5]));

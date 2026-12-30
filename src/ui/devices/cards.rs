@@ -15,12 +15,14 @@ use gasho_gpui::{
     bulk_update::{self, UpdateTarget},
     devices_cards::{self, AgentState, CardNote, Mark, Part, PartOf, Run, Summary, SummaryMark, SummaryOf, Tone},
     hub::DeviceInfo,
+    i18n,
     motion::Tween,
     state::{MachineInfo, Machines},
     usage::now_ms,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px,
+    relative,
 };
 
 use super::super::{
@@ -74,8 +76,8 @@ pub(in crate::ui) struct AppUpdate {
     pub(in crate::ui) done: Option<f32>,
 }
 
-/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
-/// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
+/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
+/// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
 /// sentence at the top goes by.
 pub(in crate::ui) fn render(
     live: &Live,
@@ -145,10 +147,10 @@ pub(in crate::ui) fn render(
     let hub_card = part_card(
         "hub",
         "server",
-        "Gasho サーバー",
+        i18n::text("common-gasho-server"),
         match server.filter(|_| connected) {
             Some(s) => format!("gasho-hub {}", s.version),
-            None => "gasho-hub・バージョンは不明".into(),
+            None => i18n::text("devices-hub-version-unknown").into(),
         },
         devices_cards::mark_of(&hub, waiting(None)),
         devices_cards::hub_notes(server, connected, hub.lost, failure(None).as_deref(), clock),
@@ -179,12 +181,12 @@ pub(in crate::ui) fn render(
         .filter(|d| d.kind == "machine" && !machines.list.iter().any(|m| m.id == d.id))
         .collect();
     let machine_section = if !connected {
-        note_box("Gasho サーバーにつながると出します。").into_any_element()
+        note_box("devices-shown-once-connected").into_any_element()
     } else if !machines.received {
         // Before the Gasho server's first snapshot, no working server is known yet.
-        note_box("読み込み中…").into_any_element()
+        note_box("common-loading").into_any_element()
     } else if machines.list.is_empty() && never.is_empty() {
-        note_box("working server はまだありません").into_any_element()
+        note_box("devices-no-machines").into_any_element()
     } else {
         div()
             .flex()
@@ -207,8 +209,8 @@ pub(in crate::ui) fn render(
             }))
             .children(never.iter().map(|d| {
                 let seen = match d.last_seen_at {
-                    Some(at) => format!("オフライン・{}", clock.relative(at)),
-                    None => "まだつながっていません".into(),
+                    Some(at) => offline_since(clock.relative(at)),
+                    None => i18n::text("devices-not-connected-yet").into(),
                 };
                 let id = d.id.clone();
                 card()
@@ -228,7 +230,7 @@ pub(in crate::ui) fn render(
     };
 
     let browser_section = if !connected {
-        note_box("Gasho サーバーにつながると出します。").into_any_element()
+        note_box("devices-shown-once-connected").into_any_element()
     } else if let Some(error) = devices.error.clone() {
         div()
             .tw_text_sm()
@@ -244,18 +246,18 @@ pub(in crate::ui) fn render(
             )
             .into_any_element()
     } else {
-        note_box("読み込み中…").into_any_element()
+        note_box("common-loading").into_any_element()
     };
 
     // The Senjus, while the trial feature senju is enabled (gasho-web's `senjuEnabled`): what the Gasho server last told
     // of them is not shown while it cannot be reached.
     let senju_section = screens::shown_senju(live).map(|list| {
         let body = if !connected {
-            note_box("Gasho サーバーにつながると出します。")
+            note_box("devices-shown-once-connected")
                 .debug_selector(|| "senju-offline".into())
                 .into_any_element()
         } else if list.is_empty() {
-            note_box("Senju はまだありません").into_any_element()
+            note_box("devices-no-senju").into_any_element()
         } else {
             div()
                 .flex()
@@ -267,7 +269,7 @@ pub(in crate::ui) fn render(
                 )
                 .into_any_element()
         };
-        section(section_heading("Senju", None, devices, connected, cx), body)
+        section(section_heading("senju", "Senju", None, devices, connected, cx), body)
             .debug_selector(|| "senju-section".into())
             .into_any_element()
     });
@@ -292,7 +294,7 @@ pub(in crate::ui) fn render(
     }
     // The code of the dialog over the screen counts down, and its copy button shows a check for a while: drawn again
     // with the screen's clock.
-    if let Some(d) = super::register::open(live) {
+    if let Some(d) = super::register::open(live, cx) {
         d.redraw_with(clock);
     }
     let screen = div()
@@ -310,7 +312,7 @@ pub(in crate::ui) fn render(
             window_controls::words()
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("端末")
+                .child(i18n::text("devices-title"))
                 .into_any_element(),
         ))
         .child(item(summary_panel(
@@ -326,14 +328,21 @@ pub(in crate::ui) fn render(
         )))
         .child(item(
             section(
-                section_heading("Gasho サーバー", None, devices, connected, cx),
+                section_heading("hub", i18n::text("common-gasho-server"), None, devices, connected, cx),
                 server_cards.into_any_element(),
             )
             .into_any_element(),
         ))
         .child(item(
             section(
-                section_heading("working server", Some(RegisterTab::Machine), devices, connected, cx),
+                section_heading(
+                    "machines",
+                    i18n::text("devices-machines"),
+                    Some(RegisterTab::Machine),
+                    devices,
+                    connected,
+                    cx,
+                ),
                 machine_section,
             )
             .into_any_element(),
@@ -341,7 +350,14 @@ pub(in crate::ui) fn render(
         .children(senju_section.map(item))
         .child(item(
             section(
-                section_heading("ブラウザ", Some(RegisterTab::Browser), devices, connected, cx),
+                section_heading(
+                    "browsers",
+                    i18n::text("devices-browsers"),
+                    Some(RegisterTab::Browser),
+                    devices,
+                    connected,
+                    cx,
+                ),
                 browser_section,
             )
             .into_any_element(),
@@ -379,16 +395,17 @@ fn changes_url(machines: &Machines, targets: &[UpdateTarget]) -> Option<String> 
 }
 
 /// gasho-web's `SECTION_HEADING` with its 「＋」, which opens the registration on `register`'s tab and cannot be pressed
-/// while the Gasho server cannot be reached.
+/// while the Gasho server cannot be reached. `key` tells the section apart from the others.
 fn section_heading(
-    title: &'static str,
+    key: &'static str,
+    title: impl Into<SharedString>,
     register: Option<RegisterTab>,
     devices: &Devices,
     connected: bool,
     cx: &Context<Root>,
 ) -> Div {
     div()
-        .debug_selector(move || format!("devices-heading-{title}"))
+        .debug_selector(move || format!("devices-heading-{key}"))
         .flex()
         .min_h_8()
         .items_center()
@@ -399,18 +416,18 @@ fn section_heading(
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(MUTED_FG())
-                .child(title),
+                .child(title.into()),
         )
         .children(register.map(|tab| {
             let (id, does) = match tab {
-                RegisterTab::Browser => ("register-browser", "ブラウザを登録"),
-                RegisterTab::Machine => ("register-machine", "working server を登録"),
+                RegisterTab::Browser => ("register-browser", "devices-add-browser"),
+                RegisterTab::Machine => ("register-machine", "devices-add-machine"),
             };
             focusable(
                 div()
                     .id(id)
                     .debug_selector(move || format!("devices-{id}"))
-                    .tooltip(tooltip::text(does))
+                    .tooltip(tooltip::text(i18n::text(does)))
                     .size_8()
                     .flex_none()
                     .flex()
@@ -438,8 +455,8 @@ fn section(heading: Div, body: AnyElement) -> Div {
     div().flex().flex_col().gap(px(10.)).child(heading).child(body)
 }
 
-/// gasho-web's `NOTE_BOX`: what a section says while it has nothing to show.
-fn note_box(text: &'static str) -> Div {
+/// gasho-web's `NOTE_BOX`: the text `id`, which a section says while it has nothing to show.
+fn note_box(id: &str) -> Div {
     div()
         .rounded(px(RADIUS_XL))
         .border_1()
@@ -448,7 +465,7 @@ fn note_box(text: &'static str) -> Div {
         .py_4()
         .text_size(px(13.))
         .text_color(MUTED_FG())
-        .child(text)
+        .child(i18n::text(id))
 }
 
 /// gasho-web's `CARD`: `rounded-xl border border-border bg-surface/40`.
@@ -587,21 +604,25 @@ fn summary_panel(
                         .text_size(px(13.))
                         .cursor_pointer()
                         .hover_colors(HoverColors::default().text(alpha(FOREGROUND(), 0xcc), FOREGROUND()))
-                        .child("変更を見る")
+                        .child(i18n::text("devices-see-changes"))
                         .child(icon("external-link", 14., alpha(FOREGROUND(), 0xcc)))
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                     &devices.stops.get("changes", cx),
                 )
             }))
             .child(focusable(
-                button("devices-update-all", format!("すべて更新（{count}）"), all_enabled)
-                    .debug_selector(|| "devices-update-all".into())
-                    .h_9()
-                    .px_4()
-                    .text_size(px(13.))
-                    .when(all_enabled, |b| {
-                        b.on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
-                    }),
+                button(
+                    "devices-update-all",
+                    i18n::text_with("devices-update-all", [("count", i18n::plain(count))]),
+                    all_enabled,
+                )
+                .debug_selector(|| "devices-update-all".into())
+                .h_9()
+                .px_4()
+                .text_size(px(13.))
+                .when(all_enabled, |b| {
+                    b.on_click(cx.listener(|this, _, window, cx| this.ask_update_all(window, cx)))
+                }),
                 &devices.stops.get("update-all", cx),
             ))
     });
@@ -615,7 +636,7 @@ fn summary_panel(
         focusable(
             icon_button("devices-latest", glyph, enabled)
                 .debug_selector(|| "devices-latest".into())
-                .tooltip(tooltip::text("今すぐ調べる"))
+                .tooltip(tooltip::text(i18n::text("devices-check-now")))
                 .border_1()
                 .border_color(border())
                 .when(enabled, |b| {
@@ -682,14 +703,14 @@ fn mark_view(key: &str, mark: Mark, over: &Slots) -> AnyElement {
             .flex_none()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("待っています")
+            .child(i18n::text("devices-queued"))
             .into_any_element(),
         Mark::To(version) => div()
             .flex_none()
             .font_family(MONO)
             .tw_text_xs()
             .text_color(rgb(EMERALD_300))
-            .child(format!("→ {version}"))
+            .child(i18n::from_to(None, &version))
             .into_any_element(),
         Mark::Done => icon("check", 16., rgb(EMERALD_300)).into_any_element(),
         Mark::Warn => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),
@@ -781,7 +802,7 @@ fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElemen
         .flex()
         .flex_wrap()
         .child(div().font_family(MONO).child(app_version()))
-        .child(" · このアプリ");
+        .child(i18n::in_a_row(["", &i18n::text("devices-this-app")]));
     let (at_right, under) = if beside { (app.action, None) } else { (None, app.action) };
     // In line with the notes under the name.
     let inset = |b: Div| b.px_4().when(wide, |b| b.pl_12());
@@ -823,7 +844,7 @@ fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElemen
 fn part_card(
     id: &'static str,
     glyph: &'static str,
-    name: &'static str,
+    name: impl Into<SharedString>,
     sub: String,
     mark: Option<Mark>,
     card_notes: Vec<CardNote>,
@@ -844,6 +865,11 @@ fn part_card(
         ))
         .children(notes(id, card_notes, wide))
         .into_any_element()
+}
+
+/// 「オフライン・3 分前」: not connected, and since when.
+fn offline_since(ago: String) -> String {
+    i18n::dotted([i18n::text("common-offline"), ago.into()])
 }
 
 /// When a device was last connected (`at`), as `ago` tells it; a hyphen where it is not known, as gasho-web's
@@ -885,20 +911,24 @@ fn machine_card(
     let lines = devices_cards::agent_lines(m, hub_version);
     let version = match &m.daemon_version {
         Some(v) => format!("gasho-daemon {v}"),
-        None => "バージョンは不明".into(),
+        None => i18n::text("devices-version-unknown").into(),
     };
     let state = if m.connected {
-        "接続中".to_owned()
+        i18n::text("common-connected").into()
     } else {
-        format!("オフライン・{}", last_seen(m.last_seen, |at| clock.relative(at)))
+        offline_since(last_seen(m.last_seen, |at| clock.relative(at)))
     };
     let sub = status_line(
         m.connected,
-        div().flex().flex_wrap().child(format!("{state}・")).child(
-            div()
-                .when(m.daemon_version.is_some(), |b| b.font_family(MONO))
-                .child(version),
-        ),
+        div()
+            .flex()
+            .flex_wrap()
+            .child(format!("{state}{}", i18n::text("common-dot")))
+            .child(
+                div()
+                    .when(m.daemon_version.is_some(), |b| b.font_family(MONO))
+                    .child(version),
+            ),
     );
     let id = m.id.clone();
     card()
@@ -996,7 +1026,7 @@ fn browser_row(
                 SharedString::from(format!("this-device-{}", d.id)),
                 BadgeTone::Neutral,
                 None,
-                "この端末".into(),
+                i18n::text("devices-this-device").into(),
                 None,
             ))
         })
@@ -1004,7 +1034,7 @@ fn browser_row(
             div()
                 .id(SharedString::from(format!("last-seen-{}", d.id)))
                 .debug_selector(|| format!("devices-last-seen-{}", d.id))
-                .tooltip(tooltip::text("最後の接続"))
+                .tooltip(tooltip::text(i18n::text("devices-last-seen")))
                 .ml_auto()
                 .flex_none()
                 .text_size(px(13.))
@@ -1088,12 +1118,12 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
         };
         let back = previous.filter(|v| Some(*v) != to.as_deref());
         let one = to.as_deref().map(|v| CardItem {
-            label: format!("{v} に更新"),
+            label: i18n::text_with("devices-menu-update", [("version", v.into())]),
             action: (!running).then(|| MenuAction::DeviceUpdate(target(v, false))),
             danger: false,
         });
         let back = back.map(|v| CardItem {
-            label: format!("{v} に戻す"),
+            label: i18n::text_with("devices-menu-revert", [("version", v.into())]),
             action: (!running).then(|| MenuAction::DeviceUpdate(target(v, true))),
             danger: false,
         });
@@ -1109,19 +1139,19 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
         let to = bulk_update::hub_update_to(server, latest);
         return update(
             None,
-            "Gasho サーバー",
+            &i18n::text("common-gasho-server"),
             to,
             previous(server.and_then(|s| s.update.as_ref())),
         );
     };
     let device = [
         CardItem {
-            label: "名前を変更".into(),
+            label: i18n::text("common-rename").into(),
             action: Some(MenuAction::DeviceRename(id.to_owned())),
             danger: false,
         },
         CardItem {
-            label: "登録を取り消す".into(),
+            label: i18n::text("devices-unregister").into(),
             action: Some(MenuAction::DeviceRevoke(id.to_owned())),
             danger: true,
         },
@@ -1141,7 +1171,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
 impl Root {
     /// Opens a card's 「…」 under it, its right edge at the button's (`align="end" sideOffset={4}`).
     fn open_card_menu(&mut self, menu: Menu, key: &str, cx: &mut Context<Self>) {
-        let Some(bounds) = self.devices.triggers.borrow().get(key).copied() else {
+        let Some(bounds) = self.devices.read(cx).page.triggers.borrow().get(key).copied() else {
             return;
         };
         self.open_menu_anchored(
@@ -1154,8 +1184,10 @@ impl Root {
 
     /// The device of a card's 「…」: the one listed, else the working server or the Senju as one (gasho-web's
     /// `deviceOf`, and the Senjus' `{ id, kind: "senju", name }`).
-    pub(in crate::ui) fn card_device(&self, id: &str) -> Option<DeviceInfo> {
-        let listed = (self.devices.rows.iter().flatten()).find(|d| d.id == id).cloned();
+    pub(in crate::ui) fn card_device(&self, id: &str, cx: &App) -> Option<DeviceInfo> {
+        let listed = (self.devices.read(cx).page.rows.iter().flatten())
+            .find(|d| d.id == id)
+            .cloned();
         listed.or_else(|| {
             let Screen::Connected(live) = &self.screen else {
                 return None;
@@ -1185,12 +1217,12 @@ impl Root {
         match action {
             MenuAction::DeviceUpdate(target) => self.confirm_device_action(super::UpdateAsk::One(target), window, cx),
             MenuAction::DeviceRename(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_rename(&device, cx);
                 }
             }
             MenuAction::DeviceRevoke(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_revoke(&device, cx);
                 }
             }

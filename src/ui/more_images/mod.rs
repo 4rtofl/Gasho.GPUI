@@ -23,12 +23,14 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use gasho_gpui::config::Device;
 use gasho_gpui::http::Agent;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::{hub, i18n};
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
 use pixels::Pixels;
 
-use super::{MediaEntry, image_size};
+use super::image_size;
+use super::media::Came;
 
 const AVIF: &str = "image/avif";
 const HEIC: &str = "image/heic";
@@ -117,17 +119,17 @@ fn own_format(bytes: &[u8]) -> Option<ImageFormat> {
 
 /// The image `bytes`, read as `mime`, or that it is not drawn, which [`not_drawn`] says why: none for gpui to read it as it
 /// reads the others.
-pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaEntry> {
+pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<Came> {
     let kind = Kind::of(mime, bytes)?;
     // A broken file is not to take the app down where a decoder panics. rav1d's panics are not caught here: `avif` keeps
     // from it what it is known to panic at.
     let image = catch_unwind(AssertUnwindSafe(|| draw(kind, bytes, svg)))
         .unwrap_or_else(|_| Err("its decoder panicked".to_owned()));
     Some(match image {
-        Ok(image) => MediaEntry::Loaded(image),
+        Ok(image) => Outcome::Loaded(image),
         Err(e) => {
             eprintln!("画像をデコードできませんでした（{kind:?}）: {e}");
-            MediaEntry::Unsupported(kind.mime().to_owned())
+            Outcome::Unsupported(kind.mime().to_owned())
         }
     })
 }
@@ -226,7 +228,7 @@ pub(super) async fn fetch(
     session_id: &str,
     path: &str,
 ) -> Result<hub::Media, hub::Error> {
-    if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
+    if let Some(Outcome::Unsupported(mime)) = never_drawn(path) {
         let bytes = hub::fetch_media_start(agent, server, device, machine, session_id, path, START).await?;
         if !is_drawn(&bytes) {
             return Ok(hub::Media { mime, bytes });
@@ -245,21 +247,21 @@ fn is_drawn(start: &[u8]) -> bool {
 }
 
 /// What is to be said of the image at `path` until it is read, as this app draws none of the format it is named as.
-pub(super) fn never_drawn(path: &str) -> Option<MediaEntry> {
+pub(super) fn never_drawn(path: &str) -> Option<Came> {
     let (_, extension) = path.rsplit_once('.')?;
     let mime = match extension.to_ascii_lowercase().as_str() {
         "heic" | "heif" if cfg!(not(target_os = "macos")) => HEIC,
         "avif" if cfg!(target_family = "wasm") => AVIF,
         _ => return None,
     };
-    Some(MediaEntry::Unsupported(mime.to_owned()))
+    Some(Outcome::Unsupported(mime.to_owned()))
 }
 
 /// What is kept in the place of an image that could not be read for `error`.
-pub(super) fn not_read(error: &hub::Error) -> MediaEntry {
+pub(super) fn not_read(error: &hub::Error) -> Came {
     match error {
-        hub::Error::TooLarge(_) => MediaEntry::Unsupported(TOO_LARGE.to_owned()),
-        _ => MediaEntry::Failed,
+        hub::Error::TooLarge(_) => Outcome::Unsupported(TOO_LARGE.to_owned()),
+        _ => Outcome::Failed,
     }
 }
 

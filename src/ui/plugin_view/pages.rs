@@ -11,10 +11,12 @@
 //! ([`Root::sync_plugin_pages`]): opened as it comes to them, closed as it leaves them. [`Root`] keeps the room of a page
 //! and of its panel, and the views' layer ([`super::Layer`]) draws in it what the page is, scrolled as one.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::Layout;
 use gasho_gpui::plugin_views::{self, Contributed, DrawnOn, PagePanel, PagePlace, ViewFor, ViewKey, ViewOpen};
 use gpui::{
@@ -83,13 +85,13 @@ impl At {
     }
 
     /// What it says of a contribution the plugin has not.
-    fn none(self) -> &'static str {
-        match self {
-            Self::Page => "このページはありません。",
-            Self::Panel => "このパネルはありません。",
-            Self::Settings => "設定の画面はありません。",
-            Self::Tile(_) => "このタイルはありません。",
-        }
+    fn none(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Page => "plugins-no-page",
+            Self::Panel => "plugins-no-panel",
+            Self::Settings => "plugins-no-settings",
+            Self::Tile(_) => "plugins-no-tile",
+        })
     }
 }
 
@@ -337,11 +339,11 @@ impl Pages {
 }
 
 /// What is open at `at`, as the screen says.
-fn open_at(live: &Live, at: At) -> Option<Of> {
+fn open_at(live: &Live, at: At, cx: &App) -> Option<Of> {
     if let At::Tile(id) = at {
         return super::tiles::open_at(live, id);
     }
-    let detail = live.dialog.as_ref().and_then(detail_in);
+    let detail = live.dialog(cx).and_then(detail_in);
     match (at, &live.route, detail) {
         (At::Page, Route::Plugin(place), _) => Some(Of {
             plugin: place.plugin.clone(),
@@ -377,10 +379,10 @@ fn plan(live: &Live, at: At, of: &Of, stays: [Option<&str>; 2]) -> Plan {
         ..Plan::default()
     };
     let Some(info) = info else {
-        return none("このプラグインは、Gasho サーバーに入っていません。".into());
+        return none(i18n::text("plugins-not-on-server").into());
     };
     if !info.enabled {
-        return none(format!("{name} は無効になっています。"));
+        return none(i18n::text_with("plugins-part-disabled", [("name", name.into())]));
     }
     let mut items = plugin_views::contributed(std::slice::from_ref(info), at.place(), true);
     items.retain(|item| of.id.as_ref().is_none_or(|id| *id == item.contribution.id));
@@ -441,7 +443,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if At::ALL.into_iter().any(|at| stale(live, at)) {
+        if At::ALL.into_iter().any(|at| stale(live, at, cx)) {
             let root = cx.weak_entity();
             cx.defer(move |cx| {
                 root.update(cx, |root, cx| root.sync_plugin_pages(cx)).ok();
@@ -460,7 +462,7 @@ impl Root {
         let mut changed = false;
         for at in places {
             let Some(live) = self.live_mut() else { return };
-            if stale(live, at) {
+            if stale(live, at, cx) {
                 self.sync_plugin_place(at, cx);
                 changed = true;
             }
@@ -493,14 +495,14 @@ impl Root {
     }
 
     fn sync_plugin_place(&mut self, at: At, cx: &mut Context<Self>) {
-        let home = self.home_scroll.clone();
+        let home = self.home.read(cx).scroll.clone();
         let Some(live) = self.live_mut() else { return };
         let before = live.plugin_views.pages.slot(at).take();
         let old: Vec<_> = (before.iter().flat_map(|placed| &placed.views))
             .map(|(_, view)| view.clone())
             .collect();
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
-        if let Some(of) = open_at(live, at) {
+        if let Some(of) = open_at(live, at, cx) {
             // The same place with other params goes on, but for one of the first parts, which is made anew.
             let goes_on = |placed: &Placed| {
                 (&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
@@ -565,7 +567,7 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         // One gone back to, whose plugin was gone already, says so.
         let gone = (live.plugin_views.pages.page.as_ref())
-            .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page).as_ref() == Some(&placed.of))
+            .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page, cx).as_ref() == Some(&placed.of))
             .is_some_and(|placed| plan(live, At::Page, &placed.of, [None; 2]).why.is_some());
         if gone {
             self.replacing(cx, |root, cx| root.go(Route::Home, cx));
@@ -587,8 +589,8 @@ impl Root {
 }
 
 /// Whether what is kept of `at` is not what the screen has open there, as the plugins and the working servers stand.
-fn stale(live: &Live, at: At) -> bool {
-    match (open_at(live, at), live.plugin_views.pages.at(at)) {
+fn stale(live: &Live, at: At, cx: &App) -> bool {
+    match (open_at(live, at, cx), live.plugin_views.pages.at(at)) {
         (None, None) => false,
         (Some(of), Some(placed)) if placed.of == of => plan(live, at, &of, placed.stays()) != placed.plan,
         _ => true,
@@ -607,9 +609,11 @@ impl Root {
     ) {
         let Some(live) = self.live_mut() else { return };
         // Asked for in the detail of a plugin, over the screen.
-        live.dialog.take_if(|dialog| detail_in(dialog).is_some());
-        #[cfg(feature = "just-chat")]
-        if live.has_chat() && plugin == gasho_gpui_just_chat::JustChat::ID {
+        live.overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|dialog| detail_in(dialog).is_some());
+        if live.has_chat() && plugin == gasho_gpui::just_chat::JustChat::ID {
             self.open_chat(cx);
             return;
         }
@@ -836,7 +840,7 @@ pub(in crate::ui) fn panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar
         let back = cx.listener(|root, _, _, cx| {
             root.close_page_panel(cx);
         });
-        panel_heading(live, true, cx).in_top_bar_back("戻る", back)
+        panel_heading(live, true, cx).in_top_bar_back(i18n::text("common-back"), back)
     })
 }
 
@@ -974,9 +978,9 @@ pub(in crate::ui) fn detail_in(dialog: &Dialog) -> Option<&str> {
 /// What the views of the settings ask over the detail of their plugin.
 impl Root {
     /// The detail a view asks in, if one is open.
-    pub(super) fn over_plugin_detail(&mut self) -> Option<OverDetail> {
+    pub(super) fn over_plugin_detail(&self, cx: &App) -> Option<OverDetail> {
         let opener = self.dialog_opener.clone();
-        match &self.live_mut()?.dialog {
+        match &self.overlay.read(cx).dialog {
             Some(Dialog::PluginDetail(id)) => Some(OverDetail {
                 plugin: id.clone(),
                 opener,
@@ -989,11 +993,11 @@ impl Root {
     /// The question over the detail of a plugin closes, which goes on: whether there was one.
     pub(in crate::ui) fn back_to_plugin_detail(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(live) = self.live_mut() else { return false };
-        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = &live.dialog else {
+        let Some(Dialog::PluginButton(PluginButtonAsk { over: Some(over), .. })) = live.dialog(cx) else {
             return false;
         };
         let OverDetail { plugin, opener } = over.clone();
-        live.dialog = Some(Dialog::PluginDetail(plugin));
+        live.show_dialog(Dialog::PluginDetail(plugin), cx);
         let pressed = std::mem::replace(&mut self.dialog_opener, opener);
         if let Some(live) = self.live_mut() {
             live.plugin_views.pages.back = pressed;
@@ -1013,7 +1017,10 @@ impl Root {
 /// The views of the settings of the plugin whose detail is open, in it; none of a plugin with none.
 pub(in crate::ui) fn settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
     let placed = live.plugin_views.pages.settings.as_ref()?;
-    let heading = div().tw_text_xs().text_color(MUTED_FG()).child("設定");
+    let heading = div()
+        .tw_text_xs()
+        .text_color(MUTED_FG())
+        .child(i18n::text("settings-title"));
     let settings = div()
         .debug_selector(|| At::Settings.id().into())
         .w_full()
@@ -1026,9 +1033,10 @@ pub(in crate::ui) fn settings(live: &Live, cx: &Context<Root>) -> Option<AnyElem
 }
 
 /// The text fields of [`settings`], which the keys go to while the detail is open over the screen.
-pub(in crate::ui) fn settings_fields(live: &Live) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn settings_fields<'a>(live: &'a Live, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
     let views = &live.plugin_views;
-    let placed = (views.pages.settings.iter()).filter(move |_| matches!(live.dialog, Some(Dialog::PluginDetail(_))));
+    let placed =
+        (views.pages.settings.iter()).filter(move |_| matches!(live.dialog(cx), Some(Dialog::PluginDetail(_))));
     placed
         .flat_map(|placed| &placed.views)
         .flat_map(move |(_, view)| views.open.values().filter(move |held| held.view == *view))
@@ -1038,10 +1046,7 @@ pub(in crate::ui) fn settings_fields(live: &Live) -> impl Iterator<Item = &Entit
 /// The items of the sidebar the plugins' pages with a label make, as gasho-web's `useHubSidebarItems`: of every plugin
 /// enabled, whether its part runs or not, which the page then says. Not those of Just Chat while this app's own shows.
 pub(in crate::ui) fn sidebar_items(live: &Live) -> Vec<Item> {
-    #[cfg(feature = "just-chat")]
-    let own = (live.has_chat()).then_some(gasho_gpui_just_chat::JustChat::ID);
-    #[cfg(not(feature = "just-chat"))]
-    let own: Option<&str> = None;
+    let own = (live.has_chat()).then_some(gasho_gpui::just_chat::JustChat::ID);
     plugin_views::contributed(&live.machines.plugins, At::Page.place(), true)
         .into_iter()
         .filter(|item| own != Some(item.plugin.as_str()))
@@ -1052,7 +1057,7 @@ pub(in crate::ui) fn sidebar_items(live: &Live) -> Vec<Item> {
             Some(Item {
                 id,
                 page: id,
-                label,
+                label: label.into(),
                 icon: (item.contribution.icon.as_deref().and_then(named)).unwrap_or("puzzle"),
                 open: Command::Go(Route::Plugin(PagePlace {
                     plugin: item.plugin,

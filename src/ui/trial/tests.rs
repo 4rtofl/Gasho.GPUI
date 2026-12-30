@@ -8,9 +8,11 @@
 
 use std::time::Duration;
 
-#[cfg(feature = "canary")]
-use gasho_gpui::i18n::ENGLISH;
 use gasho_gpui::i18n::JAPANESE;
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::{ENGLISH, FRENCH};
+#[cfg(not(feature = "canary"))]
+use gasho_gpui::reply_image::reply_image;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -18,12 +20,17 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
+use super::super::fonts::laid_out;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
 #[cfg(not(feature = "canary"))]
 use super::super::settings::Category;
+#[cfg(not(feature = "canary"))]
+use super::super::test_hub::ws_hub;
 use super::super::tests::root_for_test;
+#[cfg(not(feature = "canary"))]
+use super::super::tests::{connect_for_test, hub_event};
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, language_at_start, ws};
@@ -35,7 +42,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
         "features": ["model", "effort", "ultracode", "fast", "files"],
         "canPinSessions": true, "canSwitchAccount": true, "canPickAccount": true, "canScheduleMessages": true,
-        "canReactions": true, "canAutomations": true, "automations": [],
+        "canReactions": true, "canAutomations": true, "automations": [], "canReadFileEncodings": true,
         "accounts": {"claude": {"accounts": [
             {"id": "home", "status": "available", "email": "home@example.com", "default": true},
             {"id": "work", "status": "available", "email": "work@example.com", "default": false}
@@ -65,6 +72,43 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
 
 fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
+}
+
+/// Gasho: condition 6 of 4rtofl/Gasho.GPUI#696. A file is asked for in no encoding, and what is not UTF-8 is not shown,
+/// as before (Gasho Canary's: files_panel/encoding/tests.rs).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_asks_for_a_file_in_no_encoding() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        connect_for_test(root, &url, cx);
+        root.open_file("a.csv".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.csv"})
+    );
+    for (told, edited) in [(json!({"binary": true}), false), (json!({"text": "日本語"}), true)] {
+        let mut file = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": true});
+        file.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+        let event =
+            hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
+        root.update(cx, |root, cx| root.answered_for_test(event, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
+        assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
+    }
+    root.update(cx, |root, cx| {
+        let image = reply_image("a.svg", Some("/repo")).unwrap();
+        let read = root.detail_mut().unwrap().media.want(image).unwrap();
+        root.read_image(read, cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.svg"})
+    );
 }
 
 /// The ids of the items the open session's 「＋」 has.
@@ -114,11 +158,13 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
     assert!(!drawn(cx, "settings-card-theme"));
 
-    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
-        "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": "vscode-dark-2026"
-    }))
-    .expect("the settings");
-    assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+    for picked in ["vscode-dark-2026", "tokyo-night"] {
+        let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+            "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": picked
+        }))
+        .expect("the settings");
+        assert_eq!(super::theme_at_start(Some(&saved)), saved.theme, "{picked}");
+    }
 }
 
 /// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
@@ -153,7 +199,8 @@ fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
         (Some("ja"), Some("en-US"), &JAPANESE),
         (None, Some("ja-JP"), &JAPANESE),
         (None, Some("en-GB"), &ENGLISH),
-        (None, Some("fr-FR"), &ENGLISH),
+        (None, Some("fr-FR"), &FRENCH),
+        (None, Some("sw-KE"), &ENGLISH),
     ] {
         assert_eq!(
             language_at_start(Some(&picked(saved)), os),
@@ -194,15 +241,35 @@ fn gasho_has_no_light_theme() {
     assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
 }
 
+/// Gasho: Discord picked in Gasho Canary's settings does nothing (theme-setting), and 設定 › 表示 has no Discord theme
+/// to pick.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_discord_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "discord"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(!drawn(cx, "settings-card-theme"));
+    assert!(!drawn(cx, "theme-discord"));
+    assert_eq!(BACKGROUND(), rgb(0x0a0a0a));
+}
+
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
 fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Route, bool) {
     cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
     cx.simulate_keystrokes(key);
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal).is_some())
+        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal, cx))
     })
 }
 
@@ -331,7 +398,7 @@ fn gasho_opens_no_viewer_of_a_file() {
     let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         for _ in 0..2 {
             root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
                 cx.notify();
             });
             cx.run_until_parked();
@@ -344,7 +411,7 @@ fn gasho_opens_no_viewer_of_a_file() {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.connected.server = url;
+        root.connection.move_for_test(url);
         let detail = live.detail.as_mut().expect("the session is open");
         detail.transcript.entries = [
             json!({"uuid": "u", "role": "user", "blocks": [
@@ -399,6 +466,26 @@ fn gasho_opens_no_viewer_of_a_file() {
     assert_eq!(hub.routes(), Vec::<String>::new());
 }
 
+/// Gasho (4rtofl/Gasho.GPUI#731): a CSV in the file panel is its text, as any other file's.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_csv_as_its_text_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for (path, text) in [("a.csv", "a,b\n1,2\n"), ("a.tsv", "a\tb\n1\t2\n")] {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "panel-file-text"), "{path}");
+        for part in ["panel-file-view", "file-viewer-table", "file-source-0"] {
+            assert!(!drawn(cx, part), "{path}: {part}");
+        }
+    }
+}
+
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
 /// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
 #[cfg(not(feature = "canary"))]
@@ -407,7 +494,10 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     root.update(cx, |root, cx| {
-        root.restore_sidebar(serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"));
+        root.restore_sidebar(
+            serde_json::from_value(json!({"itemTiles": true})).expect("a sidebar"),
+            cx,
+        );
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
@@ -423,7 +513,7 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
 
     root.update(cx, |root, cx| {
         root.go(Route::Settings, cx);
-        root.settings.show_sidebar();
+        root.change_settings(cx, |settings| settings.show_sidebar());
     });
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
@@ -444,15 +534,15 @@ fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
         let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
         live.machines.server = Some(serde_json::from_value(server).expect("a server"));
         root.go(Route::Settings, cx);
-        root.settings.nav.show(Category::Claude);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Claude));
     });
     cx.run_until_parked();
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            (live.route.clone(), root.modal_open())
+            (live.route.clone(), root.modal_open(cx))
         })
     };
     assert_eq!(shown(&root, cx), (Route::Settings, false));
@@ -518,7 +608,7 @@ fn closes_dialog(root: &Entity<Root>, cx: &mut VisualTestContext, is: fn(&Dialog
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        let was = live.dialog.as_ref().is_some_and(is);
+        let was = live.dialog(cx).is_some_and(is);
         root.close_modal(cx);
         was
     });
@@ -575,4 +665,58 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
     pick_register_in_palette(&root, cx);
     assert!(drawn(cx, "repo-add-panel"));
     assert!(!closes_dialog(&root, cx, |_| true));
+}
+
+/// How many colors the code block of a reply and a line of a file are drawn in, both of Rust.
+fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
+    let colors = |text: &str| {
+        let pieces = laid_out::drawn(text).unwrap_or_else(|| panic!("{text:?} is drawn"));
+        let mut colors: Vec<_> = pieces.iter().map(|(_, color)| *color).collect();
+        colors.dedup();
+        // None of its own: all in the window's.
+        colors.len().max(1)
+    };
+    let code = "// a note\nlet name = \"text\";";
+    let entry = json!({
+        "uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": format!("```rust\n{code}\n```")}]
+    });
+    let file = json!({
+        "path": "a.rs", "size": code.len(), "mtime": 0, "writable": true, "hash": "h1", "text": code
+    });
+    laid_out::take();
+    root.update(cx, |root, cx| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let entries = vec![serde_json::from_value(entry).expect("an entry")];
+        assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
+        transcript.loaded = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let block = colors(code);
+    root.update(cx, |root, cx| {
+        root.open_file("a.rs".into(), cx);
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    (block, colors("let name = \"text\";"))
+}
+
+/// Gasho: a code is in one color in the conversation and in the files panel (code-highlight).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_code_in_one_color() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    assert_eq!(colors_of_code(&root, cx), (1, 1));
+}
+
+/// Gasho Canary: its comment, its keyword and its string have colors of their own.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_shows_a_code_in_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    // The comment, `let`, ` name = `, the string and `;`; without the comment in the file's line.
+    assert_eq!(colors_of_code(&root, cx), (5, 4));
 }

@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::Config;
+use crate::i18n;
 use crate::web_host;
 
 thread_local! {
@@ -72,7 +73,7 @@ pub async fn store(_path: &Path, config: &Config) -> io::Result<()> {
     });
     match answered.recv().await {
         Ok(kept) => kept.map_err(io::Error::other),
-        Err(_) => Err(io::Error::other("ページが答えませんでした")),
+        Err(_) => Err(io::Error::other(i18n::text("app-page-no-answer"))),
     }
 }
 

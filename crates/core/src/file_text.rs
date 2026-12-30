@@ -6,6 +6,10 @@
 
 use std::borrow::Cow;
 
+pub use crate::base64::decode as decode_base64;
+
+use crate::i18n;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditableText {
     pub value: String,
@@ -82,22 +86,22 @@ pub fn path_steps(path: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-pub fn new_file_name_problem(name: &str) -> Option<&'static str> {
-    if name.trim().is_empty() {
-        Some("ファイルの名前を入れてください。")
+pub fn new_file_name_problem(name: &str) -> Option<Cow<'static, str>> {
+    Some(i18n::text(if name.trim().is_empty() {
+        "files-name-missing"
     } else if name != name.trim() {
-        Some("ファイルの名前の前後に空白は使えません。")
+        "files-name-spaces"
     } else if matches!(name, "." | "..") {
-        Some("この名前は使えません。")
+        "files-name-not-allowed"
     } else if name.contains('/') {
-        Some("名前に / は使えません。ほかのフォルダーに作るときは、そのフォルダーを開いてから作ってください。")
+        "files-name-slash"
     } else if name.chars().any(char::is_control) {
-        Some("ファイルの名前に改行や制御文字は使えません。")
+        "files-name-control"
     } else if name.len() > 255 {
-        Some("ファイルの名前が長すぎます。")
+        "files-name-long"
     } else {
-        None
-    }
+        return None;
+    }))
 }
 
 pub fn line_count(text: &str) -> usize {
@@ -106,15 +110,20 @@ pub fn line_count(text: &str) -> usize {
 
 pub fn format_bytes(size: u64) -> String {
     if size < 1024 {
-        return format!("{size} B");
+        return i18n::bytes("number-bytes", &size.to_string());
     }
     let kb = size as f64 / 1024.;
-    let (amount, unit) = if kb < 1024. { (kb, "KB") } else { (kb / 1024., "MB") };
-    if amount < 10. {
-        format!("{:.1} {unit}", (amount * 10. - 1e-9).ceil() / 10.)
+    let (amount, unit) = if kb < 1024. {
+        (kb, "number-kilobytes")
     } else {
-        format!("{:.0} {unit}", amount.round())
-    }
+        (kb / 1024., "number-megabytes")
+    };
+    let amount = if amount < 10. {
+        format!("{:.1}", (amount * 10. - 1e-9).ceil() / 10.)
+    } else {
+        format!("{:.0}", amount.round())
+    };
+    i18n::bytes(unit, &amount)
 }
 
 pub fn is_markdown(path: &str) -> bool {
@@ -129,35 +138,4 @@ pub fn is_markdown(path: &str) -> bool {
 pub fn is_svg(path: &str) -> bool {
     path.rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
-}
-
-/// Standard base64 (RFC 4648), accepting either padded or unpadded input.
-pub fn decode_base64(data: &str) -> Option<Vec<u8>> {
-    let encoded = data.trim_end_matches('=');
-    let remainder = encoded.len() % 4;
-    let padding = data.len() - encoded.len();
-    if remainder == 1 || (padding > 0 && (remainder == 0 || padding != 4 - remainder)) {
-        return None;
-    }
-
-    let mut decoded = Vec::with_capacity(encoded.len() / 4 * 3 + remainder.saturating_sub(1));
-    let (mut value, mut bits) = (0u16, 0);
-    for byte in encoded.bytes() {
-        let digit = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        value = (value << 6) | u16::from(digit);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            decoded.push((value >> bits) as u8);
-            value &= (1 << bits) - 1;
-        }
-    }
-    (value == 0).then_some(decoded)
 }

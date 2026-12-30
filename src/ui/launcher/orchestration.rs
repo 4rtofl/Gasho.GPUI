@@ -6,6 +6,7 @@
 //! session as an orchestrator, and the model that one starts with, where gasho-daemon takes it ([`can_orchestrate`]).
 //! The orchestrator's agent and account are the form's own.
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::{CLAUDE, MachineInfo};
 use gasho_gpui::trial::orchestration::{ModelChoice, can_orchestrate, commander, orchestrates};
@@ -18,11 +19,6 @@ use super::super::select::{SelectOption, select};
 use super::super::theme::{MUTED_FG, TwText, switch};
 use super::super::{LaunchPlacement, Launcher, Live, Root, Screen};
 use super::{Drawn, selected_machine, tool_panel};
-
-const TITLE: &str = "オーケストレーション";
-const ABOUT: &str =
-    "このセッションが司令塔になり、ほかのエージェントやモデルのセッションに作業を任せて、結果をまとめます。";
-const MODEL: &str = "司令塔のモデル";
 
 /// The agent the form starts, and the models it can start with there.
 fn models<'a>(live: &'a Live, launcher: &Launcher, machine: &MachineInfo) -> (&'a str, Vec<ModelChoice>) {
@@ -71,8 +67,13 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().tw_text_sm().child(TITLE))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(ABOUT)),
+                .child(div().tw_text_sm().child(i18n::text("orchestration-title")))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("orchestration-about")),
+                ),
         )
         .child(switch("launch-orchestration-switch", on, free));
     let panel = tool_panel().gap_3().child(pressable_button(
@@ -92,13 +93,15 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
         .into_iter()
         .map(|choice| (choice.id, SelectOption::new(choice.name)))
         .unzip();
-    Some(panel.child(field_label(MODEL).child(select(
-        "launch-model",
-        drawn.handle(Control::LaunchModel),
-        options,
-        Some(selected),
-        drawn.pick(move |this, i, cx| this.pick_launch_model(&agent, ids[i].as_deref(), cx)),
-    ))))
+    Some(
+        panel.child(field_label(i18n::text("orchestration-commander-model")).child(select(
+            "launch-model",
+            drawn.handle(Control::LaunchModel),
+            options,
+            Some(selected),
+            drawn.pick(move |this, i, cx| this.pick_launch_model(&agent, ids[i].as_deref(), cx)),
+        ))),
+    )
 }
 
 /// Whether the menu of a 「＋」 that starts on `machine` has [`menu_item`].
@@ -108,7 +111,7 @@ pub(in crate::ui) fn in_menu(machine: &MachineInfo) -> bool {
 
 pub(in crate::ui) fn menu_item(lit: bool) -> Hovered<Stateful<Div>> {
     let id = "menu-launch-orchestration";
-    dialogs::menu_item(id, "workflow", "オーケストレーションで起動…", true, false, lit)
+    dialogs::menu_item(id, "workflow", i18n::text("orchestration-launch"), true, false, lit)
         .debug_selector(move || id.into())
 }
 
@@ -120,13 +123,13 @@ impl Root {
             return;
         };
         let entries = live.machines.list.worktrees();
-        let Some(target) = entries.iter().find(|e| e.key == key).filter(|_| !live.modal_busy()) else {
+        let Some(target) = entries.iter().find(|e| e.key == key).filter(|_| !live.modal_busy(cx)) else {
             return;
         };
         let (machine, folder) = (target.machine_id.clone(), target.path.clone());
         self.open_launcher(&machine, &folder, LaunchPlacement::Modal, cx);
         if let Screen::Connected(live) = &self.screen
-            && let Some(launcher) = &live.launcher
+            && let Some(launcher) = live.launcher(cx)
             && selected_machine(live, launcher).is_some_and(|m| !orchestrates(launcher.effective_agent(m, live)))
         {
             self.pick_launch_agent(CLAUDE, cx);
@@ -137,30 +140,33 @@ impl Root {
     /// Turns 「オーケストレーション」 on, picking the orchestrator set in the settings where it can start here, or off.
     /// Claude Code's question whether to trust the folder goes, as it was asked of the launch before.
     fn toggle_orchestration(&mut self, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let set =
-            (live.launcher.as_ref()).and_then(|launcher| commander(&live.machines, selected_machine(live, launcher)?));
-        let Some(launcher) = live.launcher.as_mut().filter(|l| !l.busy()) else {
+        let Some(launcher) = live.launcher(cx).filter(|l| !l.busy()) else {
             return;
         };
-        let form = (launcher.agent, launcher.account.take());
-        (launcher.agent, launcher.account) = launcher.orchestration.switch(form, set);
-        launcher.flow.cancel();
-        launcher.error = None;
+        let set = selected_machine(live, launcher).and_then(|machine| commander(&live.machines, machine));
+        live.change_launcher(cx, |launcher| {
+            let form = (launcher.agent, launcher.account.take());
+            (launcher.agent, launcher.account) = launcher.orchestration.switch(form, set);
+            launcher.flow.cancel();
+            launcher.error = None;
+        });
         cx.notify();
     }
 
     /// Picks the model of `agent` the orchestrator starts with, or none for its default; Claude Code's question goes,
     /// as in [`Self::toggle_orchestration`].
     pub(super) fn pick_launch_model(&mut self, agent: &str, model: Option<&str>, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+        if !self.launcher_free(cx) {
             return;
-        };
-        launcher.orchestration.pick_model(agent, model);
-        launcher.flow.cancel();
-        launcher.error = None;
+        }
+        self.change_launcher(cx, |launcher| {
+            launcher.orchestration.pick_model(agent, model);
+            launcher.flow.cancel();
+            launcher.error = None;
+        });
         cx.notify();
     }
 }

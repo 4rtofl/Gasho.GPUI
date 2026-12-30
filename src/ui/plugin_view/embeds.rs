@@ -10,12 +10,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gasho_gpui::attachment::{AttachmentQueue, validate_send};
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
-use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, not_connected};
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Window};
 
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
     By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
@@ -206,8 +207,12 @@ impl PluginView {
                 self.turnover.came.push(key.clone());
                 let focus = cx.focus_handle().tab_stop(true);
                 let of = (session.machine.clone(), session.session_id.clone());
-                let (root, plugin, keys) = (self.root.clone(), self.key.plugin.clone(), focus.clone());
-                let panel = cx.new(|_| terminal::Panel::new(root, plugin, None, Some(of), keys));
+                let (app, plugin, keys) = (
+                    (self.root.clone(), &self.terminals),
+                    self.key.plugin.clone(),
+                    focus.clone(),
+                );
+                let panel = cx.new(|cx| terminal::Panel::new(app, plugin, None, Some(of), keys, cx));
                 let node = key.clone();
                 let said = cx.subscribe(&panel, move |view, _, _: &terminal::ShellEnded, cx| {
                     view.shell_ended(&node, cx);
@@ -299,7 +304,7 @@ impl PluginView {
         let mut talk = (kept.filter(goes_on)).unwrap_or_else(|| Talk::new(wanted.session.clone()));
         talk.reads = wanted.transcript.is_some();
         if let Some(Part::MessageInput { placeholder, .. }) = input.map(|id| &tree.nodes[id].part) {
-            let placeholder = placeholder.clone().unwrap_or_else(|| "メッセージを入力…".into());
+            let placeholder = (placeholder.clone()).map_or(Placeholder::Text("composer-chat-placeholder"), Into::into);
             match &talk.input {
                 Some(input) => input.update(cx, |input, cx| input.set_placeholder(placeholder, cx)),
                 None => {
@@ -480,7 +485,10 @@ impl PluginView {
         let goes_on = talk.is_some();
         let Some(Message { n, text, .. }) = message else {
             if let Some(talk) = talk.filter(|_| !result.ok) {
-                let why = result.error.clone().unwrap_or_else(|| "止められませんでした。".into());
+                let why = result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
                 talk.say(why, true);
             }
             return None;
@@ -769,7 +777,7 @@ impl Root {
         }
     }
 
-    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &App) {
+    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &mut App) {
         for panel in shells {
             self.leave_terminal(&panel, cx);
         }
@@ -859,7 +867,7 @@ impl Root {
                 }
             }
             Errand::Switch(session, pick) => {
-                pick.keep(self.picks_of(&session));
+                self.change_picks(&session, cx, |picks| pick.keep(picks));
                 cx.notify();
                 let Some(live) = self.live_mut() else { return };
                 for view in live.plugin_views.all() {
@@ -877,7 +885,7 @@ impl Root {
             } => {
                 let via = Some(view.read(cx).key.plugin.clone());
                 let picks = if switches {
-                    self.plugin_picks(&from.session)
+                    self.plugin_picks(&from.session, cx)
                 } else {
                     Picks::default()
                 };
@@ -928,25 +936,29 @@ impl Root {
     }
 
     /// What was picked for the next message to the session `of`, on its own screen or in a view.
-    pub(in crate::ui) fn plugin_picks(&self, of: &SessionRef) -> Picks {
+    pub(in crate::ui) fn plugin_picks(&self, of: &SessionRef, cx: &App) -> Picks {
         let open = (self.detail_ref()).filter(|detail| detail.transcript.is_for(&of.machine, &of.session_id));
         let picks = match open {
             Some(detail) => Some(&detail.picks),
-            None => self.kept_picks.get(&(of.machine.clone(), of.session_id.clone())),
+            None => self
+                .composer
+                .read(cx)
+                .kept_picks
+                .get(&(of.machine.clone(), of.session_id.clone())),
         };
         picks.cloned().unwrap_or_default()
     }
 
-    /// [`Root::plugin_picks`], to pick among.
-    fn picks_of(&mut self, of: &SessionRef) -> &mut Picks {
+    /// Changes [`Root::plugin_picks`].
+    fn change_picks(&mut self, of: &SessionRef, cx: &mut App, change: impl FnOnce(&mut Picks)) {
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
             && detail.transcript.is_for(&of.machine, &of.session_id)
         {
-            return &mut detail.picks;
+            return change(&mut detail.picks);
         }
         let key = (of.machine.clone(), of.session_id.clone());
-        self.kept_picks.entry(key).or_default()
+        self.update_composer(cx, |composer| change(composer.kept_picks.entry(key).or_default()));
     }
 
     /// Sends what `make` makes to the session of `from`, the conversation of `view`, as its `message`, with `picks`
@@ -969,8 +981,8 @@ impl Root {
         let session = &from.session;
         let refused = match (may_not_send(live, &plugin), talkable(live, session)) {
             (Some(why), _) | (None, Err(why)) => Some(why),
-            (None, Ok((machine, _))) if !machine.connected => Some("working server がオフラインです。".into()),
-            _ if !matches!(live.link, Link::Online) => Some(NOT_CONNECTED.into()),
+            (None, Ok((machine, _))) if !machine.connected => Some(i18n::text("common-working-server-offline").into()),
+            _ if !matches!(live.link, Link::Online) => Some(not_connected().into()),
             _ => None,
         };
         let refused = refused.or_else(|| {
@@ -1018,7 +1030,7 @@ impl Root {
         };
         if let Some(why) = why {
             let name = plugin(live, &sent.plugin).map_or(sent.plugin.as_str(), PluginInfo::name);
-            let words = format!("{name}：{why}");
+            let words = i18n::text_with("plugins-says", [("plugin", name.into()), ("why", why.into())]);
             self.plugin_toast(words, cx);
         }
     }
@@ -1036,8 +1048,9 @@ impl Root {
                     return false;
                 };
                 if result.ok && !result.unapplied.is_empty() {
-                    self.picks_of(&sent.from.session)
-                        .not_switched(&sent.picks, &result.unapplied);
+                    self.change_picks(&sent.from.session, cx, |picks| {
+                        picks.not_switched(&sent.picks, &result.unapplied)
+                    });
                 }
                 self.plugin_send_said(&sent, result, cx);
                 return true;

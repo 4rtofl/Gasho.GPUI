@@ -13,6 +13,8 @@ use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
 
+use crate::i18n;
+
 pub mod card;
 
 /// wasm-plugins (4rtofl/Gasho.GPUI#840, docs/canary.md): whether how much is read is bounded, in Gasho Canary alone: how
@@ -130,7 +132,7 @@ pub(crate) fn caught<T>(read: impl FnOnce() -> T + std::panic::UnwindSafe) -> Op
 /// `text` as react-markdown with remark-gfm and remark-breaks reads it, or as it is written where markdown-rs panics on
 /// it.
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
-    caught(|| read(text, html)).unwrap_or_else(|| vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])])
+    caught(|| read(text, html)).unwrap_or_else(|| as_written(text))
 }
 
 fn read(text: &str, html: Html) -> Vec<Block> {
@@ -141,7 +143,7 @@ fn read(text: &str, html: Html) -> Vec<Block> {
             chunk.iter().fold(true, |plain, b| plain & (!b.is_ascii() | b.is_ascii_alphanumeric()))
         })
     {
-        return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+        return as_written(text);
     }
     if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
         && lang.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -769,6 +771,11 @@ pub fn js_space(c: char) -> bool {
     )
 }
 
+/// What ends a line for JavaScript's `.`, which matches anything else.
+pub(crate) fn js_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
 /// Whether an image of `blocks` is the one at `url`.
 #[cfg(feature = "canary")]
 pub fn shows_image(blocks: &[Block], url: &str) -> bool {
@@ -920,7 +927,7 @@ pub fn image_label(alt: &str, url: &str) -> String {
     } else {
         alt.to_owned()
     };
-    format!("画像：{shown}")
+    i18n::text_with("conversation-image-named", [("name", shown.into())])
 }
 
 #[cfg(test)]

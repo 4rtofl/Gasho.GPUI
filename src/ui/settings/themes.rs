@@ -24,8 +24,8 @@ mod tests;
 /// What names the card for the tests.
 const KEY: &str = "theme";
 
-/// What the card of a theme plugin says on the plugins screen.
-const PLUGIN_NOTE: &str = "テーマは設定の「表示」で選べます。";
+/// What the card of a theme plugin says on the plugins screen, by its id.
+const PLUGIN_NOTE: &str = "settings-theme-plugin-note";
 
 /// The theme picked on this device, as the settings kept it.
 pub(in crate::ui) fn picked(saved: Option<&Config>) -> Option<BuiltinTheme> {
@@ -191,10 +191,11 @@ impl Root {
         }
         self.picked_theme = Some(theme);
         draw_with(&theme.values(), cx);
-        self.settings.theme_error = self
+        let error = self
             .save_config(|saved| saved.picked_theme = Some(theme.id().to_owned()))
             .err()
             .map(|e| i18n::text_with("settings-theme-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.theme_error = error);
         cx.notify();
     }
 }
@@ -211,6 +212,6 @@ pub(in crate::ui) fn plugin_status(mut status: Vec<(String, Tone)>) -> Vec<(Stri
         .iter()
         .position(|(_, tone)| *tone == Tone::Muted)
         .unwrap_or(status.len());
-    status.insert(at, (PLUGIN_NOTE.to_owned(), Tone::Muted));
+    status.insert(at, (i18n::text(PLUGIN_NOTE).into(), Tone::Muted));
     status
 }

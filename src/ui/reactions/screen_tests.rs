@@ -10,7 +10,7 @@
 #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
 use gasho_gpui::automation::AutomationRun;
-use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
+use gasho_gpui::state::{TranscriptTurn, result_lost};
 use gasho_gpui::usage::iso_time;
 use gasho_gpui::ws;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size};
@@ -61,7 +61,7 @@ fn set_up(live: &mut Live, can: bool) {
 
 /// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
 /// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
-pub(super) fn window(
+pub(in crate::ui) fn window(
     app: &mut TestAppContext,
     width: f32,
     can: bool,
@@ -171,8 +171,8 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
     redraw(&root, cx);
     assert!(at(cx, "reactions-stack").is_none(), "folded");
     assert!(at(cx, "reactions-heading").is_some(), "its heading stays");
-    root.update(cx, |root, _| {
-        assert!(root.sidebar.reactions_folded);
+    root.update(cx, |root, cx| {
+        assert!(root.sidebar_view.read(cx).reactions_folded);
         assert_eq!(live(root).route, Route::Home, "folding opens nothing");
     });
 
@@ -302,13 +302,13 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     for drawn in [
         "reaction-new",
         "reaction-runs",
-        "reaction-group-有効",
-        "reaction-group-作りかけ",
+        "reaction-group-Enabled",
+        "reaction-group-Draft",
         "reaction-chat",
     ] {
         assert!(at(cx, drawn).is_some(), "{drawn}");
     }
-    assert!(at(cx, "reaction-group-停止中").is_none(), "no group with none");
+    assert!(at(cx, "reaction-group-Paused").is_none(), "no group with none");
     assert!(at(cx, "reaction-chat").unwrap().left() >= list.right());
     root.update(cx, |root, _| {
         assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c1"));
@@ -680,8 +680,8 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
         assert!(at(cx, drawn).is_some(), "{drawn}");
     }
     assert!(at(cx, "reaction-server").is_none(), "one working server: none to pick");
-    root.update(cx, |root, _| {
-        let Some(Dialog::Reaction(d)) = &live(root).dialog else {
+    root.update(cx, |root, cx| {
+        let Some(Dialog::Reaction(d)) = live(root).dialog(cx) else {
             panic!("the dialog is open");
         };
         assert_eq!(
@@ -696,8 +696,8 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx)
     });
     root.update(cx, |root, cx| {
-        assert_eq!(root.inputs[super::super::REACTION_NAME].read(cx).text(), "ci-fix");
-        let Some(Dialog::Reaction(d)) = &live(root).dialog else {
+        assert_eq!(root.field(super::super::REACTION_NAME, cx).read(cx).text(), "ci-fix");
+        let Some(Dialog::Reaction(d)) = live(root).dialog(cx) else {
             panic!("the dialog is open");
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
@@ -830,7 +830,7 @@ fn what_was_asked_on_a_connection_lost_says_that_its_result_is_not_known(app: &m
         root.run_reaction("m1", "a1", cx);
         sent().expect("automation.run");
         root.reactions_connection_lost();
-        assert_eq!(root.reactions.error("m1/a1"), Some(RESULT_LOST));
+        assert_eq!(root.reactions.error("m1/a1"), Some(&*result_lost()));
     });
 }
 
@@ -1219,7 +1219,9 @@ fn in_gasho_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_canno
     assert!(at(cx, "automation-card-m1-a1").is_some());
     assert!(at(cx, "automation-card-m1-a2").is_some(), "the draft's");
     let errors = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
-        root.read_with(cx, |root, _| root.automations.error("m1", id).map(str::to_owned))
+        root.read_with(cx, |root, cx| {
+            root.automations.read(cx).page.error("m1", id).map(str::to_owned)
+        })
     };
     let draft = at(cx, "automation-switch-m1-a2").expect("the draft's switch");
     cx.simulate_click(draft.center(), Modifiers::none());
@@ -1252,7 +1254,7 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
                 rows.iter().position(|i| entries[*i].item.label == label)
             })
             .expect("listed");
-        root.palette = Some(row);
+        root.overlay.as_mut(cx).palette = Some(row);
         root.run_palette_row(row, window, cx);
     });
     redraw(root, cx);
@@ -1406,14 +1408,14 @@ fn the_message_box_of_a_reaction_has_the_plus_menu_of_the_session_screen(app: &m
     assert!(at(cx, "attach-files").is_none(), "＋ is in its place");
     click(cx, "plus-menu-button");
     click(cx, "plus-schedule");
-    root.update(cx, |root, _| {
-        assert!(matches!(live(root).dialog, Some(Dialog::Schedule(_))));
-        live(root).dialog = None;
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::Schedule(_))));
+        live(root).drop_dialog(cx);
     });
     click(cx, "plus-menu-button");
     click(cx, "plus-switch-account");
-    root.update(cx, |root, _| {
-        assert!(matches!(&live(root).dialog, Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
     });
 }
 

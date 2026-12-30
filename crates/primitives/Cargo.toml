@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-gpui-primitives"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "What the parts of the screens of Gasho's native app are built on: motion, and the editing of a field's text"
+license = "MPL-2.0"
+
+# Not gasho-gpui-core: this crate is below it (4rtofl/Gasho.Epic#1867). No features either: what is here is the same in
+# Gasho and Gasho Canary.
+[dependencies]
+# The curves and springs of src/motion.rs are given to egpui's parts in its types.
+egpui = "0.3.9"
+gpui = "0.3.0"
+# The characters a field's keys go over and delete (src/text_edit.rs): the version and the data gpui 0.3.0 already brings
+# in Cargo.lock (it breaks lines with it).
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+# GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
+web-time = "1.1"

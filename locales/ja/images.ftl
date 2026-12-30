@@ -17,6 +17,8 @@ images-heic-not-on-os = この OS では表示できません（HEIC は macOS �
 images-avif-not-on-macos = この macOS では表示できません（AVIF は macOS 13 から）
 # { $why }: one of those above, on its own.
 images-why = { $why }。
+# { $name }: a file's name or path. { $why }: one of those above, on its own.
+images-named-why = { $name }：{ $why }
 images-not-read = 画像を読めませんでした。
 images-old-daemon = この working server の gasho-daemon は古いため、この画像を表示できません。gasho-daemon を更新してください。
 

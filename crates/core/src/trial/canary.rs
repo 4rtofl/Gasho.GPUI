@@ -4,8 +4,12 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::i18n::{ENGLISH, JAPANESE, Language};
+use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+
+/// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
+/// conversation shows them.
+pub use super::orchestration::subtasks::in_tabs;
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -83,45 +87,91 @@ pub const GITHUB_REF_CARDS: bool = true;
 /// extension, in the file panel, sent by Claude and attached by the user.
 pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
 
-/// display-language (4rtofl/Gasho.Epic#1286): the languages the screens can be in, picked in 設定 › 表示, in the order of
-/// their own names.
-pub static LANGUAGES: [&Language; 2] = [&ENGLISH, &JAPANESE];
+/// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
+/// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
+pub static LANGUAGES: [&Language; OFFERED] = [
+    &i18n::INDONESIAN,
+    &i18n::MALAY,
+    &i18n::CZECH,
+    &i18n::DANISH,
+    &i18n::GERMAN,
+    &i18n::ENGLISH,
+    &i18n::SPANISH,
+    &i18n::FRENCH,
+    &i18n::ITALIAN,
+    &i18n::HUNGARIAN,
+    &i18n::DUTCH,
+    &i18n::NORWEGIAN,
+    &i18n::POLISH,
+    &i18n::BRAZILIAN_PORTUGUESE,
+    &i18n::EUROPEAN_PORTUGUESE,
+    &i18n::ROMANIAN,
+    &i18n::FINNISH,
+    &i18n::SWEDISH,
+    &i18n::VIETNAMESE,
+    &i18n::TURKISH,
+    &i18n::GREEK,
+    &i18n::RUSSIAN,
+    &i18n::UKRAINIAN,
+    &i18n::HEBREW,
+    &i18n::ARABIC,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::HINDI,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::BENGALI,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::THAI,
+    &i18n::KOREAN,
+    &i18n::JAPANESE,
+    &i18n::SIMPLIFIED_CHINESE,
+    &i18n::TRADITIONAL_CHINESE,
+];
+
+/// …and the tags of those the web does not offer: the app's fonts have none of their letters, and there it cannot draw
+/// with the OS's (`ui/fonts.rs`).
+pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
+
+const OFFERED: usize = if cfg!(target_family = "wasm") {
+    32 - NOT_ON_WEB.len()
+} else {
+    32
+};
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
-/// ([`crate::automation::AutomationTrigger::Session`]): how it stops…
+/// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…
 pub fn stopped_trigger(state: Option<&str>) -> &'static str {
     match state {
-        Some("question") => "セッションが質問で止まったとき",
-        Some("ended") => "セッションがターンを終えたとき",
-        None => "セッションが質問で止まったときか、ターンを終えたとき",
-        Some(_) => "セッションが止まったとき",
+        Some("question") => "reactions-when-stopped-question",
+        Some("ended") => "reactions-when-stopped-ended",
+        None => "reactions-when-stopped-either",
+        Some(_) => "reactions-when-stopped",
     }
 }
 
 /// …the sessions it is of, and the words looked for in what they said last…
 pub fn stopped_conditions(folder: &str, state: Option<&str>, body: Option<&str>) -> Vec<String> {
     let said = match state {
-        Some("question") => "質問",
-        Some("ended") => "最後の返答",
-        _ => "質問か最後の返答",
+        Some("question") => "reactions-if-question",
+        Some("ended") => "reactions-if-last-reply",
+        _ => "reactions-if-question-or-reply",
     };
-    std::iter::once(format!("{folder} の中のセッション"))
-        .chain(body.map(|body| format!("{said}に「{body}」がある")))
+    std::iter::once(i18n::text_with("reactions-if-session-in", [("folder", folder.into())]))
+        .chain(body.map(|body| i18n::text_with(said, [("body", body.into())])))
         .collect()
 }
 
-/// …where it starts its session…
-pub const STOPPED_FOLDER: &str = "止まったセッションのフォルダー";
+/// …where it starts its session, the id of its text too…
+pub const STOPPED_FOLDER: &str = "reactions-folder-of-stopped";
 
 /// …and, of a run, how a session stopped and which: 「セッションの質問 #241 直す」.
 pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> {
-    let what = match state {
-        Some("question") => "セッションの質問",
-        Some("ended") => "ターンの終了",
-        _ => "セッションの停止",
-    };
+    let what = i18n::text(match state {
+        Some("question") => "reactions-event-question",
+        Some("ended") => "reactions-event-turn-ended",
+        _ => "reactions-event-stopped",
+    });
     Some(match name.filter(|name| !name.is_empty()) {
-        Some(name) => format!("{what} {name}"),
+        Some(name) => i18n::text_with("reactions-event", [("kind", what.into()), ("what", name.into())]),
         None => what.into(),
     })
 }

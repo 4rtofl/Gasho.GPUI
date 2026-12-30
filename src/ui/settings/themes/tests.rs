@@ -26,6 +26,8 @@ const GASHO: &str = "gasho";
 const LIGHT: &str = "light";
 const AYU: &str = "ayu-dark";
 const VSCODE: &str = "vscode-dark-2026";
+const TOKYO_NIGHT: &str = "tokyo-night";
+const DISCORD: &str = "discord";
 
 /// The theme plugin `id` as gasho-hub tells it.
 fn plugin(id: &str, enabled: bool) -> Value {
@@ -38,8 +40,8 @@ fn plugin(id: &str, enabled: bool) -> Value {
     json!({"id": id, "enabled": enabled, "hash": "h", "manifest": manifest})
 }
 
-/// Asserts that every color drawn with is the one the plugin `id`'s manifest sets, or Gasho's own: setting them
-/// changes none.
+/// Asserts that every color drawn with is the one the plugin `id`'s manifest sets, or Gasho's own, but for those of a
+/// code, which the plugins do not have: setting them changes none.
 fn assert_drawn_as(id: &str) {
     let plugins: Vec<PluginInfo> = if id == GASHO {
         Vec::new()
@@ -52,7 +54,10 @@ fn assert_drawn_as(id: &str) {
         _ => 0x0a0a0a,
     };
     assert_eq!(BACKGROUND(), rgb(background), "{id}");
-    assert!(!theme::set(&theme::of_plugins(&plugins)), "{id}");
+    let mut values = theme::of_plugins(&plugins);
+    let own = BuiltinTheme::of_id(id).expect("a theme").values().into_iter();
+    values.extend(own.filter(|(name, _)| name.starts_with("code-")));
+    assert!(!theme::set(&values), "{id}");
 }
 
 /// Light's colors: `:root` of gasho-web's `index.css`, its oklch in sRGB.
@@ -84,6 +89,51 @@ fn assert_drawn_in_light(cx: &mut VisualTestContext) {
     assert_eq!(rgb(AMBER_400), rgb(0x973c00));
     assert_eq!(overlay(0x1a), gpui::rgba(0x0000001a));
     assert_eq!(egpui_appearance(cx), egpui::Appearance::Light);
+}
+
+/// Asserts that the window is drawn in Tokyo Night's colors, and stays a dark theme.
+fn assert_drawn_in_tokyo_night(cx: &mut VisualTestContext) {
+    assert_eq!(BACKGROUND(), rgb(0x1a1b26));
+    assert_eq!(theme::color(Var::Foreground), rgb(0xa9b1d6));
+    assert_eq!(theme::color(Var::Primary), rgb(0x7aa2f7));
+    assert_eq!(theme::color(Var::PrimaryForeground), rgb(0x1a1b26));
+    assert!(!theme::set(&BuiltinTheme::TokyoNight.values()));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
+}
+
+/// Discord's colors: Ash / Dark palette, 0xRRGGBBAA.
+const DISCORD_COLORS: [(Var, u32); 16] = [
+    (Var::Background, 0x313338ff),
+    (Var::Foreground, 0xdbdee1ff),
+    (Var::Card, 0x383a40ff),
+    (Var::Surface, 0x2b2d31ff),
+    (Var::SurfaceRaised, 0x383a40ff),
+    (Var::SurfaceHover, 0x404249ff),
+    (Var::Primary, 0x5865f2ff),
+    (Var::PrimaryForeground, 0xffffffff),
+    (Var::MutedForeground, 0xa3aab3ff),
+    (Var::Destructive, 0xff7a7eff),
+    (Var::Border, 0xffffff24),
+    (Var::BorderHover, 0xffffff3d),
+    (Var::Input, 0xffffff2e),
+    (Var::Ring, 0x5865f2ff),
+    (Var::Neutral950, 0x1e1f22ff),
+    (Var::Neutral800, 0x3f4147ff),
+];
+
+/// Asserts that the window is drawn in Discord's colors, keeping dark-theme fixed colors and egpui's Dark appearance.
+fn assert_drawn_in_discord(cx: &mut VisualTestContext) {
+    for (var, color) in DISCORD_COLORS {
+        assert_eq!(theme::color(var), gpui::rgba(color), "{var:?}");
+    }
+    assert!(!theme::set(&BuiltinTheme::Discord.values()));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
 }
 
 /// What egpui's components take the window's theme for.
@@ -129,16 +179,47 @@ fn the_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
     let (_, _, cx) = display(app, &[]);
     assert_eq!(
         BuiltinTheme::ALL.map(BuiltinTheme::name),
-        ["Gasho（標準）", "ライト", "ayu Dark", "VS Code Dark 2026"]
+        [
+            "Gasho（標準）",
+            "ライト",
+            "ayu Dark",
+            "VS Code Dark 2026",
+            "Tokyo Night",
+            "Discord"
+        ]
     );
-    let [gasho, light, ayu, vscode] = [GASHO, LIGHT, AYU, VSCODE].map(|id| at(cx, &format!("theme-{id}")));
+    let [gasho, light, ayu, vscode, tokyo, discord] =
+        [GASHO, LIGHT, AYU, VSCODE, TOKYO_NIGHT, DISCORD].map(|id| at(cx, &format!("theme-{id}")));
     assert!(
         gasho.right() < light.left() && light.right() < ayu.left(),
         "side by side"
     );
-    assert!(gasho.bottom() < vscode.top(), "as many to a row as it has room for");
+    assert!(
+        gasho.bottom() < vscode.top() && vscode.right() < tokyo.left() && tokyo.right() < discord.left(),
+        "as many to a row as it has room for"
+    );
     assert_eq!(marked(cx), [GASHO]);
     assert_drawn_as(GASHO);
+}
+
+#[gpui::test]
+fn discord_is_found_by_settings_search(app: &mut TestAppContext) {
+    use super::super::nav::{categories, search};
+
+    let (root, _, cx) = display(app, &[]);
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+        for query in ["Discord", "discord"] {
+            let found = search(&rows, query);
+            assert!(
+                found.iter().any(|row| row.id == Category::Display),
+                "{query} finds Display"
+            );
+        }
+    });
 }
 
 #[gpui::test]
@@ -178,6 +259,41 @@ fn light_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &
 }
 
 #[gpui::test]
+fn tokyo_night_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_eq!(marked(cx), [TOKYO_NIGHT]);
+    assert_drawn_in_tokyo_night(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::TokyoNight));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_tokyo_night(cx);
+}
+
+#[gpui::test]
+fn discord_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, DISCORD);
+    assert_eq!(marked(cx), [DISCORD]);
+    assert_drawn_in_discord(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::Discord));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_discord(cx);
+
+    // Switching back from Light restores dark fixed colors and egpui's Dark appearance.
+    press(&root, cx, LIGHT);
+    assert_drawn_in_light(cx);
+    press(&root, cx, DISCORD);
+    assert_eq!(marked(cx), [DISCORD]);
+    assert_drawn_in_discord(cx);
+}
+
+#[gpui::test]
 fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppContext) {
     let (root, _, cx) = display(app, &[]);
     for id in [GASHO, AYU, VSCODE] {
@@ -190,6 +306,10 @@ fn a_dark_theme_picked_after_light_has_its_own_colors_back(app: &mut TestAppCont
         assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a), "{id}");
         assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark, "{id}");
     }
+    press(&root, cx, LIGHT);
+    assert_drawn_in_light(cx);
+    press(&root, cx, TOKYO_NIGHT);
+    assert_drawn_in_tokyo_night(cx);
 }
 
 #[gpui::test]
@@ -236,7 +356,7 @@ fn the_card_tells_why_a_theme_could_not_be_kept(app: &mut TestAppContext) {
     let (root, path, cx) = display(app, &[]);
     let error = |cx: &mut VisualTestContext| {
         let said = cx.debug_bounds("settings-notes").is_some();
-        let error = root.read_with(cx, |root, _| root.settings.theme_error.clone());
+        let error = root.read_with(cx, |root, cx| root.settings_page(cx).theme_error.clone());
         assert_eq!(said, error.is_some());
         error
     };
@@ -282,7 +402,7 @@ fn picking_a_theme_tells_gasho_hub_nothing(app: &mut TestAppContext) {
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &root.connection.connected_for_test().device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {

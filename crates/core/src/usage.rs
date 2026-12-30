@@ -5,6 +5,8 @@
 //! The numbers the session screen's footer and its usage details show, as gasho-web's `lib/plan-usage.ts` and
 //! `components/memory-meters.tsx` work them out, and the relative times of the screen.
 
+use crate::calendar::{civil_from_days, day_and_minute, days_from_civil, iso_date, weekday};
+use crate::i18n::{self, dates, plain};
 use crate::state::{
     ANTIGRAVITY, AntigravityUsage, CLAUDE, CODEX, CodexLimits, DbWriteFailure, MachineInfo, MachineMemory,
     MachineUsage, PlanLimits, PlanUsage, PlanUsageWindow, SessionInfo, UsageWindow,
@@ -40,7 +42,7 @@ pub fn short_tokens(n: u64) -> String {
             format!("{}", v.round())
         } else {
             let s = format!("{v:.1}");
-            s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
+            i18n::decimal(s.strip_suffix(".0").unwrap_or(&s))
         }
     };
     match n {
@@ -61,7 +63,8 @@ pub fn memory_percent(memory: &MachineMemory) -> u32 {
 /// "17.0 / 32.0 GB".
 pub fn memory_amount(memory: &MachineMemory) -> String {
     const GB: f64 = 1024. * 1024. * 1024.;
-    format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB)
+    let amount = format!("{:.1} / {:.1}", memory.used / GB, memory.total / GB);
+    i18n::bytes("number-gigabytes", &amount)
 }
 
 /// The memory's level: from 80% a caution, from 90% a warning, as gasho-web's meters color it.
@@ -95,6 +98,8 @@ pub struct LimitRow {
     pub model: Option<String>,
     /// The length of its window as the footer names it ("30日"), for a limit of Codex.
     pub span: Option<String>,
+    /// Its window is a week long.
+    pub weekly: bool,
     /// The group of Antigravity's models it is of, when the footer names it (it shows more than one group).
     pub group: Option<String>,
     pub percent: f64,
@@ -117,13 +122,13 @@ impl LimitRow {
         let model = self.model.as_deref().unwrap_or_default();
         match self.kind {
             LimitKind::FiveHour if phone => "5h".into(),
-            LimitKind::FiveHour => "5時間".into(),
-            LimitKind::SevenDay => "週".into(),
+            LimitKind::FiveHour => i18n::text("usage-five-hours").into(),
+            LimitKind::SevenDay => i18n::text("usage-week").into(),
             LimitKind::SevenDaySonnet if phone => "Sonnet".into(),
-            LimitKind::SevenDaySonnet => "Sonnet 週".into(),
+            LimitKind::SevenDaySonnet => i18n::text_with("usage-model-week", [("model", "Sonnet".into())]),
             LimitKind::Model if phone => model.into(),
-            LimitKind::Model => format!("{model} 週"),
-            LimitKind::Window => self.span.clone().unwrap_or_else(|| "上限".into()),
+            LimitKind::Model => i18n::text_with("usage-model-week", [("model", model.into())]),
+            LimitKind::Window => (self.span.clone()).unwrap_or_else(|| i18n::text("usage-limit").into()),
         }
     }
 
@@ -196,6 +201,7 @@ pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> O
                 label,
                 model: model.map(str::to_owned),
                 span: None,
+                weekly: kind != LimitKind::FiveHour,
                 group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
@@ -208,21 +214,21 @@ pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> O
     let (five_read, seven_read) = (five_hour.is_none(), seven_day.is_none());
     add(
         LimitKind::FiveHour,
-        "5時間の上限".into(),
+        i18n::text("usage-five-hour-limit").into(),
         None,
         five_hour.or_else(|| usage.and_then(|u| u.five_hour.clone())),
         five_read,
     );
     add(
         LimitKind::SevenDay,
-        "週の上限（すべてのモデル）".into(),
+        i18n::text("usage-week-limit-all").into(),
         None,
         seven_day.or_else(|| usage.and_then(|u| u.seven_day.clone())),
         seven_read,
     );
     add(
         LimitKind::SevenDaySonnet,
-        "週の上限（Sonnet）".into(),
+        i18n::text_with("usage-week-limit-of", [("name", "Sonnet".into())]),
         None,
         usage.and_then(|u| u.seven_day_sonnet.clone()),
         true,
@@ -230,7 +236,7 @@ pub fn limits_view(read: Option<&PlanUsage>, reported: Option<&PlanLimits>) -> O
     for m in usage.map_or(&[][..], |u| u.models.as_slice()) {
         add(
             LimitKind::Model,
-            format!("週の上限（{}）", m.name),
+            i18n::text_with("usage-week-limit-of", [("name", m.name.as_str().into())]),
             Some(m.name.as_str()),
             Some(PlanUsageWindow {
                 percent: m.percent,
@@ -281,10 +287,10 @@ pub fn account_usage_line(known: Option<&MachineUsage>, agent: &str, now: f64) -
     };
     let rows: Vec<_> = rows.iter().filter(|r| r.resets_at.is_none_or(|at| at > now)).collect();
     (!rows.is_empty()).then(|| {
-        rows.iter()
-            .map(|r| format!("{} {}%", r.short_label(false), clamp_percent(r.percent)))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        i18n::in_a_row(rows.iter().map(|r| {
+            let percent = format!("{}%", clamp_percent(r.percent));
+            format!("{} {}", r.short_label(false), i18n::apart(&percent))
+        }))
     })
 }
 
@@ -303,17 +309,18 @@ pub fn antigravity_rows(usage: Option<&AntigravityUsage>, model: Option<&str>) -
         .into_iter()
         .flat_map(|g| {
             [
-                (LimitKind::FiveHour, "5時間の上限", &g.five_hour),
-                (LimitKind::SevenDay, "週の上限", &g.weekly),
+                (LimitKind::FiveHour, "usage-five-hour-limit-of", &g.five_hour),
+                (LimitKind::SevenDay, "usage-week-limit-of", &g.weekly),
             ]
             .into_iter()
             .filter_map(|(kind, label, w)| {
                 let w = w.as_ref()?;
                 Some(LimitRow {
                     kind,
-                    label: format!("{label}（{}）", g.name),
+                    label: i18n::text_with(label, [("name", g.name.as_str().into())]),
                     model: None,
                     span: None,
+                    weekly: kind == LimitKind::SevenDay,
                     group: named.then(|| g.name.clone()),
                     percent: w.percent,
                     resets_at: w.resets_at,
@@ -340,9 +347,12 @@ pub fn antigravity_usage_lines(known: Option<&MachineUsage>, now: f64) -> Vec<St
             };
             let parts: Vec<_> = antigravity_rows(Some(&one), None)
                 .iter()
-                .filter_map(|r| Some(format!("{} {}%", r.short_label(false), r.shown_percent(now)?)))
+                .filter_map(|r| {
+                    let percent = format!("{}%", r.shown_percent(now)?);
+                    Some(format!("{} {}", r.short_label(false), i18n::apart(&percent)))
+                })
                 .collect();
-            (!parts.is_empty()).then(|| format!("{} {}", g.name, parts.join(" · ")))
+            (!parts.is_empty()).then(|| format!("{} {}", i18n::starting(&g.name), i18n::in_a_row(parts)))
         })
         .collect()
 }
@@ -357,14 +367,30 @@ pub fn agy_model_name<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) ->
     Some(listed.map_or(id, |m| m.name.as_str()))
 }
 
+/// The minutes of a week.
+const WEEK: u64 = 10_080;
+
 /// A window's length in the footer's words: "5時間", "週", "30日".
 pub fn span_name(minutes: f64) -> String {
     let minutes = minutes.round() as u64;
     match minutes {
-        10_080 => "週".into(),
-        m if m > 0 && m % 1440 == 0 => format!("{}日", m / 1440),
-        m if m > 0 && m % 60 == 0 => format!("{}時間", m / 60),
-        m => format!("{m}分"),
+        WEEK => i18n::text("usage-week").into(),
+        m if m > 0 && m % 1440 == 0 => i18n::text_with("usage-span-days", [("count", plain(m / 1440))]),
+        m if m > 0 && m % 60 == 0 => i18n::text_with("usage-span-hours", [("count", plain(m / 60))]),
+        m => i18n::text_with("usage-span-minutes", [("count", plain(m))]),
+    }
+}
+
+/// What the limit of a window of `minutes` is called, of `name` (a model, or a group of them) where it is of that alone:
+/// 「週の上限」, 「週の上限（Fable）」.
+pub fn window_limit_name(minutes: f64, name: Option<&str>) -> String {
+    let week = minutes.round() as u64 == WEEK;
+    let span = || ("span", span_name(minutes).into());
+    match name {
+        None if week => i18n::text("usage-week-limit").into(),
+        None => i18n::text_with("usage-span-limit", [span()]),
+        Some(name) if week => i18n::text_with("usage-week-limit-of", [("name", name.into())]),
+        Some(name) => i18n::text_with("usage-span-limit-of", [span(), ("name", name.into())]),
     }
 }
 
@@ -379,17 +405,21 @@ pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
         .flatten()
         .map(|w| {
             let span = w.minutes.map(span_name);
+            let weekly = w.minutes.is_some_and(|minutes| minutes.round() as u64 == WEEK);
             LimitRow {
                 kind: if w.minutes == Some(300.) {
                     LimitKind::FiveHour
                 } else {
                     LimitKind::Window
                 },
-                label: span
-                    .as_ref()
-                    .map_or_else(|| "使用量の上限".into(), |s| format!("{s}の上限")),
+                label: match &span {
+                    None => i18n::text("usage-plan-limit").into(),
+                    Some(_) if weekly => i18n::text("usage-week-limit").into(),
+                    Some(span) => i18n::text_with("usage-span-limit", [("span", span.as_str().into())]),
+                },
                 model: None,
                 span,
+                weekly,
                 group: None,
                 percent: w.percent,
                 resets_at: w.resets_at,
@@ -449,28 +479,24 @@ pub fn relative_time(at: f64, now: f64) -> String {
 /// [`relative_time`] with the days of the calendar `offset` seconds east of UTC.
 pub fn relative_time_in(at: f64, now: f64, offset: i64) -> String {
     let ago = now - at;
-    let (count, unit) = match ago.abs() {
-        a if a < 45_000. => return "たった今".into(),
-        a if a < HOUR_MS => (half_up(ago / MINUTE_MS), "分"),
-        a if a < DAY_MS => (half_up(ago / HOUR_MS), "時間"),
+    let (count, [past, future]) = match ago.abs() {
+        a if a < 45_000. => return i18n::text("time-just-now").into(),
+        a if a < HOUR_MS => (half_up(ago / MINUTE_MS), ["time-minutes-ago", "time-minutes-later"]),
+        a if a < DAY_MS => (half_up(ago / HOUR_MS), ["time-hours-ago", "time-hours-later"]),
         _ => {
             let days = day_number(now, offset) - day_number(at, offset);
             match days {
-                0 => return "今日".into(),
-                1 => return "昨日".into(),
-                2 => return "一昨日".into(),
-                -1 => return "明日".into(),
-                -2 => return "明後日".into(),
-                _ => (days, "日"),
+                0 => return i18n::text("time-today").into(),
+                1 => return i18n::text("time-yesterday").into(),
+                2 => return i18n::text("time-two-days-ago").into(),
+                -1 => return i18n::text("time-tomorrow").into(),
+                -2 => return i18n::text("time-in-two-days").into(),
+                _ => (days, ["time-days-ago", "time-days-later"]),
             }
         }
     };
-    // `Intl.RelativeTimeFormat("ja")`: a space between the count and its unit.
-    if count >= 0 {
-        format!("{count} {unit}前")
-    } else {
-        format!("{} {unit}後", -count)
-    }
+    let id = if count >= 0 { past } else { future };
+    i18n::text_with(id, [("count", plain(count.abs()))])
 }
 
 const MINUTE_MS: f64 = 60_000.;
@@ -525,17 +551,17 @@ pub fn relative_time_changes_in(at: f64, now: f64, offset: i64) -> f64 {
 pub fn elapsed_time(since: f64, now: f64) -> String {
     let seconds = ((now - since) / 1000.).max(0.).floor() as u64;
     if seconds < 60 {
-        return format!("{seconds}秒");
+        return i18n::text_with("time-seconds", [("count", plain(seconds))]);
     }
     let minutes = seconds / 60;
     if minutes < 60 {
-        return format!("{minutes}分");
+        return i18n::text_with("time-minutes", [("count", plain(minutes))]);
     }
     let hours = minutes / 60;
     match (hours, minutes % 60) {
-        (24.., _) => format!("{}日", hours / 24),
-        (_, 0) => format!("{hours}時間"),
-        (_, m) => format!("{hours}時間{m}分"),
+        (24.., _) => i18n::text_with("time-days", [("count", plain(hours / 24))]),
+        (_, 0) => i18n::text_with("time-hours", [("count", plain(hours))]),
+        (_, m) => i18n::text_with("time-hours-minutes", [("hours", plain(hours)), ("minutes", plain(m))]),
     }
 }
 
@@ -552,11 +578,13 @@ pub fn elapsed_time_changes(since: f64, now: f64) -> f64 {
 
 /// What the 端末 screen says while gasho-hub cannot write to its database (hub.db): since when, what is lost, what to check.
 pub fn db_write_warning(failure: &DbWriteFailure, now: f64) -> String {
-    format!(
-        "データベース（hub.db）に書き込めていません（{}前から。最後の失敗は{}）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。{}",
-        elapsed_time(failure.since, now),
-        relative_time(failure.at, now),
-        failure.error
+    i18n::text_with(
+        "usage-db-not-written",
+        [
+            ("since", elapsed_time(failure.since, now).into()),
+            ("last", relative_time(failure.at, now).into()),
+            ("error", failure.error.as_str().into()),
+        ],
     )
 }
 
@@ -573,17 +601,22 @@ pub fn reset_label(resets_at: f64, now: f64) -> String {
 /// [`reset_label`] in the time `offset` seconds east of UTC.
 pub fn reset_label_in(resets_at: f64, now: f64, offset: i64) -> String {
     if resets_at <= now {
-        return "リセット済み".into();
+        return i18n::text("usage-reset-done").into();
     }
-    let (day, minute) = local_minute(to_minute(resets_at), offset);
+    let (day, minute) = day_and_minute(to_minute(resets_at), offset);
     let time = format!("{}:{:02}", minute / 60, minute % 60);
-    if day == local_minute(now, offset).0 {
-        return format!("{time} にリセット");
+    if day == day_and_minute(now, offset).0 {
+        return i18n::text_with("usage-reset-at", [("time", time.into())]);
     }
-    let (_, month, date) = crate::dashboard::civil_from_days(day);
-    // 1970-01-01 was a Thursday.
-    let weekday = ["日", "月", "火", "水", "木", "金", "土"][(day + 4).rem_euclid(7) as usize];
-    format!("{month}月{date}日（{weekday}）{time} にリセット")
+    let (_, month, date) = civil_from_days(day);
+    i18n::text_with(
+        "usage-reset-on",
+        [
+            ("date", dates::month_day(month, date).into()),
+            ("weekday", dates::weekday(weekday(day)).into()),
+            ("time", time.into()),
+        ],
+    )
 }
 
 /// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2h00m 後"),
@@ -601,26 +634,23 @@ pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
 pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) -> String {
     if kind == LimitKind::FiveHour {
         let minutes = ((resets_at - now) / MINUTE_MS).round().max(0.) as i64;
-        return format!("{}h{:02}m 後", minutes / 60, minutes % 60);
+        let time = format!("{}h{:02}m", minutes / 60, minutes % 60);
+        return i18n::text_with("usage-reset-in", [("time", time.into())]);
     }
-    let (day, minute) = local_minute(to_minute(resets_at), offset);
-    if day == local_minute(now, offset).0 {
-        return format!("{}:{:02} まで", minute / 60, minute % 60);
-    }
-    let (_, month, date) = crate::dashboard::civil_from_days(day);
-    format!("{month}/{date} まで")
+    let (day, minute) = day_and_minute(to_minute(resets_at), offset);
+    let until = if day == day_and_minute(now, offset).0 {
+        format!("{}:{:02}", minute / 60, minute % 60)
+    } else {
+        let (_, month, date) = civil_from_days(day);
+        i18n::dates::month_day_in_figures(month, &date.to_string())
+    };
+    i18n::text_with("usage-reset-until", [("time", until.into())])
 }
 
 /// A reset time to the nearest minute (gasho-web's `toMinute`): Claude.ai gives one limit 13:59:59.7 and the next
 /// 14:00:00, which are the same.
 fn to_minute(at: f64) -> f64 {
     (at / MINUTE_MS).round() * MINUTE_MS
-}
-
-/// The day (since 1970-01-01) and the minute of it of `at`, `offset` seconds east of UTC.
-fn local_minute(at: f64, offset: i64) -> (i64, i64) {
-    let minutes = (at / MINUTE_MS).floor() as i64 + offset.div_euclid(60);
-    (minutes.div_euclid(1440), minutes.rem_euclid(1440))
 }
 
 /// An ISO 8601 time in UTC or with an offset ("2026-01-02T03:04:05.678Z"), as ms since the epoch.
@@ -647,14 +677,7 @@ pub fn parse_iso(ts: &str) -> Option<f64> {
             sign * (oh.parse::<i64>().ok()? * 60 + om)
         }
     };
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let y = if mo <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (mo + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
+    let days = days_from_civil(y, mo, d);
     let minutes = days * 1440 + h * 60 + mi - offset_minutes;
     Some(minutes as f64 * 60_000. + s * 1000.)
 }
@@ -664,18 +687,9 @@ pub fn parse_iso(ts: &str) -> Option<f64> {
 pub fn iso_time(at: f64) -> String {
     let ms = at.floor() as i64;
     let (days, ms) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    // The civil date of the days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
     format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        iso_date(days),
         ms / 3_600_000,
         ms / 60_000 % 60,
         ms / 1000 % 60,

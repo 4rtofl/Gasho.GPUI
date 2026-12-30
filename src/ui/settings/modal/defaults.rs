@@ -6,10 +6,12 @@
 //! and effort level. What was not picked is shown as nothing picked, and is not offered: picked once, it is not put back
 //! to the working server's own from here.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use egpui::TabItem;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{AgentDefault, AgentDefaultField, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString, div, prelude::*, px};
 
@@ -21,22 +23,11 @@ use super::model_picker::{self, Offers};
 use crate::ui::Root;
 use crate::ui::gauge::Pick;
 use crate::ui::info_tip::info_tip;
+use crate::ui::reading;
 use crate::ui::session_tabs::mark_of;
 use crate::ui::tab_stops::focusable;
 use crate::ui::tabs::tab_bar;
 use crate::ui::theme::{AMBER_400, MUTED_FG, RADIUS_XL, TwText, rgb};
-
-/// What is said of the default agent.
-const DEFAULT_AGENT: &str = concat!(
-    "「＋」で起動するエージェントです。選んだエージェントを使えない working server では、Claude Code を起動します。",
-    "どの端末でも同じです。"
-);
-/// What is said of Claude Code's model and effort level, which Gasho says apart ([`super::super::claude_cards`]).
-const CLAUDE_CODE: &str = concat!(
-    "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。",
-    "モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。",
-    "起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。どの端末でも同じです。"
-);
 
 /// The agent new sessions start with, where there is one to pick, and what each agent's do.
 pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -89,9 +80,9 @@ fn default_agent_section(page: &Page, cx: &Context<Root>) -> Option<Div> {
             .child(title(
                 "agent",
                 None,
-                "既定のエージェント",
+                i18n::text("settings-defaults-agent"),
                 None,
-                DEFAULT_AGENT.into(),
+                i18n::text("settings-defaults-agent-description").into(),
                 page,
                 cx,
             ))
@@ -123,7 +114,13 @@ impl<'a> Defaults<'a> {
         let models = Offers::of(CLAUDE, live);
         let missing = (model_picker::saved(CLAUDE, live).filter(|saved| !models.has(saved))).map(|saved| {
             let card = missing_model_card(saved);
-            format!("{} は、{}。", card.name, card.description.unwrap_or_default())
+            i18n::text_with(
+                "settings-defaults-model-missing",
+                [
+                    ("model", card.name.to_string().into()),
+                    ("why", card.description.unwrap_or_default().to_string().into()),
+                ],
+            )
         });
         let has_pro = (machines.iter()).any(|m| m.claude_subscription_type.as_deref() == Some("pro"));
         // Claude Code's list says what each account can use.
@@ -136,13 +133,7 @@ impl<'a> Defaults<'a> {
             efforts: EFFORTS.iter().map(|(id, ..)| *id).collect(),
             effort,
             effort_change: &page.settings.effort,
-            of_model: (has_pro && !listed).then(|| {
-                concat!(
-                    "Pro プランの working server では Fable を使えません。",
-                    "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
-                )
-                .into()
-            }),
+            of_model: (has_pro && !listed).then(|| i18n::text("settings-no-fable-on-pro").into()),
             of_effort: None,
             problems: missing.into_iter().collect(),
         }
@@ -167,7 +158,6 @@ impl<'a> Defaults<'a> {
             QWEN => &page.settings.qwen,
             _ => &page.settings.antigravity,
         };
-        let name = agent_name(agent);
         Self {
             agent,
             models: Offers::of(agent, live),
@@ -177,11 +167,11 @@ impl<'a> Defaults<'a> {
             effort_change: change,
             of_model: models
                 .is_empty()
-                .then(|| format!("{name} のセッションを開くと、{name} のモデルの一覧から選べます。").into()),
+                .then(|| i18n::text_with("settings-no-models-yet", [("agent", agent_name(agent).into())]).into()),
             // One saved for it is among the problems.
             of_effort: none
                 .filter(|_| effort.is_none())
-                .map(|m| format!("{} には Effort がありません。", m.name).into()),
+                .map(|m| i18n::text_with("settings-model-without-effort", [("model", m.name.as_str().into())]).into()),
             problems: agent_default_problems(agent, &models, saved),
         }
     }
@@ -190,7 +180,7 @@ impl<'a> Defaults<'a> {
 fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
     let Defaults { agent, .. } = defaults;
     let says = if agent == CLAUDE {
-        CLAUDE_CODE.into()
+        i18n::text("settings-defaults-claude-description").into()
     } else {
         agent_says(agent)
     };
@@ -226,20 +216,20 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
         .child(title(
             agent,
             mark_of(agent, 16.),
-            agent_name(agent),
+            agent_name(agent).into(),
             badge,
             says,
             page,
             cx,
         ))
         .child(row(
-            "モデル",
+            i18n::text("common-model"),
             page,
             model_picker::button(agent, &defaults.models, pending, page, cx),
         ))
         .children(defaults.of_model.map(note))
         .children(failed("model", defaults.model))
-        .children(effort.map(|effort| row("Effort", page, effort)))
+        .children(effort.map(|effort| row("Effort".into(), page, effort)))
         .children(of_effort)
         .children(defaults.problems.into_iter().enumerate().map(|(i, problem)| {
             div()
@@ -255,7 +245,7 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
 fn title(
     key: &str,
     mark: Option<Div>,
-    name: &'static str,
+    name: Cow<'static, str>,
     badge: Option<Div>,
     says: SharedString,
     page: &Page,
@@ -268,11 +258,16 @@ fn title(
         .gap(px(6.))
         .font_weight(FontWeight::MEDIUM)
         .children(mark.map(|mark| mark.mr(px(2.))))
-        .child(div().min_w_0().debug_selector(move || selector.clone()).child(name))
+        .child(
+            div()
+                .min_w_0()
+                .debug_selector(move || selector.clone())
+                .child(name.clone()),
+        )
         .children(badge)
         .child(info_tip(
             format!("defaults-{key}"),
-            name,
+            &name,
             says,
             &page.settings.stops,
             cx,
@@ -280,7 +275,7 @@ fn title(
 }
 
 /// What is picked with `control`, its `name` beside it, or over it on a narrow page.
-fn row(name: &'static str, page: &Page, control: impl IntoElement) -> Div {
+fn row(name: Cow<'static, str>, page: &Page, control: impl IntoElement) -> Div {
     let control = div().min_w_0().flex().flex_col().child(control);
     div()
         .flex()
@@ -306,7 +301,7 @@ fn efforts(
     let ids: Vec<String> = levels.iter().map(|&id| id.to_owned()).collect();
     let tabs = (levels.iter().enumerate())
         .map(|(i, &id)| {
-            let name = agent_effort_name(id).to_owned();
+            let name = agent_effort_name(id).into_owned();
             tab(i, format!("{agent}-effort-tab-{id}"), div().child(name))
         })
         .collect();
@@ -365,7 +360,7 @@ impl Radios {
             .rounded(px(RADIUS_XL))
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 // The tabs take ← → Home End of the one picked themselves.
-                let to = match (event.keystroke.key.as_str(), at) {
+                let to = match (reading::along(&event.keystroke.key), at) {
                     _ if event.keystroke.modifiers.modified() => return,
                     ("down", Some(at)) => (at + 1) % count,
                     ("up", Some(at)) => (at + count - 1) % count,
@@ -378,7 +373,7 @@ impl Radios {
                     pick(&to, window, cx);
                 }
             })
-            .child(bar);
+            .child(reading::keys_along(bar));
         let bar = stop.drawn(bar);
         if at.is_some() {
             bar.into_any_element()

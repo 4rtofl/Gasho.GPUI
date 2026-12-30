@@ -6,6 +6,7 @@
 
 use crate::ui::theme::{AMBER_400, EMERALD_TEXT, HIGHLIGHT, alpha, rgb};
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -21,13 +22,13 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, RESULT_LOST, TranscriptEntry, WorktreeHeading, agent_name,
+    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name, result_lost,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, Empty, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 
 use super::anim::{HoverColors, HoverColorsExt, PressExt, TransitionExt, motion_reduced};
@@ -40,19 +41,20 @@ use super::fonts::mono_text;
 use super::gauge::{GaugeStep, Pick};
 use super::icons::icon;
 use super::info_tip::info_tip;
-use super::input::TextInput;
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::range::{OnChange, range};
+use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{
-    Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial, window_controls,
-};
+use super::{Detail, Link, Live, Root, Screen, headings, trial, window_controls};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
+#[cfg(feature = "canary")]
+pub(super) mod island;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
@@ -67,8 +69,12 @@ pub(super) mod orchestration;
 mod orchestration_tests;
 #[cfg(feature = "canary")]
 pub(super) mod themes;
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 pub(super) use nav::Category;
+pub(super) use view::{SettingsField, SettingsFields, SettingsView};
 
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
@@ -101,25 +107,23 @@ enum Section {
 }
 
 impl Section {
-    /// Its icon and title.
+    /// Its icon and title: none for the agents' defaults, whose cards say their own ([`default_agent_switch`],
+    /// [`claude_cards`], [`agent_cards`]).
     fn heading(self) -> (Option<&'static str>, SharedString) {
         let (glyph, title) = match self {
-            Self::Text => return (Some("type"), i18n::text("settings-text-size").into()),
-            Self::Agent => return (None, "既定のエージェント".into()),
-            Self::Model => ("cpu", "Claude Code の既定のモデル"),
-            Self::Effort => ("gauge", "Claude Code の既定の Effort"),
-            Self::Codex => ("cpu", "Codex の既定のモデルと Effort"),
-            Self::Antigravity => ("cpu", "Antigravity の既定のモデルと Effort"),
-            Self::Qwen => ("cpu", "Qwen Code の既定のモデルと Effort"),
+            Self::Agent | Self::Model | Self::Effort | Self::Codex | Self::Antigravity | Self::Qwen => {
+                return (None, "".into());
+            }
+            Self::Text => ("type", "settings-text-size"),
             // gasho-web's 「Gasho を開いていないときも」: this app notifies while it runs, as the OS's notifications.
-            Self::Notify => ("bell", "この端末に通知する"),
-            Self::Home => ("home", "ホームに出す通知"),
-            Self::Headings => ("tag", "worktree の見出し"),
-            Self::SidebarItems => ("list", "サイドバーの項目"),
-            Self::CtrlEnterSend => ("keyboard", "Ctrl+Enter で送信する"),
-            Self::Versions => ("info", "バージョン"),
+            Self::Notify => ("bell", "settings-notify"),
+            Self::Home => ("home", "settings-home-notify"),
+            Self::Headings => ("tag", "settings-headings"),
+            Self::SidebarItems => ("list", "settings-items"),
+            Self::CtrlEnterSend => ("keyboard", "settings-ctrl-enter-send"),
+            Self::Versions => ("info", "settings-versions"),
         };
-        (Some(glyph), title.into())
+        (Some(glyph), i18n::text(title).into())
     }
 
     /// What the 「i」 beside its title says, last whether it is of this device alone or the same on every one: nothing of
@@ -127,29 +131,11 @@ impl Section {
     fn says(self) -> Option<SharedString> {
         let says = match self {
             Self::Text => return Some(trial::text_size_says()),
-            Self::Notify => concat!(
-                "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
-                "Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。"
-            ),
-            Self::Home => concat!(
-                "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
-                "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
-            ),
-            Self::Headings => concat!(
-                "サイドバーの worktree の分け方「手で決めた状態」の見出しです。",
-                "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
-                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
-                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
-                "どの端末でも同じです。"
-            ),
-            Self::SidebarItems => concat!(
-                "ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、",
-                "「設定」の上の「その他のツール」から開けます。どの端末でも同じです。"
-            ),
-            Self::CtrlEnterSend => concat!(
-                "オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。",
-                "オフのときは、Enter で送信し、Shift+Enter で改行します。この端末だけの設定です。"
-            ),
+            Self::Notify => "settings-notify-description",
+            Self::Home => "settings-home-notify-description",
+            Self::Headings => "settings-headings-description",
+            Self::SidebarItems => "settings-items-description",
+            Self::CtrlEnterSend => "settings-ctrl-enter-send-description",
             Self::Agent
             | Self::Model
             | Self::Effort
@@ -158,7 +144,7 @@ impl Section {
             | Self::Qwen
             | Self::Versions => return None,
         };
-        Some(says.into())
+        Some(i18n::text(says).into())
     }
 }
 
@@ -229,7 +215,7 @@ impl HeadingChanges {
         drop(self.pending.remove(at));
         if let Some(error) = error {
             self.renamed = None;
-            self.error = Some(format!("保存できませんでした：{error}").into());
+            self.error = Some(i18n::text_with("settings-not-saved", [("error", error.into())]).into());
         }
         true
     }
@@ -243,6 +229,7 @@ impl HeadingChanges {
     }
 }
 
+/// What the settings keep and show ([`SettingsView`]).
 #[derive(Default)]
 pub(super) struct Settings {
     text_error: Option<SharedString>,
@@ -266,13 +253,14 @@ pub(super) struct Settings {
     /// 「オーケストレーション」 and the changes of it (the trial feature orchestration).
     #[cfg(feature = "canary")]
     pub(super) orchestration: orchestration::Orchestration,
-    /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
+    /// The id of the heading whose name is being changed in [`SettingsField::HeadingTitle`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen is.
     pub(super) nav: nav::Nav,
+    /// The list of the models open in 「既定」.
     #[cfg(feature = "canary")]
-    pub(super) modal: modal::Modal,
+    picker: Option<modal::Picker>,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -313,7 +301,7 @@ impl Settings {
     }
 
     /// Whether the section of `plugin` is open, and to be scrolled to.
-    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn plugin_shown(&self, plugin: &str) -> bool {
         self.plugin_open.contains(plugin) && self.to_plugin.borrow().as_deref() == Some(plugin)
     }
@@ -366,7 +354,7 @@ impl Settings {
     }
 
     /// Afresh for another connection, with the plugins' sections open as they are.
-    pub(super) fn reset(&mut self) {
+    fn reset(&mut self) {
         let plugin_open = std::mem::take(&mut self.plugin_open);
         *self = Self {
             plugin_drawn: plugin_open.clone(),
@@ -376,7 +364,8 @@ impl Settings {
     }
 
     fn result(&mut self, id: &str, result: &CommandResult) -> bool {
-        let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or("Gasho サーバーが断りました。"));
+        let unsaid = i18n::text("settings-refused");
+        let refused = (!result.ok).then(|| result.error.as_deref().unwrap_or(&unsaid));
         if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
@@ -388,7 +377,7 @@ impl Settings {
             result
                 .error
                 .clone()
-                .map_or("変えられませんでした。".into(), SharedString::from)
+                .map_or_else(|| i18n::text("common-not-changed").into(), SharedString::from)
         };
         let error = (!result.ok).then(why);
         if self.home_kinds.answered(id, error.clone()) {
@@ -399,11 +388,38 @@ impl Settings {
     }
 
     fn timeout(&mut self, id: &str) -> bool {
-        let error = Some(SharedString::from("応答がありませんでした。"));
-        self.headings.answered(id, Some("答えが来ませんでした。"))
+        let no_reply = i18n::text("common-no-reply");
+        let error = Some(SharedString::from(no_reply.clone()));
+        self.headings.answered(id, Some(&i18n::text("settings-no-answer")))
             || self.home_kinds.answered(id, error.clone())
-            || self.items.answered(id, Some("応答がありませんでした。"))
+            || self.items.answered(id, Some(&no_reply))
+            || self.orchestration_timeout(id)
             || self.finish(id, error).is_some()
+    }
+
+    #[cfg(feature = "canary")]
+    fn orchestration_timeout(&mut self, id: &str) -> bool {
+        self.orchestration.answered(id, Some(&i18n::text("common-no-reply")))
+    }
+
+    #[cfg(not(feature = "canary"))]
+    fn orchestration_timeout(&mut self, _id: &str) -> bool {
+        false
+    }
+
+    /// Before the settings are drawn: what is dragged in them follows the pointer again.
+    fn sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        self.items.sorting_frame(window, cx);
+        #[cfg(feature = "canary")]
+        self.orchestration
+            .sorting_frame(self.stops.focused_id(window), window, cx);
+    }
+
+    /// The settings are not drawn: what was dragged in them is let go where it was.
+    pub(super) fn not_drawn(&mut self) {
+        self.items.sort.cancel();
+        #[cfg(feature = "canary")]
+        self.orchestration.not_drawn();
     }
 
     fn finish(&mut self, id: &str, error: Option<SharedString>) -> Option<PendingChange> {
@@ -433,14 +449,14 @@ impl Settings {
             &mut self.qwen,
         ] {
             if change.pending.take().is_some() {
-                change.error = Some(RESULT_LOST.into());
+                change.error = Some(result_lost().into());
             }
         }
         let headings = &mut self.headings;
         if !headings.pending.is_empty() {
             headings.pending.clear();
             headings.renamed = None;
-            headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
+            headings.error = Some(i18n::text_with("settings-not-saved", [("error", result_lost().into())]).into());
         }
         self.items.connection_lost();
         #[cfg(feature = "canary")]
@@ -449,12 +465,87 @@ impl Settings {
         if !home.pending.is_empty() {
             home.pending.clear();
             home.sent = None;
-            home.error = Some(RESULT_LOST.into());
+            home.error = Some(result_lost().into());
         }
     }
 }
 
 impl Root {
+    /// What the settings keep.
+    pub(super) fn settings_page<'a>(&self, cx: &'a App) -> &'a Settings {
+        &self.settings.read(cx).page
+    }
+
+    /// `change` of what the settings keep, which by itself draws nothing again.
+    pub(super) fn change_settings<T>(&self, cx: &mut App, change: impl FnOnce(&mut Settings) -> T) -> T {
+        self.settings.update(cx, |view, _| change(&mut view.page))
+    }
+
+    /// `change` of what only the settings show: they are drawn again, and not the rest of the window's state.
+    pub(super) fn update_settings<T>(&self, cx: &mut App, change: impl FnOnce(&mut Settings) -> T) -> T {
+        self.settings.update(cx, |view, cx| {
+            cx.notify();
+            change(&mut view.page)
+        })
+    }
+
+    /// The settings afresh for another connection, and closed where they are a dialog.
+    pub(super) fn settings_reset(&mut self, cx: &mut Context<Self>) {
+        self.change_settings(cx, Settings::reset);
+        #[cfg(feature = "canary")]
+        {
+            self.settings_modal = modal::Modal::default();
+        }
+    }
+
+    fn settings_field(&self, field: SettingsField, cx: &App) -> Entity<TextInput> {
+        self.settings.read(cx).fields[field].clone()
+    }
+
+    fn settings_field_focus(&self, field: SettingsField, cx: &App) -> FocusHandle {
+        self.settings.read(cx).fields[field].read(cx).focus_handle(cx)
+    }
+
+    pub(super) fn set_settings_field(&self, field: SettingsField, text: &str, cx: &mut App) {
+        self.settings_field(field, cx)
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// Until a field of the settings is touched, on a device used by touch, the keyboard is not up for it.
+    pub(super) fn settings_untouched(&self, cx: &mut App) {
+        for field in SettingsField::ALL {
+            self.settings_field(field, cx)
+                .update(cx, |input, _| input.set_touched(false));
+        }
+    }
+
+    /// What one of the settings' own fields tells, while it is shown.
+    pub(super) fn settings_field_event(
+        &mut self,
+        field: SettingsField,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_fields(cx).contains(&field) {
+            return;
+        }
+        match (event, field) {
+            (InputEvent::Submit, SettingsField::Query) => self.open_found_setting(cx),
+            (InputEvent::Submit, SettingsField::HeadingNew) => self.add_heading(cx),
+            (InputEvent::Submit, SettingsField::HeadingTitle) => self.submit_heading_title(window, cx),
+            // The sidebar lists what is found too, but where the settings list it themselves.
+            (InputEvent::Edited, SettingsField::Query) if trial::SETTINGS_MODAL || self.sidebar.narrow => {
+                self.update_settings(cx, |_| ());
+            }
+            (InputEvent::Edited, SettingsField::Query) => cx.notify(),
+            (InputEvent::Tab { back }, _) if !self.tab_over_screen(*back, window, cx) => {
+                self.tab_among_controls(*back, window, cx);
+            }
+            _ => {}
+        }
+    }
+
     /// Writes what `update` changes into the saved file: the device's token and the other settings stay as they were.
     pub(super) fn save_config(&self, update: impl FnOnce(&mut config::Config)) -> Result<(), String> {
         let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -470,10 +561,11 @@ impl Root {
             return;
         }
         self.chat_text_size = size;
-        self.settings.text_error = self
+        let error = self
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
             .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.text_error = error);
         cx.notify();
         // The views of the plugins are drawn again only for what is their own.
         cx.refresh_windows();
@@ -484,28 +576,25 @@ impl Root {
             return;
         }
         self.ctrl_enter_send = on;
-        self.settings.ctrl_enter_send_error = self
+        let error = self
             .save_config(|saved| saved.ctrl_enter_send = on)
             .err()
-            .map(|e| format!("送信のしかたを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-ctrl-enter-send-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.ctrl_enter_send_error = error);
         cx.notify();
     }
 
     /// Opens or folds the section of `plugin`'s settings, and keeps which are open for the next run.
     fn toggle_plugin_section(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        let settings = &mut self.settings;
-        if !settings.plugin_open.remove(plugin) {
-            settings.plugin_open.insert(plugin.to_owned());
-            settings.plugin_drawn.insert(plugin.to_owned());
-        }
-        self.keep_open_sections(cx);
-    }
-
-    fn keep_open_sections(&mut self, cx: &mut Context<Self>) {
-        let keys = self.settings.open_keys();
+        let keys = self.update_settings(cx, |settings| {
+            if !settings.plugin_open.remove(plugin) {
+                settings.plugin_open.insert(plugin.to_owned());
+                settings.plugin_drawn.insert(plugin.to_owned());
+            }
+            settings.open_keys()
+        });
         // Where it cannot be written, it is kept for this run only, as gasho-web's is where storage is blocked.
         let _ = self.save_config(|saved| saved.settings_open = keys);
-        cx.notify();
     }
 
     /// Turns this device's notifications on or off with the switch beside their title (gasho-web's `toggle`): on, with
@@ -532,10 +621,11 @@ impl Root {
         }
         change(&mut self.notify);
         let notify = self.notify.clone();
-        self.settings.notify_error = self
+        let error = self
             .save_config(|saved| saved.notify = Some(notify))
             .err()
-            .map(|e| format!("通知の設定を保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-notify-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.notify_error = error);
         cx.notify();
     }
 
@@ -544,13 +634,13 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let (change, message) = match section {
+        let (change, message): (fn(&mut Settings) -> &mut Change, _) = match section {
             Section::Agent => {
                 let Some(agent) = value else {
                     return;
                 };
                 (
-                    &mut self.settings.agent,
+                    |settings| &mut settings.agent,
                     ClientToHub::DefaultAgentSet {
                         request_id: request_id.clone(),
                         agent: agent.to_owned(),
@@ -558,14 +648,14 @@ impl Root {
                 )
             }
             Section::Model => (
-                &mut self.settings.model,
+                |settings| &mut settings.model,
                 ClientToHub::DefaultModelSet {
                     request_id: request_id.clone(),
                     model: value.map(str::to_owned),
                 },
             ),
             Section::Effort => (
-                &mut self.settings.effort,
+                |settings| &mut settings.effort,
                 ClientToHub::DefaultEffortSet {
                     request_id: request_id.clone(),
                     effort: value.map(str::to_owned),
@@ -573,11 +663,13 @@ impl Root {
             ),
             _ => return,
         };
-        send_change(live, change, request_id, &message, false, cx);
+        self.settings.update(cx, |view, cx| {
+            view.send_change(live, change, request_id, &message, false, cx);
+        });
     }
 
     pub(super) fn settings_result(&mut self, id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        if self.settings.result(id, result) {
+        if self.update_settings(cx, |settings| settings.result(id, result)) {
             self.set_agent_default(CODEX, AgentDefaultField::Effort, None, cx);
         }
     }
@@ -604,10 +696,10 @@ impl Root {
             }
             _ => false,
         };
-        let change = match agent {
-            CODEX => &mut self.settings.codex,
-            QWEN => &mut self.settings.qwen,
-            _ => &mut self.settings.antigravity,
+        let change: fn(&mut Settings) -> &mut Change = match agent {
+            CODEX => |settings| &mut settings.codex,
+            QWEN => |settings| &mut settings.qwen,
+            _ => |settings| &mut settings.antigravity,
         };
         let message = ClientToHub::AgentDefaultSet {
             request_id: request_id.clone(),
@@ -615,7 +707,9 @@ impl Root {
             field,
             value: value.map(str::to_owned),
         };
-        send_change(live, change, request_id, &message, reset_codex_effort, cx);
+        self.settings.update(cx, |view, cx| {
+            view.send_change(live, change, request_id, &message, reset_codex_effort, cx);
+        });
     }
 
     /// Shows `kind` on the home, or no longer, for every client: shown so at once, and kept so unless gasho-hub refuses
@@ -633,32 +727,24 @@ impl Root {
         else {
             return;
         };
-        let home = &mut self.settings.home_kinds;
-        let kinds = toggled_kinds(home.shown(told), kind, on);
-        let message = ClientToHub::HomeNotificationKindsSet {
-            request_id: request_id.clone(),
-            kinds: kinds.clone(),
-        };
-        home.error = None;
-        match live.send(&message) {
-            Ok(()) => {
-                home.sent = Some((told.to_vec(), kinds));
-                let id = request_id.clone();
-                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-                let timeout = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    this.update(cx, |this, cx| {
-                        if this.settings.timeout(&id) {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                home.pending.push((request_id, timeout));
+        self.settings.update(cx, |view, cx| {
+            let home = &mut view.page.home_kinds;
+            let kinds = toggled_kinds(home.shown(told), kind, on);
+            let message = ClientToHub::HomeNotificationKindsSet {
+                request_id: request_id.clone(),
+                kinds: kinds.clone(),
+            };
+            home.error = None;
+            match live.send(&message) {
+                Ok(()) => {
+                    home.sent = Some((told.to_vec(), kinds));
+                    let timeout = SettingsView::wait(request_id.clone(), cx);
+                    home.pending.push((request_id, timeout));
+                }
+                Err(e) => home.error = Some(e.to_string().into()),
             }
-            Err(e) => home.error = Some(e.to_string().into()),
-        }
-        cx.notify();
+            cx.notify();
+        });
     }
 
     /// Sends a change of the headings, not waiting for the answer to another; whether it was sent.
@@ -668,60 +754,58 @@ impl Root {
             return false;
         };
         let message = message(request_id.clone());
-        let headings = &mut self.settings.headings;
-        headings.error = None;
-        cx.notify();
-        if let Err(e) = live.send(&message) {
-            headings.error = Some(format!("保存できませんでした：{e}").into());
-            return false;
-        }
-        let id = request_id.clone();
-        let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-        let timeout = cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                if this.settings.timeout(&id) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
-        headings.pending.push((request_id, timeout));
-        true
+        self.settings.update(cx, |view, cx| {
+            let headings = &mut view.page.headings;
+            headings.error = None;
+            cx.notify();
+            if let Err(e) = live.send(&message) {
+                headings.error = Some(i18n::text_with("settings-not-saved", [("error", e.to_string().into())]).into());
+                return false;
+            }
+            let timeout = SettingsView::wait(request_id.clone(), cx);
+            headings.pending.push((request_id, timeout));
+            true
+        })
     }
 
     fn heading_title_fits(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         if title.encode_utf16().count() > MAX_HEADING_TITLE {
-            self.settings.headings.error = Some(format!("見出しの名前は {MAX_HEADING_TITLE} 文字までです。").into());
-            cx.notify();
+            let max = i18n::plain(MAX_HEADING_TITLE);
+            let error = i18n::text_with("settings-headings-too-long", [("max", max)]).into();
+            self.update_settings(cx, |settings| settings.headings.error = Some(error));
             return false;
         }
         true
     }
 
+    /// What is typed in the field `field` of a heading's name: none while the IME is converting it.
+    fn heading_typed(&self, field: SettingsField, cx: &App) -> Option<String> {
+        let input = self.settings.read(cx).fields[field].read(cx);
+        (!input.is_composing()).then(|| trim_heading_title(input.text()).to_owned())
+    }
+
     pub(super) fn add_heading(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[HEADING_NEW], cx) {
+        let Some(title) = self.heading_typed(SettingsField::HeadingNew, cx) else {
             return;
-        }
-        let title = trim_heading_title(self.inputs[HEADING_NEW].read(cx).text()).to_owned();
+        };
         if title.is_empty() || !self.heading_title_fits(&title, cx) {
             return;
         }
         if self.send_heading(|request_id| ClientToHub::HeadingAdd { request_id, title }, cx) {
-            self.set_value(HEADING_NEW, "", cx);
+            self.set_settings_field(SettingsField::HeadingNew, "", cx);
         }
     }
 
     /// Puts the field of a heading's name in its place, with its name in it, to be written over (gasho-web's name is
     /// a field from the first). What was typed in another's is kept first, as leaving that field keeps it.
     fn start_heading_rename(&mut self, id: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.renaming.as_deref() == Some(id) {
+        if self.settings_page(cx).renaming.as_deref() == Some(id) {
             return;
         }
         self.save_heading_title(cx);
-        self.settings.renaming = Some(id.to_owned());
-        self.set_value(HEADING_TITLE, title, cx);
-        window.focus(&self.focus(HEADING_TITLE, cx), cx);
+        self.change_settings(cx, |settings| settings.renaming = Some(id.to_owned()));
+        self.set_settings_field(SettingsField::HeadingTitle, title, cx);
+        window.focus(&self.settings_field_focus(SettingsField::HeadingTitle, cx), cx);
         cx.notify();
     }
 
@@ -731,47 +815,56 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        let settings = self.settings_page(cx);
         let there = |h: &&WorktreeHeading| {
-            let stop = self.settings.stops.get(heading_name_stop(&h.id), cx);
+            let stop = settings.stops.get(heading_name_stop(&h.id), cx);
             stop.is_focused(window)
         };
         let heading = headings(live).and_then(|hs| hs.iter().find(there));
-        let Some((id, title)) = heading.map(|h| (h.id.clone(), self.settings.headings.title(h).to_owned())) else {
+        let Some((id, title)) = heading.map(|h| (h.id.clone(), settings.headings.title(h).to_owned())) else {
             return;
         };
         self.start_heading_rename(&id, &title, window, cx);
-        self.inputs[HEADING_TITLE].update(cx, |field, cx| field.select_all(cx));
+        self.settings_field(SettingsField::HeadingTitle, cx)
+            .update(cx, |field, cx| field.select_all(cx));
+    }
+
+    /// The heading being renamed: its id, its name on gasho-hub, and the one it shows. None where it is gone.
+    fn heading_renamed(&self, cx: &App) -> Option<(String, String, String)> {
+        let Screen::Connected(live) = &self.screen else {
+            return None;
+        };
+        let settings = self.settings_page(cx);
+        let id = settings.renaming.as_ref()?;
+        let heading = headings(live)?.iter().find(|h| h.id == *id)?;
+        let shown = settings.headings.title(heading).to_owned();
+        Some((id.clone(), heading.title.clone(), shown))
     }
 
     /// Esc in the field of a heading's name: back to the name it has (gasho-web's `setDraft(heading.title)`).
     pub(super) fn revert_heading_title(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
-            return;
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let Some(title) = headings(live)
-            .and_then(|hs| hs.iter().find(|h| h.id == id))
-            .map(|h| self.settings.headings.title(h).to_owned())
-        else {
-            return self.cancel_heading_rename(cx);
-        };
-        self.set_value(HEADING_TITLE, &title, cx);
-        cx.notify();
+        match self.heading_renamed(cx) {
+            Some((_, _, title)) => self.set_settings_field(SettingsField::HeadingTitle, &title, cx),
+            None => self.cancel_heading_rename(cx),
+        }
     }
 
     /// Esc in a field of the settings: a heading's name is what it was again, and gasho-web's search box is cleared, or
     /// left once it is empty, the window's keys coming here. Whether one of them has the focus.
     pub(super) fn escape_settings_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) {
+        let focused = |field| self.settings_field_focus(field, cx).is_focused(window);
+        if self.settings_page(cx).renaming.is_some() && focused(SettingsField::HeadingTitle) {
             self.revert_heading_title(cx);
-        } else if !self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+        } else if !focused(SettingsField::Query) {
             return false;
-        } else if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+        } else if self.settings.read(cx).fields[SettingsField::Query]
+            .read(cx)
+            .text()
+            .is_empty()
+        {
             window.focus(&self.focus, cx);
         } else {
-            self.set_value(SETTINGS_QUERY, "", cx);
+            self.set_settings_field(SettingsField::Query, "", cx);
             cx.notify();
         }
         true
@@ -779,40 +872,34 @@ impl Root {
 
     /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
     pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
+        let Some(id) = self.settings_page(cx).renaming.clone() else {
             return;
         };
         self.save_heading_title(cx);
-        if self.settings.renaming.is_none() {
-            window.focus(&self.settings.stops.get(heading_name_stop(&id), cx), cx);
+        let settings = self.settings_page(cx);
+        if settings.renaming.is_none() {
+            let name = settings.stops.get(heading_name_stop(&id), cx);
+            window.focus(&name, cx);
         }
     }
 
     pub(super) fn cancel_heading_rename(&mut self, cx: &mut Context<Self>) {
-        self.settings.renaming = None;
+        self.change_settings(cx, |settings| settings.renaming = None);
+        // The field may have the keys, which come back to the window as it is drawn.
         cx.notify();
     }
 
     /// Renames the heading being renamed as typed; an empty name, or the same one, changes nothing.
     pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.settings.renaming.clone() else {
-            return;
-        };
-        if self.composing(&[HEADING_TITLE], cx) {
+        if self.settings_page(cx).renaming.is_none() {
             return;
         }
-        let current = match &self.screen {
-            Screen::Connected(live) => headings(live).and_then(|hs| {
-                hs.iter()
-                    .find(|h| h.id == id)
-                    .map(|h| (h.title.clone(), self.settings.headings.title(h).to_owned()))
-            }),
-            _ => None,
+        let Some(title) = self.heading_typed(SettingsField::HeadingTitle, cx) else {
+            return;
         };
-        let Some((told, current)) = current else {
+        let Some((id, told, current)) = self.heading_renamed(cx) else {
             return self.cancel_heading_rename(cx);
         };
-        let title = trim_heading_title(self.inputs[HEADING_TITLE].read(cx).text()).to_owned();
         // A heading has a name: an empty one is not kept.
         if title.is_empty() || title == current {
             return self.cancel_heading_rename(cx);
@@ -822,7 +909,7 @@ impl Root {
         }
         let renamed = (id.clone(), told, title.clone());
         if self.send_heading(|request_id| ClientToHub::HeadingRename { request_id, id, title }, cx) {
-            self.settings.headings.renamed = Some(renamed);
+            self.change_settings(cx, |settings| settings.headings.renamed = Some(renamed));
         }
         self.cancel_heading_rename(cx);
     }
@@ -833,8 +920,8 @@ impl Root {
     }
 
     fn remove_heading(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.settings.renaming.as_deref() == Some(id) {
-            self.settings.renaming = None;
+        if self.settings_page(cx).renaming.as_deref() == Some(id) {
+            self.cancel_heading_rename(cx);
         }
         let id = id.to_owned();
         self.send_heading(|request_id| ClientToHub::HeadingRemove { request_id, id }, cx);
@@ -842,59 +929,25 @@ impl Root {
 
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
     pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
-        self.devices.show_updates();
+        self.devices.read(cx).page.show_updates();
         self.go(super::Route::Devices, cx);
     }
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let timer = cx.background_executor().timer(Duration::from_secs(2));
-        self.settings.copied = Some(cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                this.settings.copied = None;
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-}
-
-fn send_change(
-    live: &Live,
-    change: &mut Change,
-    request_id: String,
-    message: &ClientToHub,
-    reset_codex_effort: bool,
-    cx: &mut Context<Root>,
-) {
-    if change.pending.is_some() {
-        return;
-    }
-    change.error = None;
-    match live.send(message) {
-        Ok(()) => {
-            let id = request_id.clone();
-            let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-            let timeout = cx.spawn(async move |this, cx| {
+        self.settings.update(cx, |view, cx| {
+            let timer = cx.background_executor().timer(Duration::from_secs(2));
+            view.page.copied = Some(cx.spawn(async move |this, cx| {
                 timer.await;
                 this.update(cx, |this, cx| {
-                    if this.settings.timeout(&id) {
-                        cx.notify();
-                    }
+                    this.page.copied = None;
+                    cx.notify();
                 })
                 .ok();
-            });
-            change.pending = Some(PendingChange {
-                request_id,
-                reset_codex_effort,
-                _timeout: timeout,
-            });
-        }
-        Err(e) => change.error = Some(e.to_string().into()),
+            }));
+            cx.notify();
+        });
     }
-    cx.notify();
 }
 
 /// What the settings screen is drawn from.
@@ -904,6 +957,9 @@ pub(super) struct Page<'a> {
     pub(super) notify: &'a config::Notify,
     /// 「Ctrl+Enter で送信する」 as chosen.
     pub(super) ctrl_enter_send: bool,
+    /// The header as an island, and whether it is one (header-island).
+    #[cfg(feature = "canary")]
+    pub(super) island: &'a super::session_header::Island,
     /// The theme picked on this device (theme-setting).
     #[cfg(feature = "canary")]
     pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
@@ -911,14 +967,17 @@ pub(super) struct Page<'a> {
     #[cfg(feature = "canary")]
     pub(super) language: &'a language::Picker,
     pub(super) settings: &'a Settings,
-    pub(super) inputs: &'a [Entity<TextInput>],
+    pub(super) fields: &'a SettingsFields,
     /// The window is narrower than [`super::sidebar::NARROW`].
     pub(super) narrow: bool,
     /// The width of the screen beside the sidebar.
     pub(super) width: f32,
     pub(super) plugins: &'a super::plugins::Plugins,
-    /// How the sidebar shows, some of which is set here.
+    /// Where the sidebar is in the window, which how wide the settings' panel is goes by.
+    #[cfg(feature = "canary")]
     pub(super) sidebar: &'a super::SidebarState,
+    /// How the sidebar shows, some of which is set here.
+    pub(super) sidebar_view: &'a super::sidebar::view::SidebarView,
 }
 
 /// The settings, in categories ([`nav`]).
@@ -973,8 +1032,8 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         size,
         notify,
         settings,
-        inputs,
-        sidebar,
+        fields,
+        sidebar_view: sidebar,
         ..
     } = page;
     let wanted = |category| only == category;
@@ -1003,6 +1062,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::Display) {
         shown.extend(trial::theme_card(page, cx));
         shown.extend(trial::language_card(page, cx));
+        shown.extend(trial::island_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()
@@ -1053,15 +1113,15 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             Section::Headings,
             div()
                 .child(if headings.is_empty() {
-                    "なし".to_owned()
+                    i18n::text("common-none").into()
                 } else {
-                    format!("{} 個", headings.len())
+                    i18n::text_with("settings-headings-count", [("count", i18n::plain(headings.len()))])
                 })
                 .into_any_element(),
             None,
             settings,
             cx,
-            || heading_list(headings, inputs, settings, cx),
+            || heading_list(headings, fields, settings, cx),
         ));
     }
     if wanted(Category::Notify) {
@@ -1225,28 +1285,24 @@ fn default_agent_switch(page: &Page, agent: &'static str, cx: &Context<Root>) ->
     let current = default_agent(page.live).0?;
     let settings = page.settings;
     let on = current == agent;
-    let name = agent_name(agent);
     let says = if agent == CLAUDE {
-        "「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。どの端末でも同じです。"
-            .to_owned()
+        i18n::text("settings-default-agent-claude").into()
     } else {
-        format!(
-            "「＋」で {name} を起動します。{name} を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。どの端末でも同じです。"
-        )
+        i18n::text_with("settings-default-agent-other", [("agent", agent_name(agent).into())])
     };
     let enabled = !(agent == CLAUDE && on) && settings.agent.pending.is_none();
     let to = if on { CLAUDE } else { agent };
     let switch = pressable(
         switch(SharedString::from(format!("default-agent-switch-{agent}")), on, enabled)
             .debug_selector(move || format!("default-agent-switch-{agent}"))
-            .tooltip(tooltip::text("既定のエージェントにする")),
+            .tooltip(tooltip::text(i18n::text("settings-default-agent"))),
         &settings.stops.get(format!("default-agent-switch-{agent}"), cx),
         BUTTON_KEYS,
         enabled.then(|| act(cx, move |this, _, cx| this.set_default(Section::Agent, Some(to), cx))),
     );
     Some(card(
         format!("default-agent-{agent}"),
-        "既定のエージェントにする".into(),
+        i18n::text("settings-default-agent").into(),
         Some(says.into()),
         Some(switch),
         notes(error(settings.agent.error.as_ref())),
@@ -1387,12 +1443,12 @@ struct DefaultModelCards {
 /// `missing`): Fable where only the Pro plan is, or a model no working server's list has.
 fn missing_model_card(current: &str) -> ModelCard {
     let (name, why) = match current {
-        "fable" => ("Fable", "Pro プランでは使えません"),
-        _ => (current, "どの working server の一覧にもありません"),
+        "fable" => ("Fable", "settings-model-not-on-pro"),
+        _ => (current, "settings-model-not-anywhere"),
     };
     ModelCard {
         name: name.into(),
-        description: Some(why.into()),
+        description: Some(i18n::text(why).into()),
         disabled: true,
         toggles: false,
     }
@@ -1427,8 +1483,8 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
     for m in top {
         if m.value == "default" {
             list.cards.push(ModelCard {
-                name: "既定".into(),
-                description: Some("working server の Claude Code の設定のまま".into()),
+                name: i18n::text("common-default").into(),
+                description: Some(as_set_in(CLAUDE)),
                 disabled: false,
                 toggles: false,
             });
@@ -1452,7 +1508,7 @@ fn default_model_cards(catalog: &[CatalogModel], current: Option<&str>, open: bo
         list.at = Some(list.cards.len());
     }
     list.cards.push(ModelCard {
-        name: "その他のモデル".into(),
+        name: i18n::text("settings-more-models").into(),
         description: behind.filter(|_| !open).map(|m| card(m).name),
         disabled: false,
         toggles: true,
@@ -1485,8 +1541,7 @@ fn catalog_model_cards(catalog: &[CatalogModel], page: &Page, cx: &Context<Root>
     let pending = settings.model.pending.is_some();
     let listener = cx.listener(move |this, &i: &usize, _, cx| match picks.get(i) {
         Some(CardPick::More) => {
-            this.settings.models_more = !this.settings.models_more;
-            cx.notify();
+            this.update_settings(cx, |settings| settings.models_more = !settings.models_more);
         }
         Some(CardPick::Model(value)) if !pending => this.set_default(Section::Model, value.as_deref(), cx),
         _ => {}
@@ -1505,20 +1560,20 @@ fn alias_model_cards(current: Option<&str>, offers_fable: bool) -> DefaultModelC
         picks: Vec::new(),
         at: None,
     };
-    for (id, name, description) in model::MODELS {
-        if id == "fable" && !offers_fable {
+    for m in model::MODELS {
+        if m.id == "fable" && !offers_fable {
             continue;
         }
-        if id == current {
+        if m.id == current {
             list.at = Some(list.cards.len());
         }
-        let (value, description) = match id {
-            "default" => (None, "working server の Claude Code の設定のまま"),
-            _ => (Some(id.to_owned()), description),
+        let (value, description) = match m.id {
+            "default" => (None, as_set_in(CLAUDE)),
+            _ => (Some(m.id.to_owned()), m.note().into()),
         };
         list.cards.push(ModelCard {
-            name: name.into(),
-            description: Some(description.into()),
+            name: m.name().into(),
+            description: Some(description),
             disabled: false,
             toggles: false,
         });
@@ -1558,15 +1613,8 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     });
     shown.push(card(
         (Section::Model as usize).to_string(),
-        "モデル".into(),
-        Some(
-            concat!(
-                "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。",
-                "起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。",
-                "どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        i18n::text("common-model").into(),
+        Some(i18n::text("settings-claude-model-description").into()),
         None,
         notes(error(settings.model.error.as_ref())),
         Some(
@@ -1580,10 +1628,12 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
                     None => model_cards("claude-model", cards, at, pick, page, cx),
                 })
                 .when(has_pro && catalog.is_none(), |b| {
-                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(concat!(
-                        "Pro プランの working server では Fable を使えません。",
-                        "既定のモデルが Fable でも、Claude Code の既定のモデルで起動します。"
-                    )))
+                    b.child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(i18n::text("settings-no-fable-on-pro")),
+                    )
                 }),
         ),
         settings,
@@ -1591,29 +1641,17 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     ));
     let effort = server.default_effort.as_deref();
     let at = EFFORTS.iter().position(|(id, ..)| Some(*id) == effort);
-    let steps = EFFORTS
-        .iter()
-        .map(|(_, name, description)| GaugeStep {
-            name: (*name).into(),
-            description: (*description).into(),
-        })
-        .collect();
+    let steps = EFFORTS.iter().map(|(id, ..)| effort_step(id)).collect();
     let pick = settings.effort.pending.is_none().then(|| {
         Rc::new(cx.listener(|this, &i: &Option<usize>, _, cx| {
             this.set_default(Section::Effort, i.map(|i| EFFORTS[i].0), cx);
         })) as PickOrOwn
     });
-    let own = "working server の Claude Code の設定（effortLevel）のまま起動します。".into();
+    let own = i18n::text("settings-claude-effort-own").into();
     shown.push(card(
         (Section::Effort as usize).to_string(),
         "Effort".into(),
-        Some(
-            concat!(
-                "新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、",
-                "そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        Some(i18n::text("settings-claude-effort-description").into()),
         None,
         notes(error(settings.effort.error.as_ref())),
         Some(effort_tabs(
@@ -1632,16 +1670,12 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
 
 /// What the 「i」 beside the default model of `agent` (not Claude Code) says of it and of its effort level.
 fn agent_says(agent: &str) -> SharedString {
-    let name = agent_name(agent);
-    let how = if model::adjusts_effort(agent) {
-        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
+    let description = if model::adjusts_effort(agent) {
+        "settings-agent-model-description-near"
     } else {
-        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
+        "settings-agent-model-description"
     };
-    format!(
-        "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
-    )
-    .into()
+    i18n::text_with(description, [("agent", agent_name(agent).into())]).into()
 }
 
 /// An agent's category besides Claude Code's: whether it is the default agent, and the model and effort level its new sessions
@@ -1679,14 +1713,14 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         .chain(models.iter().map(|m| Some(m.id.clone())))
         .collect();
     let cards = std::iter::once(ModelCard {
-        name: "既定".into(),
-        description: Some(format!("working server の {name} の設定のまま")),
+        name: i18n::text("common-default").into(),
+        description: Some(as_set_in(agent)),
         disabled: false,
         toggles: false,
     })
     .chain(unlisted.map(|id| ModelCard {
         name: id.to_owned(),
-        description: Some("一覧にありません".into()),
+        description: Some(i18n::text("settings-model-not-listed").into()),
         disabled: false,
         toggles: false,
     }))
@@ -1706,7 +1740,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
     });
     shown.push(card(
         (section as usize).to_string(),
-        "モデル".into(),
+        i18n::text("common-model").into(),
         Some(agent_says(agent)),
         None,
         notes(error(change.error.as_ref())),
@@ -1717,9 +1751,12 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 .gap_3()
                 .child(model_cards(id, cards, at, pick, page, cx).debug_selector(move || format!("{id}-field")))
                 .when(models.is_empty(), |b| {
-                    b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
-                        "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
-                    )))
+                    b.child(
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child(i18n::text_with("settings-no-models-yet", [("agent", name.into())])),
+                    )
                 }),
         ),
         settings,
@@ -1742,7 +1779,10 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                         .debug_selector(move || format!("{agent}-no-effort"))
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child(format!("{} には Effort がありません。", model.name)),
+                        .child(i18n::text_with(
+                            "settings-model-without-effort",
+                            [("model", model.name.as_str().into())],
+                        )),
                 )
             });
         shown.push(card(
@@ -1972,8 +2012,8 @@ fn heading_name_stop(id: &str) -> String {
 fn heading_button(
     id: impl Into<gpui::ElementId>,
     glyph: &'static str,
-    label: Option<&'static str>,
-    title: Option<&'static str>,
+    label: Option<SharedString>,
+    title: Option<SharedString>,
     secondary: bool,
     act: Option<impl Fn(&mut Window, &mut App) + 'static>,
     stop: String,
@@ -2030,7 +2070,7 @@ fn heading_button(
 }
 
 /// The field of a heading's name, which takes no more than its `maxLength` (gasho-web's `HeadingSettingsSection`).
-pub(super) fn heading_field(placeholder: &'static str, cx: &mut Context<TextInput>) -> TextInput {
+pub(super) fn heading_field(placeholder: impl Into<Placeholder>, cx: &mut Context<TextInput>) -> TextInput {
     TextInput::new(false, "", placeholder, cx)
         .field()
         .tab_stop()
@@ -2071,7 +2111,8 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
             this.start_heading_rename(&id, &title, window, cx);
             if pressed {
                 let at = window.mouse_position();
-                this.inputs[HEADING_TITLE].update(cx, |field, _| field.press_once_drawn(at));
+                let field = this.settings_field(SettingsField::HeadingTitle, cx);
+                field.update(cx, |field, _| field.press_once_drawn(at));
             }
         })),
     )
@@ -2079,15 +2120,10 @@ fn heading_name(heading: &WorktreeHeading, settings: &Settings, cx: &Context<Roo
 
 /// The headings of 「手で決めた状態」, to add, rename, move up and down and remove, as gasho-web's settings have them
 /// (`HeadingSettingsSection`, `components/heading-settings.tsx`).
-fn heading_list(
-    headings: &[WorktreeHeading],
-    inputs: &[Entity<TextInput>],
-    settings: &Settings,
-    cx: &Context<Root>,
-) -> Div {
+fn heading_list(headings: &[WorktreeHeading], fields: &SettingsFields, settings: &Settings, cx: &Context<Root>) -> Div {
     let count = headings.len();
     let typed = {
-        let input = inputs[HEADING_NEW].read(cx);
+        let input = fields[SettingsField::HeadingNew].read(cx);
         !trim_heading_title(input.text()).is_empty() && !input.is_composing()
     };
     let row = |(i, heading): (usize, &WorktreeHeading)| {
@@ -2101,7 +2137,7 @@ fn heading_list(
             .gap(px(6.))
             .child(div().flex_1().min_w_0().map(|b| {
                 if editing {
-                    b.child(inputs[HEADING_TITLE].clone())
+                    b.child(fields[SettingsField::HeadingTitle].clone())
                 } else {
                     b.child(heading_name(heading, settings, cx))
                 }
@@ -2110,7 +2146,7 @@ fn heading_list(
                 ("heading-up", i),
                 "arrow-up",
                 None,
-                Some("上へ"),
+                Some(i18n::text("settings-move-up").into()),
                 false,
                 (i > 0).then(|| act(cx, move |this, _, cx| this.move_heading(&up, -1, cx))),
                 key("up"),
@@ -2121,7 +2157,7 @@ fn heading_list(
                 ("heading-down", i),
                 "arrow-down",
                 None,
-                Some("下へ"),
+                Some(i18n::text("settings-move-down").into()),
                 false,
                 (i + 1 < count).then(|| act(cx, move |this, _, cx| this.move_heading(&down, 1, cx))),
                 key("down"),
@@ -2131,7 +2167,7 @@ fn heading_list(
             .child(heading_button(
                 ("heading-remove", i),
                 "trash-2",
-                Some("消す"),
+                Some(i18n::text("settings-headings-delete").into()),
                 None,
                 false,
                 Some(act(cx, move |this, _, cx| this.remove_heading(&remove, cx))),
@@ -2148,7 +2184,7 @@ fn heading_list(
             div()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child("見出しはありません。どの worktree も「その他」に並びます。")
+                .child(i18n::text("settings-headings-none"))
         } else {
             div()
                 .flex()
@@ -2166,12 +2202,12 @@ fn heading_list(
                         .flex_1()
                         .min_w_0()
                         .debug_selector(|| "heading-new".into())
-                        .child(inputs[HEADING_NEW].clone()),
+                        .child(fields[SettingsField::HeadingNew].clone()),
                 )
                 .child(heading_button(
                     "heading-add",
                     "plus",
-                    Some("見出しを足す"),
+                    Some(i18n::text("settings-headings-add").into()),
                     None,
                     true,
                     typed.then(|| act(cx, |this, _, cx| this.add_heading(cx))),
@@ -2212,7 +2248,7 @@ fn notify_switch(notify: &config::Notify, settings: &Settings, cx: &Context<Root
     pressable(
         switch("notify-enabled", on, true)
             .debug_selector(|| "notify-enabled".into())
-            .tooltip(tooltip::text("この端末に通知する")),
+            .tooltip(tooltip::text(i18n::text("settings-notify"))),
         &settings.stops.get("notify-enabled", cx),
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.switch_notify(!on, cx))),
@@ -2224,7 +2260,7 @@ fn ctrl_enter_send_switch(on: bool, settings: &Settings, cx: &Context<Root>) -> 
     pressable(
         switch("ctrl-enter-send", on, true)
             .debug_selector(|| "ctrl-enter-send".into())
-            .tooltip(tooltip::text("Ctrl+Enter で送信する")),
+            .tooltip(tooltip::text(i18n::text("settings-ctrl-enter-send"))),
         &settings.stops.get("ctrl-enter-send", cx),
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.set_ctrl_enter_send(!on, cx))),
@@ -2238,7 +2274,7 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
         return div()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("オンにすると、通知する種類を選べます。");
+            .child(i18n::text("settings-notify-choose"));
     }
     kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
         let on = notify.kinds.iter().any(|k| k == kind);
@@ -2304,13 +2340,13 @@ fn kind_list(rows: impl Iterator<Item = AnyElement>) -> Div {
 
 /// A kind of notification, its name over its note, as a row that turns it on and off with the switch put at its end
 /// (gasho-web's `<label className="flex cursor-pointer items-center justify-between gap-3 p-3">` around a `Switch`),
-/// which the keys come to. `list` and `index` name it for the tests.
+/// which the keys come to. `label` and `note` are the ids of their texts, and `list` and `index` name it for the tests.
 #[allow(clippy::too_many_arguments)]
 fn kind_row(
     index: usize,
     list: &'static str,
-    label: &'static str,
-    note: &'static str,
+    label: &str,
+    note: &str,
     on: bool,
     enabled: bool,
     settings: &Settings,
@@ -2330,8 +2366,8 @@ fn kind_row(
                 .flex_1()
                 .min_w_0()
                 .debug_selector(move || format!("{list}-{index}"))
-                .child(div().tw_text_sm().child(label))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(note)),
+                .child(div().tw_text_sm().child(i18n::text(label)))
+                .child(div().tw_text_xs().text_color(MUTED_FG()).child(i18n::text(note))),
         )
         .child(switch((list, index), on, enabled).debug_selector(move || format!("{list}-switch-{index}")));
     pressable(
@@ -2354,15 +2390,15 @@ fn toggled_kinds(kinds: &[String], kind: &str, on: bool) -> Vec<String> {
 
 /// The kinds the home shows, as the closed section tells them.
 fn home_kinds_summary(kinds: &[String]) -> String {
-    let shown: Vec<&str> = notify::KINDS
+    let shown: Vec<Cow<str>> = notify::KINDS
         .iter()
         .filter(|(kind, ..)| kinds.iter().any(|k| k == kind))
-        .map(|(_, label, _)| *label)
+        .map(|(_, label, _)| i18n::text(label))
         .collect();
     match shown.len() {
-        0 => "なし".to_owned(),
-        n if n == notify::KINDS.len() => "すべて".to_owned(),
-        _ => shown.join("・"),
+        0 => i18n::text("common-none").into(),
+        n if n == notify::KINDS.len() => i18n::text("common-all").into(),
+        _ => i18n::dotted(shown),
     }
 }
 
@@ -2599,8 +2635,8 @@ fn default_model_name(machines: &[MachineInfo], current: Option<&str>) -> Option
             .filter(|name| !name.is_empty()),
         None => model::MODELS
             .into_iter()
-            .find(|&(id, ..)| id == current && (id != "fable" || offers_fable(machines)))
-            .map(|(_, name, _)| name.to_owned()),
+            .find(|m| m.id == current && (m.id != "fable" || offers_fable(machines)))
+            .map(|m| m.name().into()),
     };
     Some(name.unwrap_or_else(|| current.to_owned()))
 }
@@ -2633,26 +2669,47 @@ fn agent_efforts<'a>(models: &[&'a AgentModel], model: Option<&str>) -> Vec<&'a 
         .collect()
 }
 
-/// The effort levels gasho-web knows beside Claude Code's, with their names and what they do (`OTHER_EFFORTS`,
-/// `components/session-controls.tsx`).
-const OTHER_EFFORTS: [(&str, &str, &str); 3] = [
-    // Qwen Code's none stops its thinking, as Codex's does: not the English "None".
-    ("none", "思考なし", "考えずに答える"),
-    ("minimal", "Minimal", "ほとんど考えずに答える"),
-    ("ultra", "Ultra", "いちばんじっくり考え、作業を自動で分けて進める"),
+/// The effort levels gasho-web knows beside Claude Code's, with their names and the ids of the texts of what they do
+/// (`OTHER_EFFORTS`, `components/session-controls.tsx`).
+const OTHER_EFFORTS: [(&str, &str, &str); 2] = [
+    ("minimal", "Minimal", "settings-effort-minimal-note"),
+    ("ultra", "Ultra", "settings-effort-ultra-note"),
 ];
 
 /// An effort level's name and what it does: as gasho-web names it, or as it is named, saying nothing.
-fn agent_effort(effort: &str) -> (&str, &str) {
+fn agent_effort(effort: &str) -> (Cow<'_, str>, Cow<'static, str>) {
+    // Qwen Code's none stops its thinking, as Codex's does: not the English "None".
+    if effort == "none" {
+        return (
+            i18n::text("settings-effort-none"),
+            i18n::text("settings-effort-none-note"),
+        );
+    }
     EFFORTS
         .iter()
         .chain(&OTHER_EFFORTS)
         .find(|(id, ..)| *id == effort)
-        .map_or((effort, ""), |(_, name, description)| (name, description))
+        .map_or((effort.into(), "".into()), |&(_, name, description)| {
+            (name.into(), i18n::text(description))
+        })
 }
 
-pub(super) fn agent_effort_name(effort: &str) -> &str {
+pub(super) fn agent_effort_name(effort: &str) -> Cow<'_, str> {
     agent_effort(effort).0
+}
+
+/// The effort level `effort` as a tab.
+fn effort_step(effort: &str) -> GaugeStep {
+    let (name, description) = agent_effort(effort);
+    GaugeStep {
+        name: name.into_owned().into(),
+        description: description.into(),
+    }
+}
+
+/// What 「既定」 among the models of `agent` says it does.
+fn as_set_in(agent: &str) -> String {
+    i18n::text_with("settings-model-own", [("agent", agent_name(agent).into())])
 }
 
 /// Why a saved default of `agent` will not be used as it is (gasho-web's `agentDefaultProblems`, `lib/agents.ts`):
@@ -2666,8 +2723,9 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
     let listed = models.iter().find(|m| Some(m.id.as_str()) == saved.model.as_deref());
     let mut problems = Vec::new();
     if let Some(model) = saved.model.as_deref().filter(|_| listed.is_none()) {
-        problems.push(format!(
-            "既定のモデル「{model}」は、どの working server の {name} の一覧にもありません。起動では使わず、{name} の既定のモデルで始めます。"
+        problems.push(i18n::text_with(
+            "settings-default-model-gone",
+            [("model", model.into()), ("agent", name.into())],
         ));
     }
     let Some(effort) = saved
@@ -2680,18 +2738,26 @@ fn agent_default_problems(agent: &str, models: &[&AgentModel], saved: Option<&Ag
     // Antigravity's and Qwen Code's gasho-daemon moves an effort level the model does not have to a near one it has.
     let adjusts = model::adjusts_effort(agent);
     problems.push(match listed {
-        Some(model) if adjusts && model.efforts.is_empty() => format!(
-            "{} には Effort がありません。既定の Effort「{effort}」は使わずに起動します。",
-            model.name
+        Some(model) if adjusts && model.efforts.is_empty() => i18n::text_with(
+            "settings-default-effort-without",
+            [("model", model.name.as_str().into()), ("effort", effort.into())],
         ),
-        Some(model) if adjusts && agent_efforts(models, None).contains(&effort) => format!(
-            "既定の Effort「{effort}」は、{0} にはありません。起動では、{0} の近い Effort に寄せます。",
-            model.name
+        Some(model) if adjusts && agent_efforts(models, None).contains(&effort) => i18n::text_with(
+            "settings-default-effort-near",
+            [("model", model.name.as_str().into()), ("effort", effort.into())],
         ),
-        _ => {
-            let on = listed.map_or_else(|| format!("{name} のどのモデルでも"), |m| format!("{} では", m.name));
-            format!("既定の Effort「{effort}」は、{on}選べません。起動では使わず、{name} の既定の Effort で始めます。")
-        }
+        Some(model) => i18n::text_with(
+            "settings-default-effort-not-on-model",
+            [
+                ("model", model.name.as_str().into()),
+                ("effort", effort.into()),
+                ("agent", name.into()),
+            ],
+        ),
+        None => i18n::text_with(
+            "settings-default-effort-not-on-any",
+            [("effort", effort.into()), ("agent", name.into())],
+        ),
     });
     problems
 }
@@ -2715,7 +2781,7 @@ fn effort_tabs(
         .and_then(|at| steps.get(at))
         .map_or(own, |step| step.description.clone());
     let (count, picked) = (steps.len() + 1, at.map_or(0, |at| at + 1));
-    let tabs = std::iter::once("既定".into())
+    let tabs = std::iter::once(i18n::text("common-default").into())
         .chain(steps.into_iter().map(|step| step.name))
         .collect();
     let pick = pick.map(|pick| {
@@ -2745,7 +2811,13 @@ fn effort_tabs(
                         }
                     }
                 })
-                .child(animated_tabs(id, tabs, Some(picked), pick, Some(focus))),
+                .child(reading::keys_along(animated_tabs(
+                    id,
+                    tabs,
+                    Some(picked),
+                    pick,
+                    Some(focus),
+                ))),
         )
         .child(div().tw_text_xs().text_color(MUTED_FG()).child(description))
 }
@@ -2760,18 +2832,8 @@ fn agent_effort_picker(
     focus: &Stops,
     cx: &Context<Root>,
 ) -> Div {
-    let name = agent_name(agent);
     let at = steps.iter().position(|&id| Some(id) == effort);
-    let gauge_steps = steps
-        .iter()
-        .map(|&id| {
-            let (name, description) = agent_effort(id);
-            GaugeStep {
-                name: name.to_owned().into(),
-                description: description.to_owned().into(),
-            }
-        })
-        .collect();
+    let gauge_steps = steps.iter().map(|id| effort_step(id)).collect();
     let ids: Vec<String> = steps.iter().map(|&id| id.to_owned()).collect();
     let pick = change.pending.is_none().then(|| {
         Rc::new(cx.listener(move |this, &i: &Option<usize>, _, cx| {
@@ -2779,7 +2841,7 @@ fn agent_effort_picker(
             this.set_agent_default(agent, AgentDefaultField::Effort, effort, cx);
         })) as PickOrOwn
     });
-    let own = format!("{name} の設定のまま起動します。").into();
+    let own = i18n::text_with("settings-agent-effort-own", [("agent", agent_name(agent).into())]).into();
     let focus = focus.get(format!("{agent}-effort-tabs"), cx);
     effort_tabs("agent-effort", gauge_steps, at, own, pick, &focus)
 }
@@ -2794,8 +2856,6 @@ struct VersionRow {
     newer: Option<(String, bool)>,
 }
 
-const UNKNOWN: &str = "不明";
-
 /// The versions running now (gasho-web's `versionRows`): the Gasho server with its commit, this app's build, the plugin
 /// API, and each working server's gasho-daemon with its plugin API and whether it is offline. A newer version published
 /// takes its row to the updates of the 端末 screen.
@@ -2807,10 +2867,11 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
         (bulk_update::version_key(published) > bulk_update::version_key(running))
             .then(|| (published.to_owned(), can.is_some()))
     };
+    let unknown = || i18n::text("common-unknown").into_owned();
     let hub_version = server.map(|s| s.version.as_str()).filter(|v| !v.is_empty());
     let hub = VersionRow {
-        label: "Gasho サーバー（gasho-hub）".into(),
-        value: hub_version.unwrap_or(UNKNOWN).into(),
+        label: i18n::text("settings-versions-hub").into(),
+        value: hub_version.map_or_else(unknown, str::to_owned),
         details: server
             .and_then(|s| s.commit.as_deref())
             .map(|commit| format!("commit {commit}"))
@@ -2824,16 +2885,14 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
     };
     // gasho-web's 「画面のビルド」 is its own build; this app's is its version.
     let build = VersionRow {
-        label: "画面のビルド".into(),
+        label: i18n::text("settings-versions-build").into(),
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         details: vec![],
         newer: None,
     };
     let plugin_api = VersionRow {
-        label: "プラグインの API".into(),
-        value: server
-            .and_then(|s| s.plugin_api.clone())
-            .unwrap_or_else(|| UNKNOWN.into()),
+        label: i18n::text("settings-versions-plugin-api").into(),
+        value: server.and_then(|s| s.plugin_api.clone()).unwrap_or_else(unknown),
         details: vec![],
         newer: None,
     };
@@ -2841,14 +2900,14 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
         .into_iter()
         .chain(live.machines.list.iter().map(|m| {
             VersionRow {
-                label: format!("gasho-daemon（{}）", m.name),
-                value: m.daemon_version.clone().unwrap_or_else(|| UNKNOWN.into()),
+                label: i18n::text_with("settings-versions-daemon", [("name", m.name.as_str().into())]),
+                value: m.daemon_version.clone().unwrap_or_else(unknown),
                 details: m
                     .plugin_api
                     .as_ref()
-                    .map(|api| format!("プラグインの API {api}"))
+                    .map(|api| i18n::text_with("settings-versions-plugin-api-of", [("version", api.into())]))
                     .into_iter()
-                    .chain((!m.connected).then(|| "オフライン".to_owned()))
+                    .chain((!m.connected).then(|| i18n::text("common-offline").into()))
                     .collect(),
                 newer: newer(
                     m.daemon_version.as_deref(),
@@ -2864,12 +2923,15 @@ fn version_rows(live: &Live) -> Vec<VersionRow> {
 fn versions_text(rows: &[VersionRow]) -> String {
     rows.iter()
         .map(|row| {
-            let details = if row.details.is_empty() {
-                String::new()
-            } else {
-                format!("（{}）", row.details.join("・"))
-            };
-            format!("{}: {}{details}", row.label, row.value)
+            let version = format!("{}: {}", row.label, row.value);
+            if row.details.is_empty() {
+                return version;
+            }
+            let details = i18n::dotted(&row.details);
+            i18n::text_with(
+                "settings-versions-line",
+                [("version", version.into()), ("details", details.into())],
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -2900,9 +2962,9 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
             Spring::SNAPPY,
             move |label, along| {
                 let (glyph, words, color) = if copied {
-                    ("check", "コピーしました", rgb(EMERALD_TEXT))
+                    ("check", "settings-versions-copied", rgb(EMERALD_TEXT))
                 } else {
-                    ("copy", "バージョンをコピー", FOREGROUND())
+                    ("copy", "settings-versions-copy", FOREGROUND())
                 };
                 let shown = if copied { along } else { 1. - along };
                 label
@@ -2912,7 +2974,7 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
                     .gap(px(6.))
                     .text_color(rgb(color))
                     .child(icon(glyph, 14., rgb(color)))
-                    .child(words)
+                    .child(i18n::text(words))
             },
         ));
     pressable(
@@ -2971,9 +3033,9 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
                     )
                     .children(row.newer.map(|(version, updatable)| {
                         let (tone, words) = if updatable {
-                            (Tone::Success, format!("{version} に更新できます"))
+                            (Tone::Success, "settings-versions-update")
                         } else {
-                            (Tone::Neutral, format!("{version} が公開されています"))
+                            (Tone::Neutral, "settings-versions-newer")
                         };
                         pressable(
                             div()
@@ -2982,12 +3044,12 @@ fn versions(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div {
                                 .flex_none()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .tooltip(tooltip::text("端末の画面の、更新の欄を開きます"))
+                                .tooltip(tooltip::text(i18n::text("settings-versions-open-updates")))
                                 .child(badge(
                                     ("version-newer-badge", i),
                                     tone,
                                     Some(Ping::Still),
-                                    words.into(),
+                                    i18n::text_with(words, [("version", version.into())]).into(),
                                     None,
                                 )),
                             &settings.stops.get(format!("version-newer-{i}"), cx),
@@ -3082,6 +3144,7 @@ mod tests {
             ]
         );
         let efforts: Vec<_> = EFFORTS.iter().map(|(id, ..)| agent_effort(id)).collect();
+        let efforts: Vec<_> = efforts.iter().map(|(name, note)| (&**name, &**note)).collect();
         assert_eq!(
             efforts,
             [
@@ -3263,7 +3326,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -3280,50 +3343,52 @@ mod tests {
                 };
                 let next = |root: &mut Root, cx: &mut Context<Root>| {
                     let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    assert_eq!(root.settings.headings.pending.len(), 1);
+                    assert_eq!(root.settings_page(cx).headings.pending.len(), 1);
                     root.settings_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-                    assert!(root.settings.headings.pending.is_empty());
+                    assert!(root.settings_page(cx).headings.pending.is_empty());
                     wire
                 };
 
                 let title_at_limit = "😀".repeat(MAX_HEADING_TITLE / 2);
                 let title_over_limit = format!("{title_at_limit}あ");
-                root.set_value(HEADING_NEW, &title_over_limit, cx);
+                root.set_settings_field(SettingsField::HeadingNew, &title_over_limit, cx);
                 root.add_heading(cx);
-                assert!(root.settings.headings.pending.is_empty());
+                assert!(root.settings_page(cx).headings.pending.is_empty());
                 assert_eq!(
-                    root.settings.headings.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx).headings.error.as_ref().map(SharedString::as_str),
                     Some("見出しの名前は 80 文字までです。")
                 );
 
-                root.set_value(HEADING_NEW, &format!("\u{feff}{title_at_limit}　"), cx);
+                root.set_settings_field(SettingsField::HeadingNew, &format!("\u{feff}{title_at_limit}　"), cx);
                 root.add_heading(cx);
                 let wire = next(root, cx);
                 assert_eq!(
                     (&wire["type"], &wire["title"]),
                     (&"heading.add".into(), &title_at_limit.into())
                 );
-                assert_eq!(root.value(HEADING_NEW, cx), "");
-                assert_eq!(root.settings.headings.error, None);
+                assert_eq!(root.settings_field(SettingsField::HeadingNew, cx).read(cx).text(), "");
+                assert_eq!(root.settings_page(cx).headings.error, None);
 
                 // The same name, or none, changes nothing.
-                root.settings.renaming = Some("h1".into());
-                root.set_value(HEADING_TITLE, "進行中", cx);
+                root.change_settings(cx, |settings| settings.renaming = Some("h1".into()));
+                root.set_settings_field(SettingsField::HeadingTitle, "進行中", cx);
                 root.save_heading_title(cx);
-                assert!(root.settings.renaming.is_none() && root.settings.headings.pending.is_empty());
-                root.settings.renaming = Some("h1".into());
-                root.set_value(HEADING_TITLE, &title_over_limit, cx);
+                assert!(
+                    root.settings_page(cx).renaming.is_none() && root.settings_page(cx).headings.pending.is_empty()
+                );
+                root.change_settings(cx, |settings| settings.renaming = Some("h1".into()));
+                root.set_settings_field(SettingsField::HeadingTitle, &title_over_limit, cx);
                 root.save_heading_title(cx);
-                assert_eq!(root.settings.renaming.as_deref(), Some("h1"));
-                assert!(root.settings.headings.pending.is_empty());
-                root.set_value(HEADING_TITLE, " 作業中 ", cx);
+                assert_eq!(root.settings_page(cx).renaming.as_deref(), Some("h1"));
+                assert!(root.settings_page(cx).headings.pending.is_empty());
+                root.set_settings_field(SettingsField::HeadingTitle, " 作業中 ", cx);
                 root.save_heading_title(cx);
                 let wire = next(root, cx);
                 assert_eq!(
                     (&wire["type"], &wire["id"], &wire["title"]),
                     (&"heading.rename".into(), &"h1".into(), &"作業中".into())
                 );
-                assert!(root.settings.renaming.is_none());
+                assert!(root.settings_page(cx).renaming.is_none());
 
                 root.move_heading("h2", -1, cx);
                 let wire = next(root, cx);
@@ -3403,7 +3468,7 @@ mod tests {
                 let (events_tx, events_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         let _ = events_tx.send(event);
@@ -3416,12 +3481,12 @@ mod tests {
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
                 live.sync_watch();
                 let desktop = root.notify.clone();
-                let shown = |root: &Root| {
+                let shown = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
                     let told = live.machines.server.as_ref().unwrap().home_notification_kinds.as_deref().unwrap();
-                    root.settings.home_kinds.shown(told).to_vec()
+                    root.settings_page(cx).home_kinds.shown(told).to_vec()
                 };
                 let check_home = |root: &Root, expected: &[&str]| {
                     let Screen::Connected(live) = &root.screen else {
@@ -3434,9 +3499,9 @@ mod tests {
 
                 // Shown at once, and the next change is made from what is shown.
                 root.set_home_kind("permission", true, cx);
-                assert_eq!(shown(root), ["done", "permission", "error"]);
+                assert_eq!(shown(root, cx), ["done", "permission", "error"]);
                 root.set_home_kind("done", false, cx);
-                assert_eq!(shown(root), ["permission", "error"]);
+                assert_eq!(shown(root, cx), ["permission", "error"]);
                 let first: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 let second: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(
@@ -3447,36 +3512,36 @@ mod tests {
                         &json!(["permission", "error"])
                     )
                 );
-                assert_eq!(root.settings.home_kinds.pending.len(), 2);
+                assert_eq!(root.settings_page(cx).home_kinds.pending.len(), 2);
 
                 // The second refused: gasho-hub's list shows again, and why is said.
                 root.ws_event(next_event(), cx);
-                assert_eq!(shown(root), ["done", "error"]);
+                assert_eq!(shown(root, cx), ["done", "error"]);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
+                    root.settings_page(cx).home_kinds.error.as_ref().map(SharedString::as_str),
                     Some("断りました。")
                 );
                 root.ws_event(next_event(), cx);
                 check_home(root, &["done", "permission", "error"]);
                 root.ws_event(next_event(), cx);
-                assert!(root.settings.home_kinds.pending.is_empty());
+                assert!(root.settings_page(cx).home_kinds.pending.is_empty());
 
                 // The Hub sends an update from another client without a result for this client.
                 root.ws_event(next_event(), cx);
                 check_home(root, &["permission", "idle"]);
-                assert_eq!(shown(root), ["permission", "idle"]);
+                assert_eq!(shown(root, cx), ["permission", "idle"]);
                 root.set_home_kind("error", true, cx);
-                assert_eq!(root.settings.home_kinds.error, None);
+                assert_eq!(root.settings_page(cx).home_kinds.error, None);
                 let wire: Value = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["kinds"], json!(["permission", "idle", "error"]));
                 assert_eq!(root.notify, desktop);
 
                 // Offline, its switches cannot be turned; a change waiting for its answer goes back.
-                root.settings.connection_lost();
-                assert_eq!(shown(root), ["permission", "idle"]);
+                root.change_settings(cx, |settings| settings.connection_lost());
+                assert_eq!(shown(root, cx), ["permission", "idle"]);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some(RESULT_LOST)
+                    root.settings_page(cx).home_kinds.error.as_ref().map(SharedString::as_str),
+                    Some(&*result_lost())
                 );
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3571,8 +3636,12 @@ mod tests {
                 });
                 root.set_home_kind("permission", true, cx);
                 assert_eq!(
-                    root.settings.home_kinds.error.as_ref().map(SharedString::as_str),
-                    Some(gasho_gpui::state::NOT_CONNECTED)
+                    root.settings_page(cx)
+                        .home_kinds
+                        .error
+                        .as_ref()
+                        .map(SharedString::as_str),
+                    Some(&*gasho_gpui::state::not_connected())
                 );
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -3589,7 +3658,7 @@ mod tests {
 
         for change in [&settings.model, &settings.effort] {
             assert!(change.pending.is_none());
-            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(RESULT_LOST));
+            assert_eq!(change.error.as_ref().map(SharedString::as_str), Some(&*result_lost()));
         }
         assert!(!settings.timeout("model"));
         assert!(!settings.timeout("effort"));
@@ -3717,7 +3786,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -3762,16 +3831,19 @@ mod tests {
                 let model = sent(&next(), "model", json!("second"));
                 root.settings_result(&model, &ok, cx);
                 let effort = sent(&next(), "effort", Value::Null);
-                assert!(root.settings.codex.pending.is_some(), "the effort is being put back");
+                assert!(
+                    root.settings_page(cx).codex.pending.is_some(),
+                    "the effort is being put back"
+                );
                 root.settings_result(&effort, &ok, cx);
-                assert!(root.settings.codex.pending.is_none());
+                assert!(root.settings_page(cx).codex.pending.is_none());
 
                 // Second's low is First's too: it stays, and the next change sent is the one asked for.
                 root.ws_event(server_update("second", Some("low")), cx);
                 root.set_agent_default(CODEX, AgentDefaultField::Model, Some("first"), cx);
                 let model = sent(&next(), "model", json!("first"));
                 root.settings_result(&model, &ok, cx);
-                assert!(root.settings.codex.pending.is_none(), "nothing more is sent");
+                assert!(root.settings_page(cx).codex.pending.is_none(), "nothing more is sent");
                 root.set_agent_default(CODEX, AgentDefaultField::Effort, Some("high"), cx);
                 sent(&next(), "effort", json!("high"));
 
@@ -3827,7 +3899,7 @@ mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -3885,8 +3957,8 @@ mod tests {
                         },
                         cx,
                     );
-                    assert!(root.settings.antigravity.pending.is_none());
-                    assert!(root.settings.codex.pending.is_none());
+                    assert!(root.settings_page(cx).antigravity.pending.is_none());
+                    assert!(root.settings_page(cx).codex.pending.is_none());
                     root.ws_event(server_update(model, effort), cx);
                     root.go(Route::Home, cx);
                     root.go(Route::Settings, cx);
@@ -3915,7 +3987,7 @@ mod screen_tests {
     use super::super::anim::set_motion_reduced;
     use super::super::input::InputEvent;
     use super::super::tab_stops::reveal;
-    use super::super::{Route, SETTINGS_QUERY, parts::window_for_test, tests::root_for_test};
+    use super::super::{Route, parts::window_for_test, tests::root_for_test};
     use super::*;
 
     /// A working server that can start `agents` besides Claude Code, Codex's and Antigravity's listing `models`.
@@ -3963,14 +4035,14 @@ mod screen_tests {
     /// Scrolls to what is drawn as `selector`: Gasho Canary's settings are in a dialog lower than what 「表示」 holds.
     pub(super) fn scroll_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
         let bounds = at(cx, selector);
-        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        root.update(cx, |root, cx| reveal(bounds, [&root.settings_page(cx).scroll]));
         redraw(root, cx);
     }
 
     /// The settings of `category` shown.
     pub(super) fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
         root.update(cx, |root, cx| {
-            root.settings.nav.category = Some(category);
+            root.change_settings(cx, |settings| settings.nav.category = Some(category));
             cx.notify();
         });
         cx.run_until_parked();
@@ -3989,17 +4061,17 @@ mod screen_tests {
         assert!(why.top() > switch.top());
 
         root.update(cx, |root, cx| {
-            let told = |root: &Root| notify_problem(&root.notify, &root.settings).is_some();
+            let told = |root: &Root, cx: &App| notify_problem(&root.notify, root.settings_page(cx)).is_some();
             assert_eq!(
-                root.settings.notify_failed.as_ref().map(SharedString::as_str),
+                root.settings_page(cx).notify_failed.as_ref().map(SharedString::as_str),
                 Some("この端末に通知を出せませんでした：no notification service")
             );
-            assert!(told(root));
+            assert!(told(root, cx));
             root.notify.enabled = false;
-            assert!(!told(root), "nothing is to be shown while they are off");
+            assert!(!told(root, cx), "nothing is to be shown while they are off");
             root.notify.enabled = true;
             root.notice_told(Ok(()), cx);
-            assert!(!told(root));
+            assert!(!told(root, cx));
         });
     }
 
@@ -4029,7 +4101,7 @@ mod screen_tests {
         let answer = |cx: &mut VisualTestContext, with: Result<(), String>| {
             answers.borrow().last().unwrap().try_send(with).unwrap();
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.settings.notify_failed.clone())
+            root.read_with(cx, |root, cx| root.settings_page(cx).notify_failed.clone())
         };
         assert_eq!(asked(), 0);
 
@@ -4059,12 +4131,18 @@ mod screen_tests {
 
     /// The control the keys are at, by its id among the screen's.
     pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-        cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
+        cx.update(|window, cx| {
+            root.read(cx)
+                .settings_page(cx)
+                .stops
+                .focused_id(window)
+                .map(|id| id.to_string())
+        })
     }
 
     fn stop(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> FocusHandle {
         let id = id.to_owned();
-        cx.update(|_, cx| root.read(cx).settings.stops.get(id, cx))
+        cx.update(|_, cx| root.read(cx).settings_page(cx).stops.get(id, cx))
     }
 
     fn live_of<T>(root: &Entity<Root>, cx: &mut VisualTestContext, f: impl FnOnce(&Live) -> T) -> T {
@@ -4100,9 +4178,9 @@ mod screen_tests {
         redraw(&root, cx);
         // 「表示」, long enough to scroll: in Gasho Canary the settings open at 「一般」, too short to.
         show(&root, cx, Category::Display);
-        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.settings.scroll.offset().y);
-        root.update(cx, |root, _| {
-            root.settings.scroll.set_offset(gpui::point(px(0.), px(-120.)))
+        let at = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.settings_page(cx).scroll.offset().y);
+        root.update(cx, |root, cx| {
+            root.settings_page(cx).scroll.set_offset(gpui::point(px(0.), px(-120.)))
         });
         redraw(&root, cx);
         assert_eq!(at(cx), px(-120.), "kept while the category shows");
@@ -4279,7 +4357,7 @@ mod screen_tests {
             sample.contains(&fold.center()),
             "the tools are in one fold of the sample"
         );
-        let entries = root.update(cx, |root, _| root.settings.sample().transcript.entries.len());
+        let entries = root.update(cx, |root, cx| root.settings_page(cx).sample().transcript.entries.len());
         assert_eq!(entries, 4);
         assert_eq!(
             transcript_group::group(&sample_entries()).len(),
@@ -4287,8 +4365,8 @@ mod screen_tests {
             "the request, the fold, the answer"
         );
         let opened = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.update(cx, |root, _| {
-                let sample = root.settings.sample_mut().map(|sample| sample.toggled.len());
+            root.update(cx, |root, cx| {
+                let sample = root.settings_page(cx).sample().toggled.len();
                 let session = root.detail_mut().map(|session| session.toggled.len());
                 (sample, session)
             })
@@ -4297,7 +4375,7 @@ mod screen_tests {
         cx.simulate_click(fold.center(), gpui::Modifiers::none());
         redraw(&root, cx);
         let after = opened(&root, cx);
-        assert_eq!(after.0, before.0.map(|n| n + 1), "the sample's fold");
+        assert_eq!(after.0, before.0 + 1, "the sample's fold");
         assert_eq!(after.1, before.1, "not the session's");
     }
     // 「一般」's 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): shown, and used by the message box, only while its
@@ -4305,13 +4383,11 @@ mod screen_tests {
     // the use of what was saved.
     #[gpui::test]
     fn ctrl_enter_send_is_switched_in_general_where_its_trial_feature_is_gashos(app: &mut TestAppContext) {
-        use super::super::INPUT;
-
         let path = config_path();
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         root.update(cx, |root, _| root.path = Ok(path.clone()));
         root.update(cx, |root, cx| {
-            root.settings.nav.category = Some(Category::General);
+            root.change_settings(cx, |settings| settings.nav.category = Some(Category::General));
             cx.notify();
         });
         cx.run_until_parked();
@@ -4326,7 +4402,7 @@ mod screen_tests {
                 (
                     general.map(|row| row.value.clone()),
                     root.ctrl_enter_send,
-                    root.inputs[INPUT].read(cx).is_ctrl_enter_send(),
+                    root.message_box(cx).read(cx).is_ctrl_enter_send(),
                 )
             })
         };
@@ -4452,7 +4528,9 @@ mod screen_tests {
         assert_eq!(at(cx, "plugin-settings-github").size.height, folded.size.height);
 
         // Enter and Space act as they go down, and nothing more as they are let go.
-        let stop = root.read_with(cx, |root, cx| root.settings.stops.get("plugin-settings-github", cx));
+        let stop = root.read_with(cx, |root, cx| {
+            root.settings_page(cx).stops.get("plugin-settings-github", cx)
+        });
         cx.update(|window, cx| window.focus(&stop, cx));
         for (key, opens) in [("enter", true), ("space", false)] {
             // The key down alone.
@@ -4511,17 +4589,17 @@ mod screen_tests {
     fn tab_goes_from_the_fields_to_the_controls_beside_them(app: &mut TestAppContext) {
         let server = json!({"version": "1.0.0", "headings": []});
         let (root, cx) = screen(app, server, machine(&[], &json!([])));
-        let in_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
-            cx.update(|window, cx| root.read(cx).focus(index, cx).is_focused(window))
+        let in_field = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField| {
+            cx.update(|window, cx| root.read(cx).settings_field_focus(field, cx).is_focused(window))
         };
-        let to_field = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize| {
-            cx.update(|window, cx| window.focus(&root.read(cx).focus(index, cx), cx));
+        let to_field = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField| {
+            cx.update(|window, cx| window.focus(&root.read(cx).settings_field_focus(field, cx), cx));
         };
         // The field's own Tab, as the window's subscription to it takes it.
-        let tab_from = |root: &Entity<Root>, cx: &mut VisualTestContext, index: usize, back: bool| {
+        let tab_from = |root: &Entity<Root>, cx: &mut VisualTestContext, field: SettingsField, back: bool| {
             cx.update(|window, cx| {
                 root.update(cx, |root, cx| {
-                    root.input_event(index, &InputEvent::Tab { back }, window, cx)
+                    root.settings_field_event(field, &InputEvent::Tab { back }, window, cx)
                 })
             });
             redraw(root, cx);
@@ -4535,9 +4613,9 @@ mod screen_tests {
         };
         root.update(cx, |root, cx| root.go(Route::Settings, cx));
         redraw(&root, cx);
-        to_field(&root, cx, SETTINGS_QUERY);
+        to_field(&root, cx, SettingsField::Query);
         assert_eq!(
-            tab_from(&root, cx, SETTINGS_QUERY, false).as_deref(),
+            tab_from(&root, cx, SettingsField::Query, false).as_deref(),
             Some(first),
             "the sidebar's search, then its categories, as gasho-web's buttons"
         );
@@ -4545,11 +4623,14 @@ mod screen_tests {
         cx.simulate_keystrokes("tab enter");
         redraw(&root, cx);
         assert_eq!(focused_stop(&root, cx).as_deref(), Some(second));
-        assert_eq!(root.read_with(cx, |root, _| root.settings.nav.category), Some(opened));
-        to_field(&root, cx, SETTINGS_QUERY);
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.settings_page(cx).nav.category),
+            Some(opened)
+        );
+        to_field(&root, cx, SettingsField::Query);
         cx.simulate_keystrokes("tab shift-tab");
         redraw(&root, cx);
-        assert!(in_field(&root, cx, SETTINGS_QUERY));
+        assert!(in_field(&root, cx, SettingsField::Query));
     }
 
     // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
@@ -4570,7 +4651,9 @@ mod screen_tests {
         assert_eq!(next()["effort"], EFFORTS[0].0, "the one after 既定");
         assert_eq!(focused_stop(&root, cx).as_deref(), Some("effort-tabs"));
         // Still 既定 until gasho-hub's answer comes, which lets it be picked again: ↑ goes round to the last.
-        root.update(cx, |root, _| root.settings.effort.pending = None);
+        root.update(cx, |root, cx| {
+            root.change_settings(cx, |settings| settings.effort.pending = None)
+        });
         redraw(&root, cx);
         cx.simulate_keystrokes("up");
         redraw(&root, cx);
@@ -4687,7 +4770,6 @@ mod screen_tests {
 
     // gasho-web's Just Chat picks the working server new chats start on from a `<select>` whose offline ones cannot be
     // picked, and says under it why it could not be kept.
-    #[cfg(feature = "just-chat")]
     #[gpui::test]
     fn just_chat_s_working_server_is_picked_from_a_list_where_those_offline_cannot_be(app: &mut TestAppContext) {
         let chat = |id: &str, name: &str, connected: bool| json!({"id": id, "name": name, "connected": connected, "profiles": ["chat"]});
@@ -4704,7 +4786,7 @@ mod screen_tests {
                 "id": "just-chat", "enabled": true, "manifest": {"api": "1.30", "name": "Just Chat"}
             }]))
             .unwrap();
-            root.settings.show_plugin("just-chat");
+            root.change_settings(cx, |settings| settings.show_plugin("just-chat"));
             cx.notify();
         });
         redraw(&root, cx);
@@ -4717,15 +4799,15 @@ mod screen_tests {
         let key = ("just-chat".to_owned(), "workingServer".to_owned());
         click(cx, "just-chat-working-server-field");
         click(cx, "just-chat-working-server-option-1");
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert!(
-                root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty(),
+                root.plugins_page(cx).pending.is_empty() && root.plugins_page(cx).setting_errors.is_empty(),
                 "offline"
             );
         });
         click(cx, "just-chat-working-server-option-2");
-        root.read_with(cx, |root, _| {
-            assert!(root.plugins.setting_errors[&key].starts_with("変えられませんでした。"));
+        root.read_with(cx, |root, cx| {
+            assert!(root.plugins_page(cx).setting_errors[&key].starts_with("変えられませんでした。"));
         });
     }
 }

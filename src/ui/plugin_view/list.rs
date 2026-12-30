@@ -16,12 +16,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::config::{PluginList, ShownList};
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_views::{self, Renders, ViewKey, ViewOpen};
 use gasho_gpui::session_list::{self, Category, Mode, PLACE, Said};
 use gasho_gpui::state::{ClientToHub, HubToClient, display_name};
 use gasho_gpui::worktree::{self, grouping::Held};
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 use serde_json::{Map, Value};
 
 use super::super::{Live, Root, Route, Screen};
@@ -118,27 +119,27 @@ impl SessionList {
 
 /// What it shows.
 impl Root {
-    pub(in crate::ui) fn session_list_mode(&self, live: &Live) -> Mode {
+    pub(in crate::ui) fn session_list_mode(&self, live: &Live, cx: &App) -> Mode {
         session_list::mode(
             live.machines.received,
             &live.machines.plugins,
             live.plugin_views.list.said.as_ref(),
-            self.sidebar.plugin_lists.shown.as_ref(),
+            self.sidebar_view.read(cx).plugin_lists.shown.as_ref(),
             &live.plugin_views.list.late,
         )
     }
 
     /// [`Root`] is being drawn: what is drawn of a session, which knows only [`Live`], is told whether its tabs show.
-    pub(in crate::ui) fn follow_session_list(&self) {
+    pub(in crate::ui) fn follow_session_list(&self, cx: &App) {
         if let Screen::Connected(live) = &self.screen {
-            let hides = self.session_list_mode(live).hides_tabs();
+            let hides = self.session_list_mode(live, cx).hides_tabs();
             live.plugin_views.list.hides_tabs.set(hides);
         }
     }
 
     /// The plugin's categories, while the sidebar lists them.
-    pub(in crate::ui) fn session_list(&self, live: &Live) -> Option<Rc<Shown>> {
-        let Mode::Plugin { plugin, .. } = self.session_list_mode(live) else {
+    pub(in crate::ui) fn session_list(&self, live: &Live, cx: &App) -> Option<Rc<Shown>> {
+        let Mode::Plugin { plugin, .. } = self.session_list_mode(live, cx) else {
             return None;
         };
         let list = &live.plugin_views.list;
@@ -146,7 +147,7 @@ impl Root {
         let inputs = Inputs {
             machines: live.machines.list.version(),
             said: list.times,
-            prefs: (self.sidebar.plugin_lists.lists.get(&plugin).cloned()).unwrap_or_default(),
+            prefs: (self.sidebar_view.read(cx).plugin_lists.lists.get(&plugin).cloned()).unwrap_or_default(),
             held: list.held.clone(),
             moves: list.moves.clone(),
         };
@@ -187,14 +188,14 @@ impl Root {
     }
 
     /// The list is held in the order it shows (`on`), or let go: what a category before had stays in its place in it.
-    pub(in crate::ui) fn hold_session_list(&mut self, on: bool) {
+    pub(in crate::ui) fn hold_session_list(&mut self, on: bool, cx: &App) {
         let held = match &self.screen {
             Screen::Connected(live) => {
                 let list = &live.plugin_views.list;
                 if on == list.held.is_some() || (on && !list.moves.is_empty()) {
                     return;
                 }
-                on.then(|| self.session_list(live)).flatten().map(|shown| {
+                on.then(|| self.session_list(live, cx)).flatten().map(|shown| {
                     let keys = |c: &Category| c.sessions.iter().map(|s| s.key.clone()).collect();
                     (shown.categories.iter())
                         .map(|c| Held {
@@ -214,16 +215,18 @@ impl Root {
     /// Changes what this device keeps of the list shown, and writes it.
     pub(in crate::ui) fn change_session_list(&mut self, change: impl FnOnce(&mut PluginList), cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else { return };
-        let Mode::Plugin { plugin, .. } = self.session_list_mode(live) else {
+        let Mode::Plugin { plugin, .. } = self.session_list_mode(live, cx) else {
             return;
         };
-        let lists = &mut self.sidebar.plugin_lists.lists;
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        let lists = &mut sidebar.plugin_lists.lists;
         let prefs = lists.entry(plugin.clone()).or_default();
         change(prefs);
         if *prefs == PluginList::default() {
             lists.remove(&plugin);
         }
-        self.keep_sidebar();
+        drop(sidebar);
+        self.keep_sidebar(cx);
         cx.notify();
     }
 
@@ -259,7 +262,7 @@ impl Root {
             self.ask_session_list(cx);
         }
         self.wait_for_hub_parts(cx);
-        self.remember_session_list();
+        self.remember_session_list(cx);
     }
 
     /// The hub parts that have not started are waited for, from when they were first told of so.
@@ -286,16 +289,16 @@ impl Root {
     }
 
     /// Keeps which plugin's list shows, for the next start of the app, or that none does any more.
-    fn remember_session_list(&mut self) {
+    fn remember_session_list(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else { return };
-        let shown = match self.session_list_mode(live) {
+        let shown = match self.session_list_mode(live, cx) {
             Mode::Plugin { plugin, hide_tabs } => Some(ShownList { plugin, hide_tabs }),
             Mode::Gasho { forget: true, .. } => None,
             Mode::Gasho { .. } | Mode::Pending { .. } => return,
         };
-        if self.sidebar.plugin_lists.shown != shown {
-            self.sidebar.plugin_lists.shown = shown;
-            self.keep_sidebar();
+        if self.sidebar_view.read(cx).plugin_lists.shown != shown {
+            self.sidebar_view.as_mut(cx).plugin_lists.shown = shown;
+            self.keep_sidebar(cx);
         }
     }
 
@@ -378,7 +381,7 @@ impl Root {
         if again {
             self.ask_session_list(cx);
         }
-        self.remember_session_list();
+        self.remember_session_list(cx);
         cx.notify();
         true
     }
@@ -395,7 +398,7 @@ impl Root {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
                     (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
-                    (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
+                    (None, None) => Err(gasho_gpui::plugin_tree::bad_tree()),
                 };
                 self.session_list_said(request_id, tree, cx)
             }
@@ -429,7 +432,9 @@ impl Root {
     /// category takes none, and the session shows there meanwhile.
     pub(in crate::ui) fn drop_session(&mut self, key: &str, to: &str, keys: Vec<String>, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else { return };
-        let Some(shown) = self.session_list(live) else { return };
+        let Some(shown) = self.session_list(live, cx) else {
+            return;
+        };
         let find = |c: &Category| c.sessions.iter().find(|s| s.key == key).cloned();
         let session = shown.categories.iter().find_map(find);
         let on_drop = (shown.categories.iter())
@@ -450,8 +455,8 @@ impl Root {
             );
         }
         let request_id = self.request_id();
-        self.sidebar.move_error = None;
-        self.plugin_event_from_here(&request_id, 0, None);
+        self.sidebar_view.as_mut(cx).move_error = None;
+        self.plugin_event_from_here(&request_id, 0, None, cx);
         let Some(live) = self.live_mut() else { return };
         let Some(plugin) = live.plugin_views.list.of.as_ref().map(|of| of.plugin.clone()) else {
             return;
@@ -522,7 +527,13 @@ impl Root {
                     .flat_map(|m| m.sessions.iter().map(move |s| (m, s)))
                     .find(|(m, s)| worktree::key(&m.id, &s.session_id) == moved.key)
                     .map_or(moved.key, |(_, s)| display_name(s));
-                self.tell_move_error(format!("「{name}」を移せませんでした（{why}）。"), cx);
+                self.tell_move_error(
+                    i18n::text_with(
+                        "plugins-list-not-moved",
+                        [("session", name.into()), ("why", why.into())],
+                    ),
+                    cx,
+                );
             }
         }
         cx.notify();

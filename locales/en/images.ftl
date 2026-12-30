@@ -17,6 +17,8 @@ images-heic-not-on-os = Can’t be shown on this OS (HEIC is for macOS only)
 images-avif-not-on-macos = Can’t be shown on this version of macOS (AVIF needs macOS 13 or later)
 # { $why }: one of those above, on its own.
 images-why = { $why }.
+# { $name }: a file's name or path. { $why }: one of those above, on its own.
+images-named-why = { $name }: { $why }
 images-not-read = Couldn’t read the image.
 images-old-daemon = Can’t show this image, because gasho-daemon on this working server is out of date. Update gasho-daemon.
 

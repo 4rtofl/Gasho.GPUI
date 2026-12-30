@@ -4,28 +4,68 @@
 
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 use std::sync::mpsc;
 
 use crate::config::Notify;
+use crate::i18n::{self, JAPANESE};
+use crate::not_shown;
 use crate::state::{GashoNotification, Machines, SessionInfo};
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use self::windows::{Desktop, register};
+#[cfg(all(unix, not(target_os = "macos")))]
+mod xdg;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
 
-/// `(kind, label, note)` of every kind gasho-hub sends, in the order the settings list them.
+/// `(kind, label, note)` of every kind gasho-hub sends, in the order the settings list them, the last two by the ids of
+/// their texts.
 pub const KINDS: [(&str, &str, &str); 4] = [
-    ("done", "完了", "エージェントが応答を終えたとき"),
-    ("permission", "確認待ち", "権限の確認、質問、計画の承認を待っているとき"),
-    ("idle", "入力待ち", "応答のあと、しばらく入力がないとき"),
-    ("error", "エラー", "エラーで止まったとき"),
+    ("done", "settings-notify-done", "settings-notify-done-note"),
+    (
+        "permission",
+        "settings-notify-permission",
+        "settings-notify-permission-note",
+    ),
+    ("idle", "settings-notify-idle", "settings-notify-idle-note"),
+    ("error", "settings-notify-error", "settings-notify-error-note"),
 ];
 
 /// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, and while the app is not in
 /// front (gasho-web's: gasho-hub sends no Web Push to a browser whose Gasho is on screen, `onScreen`).
 pub fn should_show(settings: &Notify, notification: &GashoNotification, window_active: bool) -> bool {
     settings.enabled && !notification.read && settings.kinds.contains(&notification.kind) && !window_active
+}
+
+/// How the Gasho server ends a notification's title, after the name of its session, and the text that says the same in
+/// the language the screens are in: it puts them together in Japanese alone (Gasho.Hub's `notificationFor`).
+const TITLES: [(&str, &str); 6] = not_shown!([
+    (" の応答が終わりました", "app-notification-done"),
+    (" がエラーで止まりました", "app-notification-error"),
+    (" が質問しています", "app-notification-question"),
+    (" が計画の承認を待っています", "app-notification-plan"),
+    (" が権限の確認を待っています", "app-notification-permission"),
+    (" が入力を待っています", "app-notification-idle"),
+]);
+
+/// `notification`'s title in the language the screens are in; as it is where the Gasho server did not write it in one of
+/// the forms of [`TITLES`], as a plugin's.
+pub fn title_of(notification: &GashoNotification) -> String {
+    let title = &notification.title;
+    if *i18n::in_use() == JAPANESE {
+        return title.clone();
+    }
+    let told = TITLES.iter().find_map(|(end, id)| Some((title.strip_suffix(end)?, id)));
+    told.map_or_else(
+        || title.clone(),
+        |(session, id)| i18n::text_with(id, [("session", session.into())]),
+    )
 }
 
 /// The most notifications [`missed`] gives, one per session: a computer back from sleep is not to be flooded.
@@ -77,8 +117,8 @@ pub fn notice(notification: &GashoNotification, machines: &Machines) -> Notice {
     let n = notification;
     let (title, body) = match machines.session(&n.machine, &n.session_id) {
         Some((_, session)) if n.plugin.is_some() => (session_name(session), n.title.clone()),
-        Some((_, session)) => (session_name(session), kind_text(&n.kind).to_owned()),
-        None => (n.title.clone(), String::new()),
+        Some((_, session)) => (session_name(session), kind_text(&n.kind).into()),
+        None => (title_of(n), String::new()),
     };
     Notice {
         id: n.id.clone(),
@@ -88,14 +128,14 @@ pub fn notice(notification: &GashoNotification, machines: &Machines) -> Notice {
     }
 }
 
-/// gasho-hub's `kindText`.
-fn kind_text(kind: &str) -> &'static str {
-    match kind {
-        "done" => "応答が終わりました",
-        "permission" => "確認を待っています",
-        "idle" => "入力を待っています",
-        _ => "エラーで止まりました",
-    }
+/// gasho-hub's `kindText`, in the language the screens are in.
+fn kind_text(kind: &str) -> Cow<'static, str> {
+    i18n::text(match kind {
+        "done" => "app-notice-done",
+        "permission" => "app-notice-permission",
+        "idle" => "app-notice-idle",
+        _ => "app-notice-error",
+    })
 }
 
 /// What gasho-hub calls a session in its notifications (`sessionLabel`), the title of its conversation before the name
@@ -112,42 +152,63 @@ fn session_name(session: &SessionInfo) -> String {
         .unwrap_or_else(|| session.session_id.chars().take(8).collect())
 }
 
-type Clicked = Box<dyn FnOnce() + Send>;
+/// A press of a notification.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Press {
+    /// By which the app's window may come to the front on Wayland (xdg-activation), where Linux's notification service
+    /// tells one.
+    pub activation_token: Option<String>,
+}
+
+/// Called once a notification is clicked.
+pub type Clicked = Box<dyn FnOnce(Press) + Send>;
 
 /// Shows the desktop notifications one after another, on a thread of its own, since the OS call waits for the
-/// notification service.
+/// notification service. The click of each is waited for on another thread, of which there are `slots::MAX` at most:
+/// a notification over them is shown all the same, and its click opens nothing.
 ///
-/// On Linux, a session's takes the place of its last one while that is still there. notify-rust 4.19.0 has no way to
-/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
-#[cfg(not(target_family = "wasm"))]
+/// On Linux, a session's takes the place of its last one while that is still waited on. notify-rust 4.19.0 has no way to
+/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself): there they pile up.
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
-#[cfg(not(target_family = "wasm"))]
+/// The name of the threads that wait for a click.
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+const CLICK_THREAD: &str = "notice-click";
+
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
     pub fn start(told: impl Fn(Result<(), String>) + Clone + Send + 'static) -> Self {
         let (queue, notices) = mpsc::channel::<(Notice, Clicked)>();
         std::thread::spawn(move || {
+            let mut slots = slots::Slots::default();
             #[cfg(all(unix, not(target_os = "macos")))]
             let mut on_screen = replacing::OnScreen::default();
             for (notice, clicked) in notices {
-                let mut notification = notify_rust::Notification::new();
-                notification
+                // By the connection that showed the last one, as dunst and GNOME Shell tell of the click and the
+                // closing to that alone, and in the same slot.
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if let Some((mut handle, slot)) = on_screen.take(&notice.tag)
+                    && zbus::block_on(handle.replace(&notice)).is_ok()
+                {
+                    told(Ok(()));
+                    on_screen.wait(notice.tag, handle, slot, clicked);
+                    continue;
+                }
+                let slot = slots.take();
+                #[cfg(all(unix, not(target_os = "macos")))]
+                let shown = zbus::block_on(xdg::show(&notice, slot.is_some()));
+                #[cfg(target_os = "macos")]
+                let shown = notify_rust::Notification::new()
                     .appname(crate::edition::NAME)
                     .summary(&notice.title)
-                    .body(&notice.body);
-                // The action a click on its body takes, where the notification service asks for one (XDG's "default").
-                #[cfg(all(unix, not(target_os = "macos")))]
-                {
-                    notification.action("default", "開く");
-                    if let Some(id) = on_screen.id_of(&notice.tag) {
-                        notification.id(id);
-                    }
-                }
-                let handle = match notification.show() {
+                    .body(&notice.body)
+                    .show();
+                let handle = match shown {
                     Ok(handle) => handle,
                     Err(e) => {
                         told(Err(e.to_string()));
@@ -155,35 +216,31 @@ impl Desktop {
                     }
                 };
                 told(Ok(()));
+                let Some(slot) = slot else {
+                    // macOS's is sent here, as the handle is dropped: why it could not be is not told then.
+                    drop(handle);
+                    continue;
+                };
                 #[cfg(all(unix, not(target_os = "macos")))]
-                {
-                    let place = on_screen.put(notice.tag, handle.id());
-                    std::thread::spawn(move || {
-                        handle.wait_for_action(|action| {
-                            if action == "default" && place.is_latest() {
-                                clicked();
-                            }
-                        });
-                    });
-                }
-                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                on_screen.wait(notice.tag, handle, slot, clicked);
+                #[cfg(target_os = "macos")]
                 {
                     let told = told.clone();
-                    std::thread::spawn(move || {
+                    let waiting = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn(move || {
+                        let _slot = slot;
                         let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
                             if response.is_default_action() {
-                                clicked();
+                                clicked(Press::default());
                             }
                         });
                         // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
-                        // main run loop, which gpui runs: that it could not be sent is known here too. Windows's was
-                        // sent before.
-                        if cfg!(target_os = "macos")
-                            && let Err(e) = waited
-                        {
+                        // main run loop, which gpui runs: that it could not be sent is known here too.
+                        if let Err(e) = waited {
                             told(Err(e.to_string()));
                         }
                     });
+                    // Without a thread it is as one over the slots, which the closure gave back.
+                    drop(waiting);
                 }
             }
         });
@@ -221,42 +278,26 @@ impl Desktop {
     }
 }
 
-/// Which notification of the service's a session's next one takes the place of.
-#[cfg(all(unix, not(target_os = "macos")))]
-mod replacing {
-    use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Weak};
+/// How many threads may wait for a click at once.
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+mod slots {
+    use std::sync::Arc;
 
-    /// The last notification of each tag: the id the service gave it, and its [`Place`] for as long as it is there.
+    pub const MAX: usize = 8;
+
+    /// Counts the [`Slot`]s taken: the references to this one are they, and its own.
     #[derive(Default)]
-    pub struct OnScreen(HashMap<String, (u32, Weak<AtomicBool>)>);
+    pub struct Slots(Arc<()>);
 
-    /// Held by who waits for the click of a notification, until it is clicked or closed.
-    pub struct Place(Arc<AtomicBool>);
-
-    impl Place {
-        /// Whether no newer one took its place: the service tells the click of the newer one to both, under the one id.
-        pub fn is_latest(&self) -> bool {
-            self.0.load(Ordering::Relaxed)
-        }
+    /// One thread's, given back as it is dropped, however the thread ends.
+    pub struct Slot {
+        _taken: Arc<()>,
     }
 
-    impl OnScreen {
-        /// The id to take the place of. None once it was clicked or closed: the service may give the id to another
-        /// app's.
-        pub fn id_of(&self, tag: &str) -> Option<u32> {
-            let (id, place) = self.0.get(tag)?;
-            (place.strong_count() > 0).then_some(*id)
-        }
-
-        pub fn put(&mut self, tag: String, id: u32) -> Place {
-            let latest = Arc::new(AtomicBool::new(true));
-            let last = self.0.insert(tag, (id, Arc::downgrade(&latest)));
-            if let Some(last) = last.and_then(|(_, place)| place.upgrade()) {
-                last.store(false, Ordering::Relaxed);
-            }
-            Place(latest)
+    impl Slots {
+        /// None while [`MAX`] are taken. `&mut`: no other is taken between the count and this one.
+        pub fn take(&mut self) -> Option<Slot> {
+            (Arc::strong_count(&self.0) <= MAX).then(|| Slot { _taken: self.0.clone() })
         }
     }
 
@@ -265,26 +306,100 @@ mod replacing {
         use super::*;
 
         #[test]
-        fn a_session_s_next_notification_takes_the_place_of_its_last_one_while_it_is_there() {
-            let mut on_screen = OnScreen::default();
-            assert_eq!(on_screen.id_of("m1/s1"), None);
-            let first = on_screen.put("m1/s1".into(), 7);
-            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
-            // Another session's is beside it.
-            assert_eq!(on_screen.id_of("m1/s2"), None);
-            let other = on_screen.put("m1/s2".into(), 8);
+        fn there_are_eight_and_each_comes_back_as_its_thread_ends_even_by_a_panic() {
+            let mut slots = Slots::default();
+            let mut taken: Vec<_> = (0..8).map(|_| slots.take().unwrap()).collect();
+            assert!(slots.take().is_none());
 
-            let second = on_screen.put("m1/s1".into(), 7);
-            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
-            // The service tells both of the click: only the newer one's opens the session.
-            assert!(!first.is_latest());
-            assert!(second.is_latest() && other.is_latest());
-            drop(first);
-            assert_eq!(on_screen.id_of("m1/s1"), Some(7));
+            for panics in [false, true] {
+                let slot = taken.pop().unwrap();
+                let thread = std::thread::spawn(move || {
+                    let _slot = slot;
+                    assert!(!panics, "as notify-rust may");
+                });
+                assert_eq!(thread.join().is_err(), panics);
+                taken.push(slots.take().unwrap());
+                assert!(slots.take().is_none());
+            }
+        }
+    }
+}
 
-            // Clicked or closed: the next one is a new one.
-            drop(second);
-            assert_eq!(on_screen.id_of("m1/s1"), None);
+/// The notifications whose click is waited for, which the next one of their session takes the place of.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod replacing {
+    use std::collections::HashMap;
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Wake};
+    use std::thread::{JoinHandle, Thread};
+
+    use super::slots::Slot;
+    use super::xdg::Shown;
+    use super::{CLICK_THREAD, Clicked};
+
+    /// The one of each tag.
+    #[derive(Default)]
+    pub struct OnScreen(HashMap<String, Waiting>);
+
+    struct Waiting {
+        /// Gives back what it waited with if it was stopped, and nothing once the notification was clicked or closed.
+        thread: JoinHandle<Option<(Shown, Slot)>>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl OnScreen {
+        /// Waits for the click of the notification of `handle`, on a thread of its own.
+        pub fn wait(&mut self, tag: String, mut handle: Shown, slot: Slot, clicked: Clicked) {
+            let stopped = Arc::new(AtomicBool::new(false));
+            let thread = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn({
+                let stopped = stopped.clone();
+                move || {
+                    let Some(pressed) = run_until_stopped(handle.pressed(), &stopped) else {
+                        return Some((handle, slot));
+                    };
+                    if let Some(press) = pressed {
+                        clicked(press);
+                    }
+                    None
+                }
+            });
+            // Without a thread it is as one over the slots, which the closure gave back.
+            if let Ok(thread) = thread {
+                self.0.insert(tag, Waiting { thread, stopped });
+            }
+        }
+
+        /// Stops waiting for the click of `tag`'s, for the next one to take its place. None once it was clicked or
+        /// closed: the service may give its id to another app's.
+        pub fn take(&mut self, tag: &str) -> Option<(Shown, Slot)> {
+            self.0.retain(|_, waiting| !waiting.thread.is_finished());
+            let Waiting { thread, stopped } = self.0.remove(tag)?;
+            stopped.store(true, Ordering::Release);
+            thread.thread().unpark();
+            thread.join().ok().flatten()
+        }
+    }
+
+    /// Runs `future` on this thread until it is done, or None once `stopped` is set and the thread is unparked.
+    fn run_until_stopped<F: Future>(future: F, stopped: &AtomicBool) -> Option<F::Output> {
+        struct Unpark(Thread);
+        impl Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Arc::new(Unpark(std::thread::current())).into();
+        let mut future = pin!(future);
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
+                return Some(output);
+            }
+            if stopped.load(Ordering::Acquire) {
+                return None;
+            }
+            std::thread::park();
         }
     }
 }
@@ -340,6 +455,43 @@ mod tests {
         // In front, whatever screen it shows.
         assert!(!should_show(&settings, &done, true));
         assert!(should_show(&settings, &done, false));
+    }
+
+    // The Gasho server puts the title together in Japanese (Gasho.Hub's `notificationFor`).
+    #[test]
+    fn a_notification_is_in_the_language_the_screens_are_in() {
+        let title = |title: &str| {
+            title_of(&GashoNotification {
+                title: title.into(),
+                ..Default::default()
+            })
+        };
+        let sent = [
+            ("Fix the login の応答が終わりました", "Fix the login has finished"),
+            (
+                "Fix the login がエラーで止まりました",
+                "Fix the login stopped with an error",
+            ),
+            ("Fix the login が質問しています", "Fix the login has a question for you"),
+            (
+                "Fix the login が計画の承認を待っています",
+                "Fix the login is waiting for you to approve its plan",
+            ),
+            (
+                "Fix the login が権限の確認を待っています",
+                "Fix the login is waiting for your permission",
+            ),
+            ("Fix the login が入力を待っています", "Fix the login is ready for input"),
+        ];
+        for (japanese, _) in sent {
+            assert_eq!(title(japanese), japanese);
+        }
+        crate::i18n::use_language_on_this_thread(&crate::i18n::ENGLISH);
+        for (japanese, english) in sent {
+            assert_eq!(title(japanese), english);
+        }
+        // A plugin's own, or one of a newer Gasho server: as it is.
+        assert_eq!(title("テストが通りました"), "テストが通りました");
     }
 
     #[test]
