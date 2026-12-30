@@ -23,9 +23,9 @@ mod place;
 mod tests;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::session_ui_state::shows_status;
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 
 use super::anim::Slots;
@@ -98,7 +98,7 @@ pub(super) fn render(
 /// (4rtofl/Gasho.Epic#1751).
 fn state(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> Option<AnyElement> {
     let failed = live.machines.stopped_by_error(machine, session);
-    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+    shows_status(machine, session)
         .then(|| worded("header-ping", session, failed, over))
         .flatten()
 }

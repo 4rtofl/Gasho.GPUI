@@ -83,6 +83,7 @@ pub mod senju;
 pub mod session;
 #[cfg(feature = "canary")]
 pub mod session_list;
+pub mod session_ui_state;
 pub mod sidebar_items;
 pub mod sidebar_ui_state;
 pub mod slash;

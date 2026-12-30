@@ -6,7 +6,8 @@
 
 use std::time::Duration;
 
-use gasho_gpui::state::CommandResult;
+use gasho_gpui::session_ui_state::PendingState;
+use gasho_gpui::state::{CLAUDE, CommandResult};
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
