@@ -382,12 +382,11 @@ impl Card {
         }
     }
 
-    /// Whether the conversation it is in is the one open.
+    /// Whether the conversation it is in is on the screen: open, or in the panel beside it.
     pub(super) fn is_open(&self, cx: &App) -> bool {
         let root = self.root.borrow().as_ref().and_then(WeakEntity::upgrade);
         root.is_some_and(|root| {
-            (root.read(cx).detail_ref())
-                .is_some_and(|detail| detail.transcript.is_for(&self.key.machine, &self.key.session))
+            (root.read(cx).details()).any(|detail| detail.transcript.is_for(&self.key.machine, &self.key.session))
         })
     }
 

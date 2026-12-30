@@ -10,6 +10,9 @@
 //!
 //! While they are held, they are looked at from where they were taken, also where a clock turns them; let go, they go
 //! on from there. What is pressed is the nearest solid of the picture that is there.
+//!
+//! They are from left to right for every reader, and turned the same way by the mouse, a finger and the keys: also in a
+//! card, and on a screen, that go from right to left.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -19,6 +22,7 @@ use std::time::Duration;
 
 use g2rusl::Tree;
 use g2rusl::tree::{Anchor, NodeId, Part, Press, Scene, Theme};
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::pace::{self, Pace};
 use gasho_gpui::reply_visual::cards::scene::{self as solids, Made, Marked};
 use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw, spread_colors};
@@ -34,7 +38,7 @@ use web_time::Instant;
 use super::STILL;
 use super::card::{Card, Chase};
 use super::controls;
-use super::parts::{Palette, Ui};
+use super::parts::{Palette, Ui, Way, in_window};
 use super::picture::{Seat, one_line, wide, write};
 use super::touch::stay;
 use crate::ui::anim::{Motion, motion_reduced};
@@ -278,7 +282,7 @@ struct Drawn {
 fn drawn(want: &Want, frame: Frame, unwanted: &AtomicBool) -> Option<Drawn> {
     let began = Instant::now();
     let width = frame.width as f32 * want.view.zoom;
-    let made = Made::new(&want.scene, want.theme, want.view, width);
+    let made = Made::new(&want.scene, want.theme, width);
     let mut pixels = draw(&made.model, want.view, frame, unwanted)?;
     if (frame.width as f32) < want.size[0] {
         spread_colors(&mut pixels, frame.width);
@@ -453,12 +457,40 @@ struct Of {
     colors: Palette,
     /// How far out of its room it is drawn, to the sides and up and down: to the card's edges, and [`OVER`].
     over: Point<Pixels>,
-    /// The rest of the card is at its right, and it does not go out there.
-    beside: bool,
+    /// Where the rest of the card is beside it: it does not go out there.
+    rest: Option<Rest>,
     picks: TextPicks,
     /// Its focus and those of what is pressed in it, in the order of the text.
     focus: Option<FocusHandle>,
     stops: Vec<Option<FocusHandle>>,
+}
+
+/// The side of a scene the rest of its card is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rest {
+    Left,
+    Right,
+}
+
+impl Rest {
+    /// Of a card that goes `way`, whose picture is before the rest where they are `beside` each other.
+    pub(super) fn of(beside: bool, way: Way) -> Option<Self> {
+        beside.then(|| match way {
+            Way::Screen if i18n::reads_right_to_left() => Self::Left,
+            Way::Screen | Way::FromLeft => Self::Right,
+        })
+    }
+}
+
+/// `drawn`, which goes out of its `frame`, up to that at the side of the `rest`.
+pub(super) fn up_to_rest(drawn: Bounds<Pixels>, frame: Bounds<Pixels>, rest: Option<Rest>) -> Bounds<Pixels> {
+    let (mut left, mut right) = (drawn.left(), drawn.right());
+    match rest {
+        Some(Rest::Left) => left = frame.left(),
+        Some(Rest::Right) => right = frame.right(),
+        None => {}
+    }
+    Bounds::from_corners(point(left, drawn.top()), point(right, drawn.bottom()))
 }
 
 /// `bounds` with its edges on pixels of the screen, and how many of those it takes.
@@ -684,10 +716,8 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
     if let Some((picture, place)) = ready.picture {
         // One the GPU does not take is not shown: the rest of the card goes on.
         let pixels = picture.size(0);
-        let mut within = inside(place, [pixels.width.0 as f32, pixels.height.0 as f32]).intersect(&ready.at);
-        if of.beside {
-            within.size.width = bounds.right() - within.left();
-        }
+        let within = inside(place, [pixels.width.0 as f32, pixels.height.0 as f32]).intersect(&ready.at);
+        let within = up_to_rest(within, bounds, of.rest);
         (window.paint_image(within, place, Corners::default(), picture, 0, false)).ok();
     }
     // Words may be wider than the frame.
@@ -732,7 +762,7 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
         if !phase.bubble() || event.button != MouseButton::Left || !on.is_hovered(window) {
             return;
         }
-        down.picks.hold(event.position);
+        down.picks.hold(in_window(event.position, window));
         with(&down.card, &down.key, |stage| {
             let press = presses.at(stage, at, event.position);
             stage.held = stage.view().map(|view| Held {
@@ -883,7 +913,7 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
         } else {
             Point::default()
         },
-        beside: ui.beside,
+        rest: Rest::of(ui.beside, ui.way),
         picks: ui.md.picks.clone(),
         focus: stop.map(|stop| stop.focus),
         stops,
@@ -901,11 +931,13 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
             },
         )
         .size_full();
-        div()
-            .size_full()
-            .when(sent, |drawing| drawing.opacity(0.5))
-            .child(drawn)
-            .into_any_element()
+        // Over the conversation, it is out of the card, and out of what is from left to right there.
+        Way::FromLeft.drawn(
+            div()
+                .size_full()
+                .when(sent, |drawing| drawing.opacity(0.5))
+                .child(drawn),
+        )
     })
     .reduced_to(1.);
     // A card is laid out before it is known how wide it is: there is no room yet to draw them for.
@@ -916,13 +948,16 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
         .flex_col()
         .gap(px(8.))
         .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(high))
-                .child(whole)
-                .children(layer)
-                .children(presses),
+            // Its parts that are pressed are where it is drawn.
+            Way::FromLeft.drawn(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(high))
+                    .child(whole)
+                    .children(layer)
+                    .children(presses),
+            ),
         )
         .children(controls::omitted(ui, scene.omitted))
         .into_any_element()

@@ -335,44 +335,19 @@ fn colors(body: &Body, theme: Theme) -> Option<[[u8; 3]; 2]> {
     Some([from, to.rgb(theme).unwrap_or(from)])
 }
 
-/// The middle of a solid, by which those seen through are drawn one over another.
-fn middle(body: &Body) -> Point {
-    match body {
-        Body::Tube {
-            x1, y1, z1, x2, y2, z2, ..
-        } => [(x1 + x2) / 2., (y1 + y2) / 2., (z1 + z2) / 2.],
-        Body::Body { x, y, z, .. }
-        | Body::Sphere { x, y, z, .. }
-        | Body::Box { x, y, z, .. }
-        | Body::Surface { x, y, z, .. }
-        | Body::Mark { x, y, z, .. } => [*x, *y, *z],
-    }
-}
-
 impl Made {
-    /// `scene` on a card of `theme`, for a picture that looks at it as `view`, and in which its width is `width` pixels.
-    pub fn new(scene: &Scene, theme: Theme, view: View, width: f32) -> Self {
+    /// `scene` on a card of `theme`, for a picture in which its width is `width` pixels.
+    pub fn new(scene: &Scene, theme: Theme, width: f32) -> Self {
         let half = half(scene);
         let pixels = f64::from(width) / 2. / half;
-        let camera = Camera::new(view, [2., 2.]);
         let laid = Laid::of(scene);
-        let mut solids: Vec<(f32, &Placed, [[u8; 3]; 2])> = (laid.solids.iter())
-            .filter_map(|placed| {
-                let colors = colors(placed.body, theme)?;
-                let near = if placed.opacity >= 1. {
-                    f32::NEG_INFINITY
-                } else {
-                    camera.turned(seen(placed.place.point(middle(placed.body)), half)?)[2]
-                };
-                Some((near, placed, colors))
-            })
+        let solids: Vec<(&Placed, [[u8; 3]; 2])> = (laid.solids.iter())
+            .filter_map(|placed| Some((placed, colors(placed.body, theme)?)))
             .collect();
-        // What is seen through is drawn from the farthest.
-        solids.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
 
         let cut = |fine: f64| -> Vec<Option<Cut>> {
             (solids.iter())
-                .map(|(_, placed, _)| Cut::of(placed, pixels, fine))
+                .map(|(placed, _)| Cut::of(placed, pixels, fine))
                 .collect()
         };
         let mut fine = 1.;
@@ -396,7 +371,7 @@ impl Made {
             },
         };
         let mut presses = Vec::new();
-        for ((_, placed, colors), cut) in solids.iter().zip(cuts) {
+        for ((placed, colors), cut) in solids.iter().zip(cuts) {
             if let Some(cut) = cut
                 && making.solid(placed, *colors, &cut)
             {
@@ -426,7 +401,8 @@ impl Made {
                     continue;
                 }
                 let near = a[2] + (b[2] - a[2]) * to_b + (c[2] - a[2]) * to_c;
-                if nearest.is_none_or(|(before, _)| near > before) {
+                // As it is drawn: the later of two that are as near.
+                if nearest.is_none_or(|(before, _)| near >= before) {
                     nearest = Some((near, *press));
                 }
             }

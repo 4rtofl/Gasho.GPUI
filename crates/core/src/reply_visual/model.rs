@@ -7,7 +7,9 @@
 //!
 //! Copied from the Viewer's models (4rtofl/Gasho.GPUI#757, `src/ui/file_viewer/model.rs` and `model/draw.rs` at
 //! 083209286f39440959d331035479f7b8edf69e22), which are not in main yet: the names, the parts and their order are kept,
-//! for the two to be made one once both are. What is different here:
+//! for the two to be made one once both are. Of what was changed there since, up to
+//! efd004e41506985bfca2dc4eee954ab62b3ef449, what is drawn wrongly here too is as there: the order of what is seen
+//! through, and which of two that are as near is seen. What is different here:
 //!
 //! - Nothing of the files is here: how they are read, written and measured, the pictures on a model (`Picture`,
 //!   `Pixels`, `Wrap`, the places on them) and the paints that hide from an amount on (`Hides::From`).

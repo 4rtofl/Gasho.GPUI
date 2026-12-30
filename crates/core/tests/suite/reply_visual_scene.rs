@@ -80,7 +80,7 @@ fn drawn(scene: &Scene, view: View) -> Drawn {
         height,
         smooth: 2,
     };
-    let made = Made::new(scene, Theme::Ink, view, width as f32);
+    let made = Made::new(scene, Theme::Ink, width as f32);
     let pixels = draw(&made.model, view, frame, &AtomicBool::new(false)).expect("a picture");
     Drawn { pixels, width, height }
 }
@@ -111,7 +111,7 @@ fn front(scene: &Scene) -> View {
 
 /// The press at a place of the picture, 200 pixels wide.
 fn pressed(scene: &Scene, view: View, at: [f32; 2]) -> Option<Option<String>> {
-    let made = Made::new(scene, Theme::Ink, view, 200.);
+    let made = Made::new(scene, Theme::Ink, 200.);
     let camera = Camera::new(view, [200., 200.]);
     let press = made.at(&camera, at)?;
     Some(press.map(|press| format!("{:?}", presses(scene)[press].value)))
@@ -243,7 +243,7 @@ fn each_solid_is_where_and_as_large_as_it_says() {
         }
         // Of a solid in a mirror, what is seen is its front too: as light as it is seen elsewhere.
         let once = scene(&format!("<Body scale={{-1}}>{solid}</Body>"));
-        let made = Made::new(&once, Theme::Ink, front(&once), 200.);
+        let made = Made::new(&once, Theme::Ink, 200.);
         let camera = Camera::new(front(&once), [200., 200.]);
         let model = &made.model;
         let middle: [f32; 3] = from_fn(|axis| {
@@ -272,7 +272,7 @@ fn each_solid_is_where_and_as_large_as_it_says() {
 fn a_body_is_turned_around_z_then_x_then_y() {
     let near = |solids: &str, says: [f64; 3]| {
         let scene = scene(solids);
-        let points = Made::new(&scene, Theme::Ink, front(&scene), 200.).model.points;
+        let points = Made::new(&scene, Theme::Ink, 200.).model.points;
         // Of a small box, in the lengths of the scene, which the picture holds 10 of.
         let middle: [f64; 3] = from_fn(|axis| {
             let sum: f64 = points.iter().map(|point| f64::from(point[axis]) * 5.).sum();
@@ -448,7 +448,7 @@ fn goes_through(scene: &Scene) {
         let view = view(scene, by);
         assert!(view.yaw.is_finite() && view.pitch.is_finite());
         for width in [64_f32, 900.] {
-            let made = Made::new(scene, Theme::Paper, view, width);
+            let made = Made::new(scene, Theme::Paper, width);
             let model = &made.model;
             assert!(model.triangles.len() <= MOST, "{}", model.triangles.len());
             assert!(model.points.len() <= 3 * MOST);
@@ -456,7 +456,7 @@ fn goes_through(scene: &Scene) {
             assert!(model.normals.iter().flatten().all(|side| side.is_finite()));
             assert_eq!(model.parts.len(), made.presses.len());
         }
-        let made = Made::new(scene, Theme::Paper, view, 64.);
+        let made = Made::new(scene, Theme::Paper, 64.);
         let frame = Frame {
             width: 64,
             height: 48,
@@ -628,7 +628,7 @@ fn no_number_makes_it_fail() {
 fn a_picture_that_is_unwanted_is_left() {
     let scene = scene(&"<Box x={0} y={0} z={0} w={90} h={90} d={90} />".repeat(30));
     let view = front(&scene);
-    let made = Made::new(&scene, Theme::Ink, view, 200.);
+    let made = Made::new(&scene, Theme::Ink, 200.);
     let frame = Frame {
         width: 200,
         height: 200,
@@ -643,7 +643,7 @@ fn a_picture_that_is_unwanted_is_left() {
 fn an_outline_is_round_and_a_thin_tube_is_whole() {
     let ball = scene("<Sphere x={0} y={0} z={0} r={4} />");
     for width in [400_f32, 1600.] {
-        let made = Made::new(&ball, Theme::Ink, front(&ball), width);
+        let made = Made::new(&ball, Theme::Ink, width);
         let radius = width * 0.4;
         let sides = made.model.triangles.len() as f64;
         // Rows are half as many as sides.
@@ -695,7 +695,7 @@ fn one_thread_draws_the_picture_that_several_do() {
         height: 117,
         smooth: 2,
     };
-    let made = Made::new(&scene, Theme::Paper, view, frame.width as f32);
+    let made = Made::new(&scene, Theme::Paper, frame.width as f32);
     let by = |threads| draw_on(threads, &made.model, view, frame, &AtomicBool::new(false)).expect("a picture");
     let one = by(1);
     assert!(one.iter().any(|&byte| byte != 0));

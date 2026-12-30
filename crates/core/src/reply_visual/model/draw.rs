@@ -4,8 +4,10 @@
 
 //! A model drawn into a picture, by the CPU: gpui has nothing that draws one, and so the three OSes draw it alike. It is
 //! seen from [`EYE`], where what is behind is a little smaller than what is in front. The nearest triangle of each
-//! sample is kept, and a pixel is the mean of its samples. The picture is cut into bands of rows, each drawn by a
-//! thread of its own where there are several. What is different from the Viewer's it is copied from is told in `model.rs`.
+//! sample is kept, the later of two that are as near, and a pixel is the mean of its samples. What something is seen
+//! through is drawn over the rest, triangle by triangle from the farthest. The picture is cut into bands of rows, each
+//! drawn by a thread of its own where there are several. What is different from the Viewer's it is copied from is told
+//! in `model.rs`.
 
 use std::array::from_fn;
 use std::f32::consts::FRAC_PI_2;
@@ -125,6 +127,7 @@ pub fn draw_on(threads: usize, model: &Model, view: View, frame: Frame, unwanted
     });
 
     let samples = &samples;
+    let seen_through = &seen_through(model, samples);
     let mut picture = vec![0; frame.width * frame.height * 4];
     let rows = frame.height.div_ceil(threads);
     let bands = picture.chunks_mut(rows * frame.width * 4).enumerate();
@@ -135,13 +138,32 @@ pub fn draw_on(threads: usize, model: &Model, view: View, frame: Frame, unwanted
                 at * rows * frame.smooth,
                 pixels.len() / (frame.width * 4) * frame.smooth,
             );
-            let drawn = band.draw(model, camera, samples, unwanted);
+            let drawn = band.draw(model, camera, samples, seen_through, unwanted);
             if drawn {
                 band.average(frame.smooth, pixels);
             }
             drawn
         });
     drawn.then_some(picture)
+}
+
+/// The triangles something is seen through, from the farthest to the nearest, with how near the middle of each is.
+fn seen_through<'a>(model: &'a Model, samples: &[[f32; 3]]) -> Vec<(f32, &'a Part, [u32; 3])> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for part in &model.parts {
+        let triangles = &model.triangles[start..start + part.count];
+        start += part.count;
+        if part.paint.hides == Hides::Partly {
+            found.extend(triangles.iter().map(|triangle| {
+                let near = triangle.map(|corner| samples[corner as usize][2]);
+                (near.iter().sum::<f32>() / 3., part, *triangle)
+            }));
+        }
+    }
+    // Those as near as each other stay in the order of the parts.
+    found.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+    found
 }
 
 /// Does `work` to each of `bands`: on a thread of its own, or with one thread here, in turn, as the web can start none.
@@ -306,34 +328,40 @@ impl Band {
     }
 
     /// Draws what of the model is in these rows; false when it stopped as `unwanted`.
-    fn draw(&mut self, model: &Model, camera: &Camera, samples: &[[f32; 3]], unwanted: &AtomicBool) -> bool {
-        // What something is seen through is drawn over the rest.
-        for seen_through in [false, true] {
-            let mut start = 0;
-            for part in &model.parts {
-                let triangles = &model.triangles[start..start + part.count];
-                start += part.count;
-                if (part.paint.hides == Hides::Partly) != seen_through {
-                    continue;
-                }
-                for some in triangles.chunks(LOOK) {
-                    if unwanted.load(Ordering::Relaxed) {
-                        return false;
-                    }
-                    for corners in some {
-                        let corners = corners.map(|corner| corner as usize);
-                        self.triangle(model, camera, part, corners, corners.map(|corner| samples[corner]));
-                        if self.looked >= LOOK_SAMPLES {
-                            self.looked = 0;
-                            if unwanted.load(Ordering::Relaxed) {
-                                return false;
-                            }
-                        }
-                    }
+    fn draw(
+        &mut self,
+        model: &Model,
+        camera: &Camera,
+        samples: &[[f32; 3]],
+        seen_through: &[(f32, &Part, [u32; 3])],
+        unwanted: &AtomicBool,
+    ) -> bool {
+        let is_unwanted = || unwanted.load(Ordering::Relaxed);
+        let mut draw = |part: &Part, triangle: [u32; 3]| {
+            let corners = triangle.map(|corner| corner as usize);
+            self.triangle(model, camera, part, corners, corners.map(|corner| samples[corner]));
+            if self.looked < LOOK_SAMPLES {
+                return true;
+            }
+            self.looked = 0;
+            !is_unwanted()
+        };
+        let mut start = 0;
+        for part in &model.parts {
+            let triangles = &model.triangles[start..start + part.count];
+            start += part.count;
+            if part.paint.hides == Hides::Partly {
+                continue;
+            }
+            for some in triangles.chunks(LOOK) {
+                if is_unwanted() || !some.iter().all(|triangle| draw(part, *triangle)) {
+                    return false;
                 }
             }
         }
-        true
+        // What something is seen through is drawn over the rest.
+        (seen_through.chunks(LOOK))
+            .all(|some| !is_unwanted() && some.iter().all(|(_, part, triangle)| draw(part, *triangle)))
     }
 
     /// Draws the triangle between the points `numbers`, which are at `corners`.
@@ -382,7 +410,7 @@ impl Band {
                 let at = start + column;
                 // Of one seen almost from its edge, what is past its corners by rounding is far off.
                 let near = near.at(x, y)[0].clamp(farthest, nearest);
-                if near <= self.nearest[at] {
+                if near < self.nearest[at] {
                     continue;
                 }
                 let color = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
