@@ -353,7 +353,7 @@ fn an_image_of_a_reply_is_drawn_with_the_panel_closed() {
         });
         detail.transcript.entries = vec![serde_json::from_value(reply).expect("an entry")];
         detail.transcript.revision += 1;
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -363,7 +363,7 @@ fn an_image_of_a_reply_is_drawn_with_the_panel_closed() {
 
     file_in(&root, cx, "s1", SHOT, picture());
     root.update(cx, |root, cx| {
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();

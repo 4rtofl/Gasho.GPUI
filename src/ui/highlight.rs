@@ -442,7 +442,7 @@ fn colors_before(
 impl Root {
     /// More of a code block is read. The conversation is not drawn again for what [`Root`] is.
     fn code_read(&mut self, cx: &mut Context<Self>) {
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
         cx.notify();
     }
 }

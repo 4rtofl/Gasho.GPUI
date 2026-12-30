@@ -777,12 +777,12 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         focus_within: !detail.left_box,
     };
     let view = root.box_view(detail, placed, cx);
-    let transcript = detail::TranscriptView {
+    let transcript = detail::TranscriptLook {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
         pending: view.pending,
         working: None,
-        page_query: None,
+        pages: false,
         narrow: false,
         window_height: px(root.sidebar.window_height),
         layer: None,

@@ -18,12 +18,12 @@ use std::time::Duration;
 use super::anim::{HoverColorsExt, Hovered, spinner};
 use super::devices::device_gone;
 use super::icons::icon;
-use super::parts::RootLayers;
+use super::parts::{Parts, RootLayers, under_tabs};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs, window_controls};
+use super::{Live, OutsideBanner, Root, Route, session_tabs, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -31,17 +31,14 @@ pub(super) fn padding(narrow: bool) -> f32 {
     if narrow { 16. } else { 24. }
 }
 
-/// The page of a worktree, in a window `narrow` or not.
-#[allow(clippy::too_many_arguments)]
+/// The page of a worktree. Its tabs go where `parts` has them ([`Parts::tabs`]).
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
     entry: Option<&WorktreeEntry>,
     tabs: &TabSort,
-    popover: Option<Popover>,
+    parts: &Parts,
     outside_banner: Option<OutsideBanner>,
-    layers: RootLayers,
-    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -108,12 +105,8 @@ pub(super) fn render_worktree(
                 cx,
             ))
         })
-        .when_some(machine, |b, machine| {
-            b.child(session_tabs::render_worktree_tabs(
-                live, machine, tabs, popover, layers, narrow, cx,
-            ))
-        })
-        .child(
+        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .child(under_tabs(
             div()
                 .id("worktree-page")
                 .flex_1()
@@ -158,7 +151,7 @@ pub(super) fn render_worktree(
                         }),
                 )
                 .scrollbars(),
-        )
+        ))
         .into_any_element()
 }
 

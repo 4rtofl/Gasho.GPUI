@@ -57,10 +57,6 @@ pub(in crate::ui) fn header_stays(root: &Root) -> bool {
     root.island.on
 }
 
-pub(in crate::ui) fn header_floats(view: &View<'_>) -> bool {
-    view.island.is_some()
-}
-
 /// How much of the conversation's top is under the header, in px.
 pub(in crate::ui) fn header_over_conversation(root: &Root) -> f32 {
     header::island::over_conversation(root)

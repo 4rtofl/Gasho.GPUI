@@ -518,8 +518,8 @@ fn esc_closes_the_panel_and_does_not_interrupt_the_agent(app: &mut TestAppContex
 fn the_keys_alone_open_the_panel_and_press_what_is_in_it(app: &mut TestAppContext) {
     let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
     let button_over = |cx: &mut VisualTestContext| {
-        root.update_in(cx, |root, window, _| {
-            root.tab_sort.stops.focused_id(window).as_deref() == Some("meta-plugin-p-panel")
+        root.update_in(cx, |root, window, cx| {
+            root.tabs(cx).stops.focused_id(window).as_deref() == Some("meta-plugin-p-panel")
         })
     };
     for _ in 0..60 {

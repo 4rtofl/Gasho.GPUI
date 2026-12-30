@@ -11,7 +11,7 @@ use gpui::{
 };
 use serde_json::json;
 
-use super::super::parts::window_for_test;
+use super::super::parts::{drawn, window_for_test};
 use super::super::tests::root_for_test;
 use super::super::window_controls::{self, told};
 use super::super::{Root, Route, Screen, session_tabs, sidebar};
@@ -225,6 +225,14 @@ fn on_macos_the_tabs_of_a_folded_sidebar_begin_past_the_three_buttons_and_the_si
     assert!(laid(cx, "sidebar-logo").top() >= row.bottom());
     assert!(cx.debug_bounds("traffic-lights-band").is_none(), "the tabs are the row");
     assert_eq!(put(), Some(position(ROW)));
+
+    // The tabs are a view of their own, drawn after the page: they keep the room in the frames that draw them alone.
+    let drawn = drawn::times(root.entity_id());
+    root.update(cx, |root, cx| root.tabs_show(cx));
+    cx.run_until_parked();
+    assert_eq!(drawn::times(root.entity_id()), drawn);
+    assert_eq!(laid(cx, "tab-bar"), bar);
+    assert_eq!(laid(cx, "tabs-history"), history);
 }
 
 // 6: folded, a screen with no row of tabs is under a row of its own.

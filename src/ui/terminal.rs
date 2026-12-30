@@ -1534,7 +1534,7 @@ mod tests {
                 panel
             });
             let (terminal, _counting) = notified(&panel, cx);
-            let (conversation, _counting) = notified(&root.read(cx).parts.conversation.clone(), cx);
+            let (conversation, _counting) = notified(&root.read(cx).transcript_view.clone(), cx);
             let (window_state, _counting) = notified(&root, cx);
 
             let output = hub_event(json!({"type": "terminal.output", "terminal": "t1", "data": "$ ls"}));

@@ -51,10 +51,10 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::media::ImageState;
-use super::parts::{BoxLayers, RootLayers};
+use super::parts::{BoxLayers, RootLayers, under_tabs};
 use super::reading;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
-use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, opens_file};
@@ -62,6 +62,8 @@ use super::{
     Detail, Live, Loading, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer, composer, footer,
     reply_card, session_pages, session_tabs, trial,
 };
+
+pub(super) mod view;
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
 pub const COLUMN: f32 = 768.;
@@ -485,7 +487,7 @@ pub struct SlashView {
     pub note: Option<SharedString>,
 }
 
-/// What the tabs and the header of the session's screen show that the open session's state does not hold.
+/// What the header of the session's screen shows that the open session's state does not hold.
 pub struct View<'a> {
     pub header_open: bool,
     /// The row of the tabs is at the window's top right, where the window's buttons are ([`super::window_controls`]): the
@@ -499,9 +501,8 @@ pub struct View<'a> {
     pub narrow: bool,
     pub popover: Option<Popover>,
     pub outside_banner: Option<OutsideBanner>,
-    /// The layers the parts of the tabs and the header that go on moving are laid out over.
+    /// The layers the parts of the header that go on moving are laid out over.
     pub(super) layers: RootLayers<'a>,
-    pub(super) tabs: &'a session_tabs::TabSort,
     /// The panel beside the session (the header lights what opens it).
     pub(super) panel: &'a SidePanel,
     /// The window's height (`100vh`).
@@ -516,6 +517,8 @@ pub struct View<'a> {
     /// Where the header goes as an island, while it is one (header-island).
     #[cfg(feature = "canary")]
     pub(super) island: Option<&'a super::parts::Spot>,
+    /// The controls of the tabs, which the header's are among.
+    pub(super) stops: &'a Stops,
 }
 
 /// What the message box, and what is over it, show that the open session's state does not hold.
@@ -556,13 +559,13 @@ pub struct BoxView<'a> {
 pub(super) type WorkingSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// What the transcript shows that the open session's state does not hold.
-pub struct TranscriptView<'a> {
+pub struct TranscriptLook<'a> {
     pub popover: Option<Popover>,
     pub chat_text_size: u16,
     pub pending: &'a [Pending],
     pub working: Option<(&'a Working, WorkingSlot)>,
-    /// As [`BoxView::page_query`].
-    pub page_query: Option<Entity<TextInput>>,
+    /// It shows a turn at a time where it has its turns.
+    pub pages: bool,
     /// The window is narrower than a computer's screen (gasho-web's `DESKTOP`).
     pub narrow: bool,
     /// As [`Files::window_height`].
@@ -608,11 +611,13 @@ pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
-/// `conversation`: where the conversation and the message box go ([`super::composer::view::ComposerView`]).
+/// `tabs`: where the tabs go ([`session_tabs::view::SessionTabsView`]). `conversation`: where the conversation and the
+/// message box go ([`super::composer::view::ComposerView`]).
 pub fn render(
     live: &Live,
     detail: &Detail,
     mut view: View<'_>,
+    tabs: AnyElement,
     conversation: AnyElement,
     footer_room: footer::Room,
     cx: &Context<Root>,
@@ -624,20 +629,16 @@ pub fn render(
         .when_some(view.outside_banner.clone(), |b, banner| {
             b.child(session_tabs::render_outside_banner(banner, view.controls_room, cx))
         })
-        .child(session_tabs::render_tabs(
-            live,
-            Some(detail),
-            view.tabs,
-            (!view.narrow && !super::trial::header_floats(&view)).then_some(view.header_open),
-            view.popover,
-            view.layers,
-            view.controls_room,
-            view.narrow,
-            cx,
-        ));
+        .child(tabs);
     let under = |b: Div| {
         b.when(view.header_open, |b| {
-            b.child(super::trial::session_header(live, detail, &view, footer_room.width, cx))
+            b.child(under_tabs(super::trial::session_header(
+                live,
+                detail,
+                &view,
+                footer_room.width,
+                cx,
+            )))
         })
         .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(conversation)
@@ -648,7 +649,7 @@ pub fn render(
                 room: footer_room,
                 device: view.device,
             };
-            b.child(footer::render(live, machine, session, &footer, cx))
+            b.child(under_tabs(footer::render(live, machine, session, &footer, cx)))
         })
     };
     match panel {
@@ -901,7 +902,7 @@ fn behind_composer() -> impl IntoElement {
 pub(super) fn render_transcript_area(
     live: &Live,
     detail: &Detail,
-    view: &TranscriptView<'_>,
+    view: &TranscriptLook<'_>,
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -916,7 +917,7 @@ pub(super) fn render_transcript_area(
         ..Files::of_session(live, session)
     };
     let scale = chat_scale(view.chat_text_size);
-    match view.page_query.as_ref().and_then(|_| live.pages()) {
+    match live.pages().filter(|_| view.pages) {
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
@@ -1166,7 +1167,7 @@ fn anchor_after_prepend(
 
 fn render_transcript(
     detail: &Detail,
-    view: &TranscriptView<'_>,
+    view: &TranscriptLook<'_>,
     files: Files,
     offline: Option<&str>,
     scale: f32,
@@ -4830,7 +4831,7 @@ pub(super) mod layer_tests {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -5760,7 +5761,7 @@ pub(super) mod layer_tests {
                     ..TranscriptEntry::default()
                 }];
                 transcript.revision += 1;
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                root.redraw_conversation(cx);
             });
             cx.run_until_parked();
             let column = cx.debug_bounds("user-row").expect("the row is drawn");
@@ -5840,7 +5841,7 @@ pub(super) mod layer_tests {
             cx.notify();
         });
         let line = |cx: &mut VisualTestContext| {
-            root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+            root.update(cx, |root, cx| root.redraw_conversation(cx));
             cx.run_until_parked();
             ["tools-line", "tools-count", "tools-errors"].map(|name| cx.debug_bounds(name).expect(name))
         };
@@ -5968,7 +5969,7 @@ pub(super) mod layer_tests {
         // Read at its end, the messages sent are above, and the pill is there.
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").scroll_to_bottom();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         // The pill says the last message sent, the short one.
@@ -6022,7 +6023,7 @@ pub(super) mod layer_tests {
         // Read at its end, the message sent is above: the pill says it.
         root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").scroll_to_bottom();
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
@@ -6828,3 +6829,6 @@ mod attachment_tests {
         });
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;

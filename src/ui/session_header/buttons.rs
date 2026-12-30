@@ -200,7 +200,7 @@ pub(in crate::ui) fn row(
             )),
             _ => None,
         };
-        let button = draw(button, open, Look::Row, &view.tabs.stops, state, cx);
+        let button = draw(button, open, Look::Row, view.stops, state, cx);
         match list {
             Some(list) => div()
                 .relative()

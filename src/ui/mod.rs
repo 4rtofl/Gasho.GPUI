@@ -232,11 +232,14 @@ use web_time::Instant;
 
 use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
+use detail::view::TranscriptView;
 use file_reads::FileReads;
 use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
+use session_pages::view::SessionPagesView;
+use session_tabs::view::SessionTabsView;
 use sidebar::view::SidebarView;
 use theme::StatusDot;
 
@@ -2267,8 +2270,9 @@ const NAME: usize = 1;
 /// The boxes of a registration code: `ABCD-EF23`.
 const CODE_GROUPS: [usize; 2] = [4, 4];
 /// What narrows the list of the turns, on the session's pages.
+/// After those of [`Root::inputs`]: [`session_pages::view::SessionPagesView`] has it.
 const PAGE_QUERY: usize = 2;
-/// The message box's, after those of [`Root::inputs`]: [`composer::view::ComposerView`] has it.
+/// The message box's: [`composer::view::ComposerView`] has it.
 const INPUT: usize = 3;
 /// The fields of the palettes and the dialogs, after them: [`overlay_host::OverlayHost`] has them.
 const PALETTE: usize = 4;
@@ -2324,8 +2328,8 @@ pub struct Root {
     download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`] and [`PAGE_QUERY`].
-    inputs: [Entity<TextInput>; 3],
+    /// The fields, by [`URL`] and [`NAME`].
+    inputs: [Entity<TextInput>; 2],
     /// The message box, a view of its own: what is typed in it and what is kept of it by session are its
     /// [`ComposerView`]'s.
     composer: Entity<ComposerView>,
@@ -2368,9 +2372,6 @@ pub struct Root {
     task: Option<Task<()>>,
     /// Whether anyone is signed in, and where: [`Self::screen`] follows it.
     connection: connection::Connection,
-    /// The work going on in the open session, as the window was last drawn.
-    working: Option<Working>,
-    working_tick: Option<Task<()>>,
     /// Waits for the next minute's read of the plan usage the open session's footer shows.
     usage_tick: Option<Task<()>>,
     /// Waits for the open session's page to say that it is no longer starting ([`STARTING_FOR`]).
@@ -2429,7 +2430,12 @@ pub struct Root {
     just_chat: Entity<just_chat::JustChatView>,
     /// The page drawn last ([`Self::top_of_page`]).
     drawn_page: Option<ShownPage>,
-    tab_sort: session_tabs::TabSort,
+    /// The tabs over a session's screen and a worktree's.
+    tabs_view: Entity<SessionTabsView>,
+    /// The conversation of the open session as a whole.
+    transcript_view: Entity<TranscriptView>,
+    /// The same a turn at a time, where it has its turns.
+    pages_view: Entity<SessionPagesView>,
     devices: Entity<devices::DevicesView>,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
@@ -2511,6 +2517,14 @@ impl Root {
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
+        let tabs_view = {
+            let root = cx.weak_entity();
+            cx.new(|_| SessionTabsView::new(root, tab_sort))
+        };
+        let transcript_view = {
+            let root = cx.weak_entity();
+            cx.new(|_| TranscriptView::new(root))
+        };
         let background_open = !saved.as_ref().is_some_and(|c| c.background_hidden);
         let panel_flags = saved.as_ref().map(|c| c.panel_flags.clone()).unwrap_or_default();
         let outside_dismissed = saved.as_ref().map(|c| c.outside_dismissed.clone()).unwrap_or_default();
@@ -2530,15 +2544,23 @@ impl Root {
         let inputs = [
             cx.new(|cx| auth::server_field(server.as_deref(), cx)),
             cx.new(|cx| TextInput::new(false, &default_name(), "", cx).max_len(60).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
         ];
         let composer = {
             let root = cx.weak_entity();
             cx.new(|cx| ComposerView::new(root, composer::PROMPT_PLACEHOLDER, cx))
         };
         let message = composer.read(cx).input.clone();
+        let pages_view = {
+            let root = cx.weak_entity();
+            cx.new(|cx| SessionPagesView::new(root, Placeholder::Text("app-filter-conversations"), cx))
+        };
+        let query = pages_view.read(cx).query.clone();
         let code = auth::code_input(window, cx);
-        for (index, input) in inputs.iter().enumerate().chain([(INPUT, &message)]) {
+        for (index, input) in inputs
+            .iter()
+            .enumerate()
+            .chain([(PAGE_QUERY, &query), (INPUT, &message)])
+        {
             cx.subscribe_in(input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
             })
@@ -2688,8 +2710,6 @@ impl Root {
             notice: None,
             task: None,
             connection,
-            working: None,
-            working_tick: None,
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
@@ -2720,7 +2740,9 @@ impl Root {
             launch,
             just_chat,
             drawn_page: None,
-            tab_sort,
+            tabs_view,
+            transcript_view,
+            pages_view,
             devices,
             plugins,
             app_badge: AppBadge::default(),
@@ -2774,6 +2796,9 @@ impl Root {
         }
         if index == INPUT {
             return &self.composer.read(cx).input;
+        }
+        if index == PAGE_QUERY {
+            return &self.pages_view.read(cx).query;
         }
         if !LAUNCH_FIELDS.contains(&index) {
             return &self.inputs[index];
@@ -3497,7 +3522,7 @@ impl Root {
         };
         self.sidebar_view.read(cx).reveal_focused(window, cx);
         trial::reveal_in_plugin_views(self, window, cx);
-        if let Some(stop) = self.tab_sort.stops.focused_stop(window)
+        if let Some(stop) = self.tabs(cx).stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
                 .first()
@@ -3578,7 +3603,7 @@ impl Root {
             // The glyph follows the name written.
             InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
-            InputEvent::Edited if index == PAGE_QUERY => cx.notify(),
+            InputEvent::Edited if index == PAGE_QUERY => self.turn_list_shows(cx),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -3850,7 +3875,7 @@ impl Root {
             return;
         }
         self.detail_mut().map(toggle);
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     fn close_session(&mut self, cx: &mut Context<Self>) {
@@ -4515,16 +4540,17 @@ impl Root {
 
     /// Waits for the next second of the work going on, while it says how long it has been going on (`timed`).
     fn tick_each_second(&mut self, timed: bool, cx: &mut Context<Self>) {
-        if timed {
-            self.working_tick.get_or_insert_with(|| {
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    this.update(cx, |this, cx| this.tick_working(cx)).ok();
-                })
-            });
-        } else {
-            self.working_tick = None;
+        let waits = self.transcript_view.read(cx).working_tick.is_some();
+        if timed && waits {
+            return;
         }
+        let tick = timed.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                this.update(cx, |this, cx| this.tick_working(cx)).ok();
+            })
+        });
+        self.transcript_view.update(cx, |view, _| view.working_tick = tick);
     }
 
     /// Runs pending cleanup once [`SENT_GRACE`] elapses so expired pending bubbles vanish even if no WS event arrives.
@@ -5274,11 +5300,11 @@ impl Render for Root {
         self.release_images(cx);
         // A removal asked again opens once no dialog is open.
         self.ask_worktree_again(cx);
-        self.working = self.sync_working(cx);
+        let working = self.sync_working(cx);
+        self.transcript_view.update(cx, |view, _| view.working = working);
         self.ask_usage_each_minute(cx);
         #[cfg(feature = "canary")]
         self.tick_send_times(cx);
-        self.sync_sent_page();
         let app_update = self.updates.newer();
         if let Some(live) = self.live_mut() {
             live.app_update = app_update;
@@ -5424,7 +5450,6 @@ impl Render for Root {
         if !matches!(self.screen, Screen::Connected(_)) {
             self.list_gone(cx);
         }
-        self.tab_sorting_frame(window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
         traffic_lights::lay(self, window);
         if let Screen::Connected(live) = &self.screen {
@@ -5478,7 +5503,7 @@ impl Render for Root {
             (Route::Session { .. }, Some(_), Some(alone)) => alone,
             // gasho-web's `SessionNotShown`, in place of the rest of the session's screen.
             (Route::Session { .. }, Some(_), _) if let Some(why) = &not_shown => {
-                pages::render_session_not_shown(why, &self.tab_sort.stops, &self.parts.layers(), cx)
+                pages::render_session_not_shown(why, &self.tabs(cx).stops, &self.parts.layers(), cx)
             }
             (Route::Session { .. }, Some(detail), None) => {
                 let outside_banner = live.open_session().and_then(|(m, s)| {
@@ -5487,13 +5512,13 @@ impl Render for Root {
                 });
                 let view = detail::View {
                     header_open: self.header_open(),
-                    controls_room: window_controls::shown() && !self.sidebar.narrow,
+                    controls_room: self.controls_room(),
                     under_tabs: dock.take_if(|_| window_controls::shown()),
+                    stops: &self.tabs(cx).stops,
                     narrow: self.sidebar.narrow,
                     popover: self.popover,
                     outside_banner,
                     layers: self.parts.layers(),
-                    tabs: &self.tab_sort,
                     panel: &self.panel,
                     tall: room.height,
                     device: self.connection.connected().map_or("", |connected| &connected.me.name),
@@ -5510,17 +5535,14 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, conversation, footer_room, cx).into_any_element()
+                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
                 let key = worktree::key(machine, path);
                 let entry = live.machines.list.worktrees().iter().find(|e| e.key == key);
                 let outside_banner = self.outside_banner_for(live, machine, path);
-                let layers = self.parts.layers();
-                let narrow = self.sidebar.narrow;
-                let (tabs, popover) = (&self.tab_sort, self.popover);
-                pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
+                pages::render_worktree(live, machine, entry, self.tabs(cx), &self.parts, outside_banner, cx)
                     .into_any_element()
             }
             (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
@@ -6399,7 +6421,11 @@ impl Root {
             let device_name = self.devices.read(cx).name.clone();
             let add = self.accounts.read(cx).add.clone();
             let message = self.message_box(cx);
-            for input in self.inputs.iter().chain([&message, &device_name]).chain(add.iter()) {
+            let query = self.pages_view.read(cx).query.clone();
+            for input in (self.inputs.iter())
+                .chain([&message, &query, &device_name])
+                .chain(add.iter())
+            {
                 input.update(cx, |input, _| input.set_touched(false));
             }
             self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));
@@ -6722,13 +6748,18 @@ impl Root {
                         &self.parts.root_motion,
                     ),
                     toggle: (!trial::header_stays(self)).then(|| {
-                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
+                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tabs(cx).stops, cx)
                             .into_any_element()
                     }),
                 }
             }
             _ => sidebar::TopBar::Logo,
         }
+    }
+
+    /// The top of the conversation's column is the window's top right, where the window's buttons are.
+    fn controls_room(&self) -> bool {
+        window_controls::shown() && !self.sidebar.narrow
     }
 
     /// What the sidebar leaves the page, as the window was drawn last.
@@ -6777,7 +6808,7 @@ impl Root {
     #[cfg(all(test, target_os = "linux"))]
     fn own_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
         (self.inputs.iter())
-            .chain([&self.composer.read(cx).input])
+            .chain([&self.composer.read(cx).input, &self.pages_view.read(cx).query])
             .chain(self.overlay.read(cx).fields.iter())
     }
 
@@ -8496,8 +8527,8 @@ impl Root {
                     if let Some(detail) = this.detail_mut() {
                         detail.copied = None;
                     }
+                    this.conversation_shows(cx);
                 });
-                cx.notify();
             })
             .ok();
         });
@@ -8505,7 +8536,7 @@ impl Root {
             detail.copied = Some(key.to_owned());
             detail.copied_until = Some(until);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     fn open_viewer(&mut self, paths: Vec<String>, index: usize, cx: &mut Context<Self>) {
@@ -9468,7 +9499,6 @@ mod tests {
         let inputs = [
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
         ];
         let launch = LaunchForms::new(cx);
         let overlay = {
@@ -9567,8 +9597,6 @@ mod tests {
             message: None,
             notice: None,
             task: None,
-            working: None,
-            working_tick: None,
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
@@ -9612,7 +9640,18 @@ mod tests {
                 cx.new(|cx| just_chat::JustChatView::new(root, cx))
             },
             drawn_page: None,
-            tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
+            tabs_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| SessionTabsView::new(root, session_tabs::TabSort::new(BTreeMap::new())))
+            },
+            transcript_view: {
+                let root = cx.weak_entity();
+                cx.new(|_| TranscriptView::new(root))
+            },
+            pages_view: {
+                let root = cx.weak_entity();
+                cx.new(|cx| SessionPagesView::new(root, "", cx))
+            },
             devices: {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
