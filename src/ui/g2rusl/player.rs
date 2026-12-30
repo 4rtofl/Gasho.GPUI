@@ -217,7 +217,7 @@ pub(super) fn leave(card: &Card) {
 }
 
 /// Whether what stops the sound is on the screen, scrolled out of sight or not: its card is on the page shown of the
-/// conversation open, or in the conversation in the panel beside it, and nothing is open over the whole window.
+/// conversation open, or in the conversation in the panel beside it, and nothing hides that conversation.
 fn is_open(on: &On, cx: &App) -> bool {
     let Some(root) = on.root.as_ref().and_then(WeakEntity::upgrade) else {
         return false;
@@ -235,9 +235,13 @@ fn is_open(on: &On, cx: &App) -> bool {
     };
     let transcript = &detail.transcript;
     let entries = &transcript.entries;
+    let is_beside = !(live.detail.iter()).any(|open| ptr::eq(open, detail));
+    // In a narrow window, the panel is in the place of the conversation open.
+    if !is_beside && root.panel_alone() {
+        return false;
+    }
     // The panel shows its conversation whole, whatever page the one open is on.
-    let by_pages = live.detail.as_ref().is_some_and(|open| ptr::eq(open, detail));
-    let page = match live.pages().filter(|_| by_pages) {
+    let page = match live.pages().filter(|_| !is_beside) {
         Some(pages) => {
             let at = detail.paging.current(pages.turns.len());
             turn_range(&pages.turns, at, transcript.start, entries.len())

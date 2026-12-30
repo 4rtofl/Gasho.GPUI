@@ -597,6 +597,46 @@ fn a_sound_stops_as_a_file_or_an_image_is_opened_over_the_window() {
     }
 }
 
+// 完了の条件 6: in a narrow window, a panel is in the conversation's place, and hides what stops it.
+#[test]
+fn a_sound_stops_as_a_panel_takes_the_place_of_its_conversation() {
+    fn open_folder(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let path = "/repo".to_owned();
+        root.update(cx, |root, cx| root.open_panel(SidePanel::Folder { path }, cx));
+        settle(root, cx);
+    }
+    // Opened in a narrow window, or beside the conversation in one that is narrowed.
+    for narrowed in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, TWO);
+        cx.update(|_, cx| set_motion_reduced(cx, true));
+        wide(&root, cx, if narrowed { 1400. } else { 700. });
+        click(&root, cx, "g2-low");
+        assert!(is_heard(&hear(&root, cx, 0.3)) && is_on("low"));
+        open_folder(&root, cx);
+        if narrowed {
+            for _ in 0..3 {
+                assert!(is_heard(&hear(&root, cx, 0.3)) && is_on("low"), "beside it");
+            }
+            wide(&root, cx, 700.);
+        }
+        assert!(root.read_with(cx, |root, _| root.panel_alone()));
+        look(&root, cx);
+        assert!(!is_on("low"));
+        assert!(!is_heard(&hear(&root, cx, 0.5)[RATE as usize / 20..]));
+        assert!(let_go());
+
+        // Off as the panel is closed, and played by a press alone.
+        root.update(cx, |root, cx| root.close_panel(cx));
+        look(&root, cx);
+        assert!(!is_on("low"));
+        assert_eq!(opened(), 1);
+        click(&root, cx, "g2-low");
+        assert_eq!(opened(), 2);
+        assert!(is_heard(&hear(&root, cx, 0.3)) && is_on("low"));
+    }
+}
+
 // 完了の条件 6: the card of a subtask, in the panel beside the conversation open. The panel shows its conversation whole,
 // and not the page of the one open.
 #[test]
@@ -634,6 +674,11 @@ fn a_sound_of_a_card_in_the_panel_goes_on_until_the_panel_shows_another_or_is_cl
             settle(&root, cx);
             plays_on(&root, cx);
         }
+        // Nor does it stop as the window is narrowed, where the panel is in the place of that conversation.
+        wide(&root, cx, 700.);
+        assert!(root.read_with(cx, |root, _| root.panel_alone()));
+        plays_on(&root, cx);
+        wide(&root, cx, 1600.);
 
         root.update(cx, leave);
         look(&root, cx);
