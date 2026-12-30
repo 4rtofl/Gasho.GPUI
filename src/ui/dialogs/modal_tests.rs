@@ -547,6 +547,94 @@ fn each_opened_over_a_button_takes_the_focus_and_gives_it_back() {
     });
 }
 
+/// The keys come to what has the focus, once no dialog is open: it is drawn, and a letter goes into the message box, if
+/// that has it.
+fn assert_keys_come(root: &Entity<Root>, cx: &mut VisualTestContext, of: &str) {
+    assert!(!is_open(root, cx), "{of}");
+    let drawn = cx.update(|window, cx| {
+        let focused = window.focused(cx).expect("something has the focus");
+        root.read(cx).focus.contains(&focused, window)
+    });
+    assert!(drawn, "{of}: what has the focus is drawn");
+    if on_message(root, cx) {
+        let box_ = root.read_with(cx, |root, cx| root.field(INPUT, cx).clone());
+        box_.update(cx, |field, cx| field.set_text("", cx));
+        press(root, cx, "x");
+        assert_eq!(box_.read_with(cx, |field, _| field.text().to_owned()), "x", "{of}");
+        box_.update(cx, |field, cx| field.set_text("", cx));
+    }
+}
+
+#[test]
+fn a_field_focused_as_its_dialog_opens_is_not_what_gets_the_focus_back() {
+    each(|kind, root, cx| {
+        let is_field = |stop: &Stop| !matches!(stop, Stop::Control(_));
+        for keys in ["escape", "tab escape", "beside"] {
+            let of = format!("{}, {keys}", kind.id);
+            let message = message_box(root, cx);
+            cx.update(|window, cx| window.focus(&message, cx));
+            let focused = cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    (kind.open)(root, window, cx);
+                    root.dialog_opener = None;
+                    let stops = root.dialog_stops(cx).unwrap_or_default();
+                    let field = stops.iter().find(|(stop, _)| is_field(stop));
+                    let focus = field.and_then(|(stop, _)| root.dialog_stop_focus(stop, cx));
+                    if let Some(focus) = &focus {
+                        window.focus(focus, cx);
+                    }
+                    focus.is_some()
+                })
+            });
+            settle(root, cx);
+            if focused {
+                // The launch form then gives it to its first control.
+                let there = at(root, cx).is_some_and(|stop| is_field(&stop) || kind.id == "launcher");
+                assert!(there, "{of}");
+            }
+            for key in keys.split(' ') {
+                match key {
+                    "beside" => beside(root, cx),
+                    "tab" => press(root, cx, "tab"),
+                    _ => press(root, cx, "escape"),
+                }
+            }
+            assert_keys_come(root, cx, &of);
+            assert!(on_message(root, cx), "{of}");
+        }
+    });
+}
+
+// Those that do not say what opened them, which is then what had the focus, and the launch form, which has its own way.
+#[test]
+fn what_opened_the_first_gets_the_focus_back_from_the_one_in_its_place() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let untold = ["worktree-names", "device-rename", "schedule", "launcher"];
+    for first in KINDS {
+        for then in KINDS.iter().filter(|kind| untold.contains(&kind.id)) {
+            if std::ptr::eq(first, then) {
+                continue;
+            }
+            let of = format!("{} after {}", then.id, first.id);
+            let message = message_box(&root, cx);
+            cx.update(|window, cx| window.focus(&message, cx));
+            draw(&root, cx);
+            tab(&root, cx, true);
+            let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
+            open(&root, cx, first);
+            press(&root, cx, "tab");
+            assert!(at(&root, cx).is_some(), "{of}: in the first");
+            open(&root, cx, then);
+            press(&root, cx, "escape");
+            assert_keys_come(&root, cx, &of);
+            let back = cx.update(|window, _| under.is_focused(window));
+            assert!(back || on_message(&root, cx), "{of}");
+        }
+    }
+    leave(&root, cx);
+}
+
 /// Whether the dialog open has the focus with none of its controls having it.
 fn at_rest(root: &Entity<Root>, window: &Window, cx: &App) -> bool {
     (root.read(cx).dialog_rest(cx)).is_some_and(|rest| rest.is_focused(window))
