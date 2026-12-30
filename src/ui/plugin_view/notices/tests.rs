@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What the focus in a notice does as the times come (4rtofl/Gasho.GPUI#1128). The screen, drawn again, takes the keys
-//! back from a notice, so each focuses one and has the times come before the window is drawn.
+//! What the focus in a notice does as the times come (4rtofl/Gasho.GPUI#1128). Each focuses one, has the times come
+//! before the window is drawn, and has the focus leave it then.
 
 use gpui::{Entity, TestAppContext, VisualContext as _, VisualTestContext};
 
@@ -39,6 +39,7 @@ fn as_the_time_comes(
         });
         assert!(focused.unwrap(), "Tab comes to its ×");
         root.update(cx, |root, cx| root.end_plugin_notices(start + 60 * TENTH, cx));
+        handle.update(cx, |_, window, cx| window.blur(cx)).unwrap();
     });
     redraw(&root, cx);
     (root, cx, ids)

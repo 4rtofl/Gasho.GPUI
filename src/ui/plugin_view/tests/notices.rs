@@ -3,10 +3,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! How long the notices of the plugins and their toasts show, how many of them, and where, in a window
-//! (4rtofl/Gasho.GPUI#1128).
+//! (4rtofl/Gasho.GPUI#1128); and the focus on the controls of a notice (4rtofl/Gasho.GPUI#1146).
 
 use gasho_gpui::plugin_views::{Notice, NoticeButton, Tone};
+use gpui::{FocusHandle, MouseButton};
 
+use super::super::super::builtin_plugins::TERMINAL_TEST;
+use super::super::super::{PALETTE, SESSION_NAME};
+use super::super::embed_tests::embedding;
+use super::asks::next_of;
+use super::pages::{go, kanban, page, with};
 use super::*;
 
 const NOTICES: [&str; 5] = [
@@ -220,4 +226,268 @@ fn in_a_wide_window_the_notices_are_at_its_right_and_the_toasts_in_its_middle() 
     assert!((last.center().x - px(700.)).abs() <= px(0.5), "{last:?}");
     assert!(last.size.width < px(384.), "it is as wide as its words");
     assert_eq!(bounds("plugin-toast-1", cx).bottom(), last.top() - px(8.));
+}
+
+/// The screens a notice is told of over.
+#[derive(Clone, Copy, Debug)]
+enum Over {
+    Conversation,
+    Home,
+    Plugin,
+    Terminal,
+    Settings,
+    Narrow,
+}
+
+const SCREENS: [Over; 6] = [
+    Over::Conversation,
+    Over::Home,
+    Over::Plugin,
+    Over::Terminal,
+    Over::Settings,
+    Over::Narrow,
+];
+
+type Sent = Box<dyn Fn() -> Option<Value>>;
+
+/// The window on `over`, with a view of the plugin p open besides, by its instance; and what is sent to gasho-hub.
+fn on(over: Over, app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, Sent, String) {
+    let (root, cx, sent): (_, _, Sent) = match over {
+        Over::Terminal => {
+            let (root, cx, sent) = embedding(app);
+            (root, cx, Box::new(sent))
+        }
+        _ => {
+            let (root, cx, sent) = with(app, json!([a_plugin("p", on_m1()), kanban()]));
+            (root, cx, Box::new(sent))
+        }
+    };
+    match over {
+        Over::Conversation => {}
+        Over::Home => go(&root, Route::Home, cx),
+        Over::Plugin => go(&root, page("kanban", "board", &[]), cx),
+        Over::Terminal => root.update_in(cx, |root, window, cx| {
+            let test = json!({"id": TERMINAL_TEST.id(), "enabled": true, "manifest": {"id": TERMINAL_TEST.id(),
+                "name": "端末", "version": "1.0.0", "api": TERMINAL_TEST.api(), "permissions": ["terminal"]}});
+            let plugins = &mut root.live_mut().unwrap().machines.plugins;
+            plugins.push(serde_json::from_value(test).unwrap());
+            root.open_terminal(TERMINAL_TEST, window, cx);
+        }),
+        Over::Settings => go(&root, Route::Settings, cx),
+        Over::Narrow => cx.simulate_resize(size(px(500.), px(900.))),
+    }
+    root.update(cx, |root, _| {
+        // It renames and removes sessions.
+        root.live_mut().unwrap().machines.list[0].daemon_version = Some("1.60.0".into());
+    });
+    let view = opened(&root, "p", cx);
+    // What opens has come to its place.
+    wait(&root, 10, cx);
+    let instance = view.read_with(cx, |view, _| view.instance.clone());
+    (root, cx, sent, instance)
+}
+
+fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
+    cx.update(|window, cx| window.focused(cx))
+}
+
+/// The focus is on nothing: where the screen, drawn again, puts it.
+fn at_rest(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<FocusHandle> {
+    cx.update(|window, cx| window.blur(cx));
+    redraw(root, cx);
+    let rest = focused(cx);
+    assert!(rest.is_some(), "something has the keys");
+    rest
+}
+
+/// The focus goes to `control` of a notice, which is not pressed: the button of the mouse is let go beside it.
+fn focus(root: &Entity<Root>, control: &'static str, cx: &mut VisualTestContext) {
+    let at = bounds(control, cx).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
+    redraw(root, cx);
+}
+
+fn say_of(root: &Entity<Root>, instance: &str, cx: &mut VisualTestContext) {
+    let of = Some(instance.to_owned());
+    root.update(cx, |root, cx| root.plugin_notice(with_button(), of, cx));
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#1146 (1, 2): the focus on the button or the × of a notice stays there as the screen is drawn again,
+/// and the notice with it, until the focus leaves it: it goes at the end of the 12 seconds it has then.
+fn stays_with_the_focus(over: Over) {
+    for control in ["plugin-notice-1-action", "plugin-notice-1-close"] {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(over, &mut app);
+        let rest = at_rest(&root, cx);
+        say_of(&root, &instance, cx);
+        focus(&root, control, cx);
+        let on_it = focused(cx);
+        assert!(on_it.is_some() && on_it != rest, "{control} keeps the focus: {over:?}");
+        for tenths in [119, 1, 120, 60] {
+            wait(&root, tenths, cx);
+            assert_eq!(focused(cx), on_it, "{control}, {over:?}");
+            assert_eq!(shown(&NOTICES, cx), [1], "{control}, {over:?}");
+        }
+        assert_eq!(at_rest(&root, cx), rest, "{control}, {over:?}");
+        wait(&root, 59, cx);
+        assert_eq!(shown(&NOTICES, cx), [1], "{control}, {over:?}");
+        wait(&root, 1, cx);
+        assert!(shown(&NOTICES, cx).is_empty(), "{control}, {over:?}");
+        assert_eq!(focused(cx), rest, "{control}, {over:?}");
+    }
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_over_a_conversation() {
+    stays_with_the_focus(Over::Conversation);
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_over_the_home() {
+    stays_with_the_focus(Over::Home);
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_over_a_plugin_s_page() {
+    stays_with_the_focus(Over::Plugin);
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_over_a_terminal() {
+    stays_with_the_focus(Over::Terminal);
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_over_the_settings() {
+    stays_with_the_focus(Over::Settings);
+}
+
+#[test]
+fn a_notice_stays_with_the_focus_in_a_narrow_window() {
+    stays_with_the_focus(Over::Narrow);
+}
+
+/// 4rtofl/Gasho.GPUI#1146 (3): the screen has the focus again as the notice that has it goes: as its × or its button is
+/// pressed, or as newer ones leave no room for it.
+#[test]
+fn the_screen_has_the_focus_again_as_the_notice_goes() {
+    for over in SCREENS {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent, instance) = on(over, &mut app);
+        let rest = at_rest(&root, cx);
+        for (control, name) in [
+            ("plugin-notice-1-close", "plugin-notice-1"),
+            ("plugin-notice-2-action", "plugin-notice-2"),
+        ] {
+            say_of(&root, &instance, cx);
+            focus(&root, control, cx);
+            assert_ne!(focused(cx), rest, "{control} keeps the focus: {over:?}");
+            cx.simulate_keystrokes("enter");
+            redraw(&root, cx);
+            assert!(cx.debug_bounds(name).is_none(), "{control} is pressed: {over:?}");
+            assert_eq!(focused(cx), rest, "{control}, {over:?}");
+        }
+        assert_eq!(
+            next_of(&sent, "plugin.view.event")["event"]["action"],
+            "undo",
+            "{over:?}"
+        );
+
+        // No view is open.
+        root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
+        say(&root, notice(Tone::Error), cx);
+        focus(&root, "plugin-notice-3-close", cx);
+        assert_ne!(focused(cx), rest, "{over:?}");
+        for _ in 0..4 {
+            root.update(cx, |root, cx| root.plugin_notice(notice(Tone::Error), None, cx));
+        }
+        // Nothing but the notices is drawn for them.
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("plugin-notice-3").is_none(), "{over:?}");
+        assert_eq!(focused(cx), rest, "newer ones came: {over:?}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1146 (3): so it has as the button goes with the view it is of, and the notice stays.
+#[test]
+fn the_screen_has_the_focus_again_as_the_button_of_a_notice_goes_with_its_view() {
+    for over in SCREENS {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(over, &mut app);
+        let rest = at_rest(&root, cx);
+        say_of(&root, &instance, cx);
+        focus(&root, "plugin-notice-1-action", cx);
+        assert_ne!(focused(cx), rest, "{over:?}");
+        root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
+        cx.run_until_parked();
+        assert_eq!(focused(cx), rest, "{over:?}");
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("plugin-notice-1-action").is_none(), "{over:?}");
+        assert_eq!(shown(&NOTICES, cx), [1], "{over:?}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1146 (4): the command palette and a dialog take the focus from a notice as they open, and do not
+/// leave it to one while they are open; the notice has it again as they close, as what had it before them does.
+#[test]
+fn the_palette_and_a_dialog_take_the_focus_from_a_notice() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _sent, instance) = on(Over::Conversation, &mut app);
+    say_of(&root, &instance, cx);
+    for field in [PALETTE, SESSION_NAME] {
+        focus(&root, "plugin-notice-1-close", cx);
+        let on_it = focused(cx);
+        root.update_in(cx, |root, window, cx| match field {
+            PALETTE => root.toggle_palette(window, cx),
+            _ => root.ask_rename("m1", "s1", window, cx),
+        });
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), format!("input {field}"));
+        cx.update(|window, cx| window.focus(on_it.as_ref().unwrap(), cx));
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), format!("input {field}"), "it is open over the screen");
+        root.update(cx, |root, cx| match field {
+            PALETTE => root.close_palette(cx),
+            _ => root.close_modal(cx),
+        });
+        redraw(&root, cx);
+        assert_eq!(focused(cx), on_it, "{field}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1146 (4): the focus stays in a dialog that asks to confirm as notices come and go over it, and as
+/// newer ones take the place of the one that had the focus before it; the screen has it once the dialog closes.
+#[test]
+fn a_dialog_that_asks_to_confirm_keeps_the_focus_as_notices_come_and_go() {
+    let mut app = TestAppContext::single();
+    let (root, cx, _sent, instance) = on(Over::Conversation, &mut app);
+    let rest = at_rest(&root, cx);
+    say_of(&root, &instance, cx);
+    focus(&root, "plugin-notice-1-close", cx);
+    root.update(cx, |root, cx| root.ask_remove("m1", "s1", cx));
+    redraw(&root, cx);
+    let in_dialog = |cx: &mut VisualTestContext| {
+        let has = cx.update(|window, cx| root.read(cx).confirming_focused(window, cx));
+        assert!(has, "the dialog has the focus");
+        focused(cx)
+    };
+    let first = in_dialog(cx);
+    for tenths in [119, 1] {
+        wait(&root, tenths, cx);
+        assert_eq!(in_dialog(cx), first, "{tenths}");
+    }
+    assert!(shown(&NOTICES, cx).is_empty(), "the focus is not in it");
+    for n in 0..5 {
+        say(&root, notice(Tone::Info), cx);
+        assert_eq!(in_dialog(cx), first, "{n}");
+    }
+    wait(&root, 60, cx);
+    assert_eq!(in_dialog(cx), first);
+    assert_eq!(cx.debug_bounds("plugin-notice-6"), None);
+    root.update(cx, |root, cx| root.close_modal(cx));
+    redraw(&root, cx);
+    assert_eq!(focused(cx), rest);
 }

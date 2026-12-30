@@ -128,9 +128,9 @@ pub(in crate::ui) fn plugin_picked_text(root: &Root, cx: &App) -> Option<String>
     views(root)?.picked_text(cx)
 }
 
-/// Whether a view, or a control in one, has the focus.
+/// Whether a view, a control in one, or one of a notice, has the focus.
 pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App) -> bool {
-    views(root).is_some_and(|views| views.focused(window, cx))
+    views(root).is_some_and(|views| views.focused(window, cx)) || root.plugin_notice_focused(window, cx)
 }
 
 /// Whether the person types in a view: in a text field of it, or in its terminal.

@@ -12,7 +12,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::notice_queue::{NoticeId, NoticeQueue};
 use gasho_gpui::plugin_views::{Notice, Tone};
 use gasho_gpui_ui_kit::toast::{self, Toast, ToastEvent, ToastHandle, ToastHost};
-use gpui::{Context, Entity, SharedString, Task, px};
+use gpui::{App, Context, Entity, SharedString, Task, Window, px};
 use serde_json::json;
 use web_time::Instant;
 
@@ -64,8 +64,13 @@ impl Card {
         }
     }
 
-    /// As it is drawn, with its button while its view is `open`.
-    fn toast(&self, open: bool) -> Toast {
+    /// Whether it has its button: while its view is `open`.
+    fn has_button(&self, open: impl Fn(&str) -> bool) -> bool {
+        self.notice.button.is_some() && self.of.as_deref().is_some_and(open)
+    }
+
+    /// As it is drawn, `with_button` or without.
+    fn toast(&self, with_button: bool) -> Toast {
         let Notice {
             message,
             tone,
@@ -82,7 +87,7 @@ impl Card {
         if let Some(detail) = detail {
             toast = toast.detail(detail.clone());
         }
-        if let Some(button) = button.as_ref().filter(|_| open) {
+        if let Some(button) = button.as_ref().filter(|_| with_button) {
             toast = toast.action(button.label.clone());
         }
         toast
@@ -138,13 +143,19 @@ impl Notices {
         .narrow(narrow)
         .raised(px(under as f32 * TOAST));
         for (id, card) in self.cards.iter() {
-            notices = notices.toast(id, card.toast(card.of.as_deref().is_some_and(&open)));
+            notices = notices.toast(id, card.toast(card.has_button(&open)));
         }
         [toasts, notices]
     }
 
     fn card(&self, id: NoticeId) -> Option<&Card> {
         self.cards.iter().find(|(of, _)| *of == id).map(|(_, card)| card)
+    }
+
+    /// Whether the × or the button of one shown has the focus; `open` says whether a view is. One that went has it until
+    /// the notices are drawn again.
+    fn focused(&self, open: impl Fn(&str) -> bool, window: &Window) -> bool {
+        (self.cards.iter()).any(|(id, card)| self.held.control_focused(id, card.has_button(&open), window))
     }
 
     /// The notice `id` has its whole time again, from `now`.
@@ -155,15 +166,28 @@ impl Notices {
 }
 
 impl Root {
+    /// Whether a control of a notice has the focus, which [`Root`], drawn again, leaves there: not while what is open
+    /// over the screen is to have it.
+    pub(in crate::ui) fn plugin_notice_focused(&self, window: &Window, cx: &App) -> bool {
+        self.plugin_views().is_some_and(|views| {
+            views.notices.focused(|instance| views.get(instance).is_some(), window)
+                && !(self.dialog_open(cx) || self.keys_over_dialogs(cx) || views.dialog_open())
+        })
+    }
+
     /// Shows `notice`, of the view `of`.
     pub(super) fn plugin_notice(&mut self, notice: Notice, of: Option<String>, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let Some(live) = self.live_mut() else { return };
         let card = Card { notice, of };
         let deadline = card.shows_for().map(|time| now + time);
-        live.plugin_views.notices.cards.push(card, deadline);
+        let pushed = live.plugin_views.notices.cards.push(card, deadline);
         self.wait_for_plugin_notices(cx);
-        self.redraw_plugin_layer(cx);
+        if pushed.dropped.is_some() {
+            self.plugin_notice_went(cx);
+        } else {
+            self.redraw_plugin_layer(cx);
+        }
     }
 
     /// Shows `message` for a while, with nothing to press.
