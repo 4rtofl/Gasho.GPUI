@@ -27,6 +27,7 @@ const LIGHT: &str = "light";
 const AYU: &str = "ayu-dark";
 const VSCODE: &str = "vscode-dark-2026";
 const TOKYO_NIGHT: &str = "tokyo-night";
+const DISCORD: &str = "discord";
 
 /// The theme plugin `id` as gasho-hub tells it.
 fn plugin(id: &str, enabled: bool) -> Value {
@@ -103,6 +104,38 @@ fn assert_drawn_in_tokyo_night(cx: &mut VisualTestContext) {
     assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
 }
 
+/// Discord's colors: Ash / Dark palette, 0xRRGGBBAA.
+const DISCORD_COLORS: [(Var, u32); 16] = [
+    (Var::Background, 0x313338ff),
+    (Var::Foreground, 0xdbdee1ff),
+    (Var::Card, 0x383a40ff),
+    (Var::Surface, 0x2b2d31ff),
+    (Var::SurfaceRaised, 0x383a40ff),
+    (Var::SurfaceHover, 0x404249ff),
+    (Var::Primary, 0x5865f2ff),
+    (Var::PrimaryForeground, 0xffffffff),
+    (Var::MutedForeground, 0xa3aab3ff),
+    (Var::Destructive, 0xff7a7eff),
+    (Var::Border, 0xffffff24),
+    (Var::BorderHover, 0xffffff3d),
+    (Var::Input, 0xffffff2e),
+    (Var::Ring, 0x5865f2ff),
+    (Var::Neutral950, 0x1e1f22ff),
+    (Var::Neutral800, 0x3f4147ff),
+];
+
+/// Asserts that the window is drawn in Discord's colors, keeping dark-theme fixed colors and egpui's Dark appearance.
+fn assert_drawn_in_discord(cx: &mut VisualTestContext) {
+    for (var, color) in DISCORD_COLORS {
+        assert_eq!(theme::color(var), gpui::rgba(color), "{var:?}");
+    }
+    assert!(!theme::set(&BuiltinTheme::Discord.values()));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(egpui_appearance(cx), egpui::Appearance::Dark);
+}
+
 /// What egpui's components take the window's theme for.
 fn egpui_appearance(cx: &mut VisualTestContext) -> egpui::Appearance {
     cx.update(|_, cx| cx.global::<egpui::Theme>().appearance)
@@ -151,21 +184,42 @@ fn the_themes_are_offered_and_gasho_s_own_is_in_use(app: &mut TestAppContext) {
             "ライト",
             "ayu Dark",
             "VS Code Dark 2026",
-            "Tokyo Night"
+            "Tokyo Night",
+            "Discord"
         ]
     );
-    let [gasho, light, ayu, vscode, tokyo] =
-        [GASHO, LIGHT, AYU, VSCODE, TOKYO_NIGHT].map(|id| at(cx, &format!("theme-{id}")));
+    let [gasho, light, ayu, vscode, tokyo, discord] =
+        [GASHO, LIGHT, AYU, VSCODE, TOKYO_NIGHT, DISCORD].map(|id| at(cx, &format!("theme-{id}")));
     assert!(
         gasho.right() < light.left() && light.right() < ayu.left(),
         "side by side"
     );
     assert!(
-        gasho.bottom() < vscode.top() && vscode.right() < tokyo.left(),
+        gasho.bottom() < vscode.top() && vscode.right() < tokyo.left() && tokyo.right() < discord.left(),
         "as many to a row as it has room for"
     );
     assert_eq!(marked(cx), [GASHO]);
     assert_drawn_as(GASHO);
+}
+
+#[gpui::test]
+fn discord_is_found_by_settings_search(app: &mut TestAppContext) {
+    use super::super::nav::{categories, search};
+
+    let (root, _, cx) = display(app, &[]);
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen");
+        };
+        let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+        for query in ["Discord", "discord"] {
+            let found = search(&rows, query);
+            assert!(
+                found.iter().any(|row| row.id == Category::Display),
+                "{query} finds Display"
+            );
+        }
+    });
 }
 
 #[gpui::test]
@@ -216,6 +270,27 @@ fn tokyo_night_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(
     theme::set(&Default::default());
     theme::set(&theme_at_start(saved.as_ref()));
     assert_drawn_in_tokyo_night(cx);
+}
+
+#[gpui::test]
+fn discord_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app, &[]);
+    press(&root, cx, DISCORD);
+    assert_eq!(marked(cx), [DISCORD]);
+    assert_drawn_in_discord(cx);
+
+    let saved = config::load(&path).unwrap();
+    assert_eq!(picked(saved.as_ref()), Some(BuiltinTheme::Discord));
+    theme::set(&Default::default());
+    theme::set(&theme_at_start(saved.as_ref()));
+    assert_drawn_in_discord(cx);
+
+    // Switching back from Light restores dark fixed colors and egpui's Dark appearance.
+    press(&root, cx, LIGHT);
+    assert_drawn_in_light(cx);
+    press(&root, cx, DISCORD);
+    assert_eq!(marked(cx), [DISCORD]);
+    assert_drawn_in_discord(cx);
 }
 
 #[gpui::test]
