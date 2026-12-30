@@ -215,6 +215,8 @@ app-agy-hub-outdated = لاستخدامه، حدّث خادم Gasho إلى ال�
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+app-ref-open = مفتوح
+app-ref-draft = مسودة
 app-ref-done = تم
 app-ref-not-planned = غير مخطط له
 app-ref-merged = مدمج

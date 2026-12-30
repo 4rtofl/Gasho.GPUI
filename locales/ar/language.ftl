@@ -27,7 +27,35 @@ language-sample-send = إرسال
 
 ## The languages' names, `language-name-` and the tag of each
 
-language-name-ar = العربية
+language-name-id = الإندونيسية
+language-name-ms = الملايوية
+language-name-cs = التشيكية
+language-name-da = الدنماركية
+language-name-de = الألمانية
 language-name-en = الإنجليزية
+language-name-es = الإسبانية
+language-name-fr = الفرنسية
+language-name-it = الإيطالية
+language-name-hu = المجرية
+language-name-nl = الهولندية
+language-name-nb = النرويجية
+language-name-pl = البولندية
+language-name-pt-BR = البرتغالية (البرازيل)
+language-name-pt-PT = البرتغالية (البرتغال)
+language-name-ro = الرومانية
+language-name-fi = الفنلندية
+language-name-sv = السويدية
+language-name-vi = الفيتنامية
+language-name-tr = التركية
+language-name-el = اليونانية
+language-name-ru = الروسية
+language-name-uk = الأوكرانية
 language-name-he = العبرية
+language-name-ar = العربية
+language-name-hi = الهندية
+language-name-bn = البنغالية
+language-name-th = التايلاندية
+language-name-ko = الكورية
 language-name-ja = اليابانية
+language-name-zh-Hans = الصينية (المبسّطة)
+language-name-zh-Hant = الصينية (التقليدية)

@@ -27,6 +27,8 @@ reactions-never-ran = لا يوجد بعد
 reactions-new = { "\u200F" }Reaction جديد
 # The groups, and the badges of the automations: 停止中 is one paused.
 reactions-group-draft = مسودات
+reactions-group-enabled = نشطة
+reactions-group-paused = متوقفة مؤقتًا
 reactions-enabled = نشط
 reactions-paused = متوقف مؤقتًا
 reactions-none-yet = لا توجد Reactions بعد

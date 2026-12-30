@@ -53,6 +53,7 @@ home-hour-range = من الساعة { $from } إلى { $to }
 
 ## The sessions
 
+home-names-none = لا شيء
 home-sessions = الجلسات
 home-sessions-none = لا توجد بعد جلسات بدأت من Gasho.
 home-sessions-loading = بانتظار القائمة…
@@ -83,6 +84,7 @@ home-notifications-none = لا توجد إشعارات جديدة
 
 home-breakdown = تفصيل الرموز (آخر 24 ساعة)
 home-breakdown-none = لم تُستخدم أي رموز في آخر 24 ساعة.
+home-cost = { "\u200F" }{ "\u2066" }${ $cost }{ "\u2069" }
 home-tokens-input = الإدخال
 home-tokens-output = الإخراج
 home-tokens-cache-write = الكتابة في الذاكرة المؤقتة

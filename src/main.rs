@@ -71,7 +71,7 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
         gasho_gpui::app_icon::show();
         #[cfg(target_os = "windows")]
         gasho_gpui::notify::register();
-        ui::fonts::load(cx);
+        ui::fonts::load(cx, gasho_gpui::trial::LANGUAGES.iter().map(|language| language.tag));
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
             window.set_window_title(gasho_gpui::edition::NAME);
