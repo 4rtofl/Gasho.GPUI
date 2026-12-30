@@ -423,11 +423,28 @@ mod tests {
             "mcp_gasho_orchestration_delegate",
             "orchestration_delegate",
         ] {
-            assert!(is_delegate(tool), "{tool}");
+            assert!(is_delegate(tool, None) && !is_collect(tool, None), "{tool}");
+        }
+        for tool in ["mcp__gasho__orchestration_collect", "mcp_gasho_orchestration_collect"] {
+            assert!(is_collect(tool, None) && !is_delegate(tool, None), "{tool}");
         }
         for tool in ["mcp__gasho__orchestration_wait", "myorchestration_delegate", "Bash"] {
-            assert!(!is_delegate(tool), "{tool}");
+            assert!(!is_delegate(tool, None) && !is_collect(tool, None), "{tool}");
         }
+        // Antigravity calls the tools of every MCP server with one of its own.
+        for (summary, delegate, collect) in [
+            (Some("MCP Tool orchestration_delegate"), true, false),
+            (Some("orchestration_delegate"), true, false),
+            (Some("MCP Tool orchestration_collect"), false, true),
+            (Some("MCP Tool orchestration_roster"), false, false),
+            (None, false, false),
+        ] {
+            let tool = "call_mcp_tool";
+            let known = (is_delegate(tool, summary), is_collect(tool, summary));
+            assert_eq!(known, (delegate, collect), "{summary:?}");
+        }
+        let said = Some("grep orchestration_delegate");
+        assert!(!is_delegate("Bash", said), "what another tool is used on");
     }
 
     #[test]
@@ -470,5 +487,85 @@ mod tests {
             ("c2", Doing::Ended(Outcome::Done))
         );
         assert_eq!(gone.row(&rows), None);
+    }
+
+    /// The names of those a turn used, with the session of each that is there still, and why the others did not start.
+    fn told<'a>(used: &'a [Used<'a>]) -> Vec<(&'a str, Option<&'a str>, Option<&'a str>)> {
+        (used.iter())
+            .map(|used| (used.name(), used.row.map(|row| row.session_id.as_str()), used.error()))
+            .collect()
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 1・2・10.
+    #[test]
+    fn a_turn_used_what_it_handed_out_and_what_it_took_the_results_of() {
+        let machines = machines(["c1", "c2", "c3", "c4"].map(|id| session(id, json!({}))).to_vec());
+        let rows = rows(&machines[0], &[], &Stops::default());
+        let delegated = json!({"tasks": [{"name": "調べる", "status": "started", "session": "c1"}]}).to_string();
+        let collected = json!({"subtasks": [
+            {"session": "c2", "name": "c2", "agent": "codex", "model": "m", "status": "done", "reply": "\"済み\"], ["},
+            {"session": "c3", "name": null, "agent": "claude", "model": null, "status": "working"},
+            {"session": "c4", "name": "c4", "agent": "claude", "model": "m", "status": "failed", "error": "中断"}
+        ], "note": "確認待ち"})
+        .to_string();
+        let whole = used(&[&delegated], &[&collected], &rows);
+        let [c1, c2, c4] = ["c1", "c2", "c4"].map(|id| (id, Some(id), None));
+        assert_eq!(told(&whole), [c1, c2, c4], "how c4 ended is no reason it did not start");
+
+        let cut = collected.find("中断").expect("the last");
+        let cut = format!("{}… (+40 chars)", &collected[..cut]);
+        assert_eq!(told(&used(&[&delegated], &[&cut], &rows)), [c1, c2]);
+        assert!(used(&[], &["Error: no such session"], &rows).is_empty());
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 3.
+    #[test]
+    fn a_turn_used_a_subtask_once_whichever_session_has_it() {
+        let took_over =
+            |id: &str, by: &str| session(id, json!({"subtask": {"firstSessionId": "c1", "replacedBy": by}}));
+        let goes_on = session("c3", json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}}));
+        let here = machines(vec![took_over("c1", "c2"), took_over("c2", "c3"), goes_on]);
+        let rows = rows(&here[0], &[], &Stops::default());
+        let delegated = |task: Value| json!({ "tasks": [task] }).to_string();
+        let collected = |id: &str, status: &str| {
+            json!({"subtasks": [{"session": id, "name": "調べる", "status": status}]}).to_string()
+        };
+        let started = delegated(json!({"name": "調べる", "status": "started", "session": "c1"}));
+        let starting = delegated(json!({"name": "調べる", "status": "starting"}));
+        let (c2, c3) = (collected("c2", "done"), collected("c3", "done"));
+        let once = [("c3", Some("c3"), None)];
+        for handed_out in [&started, &starting] {
+            assert_eq!(told(&used(&[handed_out], &[&c2, &c3], &rows)), once, "{handed_out}");
+        }
+        assert_eq!(
+            told(&used(&[], &[&c2, &c3], &rows)),
+            once,
+            "handed out in a turn before"
+        );
+        // It had no session yet as it was handed out.
+        assert_eq!(told(&used(&[&starting], &[&collected("c3", "working")], &rows)), once);
+
+        assert_eq!(
+            told(&used(&[&started], &[&c2], &[])),
+            [("調べる", None, None)],
+            "all gone"
+        );
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 8.
+    #[test]
+    fn why_a_subtask_did_not_start_is_told_as_it_is_handed_out_or_later() {
+        let failed = |list: &str| json!({ list: [{"name": "撮る", "status": "failed", "error": "無い"}] }).to_string();
+        let starting = json!({"tasks": [{"name": "撮る", "status": "starting"}]}).to_string();
+        let expected = [("撮る", None, Some("無い"))];
+        for (handed_out, taken) in [
+            (vec![failed("tasks")], vec![]),
+            (vec![starting], vec![failed("subtasks")]),
+            (vec![], vec![failed("subtasks")]),
+        ] {
+            let [handed_out, taken] =
+                [&handed_out, &taken].map(|all| all.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(told(&used(&handed_out, &taken, &[])), expected);
+        }
     }
 }
