@@ -6,9 +6,9 @@
 //! issued as it opens, once; it is copied by a click, counted down, and issued again once it has expired. Its tabs say
 //! what to do with it on a browser and on a working server, the first the one of the 「＋」 pressed.
 
-use gasho_gpui::{devices_cards, hub::PairingCode, usage::now_ms};
+use gasho_gpui::{devices_cards, hub::PairingCode, i18n, usage::now_ms};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
 };
 
 use super::super::{
@@ -17,9 +17,10 @@ use super::super::{
     clock::Clock,
     dialogs::{Control, Dialog, DialogFocus, pressable_button, secondary},
     icons::icon,
+    reading,
     theme::{
-        FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, SURFACE_RAISED, TwText, alpha,
-        border, command_line, rgb,
+        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, TwText,
+        alpha, border, command_line, rgb,
     },
     tooltip,
 };
@@ -77,33 +78,31 @@ impl RegisterDialog {
     }
 }
 
-/// Whether the registration is open over `screen`.
-pub(in crate::ui) fn open_in(screen: &Screen) -> bool {
-    matches!(screen, Screen::Connected(live) if open(live).is_some())
-}
-
 /// The registration open over `live`'s screen.
-pub(in crate::ui) fn open(live: &Live) -> Option<&RegisterDialog> {
-    match &live.dialog {
+pub(in crate::ui) fn open<'a>(live: &Live, cx: &'a App) -> Option<&'a RegisterDialog> {
+    match live.dialog(cx) {
         Some(Dialog::DeviceRegister(d)) => Some(d),
         _ => None,
     }
 }
 
 impl Root {
-    fn register_dialog(&mut self) -> Option<&mut RegisterDialog> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::DeviceRegister(d)) => Some(d),
-                _ => None,
-            },
+    /// Whether the registration is open over the screen.
+    pub(super) fn registering(&self, cx: &App) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if open(live, cx).is_some())
+    }
+
+    fn change_register_dialog<T>(&self, cx: &mut App, change: impl FnOnce(&mut RegisterDialog) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::DeviceRegister(d)) => Some(change(d)),
             _ => None,
         }
     }
 
     /// A section's 「＋」: the registration opens on `tab`, and a code is issued.
     pub(in crate::ui) fn open_device_register(&mut self, tab: RegisterTab, window: &Window, cx: &mut Context<Self>) {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy() && matches!(live.link, Link::Online)) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx) && matches!(live.link, Link::Online))
+        {
             return;
         }
         // Closed, it gives the focus back to the 「＋」 it was opened from (`lib/focus-back.ts`).
@@ -124,49 +123,42 @@ impl Root {
     /// Issues a code, in place of the one shown (「コードを発行」, 「新しいコードを発行」).
     pub(in crate::ui) fn issue_code(&mut self, cx: &mut Context<Self>) {
         let sent = self.device_request(DeviceRequest::Pairing, cx);
-        if let Some(d) = self.register_dialog() {
-            d.error = (!sent).then(|| "コードを発行できませんでした。".into());
-        }
+        self.change_register_dialog(cx, |d| {
+            d.error = (!sent).then(|| i18n::text("devices-code-failed").into());
+        });
         cx.notify();
     }
 
     /// What gasho-hub answered to the code asked: shown in the registration, if it is still open.
-    pub(super) fn code_issued(&mut self, result: Result<PairingCode, String>) {
-        if let Some(d) = self.register_dialog() {
-            match result {
-                Ok(code) => {
-                    d.code = Some(code);
-                    d.copied_at = None;
-                }
-                Err(error) => d.error = Some(error.into()),
+    pub(super) fn code_issued(&mut self, result: Result<PairingCode, String>, cx: &mut App) {
+        self.change_register_dialog(cx, |d| match result {
+            Ok(code) => {
+                d.code = Some(code);
+                d.copied_at = None;
             }
-        }
+            Err(error) => d.error = Some(error.into()),
+        });
     }
 
     /// Copies the code, and shows a check on its button a while.
     fn copy_register_code(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.register_dialog() else {
-            return;
-        };
-        let Some(code) = &d.code else {
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(code.code.clone()));
-        d.copied_at = Some(now_ms());
-        cx.notify();
+        let copied = self.change_register_dialog(cx, |d| {
+            d.copied_at = d.code.as_ref().map(|_| now_ms()).or(d.copied_at);
+            d.code.as_ref().map(|code| code.code.clone())
+        });
+        if let Some(code) = copied.flatten() {
+            cx.write_to_clipboard(ClipboardItem::new_string(code));
+        }
     }
 
     fn pick_register_tab(&mut self, tab: RegisterTab, cx: &mut Context<Self>) {
-        if let Some(d) = self.register_dialog().filter(|d| d.tab != tab) {
-            d.tab = tab;
-            cx.notify();
-        }
+        self.change_register_dialog(cx, |d| d.tab = tab);
     }
 }
 
 /// The registration (gasho-web's `RegisterDialog`): 「端末を登録」 and ✕, then the code or what is going on with it.
 pub(in crate::ui) fn render(
-    live: &Live,
+    server: &str,
     d: &RegisterDialog,
     focus: &DialogFocus,
     cx: &Context<Root>,
@@ -181,7 +173,7 @@ pub(in crate::ui) fn render(
             .gap_3()
             .child(div().tw_text_sm().text_color(rgb(RED_400)).child(error))
             .child(pressable_button(
-                secondary("register-issue", "コードを発行", true),
+                secondary("register-issue", i18n::text("devices-code-new"), true),
                 focus.get(&Control::Issue),
                 true,
                 cx,
@@ -189,7 +181,7 @@ pub(in crate::ui) fn render(
             ))
             .into_any_element()
     } else if let Some(code) = &d.code {
-        let command = devices_cards::pair_command(&live.connected.server, &code.code);
+        let command = devices_cards::pair_command(server, &code.code);
         div()
             .mt_4()
             .flex()
@@ -206,14 +198,14 @@ pub(in crate::ui) fn render(
                         RegisterTab::Browser => div()
                             .text_size(px(13.))
                             .text_color(MUTED_FG())
-                            .child("新しい端末で Gasho を開き、このコードを入力します。"),
+                            .child(i18n::text("devices-register-browser")),
                         RegisterTab::Machine => div()
                             .child(
                                 div()
                                     .debug_selector(|| "register-command-hint".into())
                                     .text_size(px(13.))
                                     .text_color(MUTED_FG())
-                                    .child("そのマシンで、このコマンドを実行します。"),
+                                    .child(i18n::text("devices-register-machine")),
                             )
                             .child(pressable_button(
                                 command_line("register-command", command.clone())
@@ -233,7 +225,7 @@ pub(in crate::ui) fn render(
             .mt_4()
             .tw_text_sm()
             .text_color(MUTED_FG())
-            .child("コードを発行しています…")
+            .child(i18n::text("devices-code-issuing"))
             .into_any_element()
     };
     div()
@@ -249,7 +241,7 @@ pub(in crate::ui) fn render(
                     div()
                         .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("端末を登録"),
+                        .child(i18n::text("devices-register-title")),
                 )
                 .child(pressable_button(
                     icon_button("register-close").child(icon("x", 18., MUTED_FG())),
@@ -273,7 +265,7 @@ fn icon_button(id: &'static str) -> super::super::anim::Hovered<gpui::Stateful<D
         .justify_center()
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
 }
 
 /// The code and the time it has left (gasho-web's `CodeLine`): the code copies with a click, as its button does, which
@@ -292,6 +284,7 @@ fn code_line(
         .flex()
         .whitespace_nowrap()
         .children(code.code.chars().map(|c| div().mr(px(30. * 0.2)).child(c.to_string())));
+    let spaced = reading::left_to_right(spaced);
     div()
         .flex()
         .flex_wrap()
@@ -308,7 +301,7 @@ fn code_line(
                     div()
                         .id("register-code")
                         .debug_selector(|| "register-code".into())
-                        .tooltip(tooltip::text("コピー"))
+                        .tooltip(tooltip::text(i18n::text("common-copy")))
                         .font_family(MONO)
                         .tw_text_3xl()
                         .cursor_pointer()
@@ -321,7 +314,7 @@ fn code_line(
                 .child(pressable_button(
                     icon_button("register-copy")
                         .debug_selector(move || format!("register-copy-{}", if copied { "check" } else { "copy" }))
-                        .tooltip(tooltip::text("登録コードをコピー"))
+                        .tooltip(tooltip::text(i18n::text("devices-register-copy")))
                         .child(icon(if copied { "check" } else { "copy" }, 16., MUTED_FG())),
                     focus.get(&Control::CopyCode),
                     true,
@@ -335,7 +328,10 @@ fn code_line(
                 .tw_text_xs()
                 .whitespace_nowrap()
                 .text_color(MUTED_FG())
-                .child(format!("あと {}:{:02}", left / 60, left % 60))
+                .child(i18n::text_with(
+                    "devices-code-left",
+                    [("time", format!("{}:{:02}", left / 60, left % 60).into())],
+                ))
         } else {
             div()
                 .flex()
@@ -343,14 +339,14 @@ fn code_line(
                 .gap_2()
                 .tw_text_xs()
                 .whitespace_nowrap()
-                .child(div().text_color(rgb(RED_400)).child("期限切れ"))
+                .child(div().text_color(rgb(RED_400)).child(i18n::text("devices-code-expired")))
                 .child(pressable_button(
                     div()
                         .id("register-again")
                         .cursor_pointer()
                         .text_color(FOREGROUND())
                         .hover_now(|s| s.underline())
-                        .child("新しいコードを発行"),
+                        .child(i18n::text("devices-code-again")),
                     focus.get(&Control::Issue),
                     true,
                     cx,
@@ -362,11 +358,11 @@ fn code_line(
 /// 「ブラウザ」 and 「working server」 (gasho-web's `Tabs.List`): only the tab picked takes the focus, and ← → Home End
 /// pick the other (Radix's `Tabs`).
 fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
-    let tab = |tab: RegisterTab, label: &'static str| {
+    let tab = |tab: RegisterTab, key: &'static str, label: &'static str| {
         let on = tab == at;
         let el = div()
-            .id(label)
-            .debug_selector(move || format!("register-tab-{label}"))
+            .id(key)
+            .debug_selector(move || format!("register-tab-{key}"))
             .flex_1()
             .h_8()
             .flex()
@@ -374,14 +370,14 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .justify_center()
             .rounded(px(9.))
             .text_size(px(13.))
-            .text_color(if on { FOREGROUND() } else { MUTED_FG() })
+            .text_color(if on { FOREGROUND() } else { MUTED_ON_GRAY() })
             .when(on, |b| b.bg(SURFACE_HOVER()))
             .cursor_pointer()
-            .child(label)
+            .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_register_tab(tab, cx)))
             // The keys reach only the tab picked, which has the focus.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let picked = match event.keystroke.key.as_str() {
+                let picked = match reading::along(&event.keystroke.key) {
                     "left" | "home" => RegisterTab::Browser,
                     "right" | "end" => RegisterTab::Machine,
                     _ => return,
@@ -401,8 +397,8 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(alpha(SURFACE_RAISED(), 0x80))
+        .bg(alpha(HIGHLIGHT(), 0x80))
         .p_1()
-        .child(tab(RegisterTab::Browser, "ブラウザ"))
-        .child(tab(RegisterTab::Machine, "working server"))
+        .child(tab(RegisterTab::Browser, "browser", "devices-tab-browser"))
+        .child(tab(RegisterTab::Machine, "machine", "devices-tab-machine"))
 }

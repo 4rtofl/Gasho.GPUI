@@ -6,9 +6,11 @@
 //! by the card's values, not by the drawing of its button.
 
 use g2rusl::tree::{Sound, Tone};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, div, prelude::*, px};
 
 use super::parts::Ui;
+use super::says::unplayed;
 use super::{controls, player};
 
 pub(super) fn sound(ui: &Ui, sound: &Sound) -> AnyElement {
@@ -21,7 +23,7 @@ pub(super) fn sound(ui: &Ui, sound: &Sound) -> AnyElement {
     let unheard = (ui.card.unheard())
         .filter(|(name, _)| **name == *sound.name)
         .map(|(_, why)| {
-            let why = format!("鳴らせませんでした。{why}");
+            let why = i18n::text_with("g2rusl-unheard", [("why", unplayed(&why).into())]);
             ui.mark(ui.text(&why, 12., ui.colors.tone(Tone::Danger)), "g2-unheard")
         });
     let omitted = controls::omitted(ui, sound.omitted);

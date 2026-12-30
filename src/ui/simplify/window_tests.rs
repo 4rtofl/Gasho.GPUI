@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::hub;
 use crate::ui::tests::root_for_test;
-use crate::ui::{INPUT, Root, Screen};
+use crate::ui::{Root, Screen};
 
 /// A window on the session s1 of m1, whose `agents` are gasho-daemon's, with its `sessions`.
 fn window(app: &mut TestAppContext, agents: Value, sessions: Value) -> (Entity<Root>, &mut VisualTestContext) {
@@ -87,13 +87,13 @@ fn picked(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<bool> {
 fn title(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, _| {
         let tools = root.box_pickers().and_then(|pickers| pickers.tools);
-        tools.expect("the button of the tools").title()
+        tools.expect("the button of the tools").title().into_owned()
     })
 }
 
 fn send(root: &Entity<Root>, text: &str, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+        root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
         root.send_input(cx);
     });
 }
@@ -107,7 +107,7 @@ fn told(root: &Entity<Root>, on: bool, cx: &mut VisualTestContext) {
         let mut machine = live.machines.list[0].clone();
         machine.sessions[0].simplify = on;
         live.machines.list = vec![machine].into();
-        root.settle_picks();
+        root.settle_picks(cx);
         cx.notify();
     });
 }
@@ -140,7 +140,7 @@ fn the_keys_come_to_the_row_and_switch_it() {
     let (root, cx) = window(&mut app, claude(), json!([session("s1", false)]));
     bounds(&root, "pick-tools", cx).expect("the button of the tools is drawn");
     cx.update(|window, cx| {
-        let tools = root.read(cx).toolbar_focus.tools.clone();
+        let tools = root.read(cx).composer.read(cx).toolbar_focus.tools.clone();
         window.focus(&tools, cx);
     });
     cx.run_until_parked();

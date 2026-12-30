@@ -8,29 +8,33 @@
 //!
 //! [`sidebar::tiles`]: super::super::sidebar::tiles
 
-use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, relative};
+use gasho_gpui::i18n;
+use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px, relative};
 
+use super::super::Root;
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::icons::icon;
+use super::super::sidebar::view::SidebarView;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
-use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
-use super::super::{Root, SidebarState};
+use super::super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border,
+};
 use super::{Settings, error, headed, notes};
 
 /// What names the card for the tests.
 const KEY: &str = "item-look";
 
-/// A sidebar's items as the pictures show them: the icon and the name of each.
+/// A sidebar's items as the pictures show them: the icon and the id of the name of each.
 const PICTURED: [(&str, &str); 5] = [
-    ("home", "ホーム"),
-    ("key-round", "端末"),
-    ("puzzle", "プラグイン"),
-    ("ellipsis", "その他のツール"),
-    ("settings", "設定"),
+    ("home", "sidebar-home"),
+    ("key-round", "sidebar-devices"),
+    ("puzzle", "sidebar-plugins"),
+    ("ellipsis", "sidebar-more"),
+    ("settings", "sidebar-settings"),
 ];
 
 /// The card, over 「サイドバーの項目」.
-pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Div {
+pub(in crate::ui) fn card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Div {
     let tiles = sidebar.item_tiles;
     let choices = div()
         .debug_selector(|| format!("settings-body-{KEY}"))
@@ -41,8 +45,8 @@ pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Cont
         .child(choice(true, tiles, settings, cx));
     headed(
         KEY.to_owned(),
-        (Some("panel-left"), "サイドバーの項目の表示"),
-        Some("サイドバーの上の、ホームから設定までの項目の出し方です。この端末だけの設定です。".into()),
+        (Some("panel-left"), i18n::text("settings-item-look").into()),
+        Some(i18n::text("settings-item-look-description").into()),
         None,
         notes(error(sidebar.tiles.error.as_ref())),
         settings,
@@ -54,16 +58,17 @@ pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Cont
 /// The items as tiles, or with their names: its picture over its name, with a round mark filled while it is `picked`.
 fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) -> AnyElement {
     let (id, name) = if tiles {
-        ("item-look-tiles", "アイコンだけ")
+        ("item-look-tiles", "settings-item-look-tiles")
     } else {
-        ("item-look-names", "名前も出す")
+        ("item-look-names", "settings-item-look-names")
     };
+    let name = SharedString::from(i18n::text(name));
     let edge = if picked { alpha(FOREGROUND(), 0xb3) } else { border() };
     let choice = div()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::RadioButton)
-        .aria_label(name)
+        .aria_label(name.clone())
         .aria_selected(picked)
         .min_w_0()
         .flex()
@@ -99,7 +104,12 @@ fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) ->
                         .gap_x_1()
                         .child(div().font_weight(FontWeight::MEDIUM).child(name))
                         .when(!tiles, |b| {
-                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(
+                                div()
+                                    .tw_text_xs()
+                                    .text_color(MUTED_ON_GRAY())
+                                    .child(i18n::text("settings-item-look-standard")),
+                            )
                         }),
                 ),
         )
@@ -133,7 +143,7 @@ fn picture(tiles: bool) -> Div {
                 .text_size(px(10.5))
                 .text_color(MUTED_FG())
                 .child(icon(glyph, 13., MUTED_FG()))
-                .child(div().min_w_0().truncate().child(name))
+                .child(div().min_w_0().truncate().child(i18n::text(name)))
         }));
     }
     let tile = |(glyph, _): (&'static str, &'static str)| {
@@ -169,11 +179,12 @@ impl Root {
         if self.task.is_some() {
             return;
         }
-        self.sidebar.item_tiles = tiles;
-        self.sidebar.tiles.error = self
-            .write_sidebar()
+        self.sidebar_view.as_mut(cx).item_tiles = tiles;
+        let error = self
+            .write_sidebar(cx)
             .err()
-            .map(|e| format!("サイドバーの項目の表示を保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-item-look-not-saved", [("error", e.to_string().into())]).into());
+        self.sidebar_view.as_mut(cx).tiles.error = error;
         cx.notify();
     }
 }
@@ -205,7 +216,7 @@ mod tests {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.path = Ok(path.to_owned());
-            root.restore_sidebar(config::load(path).unwrap().unwrap().sidebar);
+            root.restore_sidebar(config::load(path).unwrap().unwrap().sidebar, cx);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -216,7 +227,7 @@ mod tests {
     fn show(root: &Entity<Root>, cx: &mut VisualTestContext, route: Route) {
         root.update(cx, |root, cx| {
             root.go(route, cx);
-            root.settings.show_sidebar();
+            root.change_settings(cx, |settings| settings.show_sidebar());
         });
         settle(root, cx);
     }
@@ -261,7 +272,7 @@ mod tests {
         let card = cx.debug_bounds("settings-card-item-look").expect("the card");
         let items = format!("settings-card-{}", Section::SidebarItems as usize);
         let items = cx.debug_bounds(items.leak()).expect("「サイドバーの項目」");
-        assert!(card.bottom() < items.top(), "over 「サイドバーの項目」");
+        assert!(card.bottom() <= items.top(), "over 「サイドバーの項目」");
         assert!(drawn(cx, "item-look-names-picked"), "the names at first");
         pick(&root, cx, "item-look-tiles");
         assert!(drawn(cx, "item-look-tiles-picked") && !drawn(cx, "item-look-names-picked"));
@@ -290,9 +301,15 @@ mod tests {
         show(&root, cx, Route::Settings);
         root.update(cx, |root, _| root.path = Err("設定ファイルの場所が分かりません".into()));
         pick(&root, cx, "item-look-tiles");
-        root.read_with(cx, |root, _| {
-            assert!(root.sidebar.item_tiles);
-            let error = root.sidebar.tiles.error.as_ref().expect("said under the card's title");
+        root.read_with(cx, |root, cx| {
+            assert!(root.sidebar_view.read(cx).item_tiles);
+            let error = root
+                .sidebar_view
+                .read(cx)
+                .tiles
+                .error
+                .as_ref()
+                .expect("said under the card's title");
             assert!(error.contains("保存できませんでした"), "{error}");
         });
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

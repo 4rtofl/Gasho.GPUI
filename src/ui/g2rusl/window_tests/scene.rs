@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The solids of the cards in the window (4rtofl/Gasho.GPUI#788): each test names the condition of the issue it is for
-//! (完了の条件). What they are made into and how they are drawn is tried in `src/reply_visual/cards/scene/tests.rs`,
-//! and how finely in `src/reply_visual/cards/pace.rs`.
+//! (完了の条件). What they are made into and how they are drawn is tried in
+//! `crates/core/tests/suite/reply_visual_scene.rs`, and how finely in `reply_visual_pace.rs` beside it.
 
 use gasho_gpui::reply_visual::model::draw::View;
 use gpui::{ScrollDelta, ScrollEvent};

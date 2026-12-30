@@ -12,13 +12,17 @@ SPDX-License-Identifier: MPL-2.0
 
 main のルールセットは、PR に次のチェックを求めます。すべて通らないと、マージできません。
 
-- `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
+- `fmt`（`reuse lint` と、画面の文の訳の検査も流す。下の「著作権とライセンスの表示」「画面の文」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
 - `windows-x64`
 - `epic-approved`（承認の要る Epic の sub PR を、その Epic の PR の承認まで main に入れない。下）
 
-`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。
+`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。どちらも `--workspace` を付け、ワークスペースのすべての crate を確かめます。
+
+画面に依らない試験は、`crates/core/tests/suite/` に足し、`mod` の行を `main.rs` に書きます（書き忘れると、その試験は走りません。CI の `scripts` が落ちて知らせます）。1 つのバイナリにまとまり、gpui はリンクしません。環境変数を書き換える試験だけは、`crates/core/tests/app_part.rs` のように、別のバイナリにします。根の `tests/` に置くのは、できたアプリを動かす試験（`self_update.rs`・`file_viewer.rs`）、リポジトリのすべてのソースを読む試験（`no_beta.rs`）だけです。偽の gasho-hub は `crates/test-support`（crate `gasho-gpui-test-support`）にあり、画面の試験からも使います。`dev-dependencies` だけに書き、アプリには入れません。
+
+画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）があり、`src/ui/mod.rs` が元の名前のまま再輸出します。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きなど）は `src/ui/theme/`・`src/ui/anim/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
@@ -39,6 +43,8 @@ PR を出す前に、次だけを流します。
 ```sh
 cargo fmt --all --check
 pipx run reuse==6.3.0 lint
+node scripts/check-translations.ts   # 画面の文の訳（Node.js 24。下の「画面の文」）
+node --test scripts/check-translations.test.ts   # 上の検査を変えたとき
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
@@ -93,8 +99,8 @@ node scripts/web.ts
 
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
-- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
-- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すこと（`scripts/check-web.ts`）
+- `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。`gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives`・`gasho-gpui-ui-kit` を見ます。時計は `web_time` のものを使います
+- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すことと、ブラウザーの言語と選んだ言語で画面が出ること（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
 
@@ -103,9 +109,9 @@ gh run download <run> -R 4rtofl/Gasho.GPUI -n web-shots -D web-shots
 node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   # Artifact web を、別の大きさで撮る
 ```
 
-ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`src/ui/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
+ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`crates/ui-kit/src/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が、訳の文に足すと、`the_fonts_of_the_web_have_every_letter_of_the_languages_offered_there` が落ちます。
 
-egpui 0.3.7 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+egpui 0.3.10 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 
 ### 前の会話を読み込んだときの表示位置
 
@@ -116,18 +122,29 @@ egpui 0.3.7 は `std::time::Instant` を使い、wasm32 では動きません。
 3. 録画をコマ送りし、前の範囲が追加される直前と直後を比べます。会話欄の上端付近で見えていた同じ発言が、追加された最初のフレームから会話欄の上端に対して同じ高さにあることを確かめます。前の範囲が追加されたことは、そのあとさらに上へスクロールして確かめられます。
 4. ページの境目にツールの呼び出しと結果がまたがる会話でも繰り返します。先頭に見えていた結果が、追加された呼び出しと同じ行にまとまる場合は、その後ろで追加の前後両方に見えている最初の行の高さを比べます。
 
-## CI の重い job の上限
+## 画面の文
 
-GitHub Actions で同時に動く job は、組織 4rtofl の全体で 20 件までで、空きを待つ job は先着順に始まります。長くかかる job が 20 件をすべて使うと、数秒で終わる job やほかのリポジトリの job も待つので、`ci.yml` の重い job には、同時に動く数の上限を置いています（[4rtofl/Gasho.Epic#1799](https://github.com/4rtofl/Gasho.Epic/issues/1799)）。
+画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`crates/core/src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
 
-- 上限は、`clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` のそれぞれで 4 件（合わせて 12 件）です。CI のすべての実行（PR と main への push）を合わせて数えます
-- 上限を超えた job は、取り消されずに `pending`（画面では、同じ group の job を待つ表示）で待ちます。ランナーは使いません。前の job が終わると始まります
-- PR に新しく push すると、古い実行は、待っている job も含めて取り消されます
-- 上限は、`ci.yml` の job `linux` の `concurrency`（`&heavy`）の 1 か所で決めます。job `other` は、同じものを `*heavy` で使います。実行の番号（`github.run_number`）の末尾の数字で group を選び、1 つの group では 1 件ずつ動くので、group の数が上限になります。数を変えるときは、`scripts/ci-workflow.test.ts` の `WINDOWS_CAP` と `LINUX_CAP` も合わせます
+CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれかがあると落ちます。検査はビルドも AI の呼び出しもせず、訳の自然さは調べません。
+
+- どれかの言語に訳が無い文、どこからも使っていない文
+- 日本語の文を変えたあと、訳を直していない文
+- 差し込み（`{ $name }`）の名前が、日本語と合わない訳
+- `src/`・`crates/core/src/`・`crates/primitives/src/` に直接書いた日本語。コメント・試験・`eprintln!` の文と、`not_shown!`（`crates/core/src/i18n.rs`）の中は調べません。`not_shown!` に入れるのは、利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけです
+
+手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
 
 ## CI のキャッシュ
 
-`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.5〜1.7 GB あります。
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` と、`macos.yml` の `macOS / darwin-arm64` は、`target/` を [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) でキャッシュします。キャッシュを保存するのは main への push の CI だけで、PR の CI は main のキャッシュを読むだけです。リポジトリのキャッシュの上限は 10 GB で、1 つが 0.4〜1.7 GB あります。
+
+`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、ビルドを短くしてキャッシュを小さくするために、次の設定を job の `env` に置きます（[4rtofl/Gasho.Epic#1792](https://github.com/4rtofl/Gasho.Epic/issues/1792)。試験は `scripts/ci-workflow.test.ts`）。リリースのビルドと手元のビルドを変えないよう、`Cargo.toml` や `.cargo/` には書きません。
+
+- `CARGO_PROFILE_DEV_DEBUG: line-tables-only`：dev と、それを引き継ぐ test の profile のデバッグ情報を、ファイルと行番号だけにします。落ちた試験のバックトレースには、今までどおり行番号が出ます
+- `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe`：`windows-x64` だけ、Visual Studio の `link.exe` の代わりに、Rust に付いてくる lld でリンクします。Linux の Rust は、もともと lld でリンクします。リリースの Windows のビルドは、今までどおり `link.exe` です
+
+rust-cache のキーには、`CARGO`・`RUST` などで始まる環境変数の値が入ります。これらの設定を変えた PR の CI は、main のキャッシュを読めず、すべて組み直すので長くかかります。マージのあと、main への push の CI が保存すると、元に戻ります。前と後の時間を比べるときは、キャッシュの一致した実行（ログの `full match: true`）どうしを比べます。
 
 main への push の CI では、`ci.yml` でも `macos.yml` でも、これらの job のあとに `cache-cleanup` が動き、main のキャッシュのうち、job ごとに最新の 1 つだけを残して、古いものを消します（`scripts/cache-cleanup.ts`。試験は `scripts/cache-cleanup.test.ts`）。job は、rust-cache のキーから末尾の 2 つのハッシュを除いた前置き（`v0-rust-test-linux-Linux-x64` など）で見分けます。main 以外の ref のキャッシュと、rust-cache 以外のキャッシュ（`setup-node` のものなど）は消しません。キャッシュを消せる権限（`actions: write`）は、`cache-cleanup` の job にだけ付けます。PR の CI では `cache-cleanup` は skipped になり、何も消しません。
 

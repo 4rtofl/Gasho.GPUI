@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### Texts several screens say, each the same way everywhere.
+
+common-comma = ,{ " " }
+common-dot = { " " }·{ " " }
+
+## Buttons
+
+common-cancel = Annuleren
+common-stop-doing = Toch niet
+common-close = Sluiten
+common-close-esc = Sluiten (Esc)
+common-back = Terug
+common-copy = Kopiëren
+common-paste = Plakken
+common-cut = Knippen
+common-select-all = Alles selecteren
+common-save = Opslaan
+common-saving = Opslaan…
+common-retry = Opnieuw proberen
+common-reload = Opnieuw laden
+common-change = Wijzigen
+common-changing = Wijzigen…
+common-rename = Naam wijzigen
+common-delete = Verwijderen
+common-delete-now = Verwijderen
+common-deleting = Verwijderen…
+common-register = Registreren
+common-registering = Registreren…
+common-sending = Versturen…
+
+## Words
+
+common-name = Naam
+common-folder = Map
+common-branch = Branch
+common-account = Account
+common-model = Model
+common-session = Sessie
+common-default = Standaard
+common-none = Geen
+common-all = Alle
+common-unknown = Onbekend
+common-offline = Offline
+common-connected = Verbonden
+common-loading = Laden…
+common-gasho-server = Gasho-server
+
+## Errors
+
+common-is-offline = { $name } is offline.
+common-working-server-offline = De werkserver is offline.
+common-no-reply = Er kwam geen antwoord.
+common-not-connected = Niet verbonden met de Gasho-server.
+common-result-lost = De verbinding met de Gasho-server is verbroken, dus het resultaat is onbekend.
+common-not-loaded = Laden is niet gelukt.
+common-not-deleted = Verwijderen is niet gelukt.
+common-not-changed = Wijzigen is niet gelukt.
+common-not-registered = Registreren is niet gelukt.

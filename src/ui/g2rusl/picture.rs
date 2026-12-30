@@ -19,6 +19,7 @@ use g2rusl::tree::{
     Anchor, Canvas, Color, Form, NodeId, Paint, Part, Plot, PlotPoint, Press, Series, SeriesKind, Shape, Theme, Weight,
 };
 use g2rusl::{Scalar, Tree};
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::path::{Point as At, Segment, ellipse, read, rounded};
 use gasho_gpui::reply_visual::cards::seen::{dashes, laps, within};
 use gasho_gpui::reply_visual::cards::ticks::{ACROSS, UP, between, step};
@@ -32,7 +33,7 @@ use gpui::{
 use super::STILL;
 use super::card::Card;
 use super::controls;
-use super::parts::{Palette, Ui, color, number};
+use super::parts::{Palette, Ui, Way, color, in_window, number};
 use crate::ui::anim::{Motion, motion_reduced};
 use crate::ui::conversation_pick::TextPicks;
 use crate::ui::detail::place;
@@ -763,7 +764,8 @@ const PLOT: f64 = 400.;
 fn scalar(value: &Scalar) -> String {
     match value {
         Scalar::None => "—".to_owned(),
-        Scalar::Flag(on) => if *on { "はい" } else { "いいえ" }.to_owned(),
+        Scalar::Flag(true) => i18n::text("g2rusl-yes").into_owned(),
+        Scalar::Flag(false) => i18n::text("g2rusl-no").into_owned(),
         Scalar::Number(n) => number(*n),
         Scalar::Text(text) => text.to_string(),
     }
@@ -1069,7 +1071,7 @@ fn paint(
         if !phase.bubble() {
             pressed.pressing.replace(None);
         } else if let Some(at) = under_mouse(&down, event.position, window) {
-            picks.hold(event.position);
+            picks.hold(in_window(event.position, window));
             pressed.pressing.replace(Some((own.clone(), down[at].0.clone())));
         }
     });
@@ -1095,6 +1097,11 @@ fn paint(
 fn seat(ui: &Ui, id: NodeId, stops: Vec<FocusHandle>) -> AnyElement {
     let (card, colors, sent) = (ui.card.clone(), ui.colors, ui.sent);
     let (stops, picks): (Rc<[FocusHandle]>, _) = (stops.into(), ui.md.picks.clone());
+    // A plot goes as the card does. What an agent draws is drawn from left to right for every reader.
+    let way = match ui.tree.node(id).map(|node| &node.part) {
+        Some(Part::Plot(_)) => ui.way,
+        _ => Way::FromLeft,
+    };
     let name = SharedString::from(format!("{}-g2-drawing-{id}", ui.key));
     let drawing = Motion::new(name.clone(), Animation::new(STILL), move |_| {
         let (ready_card, card, stops, picks) = (card.clone(), card.clone(), stops.clone(), picks.clone());
@@ -1108,11 +1115,12 @@ fn seat(ui: &Ui, id: NodeId, stops: Vec<FocusHandle>) -> AnyElement {
             },
         )
         .size_full();
-        div()
-            .size_full()
-            .when(sent, |drawing| drawing.opacity(0.5))
-            .child(drawn)
-            .into_any_element()
+        way.drawn(
+            div()
+                .size_full()
+                .when(sent, |drawing| drawing.opacity(0.5))
+                .child(drawn),
+        )
     })
     .reduced_to(1.);
     div()
@@ -1158,12 +1166,15 @@ pub(super) fn canvas(ui: &Ui, id: NodeId, canvas: &Canvas) -> AnyElement {
         .flex_col()
         .gap(px(8.))
         .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(h as f32 * scale))
-                .child(seat(ui, id, stops))
-                .children(presses),
+            // Its parts that are pressed are where it is drawn.
+            Way::FromLeft.drawn(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(h as f32 * scale))
+                    .child(seat(ui, id, stops))
+                    .children(presses),
+            ),
         )
         .children(controls::omitted(ui, canvas.omitted))
         .into_any_element()

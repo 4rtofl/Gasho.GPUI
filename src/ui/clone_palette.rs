@@ -14,9 +14,10 @@
 //! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
 //! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use crate::ui::touch::ScrollsDown as _;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -27,10 +28,11 @@ use gasho_gpui::cloneable::{CloneableRepos, matching_repos};
 use gasho_gpui::folders::{
     PickedRepo, PlaceWhy, child_path, daemon_at_least, folder_name_problem, place_choices, typed_repo,
 };
+use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
 };
 
@@ -38,22 +40,33 @@ use super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Slots, Timin
 use super::dialogs::{BACKDROP, Dialog, MODAL_PRIORITY};
 use super::enter;
 use super::icons::icon;
-use super::input::TextInput;
+use super::input::{Placeholder, TextInput};
 use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
-    SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
+    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG,
+    RED_300, RED_400, SUBTLE_FG, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border, is_light,
 };
 use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
-pub(super) const ACCENT: u32 = EMERALD_400;
-/// The steps under the list.
-pub(super) const STEPS: [&str; 4] = ["リポジトリ", "置き場所", "名前", "clone"];
-const TYPE_TO_CLONE: &str = "owner/name か URL を入れると、そのまま clone できます。";
+pub(super) const ACCENT: Shade = EMERALD_400;
+
+/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`). Light's
+/// neutral-600 has too little contrast for words: they are neutral-500 there.
+pub(super) fn dimmed() -> Rgba {
+    if is_light() { SUBTLE_FG() } else { NEUTRAL_600() }
+}
+
+/// The steps under the list, by the ids of their names.
+pub(super) const STEPS: [&str; 4] = [
+    "clone-step-repo",
+    "clone-step-place",
+    "clone-step-name",
+    "clone-step-clone",
+];
 /// While the repositories are read: the widths of the two lines of each of the four rows of the skeleton.
 pub(super) const SKELETON_WIDTHS: [[f32; 2]; 4] = [[0.46, 0.72], [0.38, 0.60], [0.52, 0.66], [0.34, 0.54]];
 
@@ -181,24 +194,24 @@ impl Step {
     }
 
     /// What the box says while it is empty.
-    pub(super) fn placeholder(&self) -> &'static str {
-        match self {
-            Self::Repo => "clone するリポジトリ（owner/name か URL）",
-            Self::Place { .. } => "置くフォルダーを探すか、/ から始まるパスを入れる",
-            _ => "フォルダーの名前",
-        }
+    pub(super) fn placeholder(&self) -> Placeholder {
+        Placeholder::Text(match self {
+            Self::Repo => "clone-search-repo",
+            Self::Place { .. } => "clone-search-place",
+            _ => "clone-search-name",
+        })
     }
 
     /// What the box says once the clone has started.
-    pub(super) fn status(&self) -> &str {
+    pub(super) fn status(&self) -> Cow<'_, str> {
         match self {
-            Self::Running { registering: false, .. } => "clone しています",
-            Self::Running { registering: true, .. } => "登録しています",
-            Self::Done { .. } => "終わりました",
-            Self::Failed { .. } => "clone できませんでした",
-            Self::Unregistered { .. } => "登録できませんでした",
-            Self::Lost { unfinished, .. } => &unfinished.title,
-            _ => "",
+            Self::Running { registering: false, .. } => i18n::text("clone-status-cloning"),
+            Self::Running { registering: true, .. } => i18n::text("clone-status-registering"),
+            Self::Done { .. } => i18n::text("clone-status-done"),
+            Self::Failed { .. } => i18n::text("clone-failed"),
+            Self::Unregistered { .. } => i18n::text("clone-status-not-registered"),
+            Self::Lost { unfinished, .. } => unfinished.title.as_str().into(),
+            _ => "".into(),
         }
     }
 }
@@ -224,6 +237,15 @@ pub struct ClonePalette {
 }
 
 impl ClonePalette {
+    /// The box holds `query`: another text goes back to the first row.
+    pub(super) fn searched(&mut self, query: &str) {
+        if self.seen != query {
+            query.clone_into(&mut self.seen);
+            self.active = 0;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             step: Step::Repo,
@@ -267,43 +289,33 @@ impl ClonePalette {
 /// What is said when the answer of the clone (or with `registering`, the registration) of `path` cannot come: the
 /// connection to gasho-hub was lost, or with `daemon_gone`, the working server's.
 fn unfinished(path: &str, registering: bool, daemon_gone: bool) -> Unfinished {
-    let between = if daemon_gone {
-        " working server と Gasho サーバーの"
-    } else {
-        " Gasho サーバーとの"
+    let (title, reason, hint) = match (registering, daemon_gone) {
+        (true, false) => (
+            "clone-lost-registering",
+            "clone-lost-registering-hub",
+            "clone-lost-registering-hint",
+        ),
+        (true, true) => (
+            "clone-lost-registering",
+            "clone-lost-registering-server",
+            "clone-lost-registering-server-hint",
+        ),
+        (false, false) => (
+            "clone-lost-cloning",
+            "clone-lost-cloning-hub",
+            "clone-lost-cloning-hint",
+        ),
+        (false, true) => (
+            "clone-lost-cloning",
+            "clone-lost-cloning-server",
+            "clone-lost-cloning-server-hint",
+        ),
     };
-    if registering {
-        Unfinished {
-            title: "clone できましたが、登録できたか分かりません".into(),
-            path: path.into(),
-            reason: format!("登録の途中で{between}接続が切れました。"),
-            hint: format!(
-                "サイドバーの一覧に出ないときは、{}{}",
-                if daemon_gone {
-                    "working server がつながってから、"
-                } else {
-                    ""
-                },
-                trial::REGISTER_HINT
-            ),
-        }
-    } else {
-        Unfinished {
-            title: "clone できたか分かりません".into(),
-            path: path.into(),
-            reason: format!(
-                "clone の途中で{between}接続が切れました。working server では clone が続いていることがあります。"
-            ),
-            hint: format!(
-                "clone が終わると、このフォルダーができます。{}{}",
-                if daemon_gone {
-                    "working server がつながったら、"
-                } else {
-                    ""
-                },
-                trial::REGISTER_HINT
-            ),
-        }
+    Unfinished {
+        title: i18n::text(title).into(),
+        path: path.into(),
+        reason: i18n::text(reason).into(),
+        hint: i18n::text_with(hint, [("register", trial::register_hint().into())]),
     }
 }
 
@@ -313,12 +325,12 @@ pub(super) fn can_clone(m: &MachineInfo) -> bool {
 }
 
 /// Why a working server cannot clone now (`cannotCloneWhy`).
-fn cannot_clone_why(m: &MachineInfo) -> &'static str {
-    if m.connected {
-        "gasho-daemon が 0.10.0 より古い"
+fn cannot_clone_why(m: &MachineInfo) -> Cow<'static, str> {
+    i18n::text(if m.connected {
+        "clone-server-old"
     } else {
-        "オフライン"
-    }
+        "common-offline"
+    })
 }
 
 /// The folders Gasho knows on a working server: those Claude Code trusts, and its registered repositories and their
@@ -334,9 +346,9 @@ fn known(m: &MachineInfo, path: &str) -> bool {
 
 fn place_why(why: PlaceWhy, count: usize) -> String {
     match why {
-        PlaceWhy::Repos => format!("登録したリポジトリが {count} つあるフォルダー"),
-        PlaceWhy::Holder => format!("信頼しているフォルダーが {count} つあるフォルダー"),
-        PlaceWhy::Trusted => "Claude Code が信頼しているフォルダー".into(),
+        PlaceWhy::Repos => i18n::text_with("clone-place-repos", [("count", i18n::plain(count))]),
+        PlaceWhy::Holder => i18n::text_with("clone-place-holder", [("count", i18n::plain(count))]),
+        PlaceWhy::Trusted => i18n::text("clone-place-trusted").into(),
     }
 }
 
@@ -524,14 +536,11 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
         rows.push(boxed(
             "none",
             Tone::Plain,
-            "clone できる working server がありません",
-            vec![(
-                "接続していて、gasho-daemon が 0.10.0 以上の working server が必要です。".into(),
-                false,
-            )],
+            i18n::text("clone-no-server"),
+            vec![(i18n::text("clone-no-server-note").into(), false)],
         ));
         if !machines.is_empty() {
-            rows.push(head("servers", "working server"));
+            rows.push(head("servers", i18n::text("clone-servers")));
         }
         for m in machines {
             rows.push(Row::Item(Box::new(Item {
@@ -554,7 +563,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 repo_item(
                     "typed".into(),
                     typed.clone(),
-                    Some("入れたとおりに clone します".into()),
+                    Some(i18n::text("clone-repo-typed").into()),
                     None,
                 )
             };
@@ -562,9 +571,9 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 rows.extend(typed.as_ref().map(typed_row));
                 rows.push(Row::Head {
                     key: "mine".into(),
-                    label: "GitHub のあなたのリポジトリ".into(),
+                    label: i18n::text("clone-repos-mine").into(),
                     server: false,
-                    right: Some("読み込んでいます".into()),
+                    right: Some(i18n::text("clone-repos-loading").into()),
                     dim: false,
                 });
                 for (i, widths) in SKELETON_WIDTHS.iter().enumerate() {
@@ -578,18 +587,21 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 rows.push(boxed(
                     "listfail",
                     Tone::Plain,
-                    "候補を取れませんでした",
-                    vec![(TYPE_TO_CLONE.into(), false), (error.clone(), true)],
+                    i18n::text("clone-repos-failed"),
+                    vec![
+                        (i18n::text("clone-repos-failed-hint").into(), false),
+                        (error.clone(), true),
+                    ],
                 ));
             } else {
                 let shown = matching_repos(&cloneable.repos, query);
                 rows.push(head(
                     "mine",
-                    if query.trim().is_empty() {
-                        "GitHub のあなたのリポジトリ"
+                    i18n::text(if query.trim().is_empty() {
+                        "clone-repos-mine"
                     } else {
-                        "一致するリポジトリ"
-                    },
+                        "clone-repos-matching"
+                    }),
                 ));
                 rows.extend(typed.as_ref().map(typed_row));
                 for r in &shown {
@@ -607,11 +619,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     ));
                 }
                 if typed.is_none() && shown.is_empty() {
-                    rows.push(note(
-                        "nomatch",
-                        format!("一致するリポジトリがありません。{TYPE_TO_CLONE}"),
-                        false,
-                    ));
+                    rows.push(note("nomatch", i18n::text("clone-repos-no-match"), false));
                 }
             }
         }
@@ -625,7 +633,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             if typed.starts_with('/') {
                 let trimmed = typed.trim_end_matches('/');
                 let path = if trimmed.is_empty() { "/" } else { trimmed };
-                rows.push(head("typed", "入れたフォルダー"));
+                rows.push(head("typed", i18n::text("clone-place-typed")));
                 for m in &usable {
                     let picked = place(m, path.to_owned());
                     rows.push(Row::Item(Box::new(Item {
@@ -669,18 +677,21 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 }
             }
             if offered == 0 && !typed.starts_with('/') {
-                rows.push(note(
-                    "noplace",
-                    "一致するフォルダーがありません。/ から始まるパスを入れると、そのフォルダーに clone できます。",
-                    false,
-                ));
+                rows.push(note("noplace", i18n::text("clone-place-no-match"), false));
             }
             for m in machines.iter().filter(|m| !can_clone(m)) {
                 rows.push(Row::Head {
                     key: format!("off:{}", m.id),
                     label: m.name.clone(),
                     server: true,
-                    right: Some(format!("{}のため、いまは clone できません", cannot_clone_why(m))),
+                    right: Some(
+                        i18n::text(if m.connected {
+                            "clone-place-server-old"
+                        } else {
+                            "clone-place-server-offline"
+                        })
+                        .into(),
+                    ),
                     dim: true,
                 });
             }
@@ -690,16 +701,19 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             let target = child_path(&place.path, name);
             let m = machines.iter().find(|m| m.id == place.machine);
             let problem = match m {
-                Some(m) if can_clone(m) => folder_name_problem(name).map(str::to_owned).or_else(|| {
-                    known(m, &target).then(|| "このフォルダーはもうあります。別の名前にしてください。".to_owned())
-                }),
-                _ => Some(format!(
-                    "{} では、いま clone できません（{}）。置き場所を選び直してください。",
-                    place.machine_name,
-                    m.map_or("オフライン", cannot_clone_why)
+                Some(m) if can_clone(m) => folder_name_problem(name)
+                    .or_else(|| known(m, &target).then(|| i18n::text("clone-name-taken")))
+                    .map(String::from),
+                _ => Some(i18n::text_with(
+                    if m.is_some_and(|m| m.connected) {
+                        "clone-name-server-old"
+                    } else {
+                        "clone-name-server-offline"
+                    },
+                    [("server", place.machine_name.as_str().into())],
                 )),
             };
-            rows.push(head("at", "clone する場所"));
+            rows.push(head("at", i18n::text("clone-name-at")));
             let pre = if place.path == "/" {
                 "/".to_owned()
             } else {
@@ -713,7 +727,13 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                 accent: problem.is_none(),
                 mono: true,
                 pre: Some(pre),
-                sub: Some(format!("{} を {} に clone します", repo.label, place.machine_name)),
+                sub: Some(i18n::text_with(
+                    "clone-name-does",
+                    [
+                        ("repo", repo.label.as_str().into()),
+                        ("server", place.machine_name.as_str().into()),
+                    ],
+                )),
                 action: start,
                 ..Item::new("target", icon, if name.is_empty() { "…" } else { name })
             })));
@@ -754,21 +774,17 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
             rows.push(Row::Stage {
                 key: "register".into(),
                 state: s2,
-                label: "サイドバーに出るように登録".into(),
+                label: i18n::text("clone-stage-register").into(),
                 mono: false,
                 since: None,
             });
             if matches!(step, Step::Running { .. }) {
-                rows.push(note(
-                    "wait",
-                    "大きいリポジトリでは最長 10 分かかります。終わるまで、この画面は閉じられません。",
-                    false,
-                ));
+                rows.push(note("wait", i18n::text("clone-stage-wait"), false));
             }
             let close = || {
                 Row::Item(Box::new(Item {
                     action: Some(Action::Close),
-                    ..Item::new("close", Icon::X, "閉じる")
+                    ..Item::new("close", Icon::X, i18n::text("common-close"))
                 }))
             };
             match step {
@@ -778,7 +794,7 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(Row::Item(Box::new(Item {
                         accent: true,
                         action: Some(start),
-                        ..Item::new("start", Icon::Go, "ここでセッションを始める")
+                        ..Item::new("start", Icon::Go, i18n::text("clone-done-start"))
                     })));
                     rows.push(close());
                 }
@@ -786,13 +802,13 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(boxed(
                         "failed",
                         Tone::Red,
-                        "clone できませんでした",
+                        i18n::text("clone-failed"),
                         vec![(error.clone(), true)],
                     ));
                     let again = Action::Again(repo.clone());
                     rows.push(Row::Item(Box::new(Item {
                         action: Some(again),
-                        ..Item::new("again", Icon::Repo, "リポジトリを選び直す")
+                        ..Item::new("again", Icon::Repo, i18n::text("clone-failed-again"))
                     })));
                     rows.push(close());
                 }
@@ -800,14 +816,14 @@ pub(super) fn rows(machines: &[MachineInfo], cloneable: &CloneableRepos, step: &
                     rows.push(boxed(
                         "unregistered",
                         Tone::Amber,
-                        "clone できましたが、登録できませんでした",
+                        i18n::text("clone-not-registered"),
                         vec![(path.clone(), true), (error.clone(), false)],
                     ));
                     let register = Action::Register(repo.clone(), place.clone(), path.clone());
                     rows.push(Row::Item(Box::new(Item {
                         accent: true,
                         action: Some(register),
-                        ..Item::new("register", Icon::Go, "もう一度登録する")
+                        ..Item::new("register", Icon::Go, i18n::text("clone-not-registered-again"))
                     })));
                     rows.push(close());
                 }
@@ -837,8 +853,8 @@ pub(super) fn actions(rows: &[Row]) -> Vec<&Action> {
 }
 
 /// The machines' list, the palette and the repositories read, from the screen.
-fn palette_of(live: &Live) -> Option<&ClonePalette> {
-    match &live.dialog {
+fn palette_of<'a>(live: &Live, cx: &'a App) -> Option<&'a ClonePalette> {
+    match live.dialog(cx) {
         Some(Dialog::ClonePalette(d)) => Some(d),
         _ => None,
     }
@@ -860,19 +876,16 @@ fn repos_of(live: &Live) -> CloneableRepos {
 }
 
 impl Root {
-    fn clone_palette_mut(&mut self) -> Option<&mut ClonePalette> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::ClonePalette(d)) => Some(d),
-                _ => None,
-            },
+    fn change_clone_palette<T>(&self, cx: &mut App, change: impl FnOnce(&mut ClonePalette) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::ClonePalette(d)) => Some(change(d)),
             _ => None,
         }
     }
 
     /// Opens the clone palette at the repository, its box empty, and reads the repositories of the working servers.
     pub(super) fn open_clone_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -917,42 +930,41 @@ impl Root {
     }
 
     /// What the palette follows of the screen before it is drawn: the working servers that can clone (their
-    /// repositories are read), the text of the box (another goes back to the first row), what it says while empty, and
-    /// the time the clone takes.
+    /// repositories are read), what its box says while empty, and the time the clone takes.
     pub(super) fn clone_palette_frame(&mut self, cx: &mut Context<Self>) {
-        let query = self.value(CLONE_QUERY, cx);
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
         let usable = usable_ids(live);
         let offline = usable.is_empty();
-        let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+        // Not told to be drawn again: this is run as the window's state is drawn, before it.
+        let followed = self.overlay.clone().update(cx, |overlay, cx| {
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
+                return None;
+            };
+            let running = d.busy();
+            if running != d.tick.is_some() {
+                d.tick = running.then(|| {
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                                return;
+                            }
+                        }
+                    })
+                });
+            }
+            let ask = d.asked != usable;
+            if ask {
+                d.asked = usable;
+            }
+            Some((d.step.placeholder(), ask, overlay.fields[CLONE_QUERY].clone()))
+        });
+        let Some((placeholder, ask, field)) = followed else {
             return;
         };
-        let placeholder = d.step.placeholder();
-        let ask = d.asked != usable;
-        if ask {
-            d.asked = usable;
-        }
-        if d.seen != query {
-            d.seen = query;
-            d.active = 0;
-            d.scroll.set_offset(point(px(0.), px(0.)));
-        }
-        let running = d.busy();
-        if running != d.tick.is_some() {
-            d.tick = running.then(|| {
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
-                            return;
-                        }
-                    }
-                })
-            });
-        }
-        self.inputs[CLONE_QUERY].update(cx, |input, cx| {
+        field.update(cx, |input, cx| {
             input.set_placeholder(placeholder, cx);
             input.set_read_only(offline);
         });
@@ -964,14 +976,15 @@ impl Root {
     /// Goes to `step`, the box holding `typed`, at its first row.
     fn clone_palette_go(&mut self, step: Step, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         let in_input = step.in_input();
-        let Some(d) = self.clone_palette_mut() else {
+        let Some(list) = self.change_clone_palette(cx, |d| {
+            d.step = step;
+            d.active = 0;
+            d.seen = typed.to_owned();
+            d.scroll.set_offset(point(px(0.), px(0.)));
+            d.list_focus.clone()
+        }) else {
             return;
         };
-        d.step = step;
-        d.active = 0;
-        d.seen = typed.to_owned();
-        d.scroll.set_offset(point(px(0.), px(0.)));
-        let list = d.list_focus.clone();
         self.set_value(CLONE_QUERY, typed, cx);
         // At each step the keys go to the box; out of it, once the clone started, to the list.
         if in_input {
@@ -988,39 +1001,34 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
         };
-        let Some(d) = palette_of(live) else {
+        let Some(d) = palette_of(live, cx) else {
             return Vec::new();
         };
         rows(
             &live.machines.list,
             &repos_of(live),
             &d.step,
-            self.inputs[CLONE_QUERY].read(cx).text(),
+            self.field(CLONE_QUERY, cx).read(cx).text(),
         )
     }
 
     /// ↑↓: the row before or after the one picked, round the ends.
     pub(super) fn clone_palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
         let n = actions(&self.clone_palette_rows(cx)).len();
-        let Some(d) = self.clone_palette_mut() else {
-            return;
-        };
         if n == 0 {
             return;
         }
-        let active = d.active.min(n - 1);
-        d.active = (active as isize + by).rem_euclid(n as isize) as usize;
-        d.follow.set(true);
-        cx.notify();
+        self.change_clone_palette(cx, |d| {
+            let active = d.active.min(n - 1);
+            d.active = (active as isize + by).rem_euclid(n as isize) as usize;
+            d.follow.set(true);
+        });
     }
 
     /// The pointer over a row that does something picks it.
     fn clone_palette_hover(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(d) = self.clone_palette_mut()
-            && d.active != row
-        {
-            d.active = row;
-            cx.notify();
+        if matches!(&self.screen, Screen::Connected(live) if palette_of(live, cx).is_some_and(|d| d.active != row)) {
+            self.change_clone_palette(cx, |d| d.active = row);
         }
     }
 
@@ -1028,7 +1036,7 @@ impl Root {
     pub(super) fn clone_palette_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.clone_palette_rows(cx);
         let actions = actions(&rows);
-        let Some(active) = self.clone_palette_mut().map(|d| d.active) else {
+        let Some(active) = self.change_clone_palette(cx, |d| d.active) else {
             return;
         };
         let Some(action) = actions
@@ -1043,10 +1051,10 @@ impl Root {
 
     /// Backspace in the empty box: back to the place, or to the repository.
     pub(super) fn clone_palette_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(d) = self.clone_palette_mut() else {
+        let Some(step) = self.change_clone_palette(cx, |d| d.step.clone()) else {
             return false;
         };
-        match d.step.clone() {
+        match step {
             Step::Place { repo } => {
                 let label = repo.label.clone();
                 self.clone_palette_go(Step::Repo, &label, window, cx);
@@ -1129,7 +1137,7 @@ impl Root {
             },
             other => other,
         };
-        let live = self.live_mut().ok_or_else(|| NOT_CONNECTED.to_owned())?;
+        let live = self.live_mut().ok_or_else(|| not_connected().into_owned())?;
         live.send(&command).map(|()| request_id).map_err(|e| e.to_string())
     }
 
@@ -1165,13 +1173,13 @@ impl Root {
         let read = if result.ok {
             Ok(result.cloneable.clone().unwrap_or_default())
         } else {
-            Err(result.error.clone().unwrap_or_else(|| "読み込めませんでした。".into()))
+            Err((result.error.clone()).unwrap_or_else(|| i18n::text("common-not-loaded").into()))
         };
         if live.cloneable.answered(request_id, read, Instant::now()) {
             cx.notify();
             return;
         }
-        let Some(Dialog::ClonePalette(d)) = &live.dialog else {
+        let Some(Dialog::ClonePalette(d)) = live.dialog(cx) else {
             return;
         };
         let Step::Running {
@@ -1206,7 +1214,7 @@ impl Root {
                     error: result
                         .error
                         .clone()
-                        .unwrap_or_else(|| "clone できませんでした。".into()),
+                        .unwrap_or_else(|| i18n::text("clone-failed-unknown").into()),
                 },
                 Some(cloned) => match self.register_cloned(repo, place, cloned) {
                     // As gasho-web's: the folder it goes to, while it is registered.
@@ -1229,23 +1237,23 @@ impl Root {
             }
         } else if result.ok {
             let path = result.path.clone().unwrap_or(path);
-            self.show_cloned(&place.machine, &path);
+            self.show_cloned(&place.machine, &path, cx);
             #[cfg(feature = "canary")]
-            self.light_cloned(&place.machine, &path);
+            self.light_cloned(&place.machine, &path, cx);
             Step::Done { repo, place, path }
         } else {
             Step::Unregistered {
                 repo,
                 place,
                 path,
-                error: result.error.clone().unwrap_or_else(|| "原因が分かりません。".into()),
+                error: (result.error.clone()).unwrap_or_else(|| i18n::text("clone-not-registered-unknown").into()),
             }
         };
-        if let Some(d) = self.clone_palette_mut() {
+        self.change_clone_palette(cx, |d| {
             d.step = step;
             d.active = 0;
             d.scroll.set_offset(point(px(0.), px(0.)));
-        }
+        });
         self.clone_palette_frame(cx);
         cx.notify();
     }
@@ -1254,7 +1262,7 @@ impl Root {
     /// each step.
     pub(super) fn clone_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = match &self.screen {
-            Screen::Connected(live) => palette_of(live)
+            Screen::Connected(live) => palette_of(live, cx)
                 .filter(|d| !d.step.in_input() && !d.list_focus.contains_focused(window, cx))
                 .map(|d| d.list_focus.clone()),
             _ => None,
@@ -1267,7 +1275,7 @@ impl Root {
     /// Whether the keys are with the palette's list or a chip's ×.
     pub(super) fn clone_palette_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-        if palette_of(live).is_some_and(|d| {
+        if palette_of(live, cx).is_some_and(|d| {
             d.list_focus.contains_focused(window, cx) || d.step.in_input() && d.stops.focused(window)
         }))
     }
@@ -1278,12 +1286,12 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(d) = palette_of(live).filter(|d| d.step.in_input()) else {
+        if !palette_of(live, cx).is_some_and(|d| d.step.in_input()) {
             return;
-        };
+        }
         let field = self.focus(CLONE_QUERY, cx);
-        tab_stops::round_until(back, window, cx, |window, _| {
-            d.stops.focused(window) || field.is_focused(window)
+        tab_stops::round_until(back, window, cx, |window, cx| {
+            palette_of(live, cx).is_some_and(|d| d.stops.focused(window)) || field.is_focused(window)
         });
         super::focus_ring::moved_by_key(window, cx);
     }
@@ -1291,7 +1299,7 @@ impl Root {
     /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box. On the × of what was
     /// picked, Tab alone: the others are the ×'s.
     fn clone_palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inputs[CLONE_QUERY].read(cx).is_composing() {
+        if self.field(CLONE_QUERY, cx).read(cx).is_composing() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -1300,7 +1308,7 @@ impl Root {
         }
         let on_x = keystroke.key != "tab"
             && matches!(&self.screen, Screen::Connected(live)
-            if palette_of(live).is_some_and(|d| d.stops.focused(window)));
+            if palette_of(live, cx).is_some_and(|d| d.stops.focused(window)));
         if on_x {
             return;
         }
@@ -1323,7 +1331,7 @@ impl Root {
             }
             "backspace"
                 if self.focus(CLONE_QUERY, cx).is_focused(window)
-                    && self.inputs[CLONE_QUERY].read(cx).text().is_empty() =>
+                    && self.field(CLONE_QUERY, cx).read(cx).text().is_empty() =>
             {
                 self.clone_palette_back(window, cx)
             }
@@ -1366,10 +1374,7 @@ pub(super) fn render(
         .py(px(10.))
         .child(icon("search", 18., MUTED_FG()));
     if let Some(repo) = &repo_chip {
-        let back = in_input.then(|| {
-            let repo = repo.clone();
-            ("リポジトリを選び直す", Action::Again(repo))
-        });
+        let back = in_input.then(|| Action::Again(repo.clone()));
         top = top.child(chip(
             "clone-palette-chip-repo",
             repo.label.clone(),
@@ -1381,7 +1386,7 @@ pub(super) fn render(
     }
     if let (Some(place), Some(repo)) = (&place_chip, &repo_chip) {
         let name = place.path.split('/').rfind(|p| !p.is_empty()).unwrap_or("/");
-        let back = in_input.then(|| ("置き場所を選び直す", Action::PickRepo(repo.clone())));
+        let back = in_input.then(|| Action::PickRepo(repo.clone()));
         top = top.child(chip(
             "clone-palette-chip-place",
             format!("…/{name}"),
@@ -1410,7 +1415,7 @@ pub(super) fn render(
                 .flex_1()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(d.step.status().to_owned()),
+                .child(d.step.status().into_owned()),
         )
     };
 
@@ -1482,10 +1487,10 @@ pub(super) fn render(
                             b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
                         .when(!now, |b| {
-                            b.text_color(rgb(if done { MUTED_FG() } else { NEUTRAL_600() }))
+                            b.text_color(rgb(if done { MUTED_ON_GRAY() } else { dimmed() }))
                         })
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
-                        .child(*label),
+                        .child(i18n::text(label)),
                 )
         }));
 
@@ -1554,7 +1559,7 @@ fn chip(
     id: &'static str,
     label: String,
     title: String,
-    back: Option<(&'static str, Action)>,
+    back: Option<Action>,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1573,13 +1578,13 @@ fn chip(
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .font_family(MONO)
         .tw_text_xs()
         .when(has_back, |b| b.pl(px(10.)).pr_1())
         .when(!has_back, |b| b.px(px(10.)))
         .child(div().min_w_0().truncate().child(label))
-        .when_some(back, |b, (_label, action)| {
+        .when_some(back, |b, action| {
             let by_key = action.clone();
             b.child(
                 div()
@@ -1626,7 +1631,7 @@ fn row_icon(icon_name: &'static str, accent: bool, on: bool, key: &str) -> impl 
     let (color, ground) = match (accent, on) {
         (true, false) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x1a)),
         (true, true) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x33)),
-        (false, false) => (MUTED_FG(), SURFACE_RAISED()),
+        (false, false) => (MUTED_FG(), HIGHLIGHT()),
         (false, true) => (MUTED_FG(), SURFACE_HOVER()),
     };
     let ground: gpui::Hsla = ground.into();
@@ -1673,13 +1678,13 @@ fn render_row(
             let key = key.clone();
             let dim = *dim;
             let mut heading = SpotlightSearchHeading::new(label.clone())
-                .colors(move |c| c.text = rgb(if dim { NEUTRAL_600() } else { MUTED_FG() }).into())
+                .colors(move |c| c.text = rgb(if dim { dimmed() } else { MUTED_FG() }).into())
                 .metrics(|m| {
                     m.padding_x = px(12.);
                     m.weight = FontWeight::NORMAL;
                 });
             if *server {
-                heading = heading.leading(icon("server", 13., rgb(if dim { NEUTRAL_600() } else { MUTED_FG() })));
+                heading = heading.leading(icon("server", 13., rgb(if dim { dimmed() } else { MUTED_FG() })));
             }
             if let Some(right) = right {
                 heading = heading.trailing(div().text_color(MUTED_FG()).child(right.clone()));
@@ -1706,7 +1711,7 @@ fn render_row(
             // A long path loses the folders it is in first: the folder's own name stays.
             let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
                 .when_some(pre.clone(), |b, pre| {
-                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
+                    b.child(div().min_w_0().truncate().text_color(MUTED_ON_GRAY()).child(pre))
                 })
                 .child(
                     div()
@@ -1723,7 +1728,7 @@ fn render_row(
                 .colors(|c| {
                     c.title = FOREGROUND().into();
                     c.title_selected = FOREGROUND().into();
-                    c.description = MUTED_FG().into();
+                    c.description = MUTED_ON_GRAY().into();
                 })
                 .metrics(|m| {
                     m.padding_x = px(12.);
@@ -1746,7 +1751,7 @@ fn render_row(
                 );
             }
             if let Some(right) = right {
-                line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
+                line = line.trailing(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(right.clone()));
             }
             if let Some(action) = action.clone() {
                 let root = cx.entity().downgrade();
@@ -1840,7 +1845,7 @@ fn render_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(RADIUS_LG))
-                        .bg(SURFACE_RAISED())
+                        .bg(HIGHLIGHT())
                         .child(mark),
                 )
                 .child(text_13(div().flex_1().min_w_0().truncate(), *mono).child(label.clone()))
@@ -1879,7 +1884,7 @@ fn render_row(
             let (edge, ground, text) = match tone {
                 Tone::Red => (alpha(rgb(RED_400), 0x4d), alpha(rgb(RED_400), 0x1a), rgb(RED_300)),
                 Tone::Amber => (alpha(rgb(AMBER), 0x4d), alpha(rgb(AMBER), 0x1a), rgb(AMBER_300)),
-                Tone::Plain => (border(), SURFACE_RAISED(), FOREGROUND()),
+                Tone::Plain => (border(), HIGHLIGHT(), FOREGROUND()),
             };
             let plain = *tone == Tone::Plain;
             let key = key.clone();
@@ -1903,7 +1908,7 @@ fn render_row(
                     div()
                         .tw_text_xs()
                         .when(*mono, |b| b.font_family(MONO))
-                        .when(!*mono || plain, |b| b.text_color(MUTED_FG()))
+                        .when(!*mono || plain, |b| b.text_color(MUTED_ON_GRAY()))
                         .child(line.clone())
                 }))
                 .into_any_element()
@@ -2178,8 +2183,8 @@ mod root_tests {
     }
 
     fn step(root: &Entity<Root>, cx: &mut VisualTestContext) -> Step {
-        root.read_with(cx, |root, _| match &root.screen {
-            Screen::Connected(live) => match &live.dialog {
+        root.read_with(cx, |root, cx| match &root.screen {
+            Screen::Connected(live) => match live.dialog(cx) {
                 Some(Dialog::ClonePalette(d)) => d.step.clone(),
                 _ => panic!("the palette is not open"),
             },
@@ -2309,10 +2314,8 @@ mod root_tests {
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
         root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                panic!("expected connected screen");
-            };
-            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+            let mut overlay = root.overlay.as_mut(cx);
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
                 panic!("the palette is not open");
             };
             d.step = Step::Name {
@@ -2322,7 +2325,6 @@ mod root_tests {
                 },
                 place: place(),
             };
-            cx.notify();
         });
         cx.run_until_parked();
         for (selector, says) in [
@@ -2362,8 +2364,8 @@ mod root_tests {
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
         let active = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| match &root.screen {
-                Screen::Connected(live) => match &live.dialog {
+            root.read_with(cx, |root, cx| match &root.screen {
+                Screen::Connected(live) => match live.dialog(cx) {
                     Some(Dialog::ClonePalette(d)) => d.active,
                     _ => usize::MAX,
                 },
@@ -2399,10 +2401,8 @@ mod root_tests {
 
         // The answers to the clone and the registration; no gasho-hub here, so it is put as sent.
         root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                panic!("expected connected screen");
-            };
-            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+            let mut overlay = root.overlay.as_mut(cx);
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
                 panic!("the palette is open");
             };
             d.step = Step::Running {
@@ -2413,7 +2413,8 @@ mod root_tests {
                 registering: true,
                 request: "r2".into(),
             };
-            assert!(live.dialog.as_ref().is_some_and(Dialog::busy));
+            assert!(overlay.dialog.as_ref().is_some_and(Dialog::busy));
+            drop(overlay);
             root.close_modal(cx);
             let ok = CommandResult {
                 ok: true,
@@ -2435,8 +2436,8 @@ mod root_tests {
             let Screen::Connected(live) = &root.screen else {
                 panic!("expected connected screen");
             };
-            assert!(live.dialog.is_none());
-            assert_eq!(live.launcher.as_ref().map(|l| l.machine.as_str()), Some("m1"));
+            assert!(live.dialog(cx).is_none());
+            assert_eq!(live.launcher(cx).map(|l| l.machine.as_str()), Some("m1"));
             assert_eq!(root.value(super::super::FOLDER, cx), "/home/me/work/repo");
         });
     }

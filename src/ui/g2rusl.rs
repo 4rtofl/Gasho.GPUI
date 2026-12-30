@@ -12,6 +12,7 @@
 //!   [`card::Card::frame`].
 //! - [`parts`]: each part of its tree, drawn by [`parts::Ui::node`].
 //! - [`controls`]: those that set a value; [`send`]: the buttons that send.
+//! - [`says`]: why a card could not send or go on, in words.
 //! - [`picture`]: drawings and plots, drawn over the conversation so that their frames do not draw it again.
 //! - [`sound`]: the button of a sound, and [`player`] what plays it.
 //! - [`scene`]: solids, turned by hand and drawn apart from the window.
@@ -25,6 +26,7 @@ mod parts;
 mod picture;
 mod player;
 mod pull;
+mod says;
 mod scene;
 mod send;
 mod sound;
@@ -37,7 +39,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::SpotlightCard;
-use g2rusl::tree::{NodeId, Part};
+use g2rusl::tree::{NodeId, Part, Theme};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
 use gasho_gpui::reply_visual::cards::{Cut, cut};
@@ -46,12 +49,13 @@ use gpui::{Animation, AnyElement, Context, FontWeight, SharedString, canvas, div
 
 use self::aside::Aside;
 use self::card::{Card, Key};
-use self::parts::{Palette, Ui};
+use self::parts::{Palette, Ui, Way};
 use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
 use super::icons::icon;
 use super::markdown_view::{Md, Reply};
+use super::reply_card::NotSent;
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
 use super::{Detail, Root};
@@ -152,7 +156,7 @@ fn words_only(md: &Md, key: &str, card: &ReplyCard, path: &Path) -> AnyElement {
         .rounded(px(RADIUS_2XL))
         .bg(BACKGROUND())
         .shadow(super::reply_visuals::tile_shadow())
-        .child(lines(md, key, &card.words, &path))
+        .child(Way::of(&card.words).drawn(lines(md, key, &card.words, &path)))
         .into_any_element()
 }
 
@@ -180,6 +184,17 @@ fn lines(md: &Md, key: &str, words: &str, path: &Path) -> AnyElement {
         .into_any_element()
 }
 
+/// The colors of a card: its theme's, where it names one. What is drawn is, without one, on the ink its text was checked
+/// for (g2rusl's `look`), and what has nothing drawn is as the screen it is on.
+fn palette(tree: &g2rusl::Tree, root: &g2rusl::tree::Card) -> Palette {
+    let draws = |part: &Part| matches!(part, Part::Canvas(_) | Part::Plot(_) | Part::Scene(_) | Part::Sound(_));
+    match root.theme {
+        Some(theme) => Palette::of(theme),
+        None if tree.nodes.iter().any(|node| draws(&node.part)) => Palette::of(Theme::Ink),
+        None => Palette::of_the_screen(),
+    }
+}
+
 /// A card in its frame, with what is under it.
 fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     let tree = card.draw();
@@ -203,7 +218,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         reply,
         key,
         path: &path,
-        colors: Palette::of(root.theme.unwrap_or(g2rusl::tree::Theme::Ink)),
+        colors: palette(&tree, root),
         tree: tree.clone(),
         room: Cell::new(sides.1),
         pad: if beside { 0. } else { pad },
@@ -212,6 +227,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         columns: wide && !beside,
         narrow: width <= 400.,
         sent,
+        way: Way::of(&card.source()),
         answered: Cell::default(),
         ids: RefCell::default(),
         counts: RefCell::default(),
@@ -316,7 +332,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         .min_w_0()
         .flex()
         .flex_col()
-        .child(shell)
+        .child(ui.way.drawn(shell))
         .child(under(&ui, root))
         .when(reply.detail.toggled.contains(&words_key(key)), |card| {
             card.child(
@@ -326,7 +342,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
                     .p(px(16.))
                     .rounded(px(RADIUS_XL))
                     .bg(BACKGROUND())
-                    .child(lines(md, key, &ui.card.words(), &path)),
+                    .child(ui.way.drawn(lines(md, key, &ui.card.words(), &path))),
             )
         })
         .into_any_element()
@@ -423,8 +439,11 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
     let (md, reply, key) = (ui.md, ui.reply, ui.key);
     let open = reply.detail.toggled.contains(&words_key(key));
     let copied = md.copied == Some(key);
-    let trouble = (ui.card.trouble()).map(|why| ("g2-trouble", format!("この値では続けられません。{why}")));
-    let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.to_owned()));
+    let trouble = (ui.card.trouble()).map(|why| {
+        let why = says::stopped(&why);
+        ("g2-trouble", i18n::text_with("g2rusl-stopped", [("why", why.into())]))
+    });
+    let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.text()));
     let unsaid = !ui.answered.get();
     let sent = (unsaid && ui.sent).then(|| {
         ui.mark(div(), "g2-sent")
@@ -432,19 +451,19 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(4.))
-            .text_color(rgb(EMERALD))
+            .text_color(rgb(EMERALD_TEXT))
             .child(icon("check", 14., rgb(EMERALD)))
-            .child(send::SENT)
+            .child(send::sent())
     });
     let error = (ui.card.error())
         .filter(|_| unsaid && !ui.sent)
-        .map(|why| ("g2-error", why.to_string()));
+        .map(|why| ("g2-error", why.text().to_string()));
     let troubles = (error.into_iter().chain(trouble).chain(live)).map(|(selector, why)| {
         div()
             .debug_selector(move || selector.into())
             .w_full()
             .min_w_0()
-            .text_color(rgb(AMBER))
+            .text_color(rgb(AMBER_TEXT))
             .child(said(md, ui.path, Kind::Block, format!("{key}-{selector}"), why))
     });
     div()
@@ -460,7 +479,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
         .children(sent)
         .children(troubles)
         .children(root.source.as_ref().map(|source| {
-            let source = format!("出どころ：{source}");
+            let source = format!("{}{source}", i18n::text("visuals-source"));
             div()
                 .min_w_0()
                 .child(said(md, ui.path, Kind::Block, format!("{key}-source"), source))
@@ -475,7 +494,12 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                     action(
                         (format!("{key}-g2-show-words"), "g2-show-words"),
                         ("file-text", None),
-                        if open { "文を閉じる" } else { "文で見る" },
+                        if open {
+                            i18n::text("g2rusl-hide-words")
+                        } else {
+                            i18n::text("g2rusl-show-words")
+                        }
+                        .into(),
                         reply,
                         move |root, _, cx| root.toggle_fold(&toggle, cx),
                     )
@@ -491,10 +515,11 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                         (format!("{key}-g2-copy"), "g2-copy"),
                         mark,
                         if copied {
-                            "コピーしました"
+                            i18n::text("visuals-json-copied")
                         } else {
-                            "G2RUSL をコピー"
-                        },
+                            i18n::text("g2rusl-copy")
+                        }
+                        .into(),
                         reply,
                         move |root, _, cx| root.copy_code(&copy_key, &card.source(), JSON_COPIED_FOR, cx),
                     )
@@ -514,10 +539,10 @@ pub(super) fn sent(
     root: &mut Root,
     session: &(String, String),
     sender: &str,
-    error: Option<&str>,
+    error: Option<&NotSent>,
     cx: &mut Context<Root>,
 ) {
-    let Some(answered) = card::answered(session, sender, error.map(send::why), cx) else {
+    let Some(answered) = card::answered(session, sender, error.map(says::Unsent::from), cx) else {
         return;
     };
     if let Some(card) = answered.sent

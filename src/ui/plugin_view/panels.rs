@@ -10,33 +10,36 @@
 //! changed it: one is opened as its place comes to show, and closed as it no longer does. A place whose plugin is gone,
 //! or turned off, is left.
 //!
-//! What opens them is a list ([`Opener`]) worked out from the plugins, which the buttons and the tabs are drawn from.
+//! What opens them is a list ([`Opener`]) worked out from the plugins, which the tabs are drawn from. The buttons over a
+//! session are the header's (`ui/session_header/buttons.rs`).
 
 use std::collections::BTreeMap;
 
+use gasho_gpui::i18n;
 use gasho_gpui::palette::fold;
-use gasho_gpui::plugin::{PartKind, PluginAt};
-use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, slot, sources};
-use gasho_gpui::state::MachineInfo;
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, on_machine, over_session, slot};
+use gasho_gpui::state::SessionInfo;
 use gasho_gpui::worktree;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::Heading;
 use super::super::focus_ring;
 use super::super::icons::icon;
+use super::super::parts::under_tabs;
 use super::super::plugin_tree_view::named;
 use super::super::session_tabs::{self, TabSort};
-use super::super::tab_stops::{Stops, act, round_until};
+use super::super::tab_stops::{act, round_until};
 use super::super::theme::*;
-use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, touch, window_controls};
+use super::super::{Live, Root, Route, Screen, SidePanel, pages, tooltip, window_controls};
+use super::head;
+use super::origin::view_for_now;
 use super::view::{PluginView, Within, room};
 use super::{Views, plugin};
 
 /// The padding of a view in its place (gasho-web's `p-4`).
 const PADDING: f32 = 16.;
-const NO_PANEL: &str = "このパネルはありません。";
-const NO_VIEW: &str = "この画面はありません。";
 
 /// The two places, each showing a view at most.
 #[derive(Clone, Copy, Debug)]
@@ -78,8 +81,23 @@ struct Placed {
 pub(super) struct Places {
     panel: Option<Placed>,
     tab: Option<Placed>,
-    /// The panel was opened by the person, or by a view of theirs: the keys go to it as it is drawn.
-    focus: bool,
+    /// The panel was opened: whether the keys go to it as it is drawn.
+    focus: Option<Keys>,
+    /// What the panel was opened for then.
+    opened_for: Option<ViewFor>,
+}
+
+/// Whose the keys are once a panel opens.
+enum Keys {
+    /// The panel's, for Esc to close it: the person opened it.
+    Panels,
+    /// A plugin opened it: they stay with what the person types in ([`Root::types`]), and, where the panel is the one
+    /// that was open, but for its arguments (not `another`), wherever they are. What was in the view shown before goes
+    /// with it.
+    Asked {
+        another: bool,
+        before: Option<Entity<PluginView>>,
+    },
 }
 
 impl Places {
@@ -109,25 +127,33 @@ struct Opener {
     at: PluginAt,
     label: String,
     icon: Option<String>,
+    /// What it says under the pointer.
+    title: Option<String>,
+    /// A count or a short word after its label.
+    badge: Option<String>,
 }
 
-/// What opens the views of `place` on the working server `machine`: those with a label, by their plugins' names. A view
-/// with none is opened by a handler alone.
-fn openers(live: &Live, place: &str, machine: &str) -> Vec<Opener> {
+/// What opens the views of `place` on the working server `machine`: those with a label, by their plugins' names; over
+/// `session`, those that are for it. A view with none is opened by a handler alone.
+fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo>) -> Vec<Opener> {
     let mut openers: Vec<(String, Opener)> = contributed(&live.machines.plugins, place, true)
         .into_iter()
+        .filter(|item| session.is_none_or(|session| over_session(&item.contribution, session)))
         .filter_map(|item| {
             let name = fold(plugin(live, &item.plugin)?.name());
             let label = item.contribution.label.clone()?;
             drawn_on(live, &item, machine).then(|| {
+                let of = item.contribution;
                 let opener = Opener {
                     at: PluginAt {
                         plugin: item.plugin,
-                        id: item.contribution.id,
+                        id: of.id,
                         params: BTreeMap::new(),
                     },
                     label,
-                    icon: item.contribution.icon,
+                    icon: of.icon,
+                    title: of.title,
+                    badge: None,
                 };
                 (name, opener)
             })
@@ -137,26 +163,10 @@ fn openers(live: &Live, place: &str, machine: &str) -> Vec<Opener> {
     openers.into_iter().map(|(_, opener)| opener).collect()
 }
 
-/// Whether `item` is of `machine`: its daemon part's component is there (one that does not run now has its view say why),
-/// or another of its parts draws it.
+/// Whether `item` is of `machine` ([`on_machine`]).
 pub(super) fn drawn_on(live: &Live, item: &Contributed, machine: &str) -> bool {
-    let Some(info) = plugin(live, &item.plugin) else {
-        return false;
-    };
-    let by_daemon = match &item.contribution.parts {
-        Some(parts) => parts.contains(&PartKind::Daemon),
-        None => item.place_part == PartKind::Daemon,
-    };
-    (by_daemon && info.daemon.get(machine).is_some_and(|daemon| daemon.wasm))
-        || !sources(
-            info,
-            &item.contribution,
-            item.place_part,
-            true,
-            &live.machines.list,
-            Some(machine),
-        )
-        .is_empty()
+    let (machines, ran) = (&live.machines.list, &live.plugin_views.ran);
+    plugin(live, &item.plugin).is_some_and(|info| on_machine(info, item, machines, ran, machine))
 }
 
 /// The contribution `at` is of, while its plugin is there and enabled.
@@ -212,6 +222,8 @@ impl Root {
 
     /// The screen changed: the views of the two places are those they show now.
     pub(in crate::ui) fn follow_plugin_places(&mut self, cx: &mut Context<Self>) {
+        self.tell_plugins_width(cx);
+        self.place_plugin_pages(cx);
         for kind in [Kind::Panel, Kind::Tab] {
             self.follow_place(kind, cx);
         }
@@ -230,6 +242,12 @@ impl Root {
             (Some(((at, view_for), _)), Some(placed)) if placed.at == *at && placed.view_for == *view_for => return,
             _ => {}
         }
+        // The same place, of the same session under the id /clear gave it: its view goes on, with other params.
+        let goes_on = (wanted.as_ref().zip(placed)).is_some_and(|(((at, view_for), _), placed)| {
+            (&at.plugin, &at.id) == (&placed.at.plugin, &placed.at.id)
+                && view_for_now(live, &placed.view_for) == *view_for
+        });
+        let shown = placed_view(live, kind).filter(|_| goes_on).cloned();
         let before = live.plugin_views.places.of_mut(kind).take();
         if gone {
             self.leave_place(kind, cx);
@@ -241,9 +259,24 @@ impl Root {
                 params: at.params.clone(),
                 ..ViewOpen::default()
             };
+            if let (Some(view), Some(before)) = (&shown, &before)
+                && self.move_plugin_view(view, &item, open.clone(), cx)
+            {
+                let instance = before.instance.clone();
+                if let Some(live) = self.live_mut() {
+                    *live.plugin_views.places.of_mut(kind) = Some(Placed { instance, at, view_for });
+                }
+                return;
+            }
             if let Some(view) = self.open_plugin_view(&item, open, cx) {
+                // One of the first parts is made anew: what is typed in its terminal goes on in this one's.
+                let before = shown.filter(|before| *before != view);
+                let keys = before.map(|before| before.read(cx).terminal_keys()).unwrap_or_default();
                 let instance = view.update(cx, |view, _| {
+                    view.follows_terminals(keys);
                     view.within = kind.within();
+                    view.placed.high = true;
+                    view.headed = matches!(kind, Kind::Panel);
                     view.instance.clone()
                 });
                 if let Some(live) = self.live_mut() {
@@ -273,22 +306,23 @@ impl Root {
         }
     }
 
-    /// The panel that goes on beside another session, on the working server `machine`: the one its own button opens there
+    /// The panel that goes on beside another session, `session_id` of `machine`: the one that a button over that opens
     /// too. One opened with arguments was of the session before; and a narrow window, which it covers, shows the session.
-    pub(in crate::ui) fn plugin_panel_carried_to(&self, machine: &str) -> Option<SidePanel> {
+    pub(in crate::ui) fn plugin_panel_carried_to(&self, machine: &str, session_id: &str) -> Option<SidePanel> {
         let (Screen::Connected(live), SidePanel::Plugin(at)) = (&self.screen, &self.panel) else {
             return None;
         };
+        let (_, session) = live.machines.session(machine, session_id)?;
         let opens = |opener: &Opener| opener.at == *at;
-        (!self.sidebar.narrow && openers(live, Kind::Panel.place(), machine).iter().any(opens))
-            .then(|| self.panel.clone())
+        let openers = || openers(live, Kind::Panel.place(), machine, Some(session));
+        (!self.sidebar.narrow && openers().iter().any(opens)).then(|| self.panel.clone())
     }
 }
 
 /// The panel opened and closed.
 impl Root {
     /// The button over the session: opens its panel, or closes it.
-    fn toggle_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn toggle_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
         if matches!(&self.panel, SidePanel::Plugin(open) if *open == at) {
             self.close_panel(cx);
         } else if self.panel == SidePanel::None {
@@ -301,22 +335,78 @@ impl Root {
 
     fn show_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
         self.open_panel(SidePanel::Plugin(at), cx);
+        self.keys_to_plugin_panel();
+        cx.notify();
+    }
+
+    /// [`Root::show_plugin_panel`], as a plugin asked.
+    fn show_asked_panel(&mut self, at: PluginAt, another: bool, cx: &mut Context<Self>) {
+        self.open_panel(SidePanel::Plugin(at), cx);
+        let opened_for = self.wanted(Kind::Panel).map(|(_, view_for)| view_for);
         if let Some(live) = self.live_mut() {
-            live.plugin_views.places.focus = true;
+            let before = placed_view(live, Kind::Panel).cloned();
+            let places = &mut live.plugin_views.places;
+            places.opened_for = opened_for;
+            match &mut places.focus {
+                // It is not drawn yet since.
+                Some(Keys::Panels) => {}
+                Some(Keys::Asked { another: other, .. }) => *other |= another,
+                focus @ None => *focus = Some(Keys::Asked { another, before }),
+            }
         }
         cx.notify();
     }
 
-    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it.
+    /// The keys go to the panel open, as it is drawn.
+    pub(in crate::ui) fn keys_to_plugin_panel(&mut self) {
+        let opened_for = self.wanted(Kind::Panel).map(|(_, view_for)| view_for);
+        if let Some(live) = self.live_mut() {
+            let places = &mut live.plugin_views.places;
+            places.opened_for = opened_for;
+            places.focus = Some(Keys::Panels);
+        }
+    }
+
+    /// [`Root`] is being drawn, and what closed over it has given the focus back: the keys go to the panel just opened,
+    /// if they are to ([`Keys`]). It waits for them while a dialog, the settings, an image or a file is open over it.
     pub(in crate::ui) fn focus_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(live) = self.live_mut() else { return };
-        if !std::mem::take(&mut live.plugin_views.places.focus) {
+        if self.modal_open(cx) || self.detail_ref().is_some_and(|detail| detail.viewing()) {
             return;
         }
-        if let Some(view) = placed_view(live, Kind::Panel) {
-            let focus = view.read(cx).focus.clone();
-            window.focus(&focus, cx);
+        let Some(live) = self.live_mut() else { return };
+        let Some(keys) = live.plugin_views.places.focus.take() else {
+            return;
+        };
+        let places = &live.plugin_views.places;
+        // Not another session's, gone to from under what was open over the window.
+        let its = (places.panel.as_ref().zip(places.opened_for.as_ref()))
+            .is_some_and(|(placed, opened_for)| placed.view_for == view_for_now(live, opened_for));
+        let Some(view) = placed_view(live, Kind::Panel).filter(|_| its).cloned() else {
+            return;
+        };
+        let focus = view.read(cx).focus.clone();
+        if let Keys::Asked { another, before } = keys {
+            let went = before.is_some_and(|before| before != view && before.read(cx).focused(window, cx));
+            if !went && !another {
+                return;
+            }
+            if !went && self.types(window, cx) {
+                self.focus_unless_typing(focus, window, cx);
+                return;
+            }
         }
+        window.focus(&focus, cx);
+    }
+
+    /// The keys go to `focus` if what the person types in is gone once this is drawn.
+    fn focus_unless_typing(&self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        let (root, typed_in) = (cx.weak_entity(), window.focused(cx));
+        window.defer(cx, move |window, cx| {
+            let types = root.upgrade().is_some_and(|root| root.read(cx).types(window, cx));
+            if !types || window.focused(cx) != typed_in {
+                window.focus(&focus, cx);
+            }
+        });
     }
 
     /// Esc in the panel closes it: whether it did. In a narrow window, which it covers, from anywhere.
@@ -326,7 +416,7 @@ impl Root {
         };
         let keyed = placed_view(live, Kind::Panel).is_some_and(|view| view.read(cx).focused(window, cx));
         // What is open over the screen closes first.
-        if self.keys_owned() || !(keyed || self.panel_alone()) {
+        if self.keys_owned(cx) || !(keyed || self.panel_alone()) {
             return false;
         }
         self.close_panel(cx);
@@ -338,7 +428,7 @@ impl Root {
         let (Screen::Connected(live), SidePanel::Plugin(_)) = (&self.screen, &self.panel) else {
             return false;
         };
-        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned()) else {
+        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned(cx)) else {
             return false;
         };
         round_until(back, window, cx, |window, cx| {
@@ -368,20 +458,23 @@ impl Root {
         let plugin = from.plugin.clone();
         let at = PluginAt { plugin, id, params };
         if !self.has_place(Kind::Panel, &at) {
-            self.plugin_toast(NO_PANEL.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-panel").into(), cx);
             return;
         }
         let left = self.place();
+        let beside = self.panel_session() == Some((machine.as_str(), session_id.as_str()));
+        let open = matches!(&self.panel, SidePanel::Plugin(open) if (&open.plugin, &open.id) == (&at.plugin, &at.id));
         // The session and its panel are one place.
         self.replacing(cx, |this, cx| {
-            if this.panel_session() != Some((machine.as_str(), session_id.as_str())) {
+            if !beside {
                 this.open_session(machine, session_id, cx);
             }
-            this.show_plugin_panel(at, cx);
+            this.show_asked_panel(at, !(beside && open), cx);
         });
         if !replace {
             self.passed(left);
         }
+        self.leave_plugin_detail(cx);
     }
 
     /// `close-panel` of a view of a session: the panel of its plugin beside that session.
@@ -404,8 +497,9 @@ impl Root {
                 view: at,
             };
             self.go(tab, cx);
+            self.leave_plugin_detail(cx);
         } else {
-            self.plugin_toast(NO_VIEW.into(), cx);
+            self.plugin_toast(i18n::text("plugins-no-view").into(), cx);
         }
     }
 
@@ -414,86 +508,67 @@ impl Root {
     }
 }
 
-/// The buttons over a session of `machine` that open the plugins' panels, after the rest of its header; `panel` is the
-/// one open.
-pub(in crate::ui) fn buttons(
-    live: &Live,
-    machine: &MachineInfo,
-    panel: &SidePanel,
-    stops: &Stops,
-    cx: &Context<Root>,
-) -> Vec<AnyElement> {
-    // As what the session is in beside them: on a device used by touch, one longer than the window is cut at its edge.
-    let cut = touch::on();
-    let button = |opener: Opener| {
-        let Opener { at, label, icon: name } = opener;
-        let lit = matches!(panel, SidePanel::Plugin(open) if open.plugin == at.plugin && open.id == at.id);
-        let id = SharedString::from(format!("meta-plugin-{}-{}", at.plugin, at.id));
-        let color = if lit { FOREGROUND() } else { MUTED_FG() };
-        let mark = name
-            .as_deref()
-            .and_then(named)
-            .map(|name| icon(name, 14., color).group_hover_now(id.clone(), |icon| icon.text_color(FOREGROUND())));
-        let control = div()
-            .id(id.clone())
-            .debug_selector({
-                let id = id.clone();
-                move || id.to_string()
-            })
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .when(lit, |b| b.text_color(FOREGROUND()))
-            .hover_group(id.clone())
-            .hover_now(|b| b.text_color(FOREGROUND()).underline())
-            .children(mark)
-            .map(|b| {
-                if cut {
-                    b.max_w_full().child(div().min_w_0().truncate().child(label))
-                } else {
-                    b.child(label)
-                }
-            });
-        let press = act(cx, move |this, _, cx| this.toggle_plugin_panel(at.clone(), cx));
-        stops.stop(id, cx).button(control, Some(press)).into_any_element()
-    };
-    openers(live, Kind::Panel.place(), &machine.id)
-        .into_iter()
-        .map(button)
-        .collect()
+/// The worktree whose tabs are on the screen: its working server and its folder, and the plugin's view open there.
+pub(super) fn tabs_of(live: &Live) -> Option<(&str, &str, Option<&PluginAt>)> {
+    match &live.route {
+        Route::PluginTab { machine, path, view } => Some((machine.as_str(), path.as_str(), Some(view))),
+        Route::Worktree { machine, path } => Some((machine.as_str(), path.as_str(), None)),
+        _ => {
+            let (machine, session) = live.open_session()?;
+            let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+            Some((machine.id.as_str(), path.as_str(), None))
+        }
+    }
 }
 
 /// The plugins' tabs of the open worktree, after a line; none when there are none. `before`: how much is before them in
 /// the row, which the one open is scrolled into view in.
 pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Context<Root>) -> Vec<AnyElement> {
-    let (machine, path, open) = match &live.route {
-        Route::PluginTab { machine, path, view } => (machine, path, Some(view)),
-        Route::Worktree { machine, path } => (machine, path, None),
-        _ => match live.open_session() {
-            Some((machine, session)) => {
-                let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
-                (&machine.id, path, None)
-            }
-            None => return Vec::new(),
-        },
+    let Some((machine, path, open)) = tabs_of(live) else {
+        return Vec::new();
     };
-    let openers = openers(live, Kind::Tab.place(), machine);
+    // Those with a view of their own in the manifest, then those the plugins list for the worktree.
+    let mut openers = openers(live, Kind::Tab.place(), machine, None);
+    openers.extend(
+        live.plugin_views
+            .added
+            .tabs(cx)
+            .into_iter()
+            .map(|(plugin, tab)| Opener {
+                at: PluginAt {
+                    plugin,
+                    id: tab.view,
+                    params: tab.params,
+                },
+                label: tab.label,
+                icon: tab.icon,
+                title: tab.tooltip,
+                badge: tab.badge,
+            }),
+    );
     if openers.is_empty() {
         return Vec::new();
     }
     // `before:my-2 before:mr-1 before:w-px before:bg-border`.
     let line = div().flex_none().w(px(1.)).h(px(20.)).mr_1().bg(border());
     let tab = |(i, opener): (usize, Opener)| {
-        let Opener { at, label, icon: name } = opener;
+        let Opener {
+            at,
+            label,
+            icon: name,
+            title,
+            badge,
+            ..
+        } = opener;
         // As gasho-web's: the same view, with every argument the tab has.
         let lit = open.is_some_and(|open| {
             open.plugin == at.plugin && open.id == at.id && at.params.iter().all(|(k, v)| open.params.get(k) == Some(v))
         });
-        let id = SharedString::from(format!("tab-plugin-{}-{}", at.plugin, at.id));
+        // Several of a plugin's tabs may open the same view.
+        let of: String = at.params.iter().map(|(k, v)| format!("-{k}={v}")).collect();
+        let id = SharedString::from(format!("tab-plugin-{}-{}{of}", at.plugin, at.id));
         if lit {
-            sort.opened((machine.clone(), id.to_string()), before + 1 + i);
+            sort.opened((machine.to_owned(), id.to_string()), before + 1 + i);
         }
         let color = if lit { FOREGROUND() } else { MUTED_FG() };
         let mark = name
@@ -517,11 +592,21 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
             .tw_text_xs()
             .text_color(color)
             .cursor_pointer()
-            .tooltip(tooltip::text(label.clone()))
+            .tooltip(tooltip::text(title.unwrap_or_else(|| label.clone())))
             .hover_group(id.clone())
             .hover_now(|b| b.text_color(FOREGROUND()))
             .children(mark)
             .child(div().min_w_0().truncate().child(label))
+            .children(badge.map(|badge| {
+                // `rounded bg-surface-raised px-1 text-[10px]`.
+                div()
+                    .flex_none()
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .bg(SURFACE_RAISED())
+                    .text_size(px(10.))
+                    .child(badge)
+            }))
             .when(lit, |b| {
                 b.child(
                     div()
@@ -535,8 +620,8 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                 )
             });
         let to = Route::PluginTab {
-            machine: machine.clone(),
-            path: path.clone(),
+            machine: machine.to_owned(),
+            path: path.to_owned(),
             view: at,
         };
         let press = act(cx, move |this, _, cx| {
@@ -550,8 +635,15 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
     std::iter::once(line.into_any_element()).chain(tabs).collect()
 }
 
-/// The heading of the panel `at`.
-pub(in crate::ui) fn heading(root: &Root, at: &PluginAt) -> Heading {
+/// The heading of the panel `at`, or of one in the place of its session (`alone`): what its view says, or its label.
+pub(in crate::ui) fn heading(root: &Root, at: &PluginAt, alone: bool, cx: &App) -> Heading {
+    let own = match &root.screen {
+        Screen::Connected(live) => (live.plugin_views.places.panel.as_ref())
+            .filter(|placed| placed.at == *at)
+            .and_then(|placed| live.plugin_views.get(&placed.instance))
+            .and_then(|view| head::of_panel(view, alone, cx)),
+        _ => None,
+    };
     let title = match &root.screen {
         Screen::Connected(live) => item_at(live, Kind::Panel, at)
             .and_then(|item| item.contribution.label)
@@ -562,6 +654,7 @@ pub(in crate::ui) fn heading(root: &Root, at: &PluginAt) -> Heading {
         title: title.unwrap_or_else(|| at.plugin.clone()).into(),
         subtitle: None,
         actions: Vec::new(),
+        own,
     }
 }
 
@@ -571,21 +664,19 @@ pub(in crate::ui) fn panel(root: &Root, at: &PluginAt, alone: bool, cx: &Context
         .size_full()
         .flex()
         .flex_col()
-        .when(!alone, |b| b.child(heading(root, at).beside(cx)))
+        .when(!alone, |b| b.child(heading(root, at, false, cx).beside(cx)))
         .children(rooms(root, Kind::Panel, cx))
         .into_any_element()
 }
 
 /// The page of a worktree on a plugin's tab: the tabs, and the plugin's view under them.
 pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &str, cx: &Context<Root>) -> AnyElement {
-    let (tabs, popover, layers, narrow) = (&root.tab_sort, root.popover, root.parts.layers(), root.sidebar.narrow);
     let banner = root.outside_banner_for(live, machine, path);
     let server = (live.machines.list.iter()).find(|m| m.id == machine && listed(live, machine, path));
-    let Some(server) = server else {
+    if server.is_none() {
         // It says the worktree is not in the sidebar.
-        return pages::render_worktree(live, machine, None, tabs, popover, banner, layers, narrow, cx)
-            .into_any_element();
-    };
+        return pages::render_worktree(live, machine, None, root.tabs(cx), &root.parts, banner, cx).into_any_element();
+    }
     div()
         .flex_1()
         .min_w_0()
@@ -599,10 +690,8 @@ pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &st
                 cx,
             ))
         })
-        .child(session_tabs::render_worktree_tabs(
-            live, server, tabs, popover, layers, narrow, cx,
-        ))
-        .children(rooms(root, Kind::Tab, cx))
+        .child(root.parts.tabs())
+        .children(rooms(root, Kind::Tab, cx).map(under_tabs))
         .into_any_element()
 }
 

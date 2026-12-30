@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
 use super::super::tests::{bmp, root_for_test};
-use super::super::{MediaEntry, Popover, Root, Screen};
+use super::super::{Popover, Root, Screen};
 use super::*;
+use gasho_gpui::media_controller::Outcome;
 
 /// A window 1200px wide and `tall` high on the session s1, managed, with `session`'s fields, its conversation `entries`.
 fn window(
@@ -48,7 +49,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -257,7 +258,7 @@ fn an_image_over_the_window_has_thumbs_where_it_does_not_fit() {
     });
     root.update(cx, |root, cx| {
         let media = &mut root.detail_mut().expect("the session is open").media;
-        media.make_mut().insert(SENT.into(), MediaEntry::Loaded(image));
+        media.put(SENT, Outcome::Loaded(image));
         root.open_viewer(vec![SENT.into()], 0, cx);
         root.toggle_viewer_size(cx);
     });

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::alsa::{Alsa, Pcm};
-use super::{Shared, Source};
+use super::{Shared, Source, Unplayed, lock};
 
 /// `SND_PCM_NONBLOCK` of alsa-lib's `pcm.h`.
 const NONBLOCK: c_int = 1;
@@ -23,6 +23,8 @@ const NONBLOCK: c_int = 1;
 #[derive(Default)]
 struct Device {
     is_busy: bool,
+    /// How many frames it holds, whatever it is asked to.
+    holds: c_ulong,
     /// How many waits say first that it has room as it takes nothing, as a plugin of alsa-lib's may.
     takes_nothing: usize,
     /// How many frames it has room for at each wait: 0 where that ended with none, and below that what failed.
@@ -55,6 +57,12 @@ unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int
 }
 
 unsafe extern "C" fn set_params(_: Pcm, _: c_int, _: c_int, _: c_uint, _: c_uint, _: c_int, _: c_uint) -> c_int {
+    0
+}
+
+unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> c_int {
+    // SAFETY: it is given the room for how many it holds.
+    unsafe { *held = DEVICE.with_borrow(|device| device.holds) };
     0
 }
 
@@ -119,31 +127,43 @@ fn sleep(time: Duration) {
     DEVICE.with_borrow_mut(|device| device.slept.push(time));
 }
 
-/// Each of its frames is one more than the one before.
-struct Steps(f32);
+/// Each of its frames is one more than the one before. It keeps how many the device was said to hold each time.
+#[derive(Default)]
+struct Steps {
+    next: f32,
+    held: Vec<usize>,
+}
 
 impl Source for Steps {
     fn rate(&self) -> u32 {
         48_000
     }
 
-    fn fill(&mut self, out: &mut [f32], channels: usize, _: u32) {
+    fn fill(&mut self, out: &mut [f32], channels: usize, _: u32, held: usize) {
+        self.held.push(held);
         for frame in out.chunks_mut(channels) {
-            frame.fill(self.0);
-            self.0 += 1.;
+            frame.fill(self.next);
+            self.next += 1.;
         }
     }
 
-    fn fail(&mut self, _: String) {}
+    fn fail(&mut self, _: Unplayed) {}
 }
 
 /// Plays on `device` until it stops that, or fails.
-fn play(device: Device) -> (Result<(), String>, Device) {
+fn play(device: Device) -> (Result<(), Unplayed>, Device) {
+    let (played, device, _) = play_steps(device);
+    (played, device)
+}
+
+/// As [`play`], with how many frames the device was said to hold each time it was given more.
+fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
     let stop = device.stop.clone().unwrap_or_default();
     DEVICE.set(device);
     let alsa = Alsa {
         open,
         set_params,
+        get_params,
         wait,
         write,
         recover,
@@ -152,15 +172,30 @@ fn play(device: Device) -> (Result<(), String>, Device) {
         said,
         sleep,
     };
-    let source: Shared = Arc::new(Mutex::new(Steps(0.)));
+    let steps = Arc::new(Mutex::new(Steps::default()));
+    let source: Shared = steps.clone();
     let played = alsa.play(&source, &stop);
-    (played, DEVICE.take())
+    let held = std::mem::take(&mut lock(&steps).held);
+    (played, DEVICE.take(), held)
+}
+
+// It may hold more than it is asked to, and what it holds is not played once it is let go.
+#[test]
+fn what_is_played_is_told_how_much_the_device_holds() {
+    let (played, _, held) = play_steps(Device {
+        holds: 24_000,
+        rooms: [961, 961].into(),
+        stop: Some(Arc::default()),
+        ..Device::default()
+    });
+    assert_eq!(played, Ok(()));
+    assert_eq!(held, [24_000; 3]);
 }
 
 #[test]
 fn a_computer_without_the_library_that_plays_sounds_is_told_so() {
-    let why = Alsa::load(c"libgasho-no-such-library.so.2").err().unwrap();
-    assert!(why.contains("ライブラリ"), "{why}");
+    let why = Alsa::load(c"libgasho-no-such-library.so.2").err();
+    assert_eq!(why, Some(Unplayed::NoLibrary));
 }
 
 #[test]
@@ -170,8 +205,7 @@ fn a_device_another_app_has_is_not_waited_for_and_is_said_to_be_so() {
         ..Device::default()
     });
     assert_eq!(device.mode, Some(NONBLOCK), "opened without a wait");
-    let why = played.unwrap_err();
-    assert!(why.contains("ほかのアプリ") && !why.contains("busy"), "{why}");
+    assert_eq!(played, Err(Unplayed::Busy));
     assert!(device.ended.is_empty(), "there is none to close");
 }
 
@@ -209,8 +243,7 @@ fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
         rooms: [961].into(),
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("応えません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoAnswer));
     // A device of PulseAudio's may have no room for two seconds as it starts.
     let waited: c_int = device.waits.iter().sum();
     assert!((3_000..=10_000).contains(&waited), "{waited}");
@@ -220,8 +253,7 @@ fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
         rooms: [961, -libc::ENODEV].into(),
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("見つかりません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoDevice));
     assert_eq!(device.ended, ["drop", "close"]);
 }
 
@@ -231,8 +263,7 @@ fn a_device_that_says_it_has_room_and_takes_nothing_is_not_asked_without_a_rest_
         takes_nothing: 100_000,
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("応えません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoAnswer));
     let rests = Duration::from_millis(1)..=Duration::from_millis(100);
     assert!(device.slept.iter().all(|time| rests.contains(time)));
     let slept: Duration = device.slept.iter().sum();

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks. macOS is checked after a pull request, on main and before a release
-// (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
+// canary, each with every crate of the workspace, in the same required checks, and the translations in fmt. macOS is checked after a pull request, on main and
+// before a release (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
@@ -28,67 +28,56 @@ function job(name: string, workflow = ci): string {
 test("Linux's clippy and test check Gasho and Gasho Canary, under the names the ruleset requires", () => {
   const linux = job("linux");
   assert.match(linux, /name: \$\{\{ matrix\.command \}\} \(linux-x64\)/);
-  assert.match(linux, /cargo clippy --all-targets --locked -- -D warnings/);
-  assert.match(linux, /cargo clippy --all-targets --locked --features canary -- -D warnings/);
-  assert.match(linux, /cargo test --locked\b(?! --features)/);
-  assert.match(linux, /cargo test --locked --features canary/);
+  assert.match(linux, /cargo clippy --workspace --all-targets --locked -- -D warnings/);
+  assert.match(linux, /cargo clippy --workspace --all-targets --locked --features canary -- -D warnings/);
+  assert.match(linux, /cargo test --workspace --locked\b(?! --features)/);
+  assert.match(linux, /cargo test --workspace --locked --features canary/);
 });
 
-// 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
-const WINDOWS_CAP = 4;
-const LINUX_CAP = 8;
+// 4rtofl/Gasho.GPUI#915: the test profile inherits dev's, so that dev's variable is the tests' too.
+const LESS_DEBUG = "\n      CARGO_PROFILE_DEV_DEBUG: line-tables-only\n";
 
-/** The job's own `concurrency`, its lines without their indent: an alias (`*name`) is its anchor's (`&name`). */
-function concurrency(name: string): string {
-  const own = /\n {4}concurrency:(.*)\n((?: {6}.*\n)*)/.exec(job(name, code("ci.yml")));
-  assert.ok(own, `${name} has a concurrency of its own`);
-  const alias = /^ \*(\w+)$/.exec(own[1])?.[1];
-  const block = alias ? new RegExp(`\\n {4}concurrency: &${alias}\\n((?: {6}.*\\n)+)`).exec(code("ci.yml"))?.[1] : own[2];
-  assert.ok(block, `${name}'s concurrency is written out`);
-  return block.replace(/^ {6}/gm, "");
-}
-
-/** The group the job is in, in the run `run_number` of CI: what GitHub makes of the expressions in its name. */
-function group(name: string, run_number: number, command?: string): string {
-  const text = /^group: (?:>-\n((?: {2}.*\n)+)|(.+)\n)/m.exec(concurrency(name));
-  assert.ok(text, `${name}'s concurrency has a group`);
-  const template = (text[1] ?? text[2]).trim().replace(/\s*\n\s*/g, " ");
-  const endsWith = (s: unknown, end: string) => String(s).toLowerCase().endsWith(end.toLowerCase());
-  // `||`, `&&` and the quoted strings mean the same in JavaScript.
-  return template.replace(/\$\{\{(.+?)\}\}/g, (_, expression) =>
-    String(new Function("github", "matrix", "endsWith", `return (${expression});`)({ run_number: String(run_number) }, { command }, endsWith)));
-}
-
-const RUNS = Array.from({ length: 200 }, (_, i) => 1800 + i);
-
-/** Every group the job can be in, each of which one job at a time runs in. */
-function groups(name: string, command?: string): Set<string> {
-  const each = RUNS.map((run) => group(name, run, command));
-  const all = new Set(each);
-  for (const g of all) {
-    assert.ok(each.filter((other) => other === g).length <= 0.3 * RUNS.length, `${g} is given no more than 3 of 10 runs`);
+test("Linux's and Windows's jobs build the tests with line tables alone for debug info", () => {
+  for (const name of ["linux", "other"]) {
+    const text = job(name);
+    // The job's own env, which rust-cache's key and every cargo of the job read.
+    const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
+    assert.ok(env.includes(LESS_DEBUG), `${name} has it in its env`);
+    assert.equal(text.match(/CARGO_PROFILE_/g)?.length, 1, `${name} sets no other profile`);
   }
-  return all;
-}
-
-test("At most 4 of Windows's jobs run at once, and the others wait for them", () => {
-  assert.equal(groups("other").size, WINDOWS_CAP);
-  // The default, `single`, would cancel the job already waiting; `max` is not allowed with a cancel-in-progress.
-  assert.match(concurrency("other"), /^queue: max$/m);
-  assert.doesNotMatch(concurrency("other"), /cancel-in-progress/);
 });
 
-test("At most 8 of Linux's clippy and test jobs run at once, and the others wait for them", () => {
-  const [clippy, tests] = [groups("linux", "clippy"), groups("linux", "test")];
-  assert.equal(clippy.size, tests.size);
-  assert.ok(new Set([...clippy, ...tests]).size <= LINUX_CAP);
-  assert.match(concurrency("linux"), /^queue: max$/m);
-  assert.doesNotMatch(concurrency("linux"), /cancel-in-progress/);
+// 4rtofl/Gasho.GPUI#915: Linux's Rust links with its own lld already.
+test("Windows's job links with Rust's own lld, and no other job of CI has its linker set", () => {
+  const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(job("other"))?.[0] ?? "";
+  assert.ok(env.includes("\n      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe\n"));
+  assert.equal(code("ci.yml").match(/_LINKER\b/g)?.length, 1);
 });
 
-test("No heavy job waits for one of another kind, those of its own run included", () => {
-  const all = [groups("linux", "clippy"), groups("linux", "test"), groups("other")];
-  assert.equal(new Set(all.flatMap((g) => [...g])).size, all.reduce((sum, g) => sum + g.size, 0));
+test("No other build has its debug info or its linker set: the release's, macOS's, the web's and a developer's own", () => {
+  const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") && f !== "ci.yml");
+  assert.ok(files.includes("release-build.yml"));
+  for (const f of files) assert.doesNotMatch(code(f), /CARGO_PROFILE_|CARGO_TARGET_\w+_LINKER|RUSTFLAGS/, f);
+  assert.equal(code("ci.yml").match(/CARGO_PROFILE_/g)?.length, 2, "ci.yml sets it in the two jobs alone");
+  const root = new URL("../", import.meta.url);
+  assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
+  for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
+});
+
+test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
+  const linux = job("linux");
+  const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
+  const at = steps.map((step) => linux.indexOf(step));
+  assert.ok(!at.includes(-1), `${at}`);
+  assert.deepEqual(at, at.toSorted((a, b) => a - b));
+});
+
+// 4rtofl/Gasho.Epic#2000: a job starts as soon as a runner is free, and waits for no other run's.
+test("No job has a concurrency of its own, the heavy ones included", () => {
+  for (const name of ["linux", "other"]) {
+    assert.doesNotMatch(job(name, code("ci.yml")), /\n {4}concurrency:/, name);
+  }
+  assert.doesNotMatch(code("ci.yml"), /\n {4}concurrency:/);
 });
 
 test("A newer push to a pull request still cancels its older run, and main's runs are all kept", () => {
@@ -102,23 +91,22 @@ jobs:
 `));
 });
 
-test("The checks the ruleset requires keep their names, and only the heavy jobs have a cap", () => {
+test("The checks the ruleset requires keep their names", () => {
   assert.match(job("fmt"), /\n {4}name: fmt\n/);
   assert.match(job("linux"), /\n {4}name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n/);
   assert.match(job("linux"), /\n {8}command: \[clippy, test\]\n/);
   assert.match(job("other"), /\n {4}name: windows-x64\n/);
-  assert.equal(code("ci.yml").match(/\n {4}concurrency:/g)?.length, 2);
 });
 
 test("macOS's and Windows's jobs check both apps too", () => {
   assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
     for (const run of [
-      "cargo clippy --all-targets --locked -- -D warnings",
-      "cargo clippy --all-targets --locked --features canary -- -D warnings",
+      "cargo clippy --workspace --all-targets --locked -- -D warnings",
+      "cargo clippy --workspace --all-targets --locked --features canary -- -D warnings",
       "node scripts/wasm-probe.ts",
-      "cargo test --locked\n",
-      "cargo test --locked --features canary",
+      "cargo test --workspace --locked\n",
+      "cargo test --workspace --locked --features canary",
     ]) {
       assert.ok(text.includes(run), `${name} runs ${run.trim()}`);
     }
@@ -207,4 +195,10 @@ test("The macOS check is given no secret and may only read", () => {
     assert.doesNotMatch(text, /secrets/);
   }
   assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);
+});
+
+test("fmt checks the translations, and writes nothing", () => {
+  const fmt = job("fmt");
+  assert.match(fmt, /name: fmt\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked\n/);
 });

@@ -12,37 +12,28 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use g2rusl::tree::{NodeId, Reset, Send, SendStyle};
+use gasho_gpui::i18n;
 use gpui::{AnyElement, App, FontWeight, SharedString, WeakEntity, div, prelude::*, px, relative};
 
-use super::card::Card;
+use super::card::{Card, Key};
 use super::parts::Ui;
 use super::player;
 use super::pull::{Pull, WIDEST};
+use super::says::Unsent;
 use crate::ui::Root;
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
-use crate::ui::reply_card::{CONNECTION_LOST, NO_ANSWER};
 use crate::ui::tab_stops::{BUTTON_KEYS, on_keys};
 use crate::ui::theme::rgb;
+use crate::ui::trial::Conversation;
 
-const NOT_CONNECTED: &str = "接続していないため、送れませんでした。";
-/// The message may have come to the session: the card can be sent from again, once the conversation was looked at.
-const MAYBE: &str = "届いたかどうか分かりません。会話に出ていなければ、もう一度送ってください。";
-/// What is said where a message was sent and no answer came: here, and by gasho-hub of its working server.
-const UNANSWERED: [&str; 4] = [
-    CONNECTION_LOST,
-    NO_ANSWER,
-    "working server から応答がありません。",
-    "working server との接続が切れました。",
-];
-pub(super) const SENT: &str = "送りました";
 /// The green of what was sent.
 pub(super) const DONE: u32 = 0x10b981;
 
-/// What a card says of its message not known to have been sent, for `error`.
-pub(super) fn why(error: &str) -> &str {
-    if UNANSWERED.contains(&error) { MAYBE } else { error }
+/// What a card a message was sent from says.
+pub(super) fn sent() -> SharedString {
+    i18n::text("g2rusl-sent").into()
 }
 
 /// Sends `text` to the session `card` is in, as a message written there: the words of the button `from`.
@@ -52,7 +43,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
     }
     // What the person wrote may be in it, which no check of the card's text knows of.
     if let Some(why) = g2rusl::refused_send(text) {
-        card.not_sent(why, cx);
+        card.not_sent(Unsent::Refused(why), cx);
         card.redraw(cx);
         return;
     }
@@ -60,18 +51,17 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
     player::leave(card);
     let sender = card.key.sender();
     let sent = root.update(cx, |root, cx| {
-        // The conversation open is the card's: it is drawn there alone.
-        let open =
-            (root.detail_ref()).is_some_and(|detail| detail.transcript.is_for(&card.key.machine, &card.key.session));
-        if open {
-            root.regenerate(&sender, text.to_string(), cx);
-        }
-        open && (root.resends.values()).any(|((machine, session), of)| {
-            *of == sender && *machine == card.key.machine && *session == card.key.session
-        })
+        // The conversation the card is in: the open one, or the one in the panel beside it.
+        let Key { machine, session, .. } = &card.key;
+        let Some(at) = Conversation::find(root, |detail| detail.transcript.is_for(machine, session)) else {
+            return false;
+        };
+        at.on(root, |root| root.regenerate(&sender, text.to_string(), cx));
+        (root.resends.values())
+            .any(|((of_machine, of_session), of)| *of == sender && of_machine == machine && of_session == session)
     });
     if !sent.unwrap_or(false) {
-        card.not_sent(NOT_CONNECTED, cx);
+        card.not_sent(Unsent::NotConnected, cx);
     }
     card.redraw(cx);
 }
@@ -83,13 +73,13 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
     let first = order == 0;
     let sent = ui.card.sent_from() == Some(node);
     let words = enabled.then(|| {
-        let text = format!("送る文：{}", button.text);
+        let text = i18n::text_with("g2rusl-send-text", [("text", button.text.to_string().into())]);
         ui.mark(ui.text(&text, 12., colors.soft), "g2-send-text")
             .line_height(relative(1.6))
     });
     let error = ui.card.error().filter(|_| first && !ui.sent).map(|error| {
         ui.mark(
-            ui.text(&error, 12., colors.tone(g2rusl::tree::Tone::Danger)),
+            ui.text(&error.text(), 12., colors.tone(g2rusl::tree::Tone::Danger)),
             "g2-error",
         )
     });
@@ -117,6 +107,7 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
             sent,
             enabled: enabled || sent,
             colors,
+            way: ui.way,
             act: move |card: &Card, node: NodeId, text: &Arc<str>, cx: &mut App| {
                 send_words(&root, card, node, text, cx)
             },
@@ -140,7 +131,7 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
             .border_color(mix_oklab(colors.ground, green, 0.3))
             .font_weight(FontWeight::MEDIUM)
             .child(icon("check", 16., colors.ink))
-            .child(SENT)
+            .child(self::sent())
             .into_any_element()
     } else {
         let (card, root, text) = (ui.card.clone(), ui.reply.cx.weak_entity(), button.text.clone());

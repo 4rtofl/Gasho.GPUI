@@ -14,12 +14,14 @@ use std::collections::{BTreeMap, HashSet};
 
 use gasho_gpui::plugin::TileSize;
 use gasho_gpui::plugin_views::{self, Contributed};
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Window, div, prelude::*};
 
 use super::super::home::{HEATMAP, TILE_IDS, TileOrder, arrange_tiles, home_shown, tile, tile_title};
 use super::super::plugin_tree_view::named;
 use super::super::tab_stops::{reveal, step};
+use super::super::theme::*;
 use super::super::{Live, Root, Screen, ScrollFocus, focus_ring};
+use super::head::Look;
 use super::pages::{At, Of, Placed, kept};
 use super::plugin;
 use super::view::PluginView;
@@ -145,7 +147,7 @@ impl Root {
         let tiles: Vec<_> = contributed(live).collect();
         let mut places: Vec<&'static str> = tiles.iter().map(|(id, _)| *id).collect();
         places.extend(live.plugin_views.pages.tiles.keys());
-        if places.is_empty() && self.home_tiles.defaults.len() == TILE_IDS.len() {
+        if places.is_empty() && self.home.read(cx).tiles.defaults.len() == TILE_IDS.len() {
             return;
         }
         self.sync_plugin_places(places.into_iter().map(At::Tile), cx);
@@ -164,8 +166,8 @@ impl Root {
             .map(|(id, item)| (id, item.contribution.after))
             .collect();
         let defaults = with_tiles(&TILE_IDS, &there);
-        if defaults != self.home_tiles.defaults {
-            self.home_tiles.become_tiles(defaults, cx);
+        if defaults != self.home.read(cx).tiles.defaults {
+            self.home.update(cx, |home, cx| home.tiles.become_tiles(defaults, cx));
             cx.notify();
         }
     }
@@ -182,9 +184,29 @@ pub(in crate::ui) fn plugin_tiles(
             let of = &item.contribution;
             let name = || plugin(live, &item.plugin).map_or(item.plugin.as_str(), |info| info.name());
             let title = of.label.as_deref().unwrap_or_else(name).to_owned();
-            let title = tile_title(of.icon.as_deref().and_then(named), title);
-            let body = placed(live, id).map(|placed| placed.body(At::Tile(id), &cx.weak_entity(), cx));
-            (of.size, id, tile(None).child(title).children(body).into_any_element())
+            let placed = placed(live, id);
+            let header = placed.and_then(|placed| match placed.views.as_slice() {
+                [(None, view)] => view.read(cx).header(),
+                _ => None,
+            });
+            let icon = (header
+                .and_then(|header| header.icon.as_ref())
+                .map(|icon| icon.name.as_str()))
+            .or(of.icon.as_deref());
+            let title = tile_title(
+                icon.and_then(named),
+                header.map_or(title, |header| header.title.clone()),
+            );
+            let subtitle = header
+                .and_then(|header| header.subtitle.clone())
+                .map(|said| div().mb_2().tw_text_xs().text_color(MUTED_FG()).child(said));
+            let end = (header.is_some_and(|header| !header.actions.is_empty()))
+                .then(|| placed?.heading(Look::Tile, cx))
+                .flatten()
+                .map(|end| div().mt_3().child(end));
+            let body = placed.map(|placed| placed.body(At::Tile(id), &cx.weak_entity(), cx));
+            let tile = tile(None).child(title).children(subtitle).children(body).children(end);
+            (of.size, id, tile.into_any_element())
         })
         .collect()
 }
@@ -196,17 +218,17 @@ pub(in crate::ui) fn tall_home_tile(live: &Live, id: &str) -> bool {
 
 /// Tab among what is in the tiles, which it comes to before a tile's handle, as in gasho-web's page.
 impl Root {
-    fn tile_views(&self, id: &'static str) -> Option<(&Placed, Vec<Entity<PluginView>>)> {
+    fn tile_views(&self, id: &'static str, cx: &App) -> Option<(&Placed, Vec<Entity<PluginView>>)> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let placed = placed(live, id).filter(|_| self.home_tiles.ids.contains(&id))?;
+        let placed = placed(live, id).filter(|_| self.home.read(cx).tiles.ids.contains(&id))?;
         Some((placed, placed.views.iter().map(|(_, view)| view.clone()).collect()))
     }
 
     /// Whether a control in the tile `id` has the focus.
     fn in_tile(&self, id: &'static str, window: &Window, cx: &App) -> bool {
-        self.tile_views(id).is_some_and(|(placed, views)| {
+        self.tile_views(id, cx).is_some_and(|(placed, views)| {
             (placed.picks() && placed.stops.focused(window))
                 || views.iter().any(|view| {
                     let view = view.read(cx);
@@ -223,17 +245,18 @@ impl Root {
         live.plugin_views.pages.tiles.keys().copied().find(|&id| which(id))
     }
 
-    fn tile_with_handle(&self, handle: &FocusHandle) -> Option<&'static str> {
-        self.plugin_tile(|id| (self.home_tiles.focus.get(id)).is_some_and(|focus| focus.handle == *handle))
+    fn tile_with_handle(&self, handle: &FocusHandle, cx: &App) -> Option<&'static str> {
+        let tiles = &self.home.read(cx).tiles;
+        self.plugin_tile(|id| (tiles.focus.get(id)).is_some_and(|focus| focus.handle == *handle))
     }
 
     /// Tab came to the handle of a plugin's tile from before it: the first control in the tile takes the focus instead,
     /// if there is one. Whether it did.
     pub(in crate::ui) fn enter_home_tile(&self, handle: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
-        let Some(id) = self.tile_with_handle(handle) else {
+        let Some(id) = self.tile_with_handle(handle, cx) else {
             return false;
         };
-        let Some((placed, views)) = self.tile_views(id) else {
+        let Some((placed, views)) = self.tile_views(id, cx) else {
             return false;
         };
         let before = window.focused(cx);
@@ -253,9 +276,9 @@ impl Root {
         if self.in_tile(id, window, cx) {
             focus_ring::moved_by_key(window, cx);
             self.reveal_in_plugin_view(window, cx);
-            let picker = (self.tile_views(id)).and_then(|(placed, _)| placed.stops.focused_stop(window));
+            let picker = (self.tile_views(id, cx)).and_then(|(placed, _)| placed.stops.focused_stop(window));
             if let Some(stop) = picker {
-                reveal(stop.bounds(), [&self.home_scroll]);
+                reveal(stop.bounds(), [&self.home.read(cx).scroll]);
             }
             return true;
         }
@@ -273,13 +296,13 @@ impl Root {
             if self.came_into_tile(id, None, window, cx) {
                 return true;
             }
-            self.home_tiles.focus[id].focus(None, &self.home_scroll, window, cx);
+            self.focus_home_stop(&self.home.read(cx).tiles.focus[id].clone(), window, cx);
             return !back;
         }
         let Some(before) = window.focused(cx).filter(|_| back) else {
             return false;
         };
-        let Some(id) = self.tile_with_handle(&before) else {
+        let Some(id) = self.tile_with_handle(&before, cx) else {
             return false;
         };
         // The handle is drawn after what is in the tile.

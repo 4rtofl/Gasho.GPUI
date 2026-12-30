@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use g2rusl::tree::{NodeId, Part, Press};
-use g2rusl::{Live, Now, Program, Refused, State, Tree, Value};
+use g2rusl::{Live, Now, Program, Refused, State, StopReason, Tree, Value};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
 use gpui::{App, ElementId, EntityId, SharedString, WeakEntity, Window};
@@ -26,9 +26,11 @@ use web_time::Instant;
 use super::controls::{Slid, Written};
 use super::player;
 use super::pull::Pulled;
+use super::says::Unsent;
 use super::scene;
 use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
+use crate::ui::sound_output::Unplayed;
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use seen::forget;
@@ -91,12 +93,12 @@ struct Inner {
     /// The tree the conversation was last drawn with.
     drawn: Rc<Tree>,
     /// Why the text could not go on.
-    trouble: Option<String>,
+    trouble: Option<StopReason>,
     sent: bool,
     /// The button of `tree` it was sent from, while the app that sent it runs.
     sent_from: Option<NodeId>,
     /// Why the message was not sent.
-    error: Option<SharedString>,
+    error: Option<Unsent>,
     /// Whether its text has a clock: not known before it was asked for once.
     clocks: Option<bool>,
     /// When its clocks went on last: none while they stand.
@@ -137,7 +139,7 @@ pub(in crate::ui) struct Card {
     pub(super) slid: RefCell<Option<Slid>>,
     pub(super) live: super::live::Reading,
     /// Which sound of it could not be played, and why.
-    unheard: RefCell<Option<(Arc<str>, String)>>,
+    unheard: RefCell<Option<(Arc<str>, Unplayed)>>,
     #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
     #[cfg(all(test, target_os = "linux"))]
@@ -238,11 +240,11 @@ impl Card {
         g2rusl::describe(&self.tree())
     }
 
-    pub(super) fn trouble(&self) -> Option<String> {
+    pub(super) fn trouble(&self) -> Option<StopReason> {
         self.inner.borrow().trouble.clone()
     }
 
-    pub(super) fn error(&self) -> Option<SharedString> {
+    pub(super) fn error(&self) -> Option<Unsent> {
         self.inner.borrow().error.clone()
     }
 
@@ -256,23 +258,23 @@ impl Card {
         self.inner.borrow().running
     }
 
-    pub(super) fn unheard(&self) -> Option<(Arc<str>, String)> {
+    pub(super) fn unheard(&self) -> Option<(Arc<str>, Unplayed)> {
         self.unheard.borrow().clone()
     }
 
-    pub(super) fn say_unheard(&self, unheard: Option<(Arc<str>, String)>) {
+    pub(super) fn say_unheard(&self, unheard: Option<(Arc<str>, Unplayed)>) {
         self.unheard.replace(unheard);
     }
 
-    fn run(&self, inner: &mut Inner) -> Result<(), String> {
+    fn run(&self, inner: &mut Inner) -> Result<(), StopReason> {
         #[cfg(all(test, target_os = "linux"))]
         if self.stop.take() {
-            return Err("止めました".into());
+            return Err(StopReason::Calls);
         }
         let Inner {
             program, state, now, ..
         } = inner;
-        let tree = program.run(state, now).map_err(|stopped| stopped.message.clone())?;
+        let tree = program.run(state, now).map_err(|stopped| stopped.reason)?;
         if tree != *inner.tree {
             inner.tree = Rc::new(tree);
         }
@@ -536,12 +538,12 @@ impl Card {
     }
 
     /// The message was not sent, for `why`: it can be sent again, and goes on.
-    pub(super) fn not_sent(&self, why: impl Into<SharedString>, cx: &mut App) {
+    pub(super) fn not_sent(&self, why: Unsent, cx: &mut App) {
         {
             let mut inner = self.inner.borrow_mut();
             inner.sent = false;
             inner.sent_from = None;
-            inner.error = Some(why.into());
+            inner.error = Some(why);
             // One that stops here stays as it was, as in `tell`.
             self.run(&mut inner).ok();
             // A sound that stopped as it was sent is off.
@@ -682,28 +684,26 @@ pub(in crate::ui) fn remember(sent: &[String]) {
 pub(super) fn answered(
     session: &(String, String),
     sender: &str,
-    error: Option<&str>,
+    error: Option<Unsent>,
     cx: &mut App,
 ) -> Option<Answered> {
     let key = Key::of_sender(session, sender)?;
     CARDS.with_borrow_mut(|cards| {
         let card = cards.kept.iter().find(|card| card.key == key).cloned();
         let saved = key.saved();
+        let sent = error.is_none().then(|| saved.clone());
         match error {
-            Some(error) => {
+            Some(why) => {
                 if let Some(card) = &card {
-                    card.not_sent(error.to_owned(), cx);
+                    card.not_sent(why, cx);
                 }
                 if let Some(kept) = cards.put_away.iter_mut().find(|kept| kept.key == key) {
                     kept.sent = false;
                 }
             }
-            None => note_sent(&mut cards.sent, saved.clone()),
+            None => note_sent(&mut cards.sent, saved),
         }
-        Some(Answered {
-            card,
-            sent: error.is_none().then_some(saved),
-        })
+        Some(Answered { card, sent })
     })
 }
 
