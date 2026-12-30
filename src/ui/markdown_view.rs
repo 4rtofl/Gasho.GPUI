@@ -180,7 +180,7 @@ pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
         let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
         Flowed {
             element: match read_from(block) {
-                Some(LayoutDirection::LeftToRight) => reading::left_to_right(flowed.element),
+                Some(LayoutDirection::LeftToRight) if !flowed.goes_itself => reading::left_to_right(flowed.element),
                 _ => flowed.element,
             },
             ..flowed
@@ -196,20 +196,12 @@ pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
 /// left on screens read from right to left too. None for what has no letters, and for a block of code, whose code alone
 /// is from left to right, as is what a figure draws ([`reply_visuals::figure`]).
 fn read_from(block: &Block) -> Option<LayoutDirection> {
-    fn spans(inlines: &[Inline]) -> Option<LayoutDirection> {
-        inlines.iter().find_map(|inline| match inline {
-            Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
-            Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans(inlines),
-            Inline::Link { label, .. } => spans(label),
-            Inline::Break => None,
-        })
-    }
     match block {
-        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans(inlines),
+        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans_read_from(inlines),
         Block::List(list) => list_read_from(list),
         Block::Quote(blocks) => blocks.iter().find_map(read_from),
         Block::Table(table) => {
-            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans(cell));
+            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans_read_from(cell));
             cells(&table.head).or_else(|| table.rows.iter().find_map(cells))
         }
         Block::CodeBlock { .. } | Block::Rule => None,
@@ -217,11 +209,24 @@ fn read_from(block: &Block) -> Option<LayoutDirection> {
     }
 }
 
+/// …as `inlines` are.
+pub(super) fn spans_read_from(inlines: &[Inline]) -> Option<LayoutDirection> {
+    inlines.iter().find_map(|inline| match inline {
+        Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
+        Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans_read_from(inlines),
+        Inline::Link { label, .. } => spans_read_from(label),
+        Inline::Break => None,
+    })
+}
+
 /// A block, and its margins above and under it.
 struct Flowed {
     element: AnyElement,
     top: f32,
     bottom: f32,
+    /// What is in it goes each the way it is read, whatever the letters of the block are: a reply's cards, in place of
+    /// their tickets.
+    goes_itself: bool,
 }
 
 impl Flowed {
@@ -230,6 +235,7 @@ impl Flowed {
             element: element.into_any_element(),
             top,
             bottom,
+            goes_itself: false,
         }
     }
 }
@@ -442,7 +448,10 @@ impl Md<'_> {
                     && matches!(place, Place::Flow)
                     && let Some(cards) = trial::reply_cards(self, reply, key, spans, path)
                 {
-                    return Flowed::new(cards, margin, margin);
+                    return Flowed {
+                        goes_itself: true,
+                        ..Flowed::new(cards, margin, margin)
+                    };
                 }
                 let path = match place.paragraph(self.look) {
                     Some(kind) => path.inside(key.to_owned(), kind),
