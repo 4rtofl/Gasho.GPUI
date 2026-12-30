@@ -18,7 +18,7 @@ license = "MPL-2.0"
 fluent-bundle = "0.16"
 # The cards of an agent's reply (src/reply_visual/cards.rs): the language gasho-daemon checks them with, at a commit of its
 # repository. Gasho Canary's alone.
-g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "952bf08ecfcd32b87c58be0228773654b8b11ed9", optional = true }
+g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "784d55121b09483a94cf3588eadfbffc754ddd3c", optional = true }
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
