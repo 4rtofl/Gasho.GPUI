@@ -16,6 +16,7 @@ use egpui::motion::{Easing, keyframes};
 use gasho_gpui::github_refs::{self, Block, Card, ItemCard, Look, RefCache};
 use gasho_gpui::hub;
 use gasho_gpui::local_time;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefKey};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Rgba, Styled,
@@ -24,9 +25,10 @@ use gpui::{
 
 use super::anim::motion_reduced;
 use super::icons::icon;
+use super::media::decoded;
 use super::rich_text::Peeks;
 use super::theme::*;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root};
 
 /// The colors of a state's icon, and of its pill's ground and words.
 fn colors(look: Look) -> (Rgba, Rgba, Rgba) {
@@ -412,20 +414,23 @@ impl Root {
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
             match hub::fetch_web_image(&agent, &url).await {
-                Ok(media) => super::decoded(&url, &media.mime, media.bytes, svg_renderer),
+                Ok(media) => {
+                    let icon = decoded(&url, &media.mime, media.bytes, svg_renderer);
+                    (url, icon)
+                }
                 Err(e) => {
                     eprintln!("GitHub のアイコンを読めませんでした（{url}）: {e}");
-                    (url, MediaEntry::Failed)
+                    (url, Outcome::Failed)
                 }
             }
         });
         cx.spawn(async move |this, cx| {
-            let (url, entry) = work.await;
+            let (url, icon) = work.await;
             this.update(cx, |this, cx| {
                 let Some(detail) = this.detail_mut().filter(|d| d.id == detail_id) else {
                     return;
                 };
-                if let MediaEntry::Loaded(image) = entry {
+                if let Outcome::Loaded(image) = icon {
                     Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
                     this.images.push(image);
                     cx.notify();

@@ -24,9 +24,10 @@ use web_time::Instant;
 
 use super::super::anim::HoverColorsExt;
 use super::super::devices::cards::CardItem;
-use super::super::devices::{Devices, UpdateAsk, note, row};
-use super::super::dialogs::{self, Dialog, MenuAction, pressable_button, primary, secondary};
+use super::super::devices::{UpdateAsk, note, row};
+use super::super::dialogs::{Dialog, MenuAction, pressable_button, primary, secondary};
 use super::super::icons::icon;
+use super::super::parts::UPDATE_LOCK_PRIORITY;
 use super::super::screens;
 use super::super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText,
@@ -168,10 +169,10 @@ pub(in crate::ui) fn ask_update_together(root: &mut Root, window: &Window, cx: &
     let Screen::Connected(live) = &root.screen else {
         return true;
     };
-    if root.devices.together.active.is_some() {
+    if root.together.active.is_some() {
         return true;
     }
-    let mut targets = all_targets(live, &root.devices.together);
+    let mut targets = all_targets(live, &root.together);
     let ask = match targets.len() {
         0 => return true,
         1 => single_ask(targets.remove(0)),
@@ -213,7 +214,7 @@ pub(in crate::ui) fn run_update_together(root: &mut Root, cx: &mut Context<Root>
     let Screen::Connected(live) = &root.screen else {
         return false;
     };
-    let Some(Dialog::DeviceUpdate(d)) = &live.dialog else {
+    let Some(Dialog::DeviceUpdate(d)) = live.dialog(cx) else {
         return false;
     };
     if d.busy() {
@@ -249,7 +250,7 @@ pub(in crate::ui) fn run_update_together(root: &mut Root, cx: &mut Context<Root>
     if !connected && targets.iter().any(|target| target.kind != Kind::App) {
         return false;
     }
-    if root.devices.together.active.is_some() {
+    if root.together.active.is_some() {
         return true;
     }
     start(root, targets, cx);
@@ -258,26 +259,26 @@ pub(in crate::ui) fn run_update_together(root: &mut Root, cx: &mut Context<Root>
 
 /// Starts a run of `targets`: nothing else is open under the panel.
 fn start(root: &mut Root, targets: Vec<Target>, cx: &mut Context<Root>) {
-    let Screen::Connected(live) = &mut root.screen else {
+    let Screen::Connected(live) = &root.screen else {
         return;
     };
-    live.dialog = None;
-    root.menu = None;
-    root.palette = None;
+    live.drop_dialog(cx);
     let run = Run::new(targets, &live.machines, Instant::now());
+    root.menu = None;
+    root.drop_palette(cx);
     let ticker = cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(TICK).await;
             let going = this.update(cx, |this, cx| {
                 update_together_step(this, cx);
-                this.devices.together.active.is_some()
+                this.together.active.is_some()
             });
             if !going.unwrap_or(false) {
                 return;
             }
         }
     });
-    let together = &mut root.devices.together;
+    let together = &mut root.together;
     together.failures.clear();
     together.active = Some(Active {
         run,
@@ -326,7 +327,7 @@ fn send(root: &mut Root, target: &Target) -> Result<String, String> {
 /// server tells of each and at this app's own update, and, once nothing is under way, opens this app again, asks
 /// first, tells what was not updated, or closes the panel.
 pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root>) {
-    let (online, to_send) = match (&root.screen, &root.devices.together.active) {
+    let (online, to_send) = match (&root.screen, &root.together.active) {
         (Screen::Connected(live), Some(active)) => (matches!(live.link, Link::Online), active.run.to_send()),
         _ => return,
     };
@@ -337,7 +338,7 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
         } else {
             Err(not_connected().into_owned())
         };
-        let Some(active) = &mut root.devices.together.active else {
+        let Some(active) = &mut root.together.active else {
             return;
         };
         match sent {
@@ -345,26 +346,26 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
             Err(error) => active.run.send_failed(&target.kind, &error),
         }
     }
-    let starts_app = (root.devices.together.active.as_mut())
+    let starts_app = (root.together.active.as_mut())
         .is_some_and(|active| active.run.has_app() && !std::mem::replace(&mut active.app_started, true));
     if starts_app {
         // The version the dialog named, and no other: should another be offered by now, it is not downloaded in its
         // place, and the person is asked about it anew.
-        let asked = (root.devices.together.active.as_ref())
+        let asked = (root.together.active.as_ref())
             .and_then(|active| active.run.targets().into_iter().find(|target| target.kind == Kind::App))
             .map(|app| app.to);
         let offered = root.app_update_offered();
         if let (Some(found), true) = (&offered, offered != asked) {
             let why = i18n::text_with("together-app-changed", [("version", found.as_str().into())]);
-            if let Some(active) = &mut root.devices.together.active {
+            if let Some(active) = &mut root.together.active {
                 active.run.send_failed(&Kind::App, &why);
             }
         } else {
-            root.devices.together.hold_app = true;
+            root.together.hold_app = true;
             root.start_update(cx);
             if root.app_stand().is_none() {
-                root.devices.together.hold_app = false;
-                if let Some(active) = &mut root.devices.together.active {
+                root.together.hold_app = false;
+                if let Some(active) = &mut root.together.active {
                     active.run.send_failed(&Kind::App, "");
                 }
             }
@@ -372,7 +373,7 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
     }
     let app = root.app_stand();
     let written = root.written_and_not_kept(cx);
-    let (Screen::Connected(live), Some(active)) = (&root.screen, &mut root.devices.together.active) else {
+    let (Screen::Connected(live), Some(active)) = (&root.screen, &mut root.together.active) else {
         return;
     };
     active.run.observe(&live.machines, online, app.as_ref(), now);
@@ -398,7 +399,7 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
         }
     };
     if matches!(app, Some(AppStand::Failed(_))) {
-        root.devices.together.hold_app = false;
+        root.together.hold_app = false;
     }
     if leave {
         root.reopen_for_update(cx);
@@ -411,7 +412,7 @@ pub(in crate::ui) fn update_together_step(root: &mut Root, cx: &mut Context<Root
 
 /// Closes the panel: what the run itself gave up on is kept for the cards.
 fn close_panel(root: &mut Root) {
-    let together = &mut root.devices.together;
+    let together = &mut root.together;
     if let Some(active) = together.active.take() {
         together.failures = active.run.gave_up().into_iter().collect();
         together.refocus = true;
@@ -425,7 +426,7 @@ pub(in crate::ui) fn update_together_result(
     result: &CommandResult,
     cx: &mut Context<Root>,
 ) -> bool {
-    let Some(active) = &mut root.devices.together.active else {
+    let Some(active) = &mut root.together.active else {
         return false;
     };
     if (active.run.answered(request_id, result.ok, result.error.as_deref())).is_none() {
@@ -445,25 +446,25 @@ pub(in crate::ui) fn update_together_asks_app(ask: &TogetherAsk) -> bool {
 // In a page, the app is not updated by itself: nothing asks.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(root: &mut Root) -> bool {
-    std::mem::take(&mut root.devices.together.hold_app)
+    std::mem::take(&mut root.together.hold_app)
 }
 
 /// Why the last run gave up on the Gasho server (`machine`: none) or a working server, for its card.
-pub(in crate::ui) fn update_together_failure(devices: &Devices, machine: Option<&str>) -> Option<String> {
+pub(in crate::ui) fn update_together_failure(together: &Together, machine: Option<&str>) -> Option<String> {
     let kind = machine.map_or(Kind::Hub, |id| Kind::Daemon(id.to_owned()));
-    devices.together.failures.get(&kind).cloned()
+    together.failures.get(&kind).cloned()
 }
 
 /// The sentence at the top and the number of 「すべて更新（N）」, with the Senjus and this app in them. `manual`: some
 /// are updated by a command on their machine.
 pub(in crate::ui) fn update_together_summary(
     live: &Live,
-    devices: &Devices,
+    together: &Together,
     summary: Summary,
     _count: usize,
     manual: bool,
 ) -> (Summary, usize) {
-    let targets = all_targets(live, &devices.together);
+    let targets = all_targets(live, together);
     (together::summary(summary, &targets, manual), targets.len())
 }
 
@@ -502,14 +503,14 @@ pub(in crate::ui) fn senju_update_mark(live: &Live, senju: &SenjuInfo) -> Option
 }
 
 /// What a Senju's card says of its update: why it was not updated, or why it cannot be from Gasho.
-pub(in crate::ui) fn senju_update_notes(live: &Live, devices: &Devices, senju: &SenjuInfo) -> Vec<CardNote> {
+pub(in crate::ui) fn senju_update_notes(live: &Live, together: &Together, senju: &SenjuInfo) -> Vec<CardNote> {
     let said = |tone, text: String| CardNote {
         tone,
         text,
         detail: None,
         command: None,
     };
-    if let Some(why) = devices.together.failures.get(&Kind::Senju(senju.id.clone())) {
+    if let Some(why) = together.failures.get(&Kind::Senju(senju.id.clone())) {
         return vec![said(Tone::Error, why.clone())];
     }
     let Some(update) = senju.update.as_ref() else {
@@ -698,16 +699,21 @@ fn glyph(kind: &Kind) -> &'static str {
     }
 }
 
+/// Whether the panel is over the window.
+pub(in crate::ui) fn update_lock_shown(root: &Root) -> bool {
+    root.together.active.is_some()
+}
+
 /// Whether the panel has the keys: the window does not take them back for itself.
 pub(in crate::ui) fn update_lock_focused(root: &Root, window: &Window) -> bool {
-    (root.devices.together.active.as_ref()).is_some_and(|active| active.has_keys(window))
+    (root.together.active.as_ref()).is_some_and(|active| active.has_keys(window))
 }
 
 /// Before the screen is drawn: which version of this app 「すべて更新」 can put in, and the keys in the panel while it
 /// is over the window, back in the window once it has closed.
 pub(in crate::ui) fn sync_update_lock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    root.devices.together.app = root.app_update_offered();
-    let together = &mut root.devices.together;
+    root.together.app = root.app_update_offered();
+    let together = &mut root.together;
     match &together.active {
         Some(active) => {
             if !active.has_keys(window) {
@@ -730,7 +736,7 @@ pub(in crate::ui) fn lock_keys<E: InteractiveElement>(shell: E, root: &Entity<Ro
 
 impl Root {
     fn key_under_update_lock(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = &self.devices.together.active else {
+        let Some(active) = &self.together.active else {
             return;
         };
         cx.stop_propagation();
@@ -762,7 +768,7 @@ impl Root {
 
     /// A button of the panel: 「あとで」 and 「閉じる」 close it, 「開き直す」 opens the new version of this app.
     fn press_update_lock(&mut self, press: Press, cx: &mut Context<Self>) {
-        let shown = (self.devices.together.active.as_ref())
+        let shown = (self.together.active.as_ref())
             .is_some_and(|active| active.buttons().iter().any(|(button, _)| *button == press));
         if !shown {
             return;
@@ -781,7 +787,7 @@ impl Root {
 /// The panel over the whole window while a run is under way or ended and not closed: its title, how many are done,
 /// and a line for each target with its versions, its step and how far it is. It takes every click under it.
 pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
-    let active = root.devices.together.active.as_ref()?;
+    let active = root.together.active.as_ref()?;
     let run = &active.run;
     let targets = run.targets();
     let (finished, total) = run.finished();
@@ -846,7 +852,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
             16.,
             MUTED_FG(),
             1.,
-            &root.parts.modal_motion,
+            &root.parts.update_lock_motion,
         ),
         Phase::Done | Phase::Ready => icon("check", 16., rgb(EMERALD_400)).into_any_element(),
         Phase::Failed { .. } => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),
@@ -917,7 +923,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                     16.,
                     MUTED_FG(),
                     1.,
-                    &root.parts.modal_motion,
+                    &root.parts.update_lock_motion,
                 ),
                 (None, false) => icon("check", 16., rgb(EMERALD_400)).into_any_element(),
                 (None, true) => icon("x", 16., rgb(RED_400)).into_any_element(),
@@ -1045,14 +1051,14 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .child(panel);
-    Some(deferred(veil).with_priority(dialogs::MODAL_PRIORITY).into_any_element())
+    Some(deferred(veil).with_priority(UPDATE_LOCK_PRIORITY).into_any_element())
 }
 
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
     /// What the panel says, for the tests: its phase, and each target's name with where it stands.
     pub(in crate::ui) fn update_lock_for_test(&self) -> Option<(&'static str, Vec<(String, Stand)>)> {
-        let active = self.devices.together.active.as_ref()?;
+        let active = self.together.active.as_ref()?;
         let phase = match active.phase {
             Phase::Running => "running",
             Phase::Done => "done",

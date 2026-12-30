@@ -12,8 +12,9 @@ use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 use gasho_gpui::{
     i18n,
     plugin::{PluginInfo, installed_builtin, usable},
-    state::{ClientToHub, HubToClient, not_connected},
-    terminal::{REQUEST_PREFIX, Size, Status, Terminal, relays_terminals},
+    state::{ClientToHub, not_connected},
+    terminal::{Size, Status, Terminal, relays_terminals},
+    terminal_controller::{OPEN_TIMEOUT, RequestId, TerminalController},
 };
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
@@ -31,8 +32,9 @@ use super::theme::TwText;
 use super::{
     Link, Root, Screen, SidePanel,
     builtin_plugins::Plugin,
-    dock_panel::Heading,
+    dock_panel::{DockView, Heading},
     fonts::cjk_in_sans,
+    terminals::Own,
     theme::{MONO, NEUTRAL_100, NEUTRAL_400, RADIUS_LG, RADIUS_MD, alpha, border, quiet_button},
     touch, trial,
 };
@@ -67,14 +69,14 @@ const RECONNECTING: &str = "files-terminal-reconnecting";
 /// plugin's view.
 pub(super) struct Panel {
     root: WeakEntity<Root>,
-    /// The plugin that opened it: gasho-hub checks its permission `terminal`.
+    /// The plugin that opened it.
     plugin: String,
     /// The plugin API of a built-in plugin, as this app draws it; none for one whose view says itself what it shows.
     api: Option<&'static str>,
     /// The working server and the session whose folder it is of; none: the session it is beside.
     session: Option<(String, String)>,
     focus: FocusHandle,
-    pub(super) terminal: Terminal,
+    pub(super) own: Own,
     /// Drawn once: it opens at the size it is drawn at.
     measured: bool,
     /// Reconnected, and the machines and plugins not known again yet.
@@ -117,19 +119,23 @@ struct Geometry {
 impl Panel {
     /// A terminal `plugin` opens in the folder of `session`, with the keys while `focus` has them.
     pub(super) fn new(
-        root: WeakEntity<Root>,
+        (root, controller): (WeakEntity<Root>, &Entity<TerminalController>),
         plugin: String,
         api: Option<&'static str>,
         session: Option<(String, String)>,
         focus: FocusHandle,
+        cx: &mut Context<Self>,
     ) -> Self {
+        // Its view may go without being closed, as the sign-in ends: the connection, which its shell was open on, went
+        // before it.
+        cx.on_release(|panel, cx| drop(panel.own.leave(cx))).detach();
         Self {
             root,
+            own: Own::new(controller, plugin.clone(), cx),
             plugin,
             api,
             session,
             focus,
-            terminal: Terminal::default(),
             measured: false,
             awaiting_snapshot: false,
             composing: String::new(),
@@ -146,9 +152,19 @@ impl Panel {
     }
 
     /// What its screen shows.
-    #[cfg(all(test, target_os = "linux", feature = "canary"))]
-    pub(super) fn shown(&self) -> String {
-        self.terminal.screen().contents()
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn shown(&self, cx: &App) -> String {
+        self.own.get(cx).expect("on the screen").screen().contents()
+    }
+
+    /// gasho-hub's ID of it, while its shell is open.
+    pub(super) fn id<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.own.get(cx)?.id()
+    }
+
+    /// Whether it is to be opened, at the size it was drawn at.
+    pub(super) fn waits(&self, cx: &App) -> bool {
+        self.measured && (self.own.get(cx)).is_some_and(|terminal| terminal.status == Status::Waiting)
     }
 
     fn hear_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,49 +181,42 @@ impl Panel {
 
     /// Whether the keys go to it: it has the focus, and nothing is open over the screen.
     fn has_keys(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) && (self.root).read_with(cx, |root, _| !root.covered()).unwrap_or(false)
+        self.focus.is_focused(window) && (self.root).read_with(cx, |root, cx| !root.covered(cx)).unwrap_or(false)
     }
 
-    /// Whether `message` is of its shell, or of the one it is opening.
-    fn takes(&self, message: &HubToClient) -> bool {
-        match message {
-            HubToClient::TerminalOpened { request_id, .. } => self.terminal.pending(request_id),
-            HubToClient::TerminalOutput { terminal, .. } | HubToClient::TerminalExit { terminal, .. } => {
-                self.terminal.id() == Some(terminal)
-            }
-            _ => false,
-        }
-    }
-
-    /// Takes gasho-hub's `message` for it ([`Self::takes`]): what to send back.
-    fn receive(&mut self, message: HubToClient, cx: &mut Context<Self>) -> Vec<ClientToHub> {
-        // With an error, it is the connection that ended, or the working server's.
-        if matches!(message, HubToClient::TerminalExit { error: None, .. }) {
+    /// It took a message of gasho-hub.
+    pub(super) fn received(&mut self, shell_ended: bool, cx: &mut Context<Self>) {
+        if shell_ended {
             cx.emit(ShellEnded);
         }
-        let replies = self.terminal.receive(message);
         cx.notify();
         self.blink_again(cx);
-        replies
     }
 
-    /// Asked for as `request`, unless that `failed`: it fails too once no answer comes for a while.
-    fn asked(&mut self, request: String, failed: Option<String>, cx: &mut Context<Self>) {
-        if let Some(error) = failed {
-            self.terminal.fail(error);
-        } else {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(20)).await;
-                this.update(cx, |panel, cx| {
-                    if panel.terminal.pending(&request) {
-                        panel.terminal.fail(i18n::text("common-no-reply").into());
-                        cx.notify();
-                    }
-                })
-                .ok();
+    /// Asked for as `request`: it fails once no answer comes for a while.
+    pub(super) fn asked(&self, request: RequestId, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPEN_TIMEOUT).await;
+            this.update(cx, |panel, cx| {
+                if panel.own.timed_out(&request, cx) {
+                    cx.notify();
+                }
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The connection to gasho-hub went away.
+    pub(super) fn disconnected(&mut self, cx: &mut Context<Self>) {
+        self.awaiting_snapshot = true;
+        self.composing.clear();
+        cx.notify();
+    }
+
+    /// The machines and plugins are known again.
+    pub(super) fn known_again(&mut self, cx: &mut Context<Self>) {
+        self.awaiting_snapshot = false;
         cx.notify();
     }
 
@@ -260,7 +269,7 @@ impl Panel {
 
     fn resized(&mut self, size: Size, cx: &mut Context<Self>) {
         self.measured = true;
-        if let Some(message) = self.terminal.resize(size) {
+        if let Some(message) = (self.own.change(cx, |terminal| terminal.resize(size))).flatten() {
             self.send(&[message], cx);
             cx.notify();
         }
@@ -268,9 +277,11 @@ impl Panel {
     }
 
     fn input(&mut self, data: &str, cx: &mut Context<Self>) {
-        self.terminal.scroll(-isize::MAX);
-        let messages = self.terminal.type_keys(data);
-        self.send(&messages, cx);
+        let typed = self.own.change(cx, |terminal| {
+            terminal.scroll(-isize::MAX);
+            terminal.type_keys(data)
+        });
+        self.send(&typed.unwrap_or_default(), cx);
         cx.notify();
         self.blink_again(cx);
     }
@@ -278,12 +289,15 @@ impl Panel {
     /// The button pressed on the terminal: a selection starts there (one is taken there with ⇧), and goes as the pointer
     /// is dragged.
     fn press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let (row, col, _) = spot(event.position, self.geometry.get(), self.terminal.screen());
-        if event.modifiers.shift {
-            self.terminal.extend_selection(row, col);
-        } else {
-            self.terminal.select(row, col, event.click_count);
-        }
+        let at = self.geometry.get();
+        self.own.change(cx, |terminal| {
+            let (row, col, _) = spot(event.position, at, terminal.screen());
+            if event.modifiers.shift {
+                terminal.extend_selection(row, col);
+            } else {
+                terminal.select(row, col, event.click_count);
+            }
+        });
         let scrolling = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(DRAG_SCROLL).await;
@@ -299,18 +313,24 @@ impl Panel {
     fn drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((pointer, _)) = &mut self.drag else { return };
         *pointer = position;
-        let (row, col, beyond) = spot(position, self.geometry.get(), self.terminal.screen());
-        self.terminal.drag_selection(row, col, beyond);
+        let at = self.geometry.get();
+        self.own.change(cx, |terminal| {
+            let (row, col, beyond) = spot(position, at, terminal.screen());
+            terminal.drag_selection(row, col, beyond);
+        });
         cx.notify();
     }
 
     fn drag_scroll(&mut self, cx: &mut Context<Self>) {
         let Some((pointer, _)) = self.drag else { return };
         let at = self.geometry.get();
-        let height = at.cell.height * f32::from(self.terminal.screen().size().0.get());
-        let rows = drag_scroll_rows(f32::from(pointer.y - at.origin.y), f32::from(height));
-        if rows != 0 {
-            self.terminal.drag_scroll(rows);
+        let scrolled = self.own.change(cx, |terminal| {
+            let height = at.cell.height * f32::from(terminal.screen().size().0.get());
+            let rows = drag_scroll_rows(f32::from(pointer.y - at.origin.y), f32::from(height));
+            terminal.drag_scroll(rows);
+            rows != 0
+        });
+        if scrolled == Some(true) {
             cx.notify();
         }
     }
@@ -322,7 +342,7 @@ impl Panel {
             return;
         }
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        if let Some(text) = self.terminal.selected_text() {
+        if let Some(text) = (self.own.change(cx, Terminal::selected_text)).flatten() {
             cx.write_to_primary(ClipboardItem::new_string(text));
         }
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
@@ -354,10 +374,12 @@ impl Panel {
     /// `act` done to the scrollbar now: the lines scroll to the row it gives (`ydisp`).
     fn on_scrollbar(&mut self, cx: &mut Context<Self>, act: impl FnOnce(&mut Scrollbar, Instant) -> Option<usize>) {
         if let Some(above) = act(&mut self.scrollbar, cx.background_executor().now()) {
-            let screen = self.terminal.screen();
-            let back = screen.scrollback_len().saturating_sub(above);
-            let rows = back as isize - screen.scrollback() as isize;
-            self.terminal.scroll(rows);
+            self.own.change(cx, |terminal| {
+                let screen = terminal.screen();
+                let back = screen.scrollback_len().saturating_sub(above);
+                let rows = back as isize - screen.scrollback() as isize;
+                terminal.scroll(rows);
+            });
         }
         cx.notify();
     }
@@ -365,7 +387,7 @@ impl Panel {
     /// Text pasted: as the shell takes it, and in brackets when it asked for them (`bracketedPasteMode`).
     fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.replace('\x1b', "").replace("\r\n", "\r").replace('\n', "\r");
-        let text = if self.terminal.screen().bracketed_paste() {
+        let text = if (self.own.get(cx)).is_some_and(|terminal| terminal.screen().bracketed_paste()) {
             format!("\x1b[200~{text}\x1b[201~")
         } else {
             text
@@ -392,7 +414,7 @@ impl Panel {
             (key.key == "v" && modifiers.secondary(cx) && !modifiers.alt && (modifiers.platform || modifiers.shift))
                 || (key.key == "insert" && only(true, false));
         if copy {
-            if let Some(text) = self.terminal.selected_text() {
+            if let Some(text) = (self.own.change(cx, Terminal::selected_text)).flatten() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             cx.stop_propagation();
@@ -402,8 +424,8 @@ impl Panel {
             }
             cx.stop_propagation();
         } else if !modifiers.platform && self.composing.is_empty() {
-            let screen = self.terminal.screen();
-            if let Some(data) = key_sequence(key, screen.application_cursor(), cx.platform_info().os) {
+            let application_cursor = (self.own.get(cx)).is_some_and(|terminal| terminal.screen().application_cursor());
+            if let Some(data) = key_sequence(key, application_cursor, cx.platform_info().os) {
                 self.input(&data, cx);
             } else if key.key_char.is_some() {
                 // GPUI's platform input handler delivers printable text and IME commits.
@@ -424,27 +446,24 @@ impl Root {
         if self.panel_session().is_none() {
             return;
         }
-        if (self.terminal.as_ref()).is_none_or(|panel| panel.read(cx).plugin != plugin.id()) {
+        let dock = self.dock.read(cx);
+        let focus = dock.terminal_focus.clone();
+        if (dock.terminal.as_ref()).is_none_or(|panel| panel.read(cx).plugin != plugin.id()) {
             self.close_panel(cx);
-            let (root, focus) = (cx.weak_entity(), self.terminal_focus.clone());
-            self.terminal = Some(cx.new(|cx| {
-                let mut panel = Panel::new(root, plugin.id().into(), Some(plugin.api()), None, focus);
+            let of = (cx.weak_entity(), &self.terminal_controller);
+            let terminal = cx.new(|cx| {
+                let mut panel = Panel::new(of, plugin.id().into(), Some(plugin.api()), None, focus.clone(), cx);
                 panel.hear_focus(window, cx);
                 panel
-            }));
+            });
+            self.dock.update(cx, |dock, _| dock.terminal = Some(terminal));
             self.open_panel(SidePanel::Terminal, cx);
         }
-        window.focus(&self.terminal_focus, cx);
-    }
-
-    /// The terminals on the screen: the one beside the conversation, and those in the plugins' views.
-    fn terminals(&self) -> Vec<Entity<Panel>> {
-        let of_views = trial::plugin_terminals(self).map(|(panel, _)| panel);
-        self.terminal.iter().chain(of_views).cloned().collect()
+        window.focus(&focus, cx);
     }
 
     /// The working server and the session whose folder the terminal `panel` is of.
-    fn terminal_session<'a>(&'a self, panel: &'a Panel) -> Option<(&'a str, &'a str)> {
+    pub(super) fn terminal_session<'a>(&'a self, panel: &'a Panel) -> Option<(&'a str, &'a str)> {
         match &panel.session {
             Some((machine, session)) => Some((machine, session)),
             None => self.panel_session(),
@@ -456,7 +475,7 @@ impl Root {
         matches!(&self.screen, Screen::Connected(live) if !matches!(live.link, Link::Online)) || panel.awaiting_snapshot
     }
 
-    fn terminal_problem(&self, panel: &Panel) -> Option<String> {
+    pub(super) fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
             return Some(not_connected().into());
         };
@@ -502,137 +521,39 @@ impl Root {
         None
     }
 
-    /// Opens the terminals that wait to be and can be now.
-    pub(super) fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
-            self.open_waiting(&panel, cx);
-        }
-    }
-
-    fn open_waiting(&mut self, panel: &Entity<Panel>, cx: &mut Context<Self>) {
-        let of = panel.read(cx);
-        if !of.measured || of.terminal.status != Status::Waiting || self.terminal_problem(of).is_some() {
-            return;
-        }
-        let Some((machine, session)) = self.terminal_session(of).map(|(m, s)| (m.to_owned(), s.to_owned())) else {
-            return;
-        };
-        let request = format!("{REQUEST_PREFIX}{}", self.request_id());
-        let message = panel.update(cx, |panel, _| {
-            let plugin = panel.plugin.clone();
-            panel.terminal.open(request.clone(), plugin, machine, session)
-        });
-        let failed = self.send_terminal(&message).err().map(|error| error.to_string());
-        panel.update(cx, |panel, cx| panel.asked(request, failed, cx));
-    }
-
-    pub(super) fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
-        if let Screen::Connected(live) = &self.screen
-            && matches!(live.link, Link::Online)
-        {
-            return live.send(message);
-        }
-        Err(gasho_gpui::hub::Error::Other(not_connected().into()))
-    }
-
-    pub(super) fn terminal_message(&mut self, message: HubToClient, cx: &mut Context<Self>) {
-        let panel = (self.terminals().into_iter()).find(|panel| panel.read(cx).takes(&message));
-        if let HubToClient::TerminalOpened {
-            request_id,
-            machine,
-            terminal,
-            error,
-        } = &message
-        {
-            if !request_id.starts_with(REQUEST_PREFIX) {
-                return;
-            }
-            let session = (panel.as_ref()).and_then(|panel| self.terminal_session(panel.read(cx)));
-            if session.is_none_or(|(current, _)| current != machine) {
-                // Hub assigns the attachment ID only when it replies, so a closed panel may still have one to detach.
-                if let (Some(terminal), None) = (terminal, error) {
-                    self.send_terminal(&ClientToHub::TerminalClose {
-                        terminal: terminal.clone(),
-                    })
-                    .ok();
-                }
-                return;
-            }
-        }
-        let Some(panel) = panel else { return };
-        for reply in panel.update(cx, |panel, cx| panel.receive(message, cx)) {
-            if self.send_terminal(&reply).is_err() {
-                break;
-            }
-        }
-    }
-
-    pub(super) fn terminal_disconnected(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
-            panel.update(cx, |panel, cx| {
-                panel.awaiting_snapshot = true;
-                panel.composing.clear();
-                panel.terminal.disconnected();
-                cx.notify();
-            });
-        }
-    }
-
-    pub(super) fn terminal_snapshot(&mut self, cx: &mut Context<Self>) {
-        for panel in self.terminals() {
-            panel.update(cx, |panel, cx| {
-                panel.awaiting_snapshot = false;
-                cx.notify();
-            });
-        }
-    }
-
-    pub(super) fn detach_terminal(&mut self, cx: &App) {
-        if let Some(panel) = self.terminal.take() {
-            self.leave_terminal(&panel, cx);
-        }
-    }
-
-    /// The terminal `panel` is no longer on the screen: its shell goes on without it.
-    pub(super) fn leave_terminal(&self, panel: &Entity<Panel>, cx: &App) {
-        if let Some(terminal) = panel.read(cx).terminal.id() {
-            self.send_terminal(&ClientToHub::TerminalClose {
-                terminal: terminal.into(),
-            })
-            .ok();
-        }
-    }
-
     /// Whether something open over the screen has the keys: the palette, a dialog, an image.
-    fn covered(&self) -> bool {
-        self.palette.is_some() || self.modal_open() || self.detail_ref().is_some_and(|detail| detail.viewing())
+    fn covered(&self, cx: &App) -> bool {
+        self.palette_open(cx) || self.modal_open(cx) || self.detail_ref().is_some_and(|detail| detail.viewing())
     }
 
     /// Whether the keys go to a terminal.
-    pub(super) fn terminal_focused(&self, window: &Window) -> bool {
-        let beside = self.terminal.as_ref().map(|_| &self.terminal_focus);
+    pub(super) fn terminal_focused(&self, window: &Window, cx: &App) -> bool {
+        let dock = self.dock.read(cx);
+        let beside = dock.terminal.as_ref().map(|_| &dock.terminal_focus);
         let of_views = trial::plugin_terminals(self).map(|(_, focus)| focus);
-        beside.into_iter().chain(of_views).any(|focus| focus.is_focused(window)) && !self.covered()
+        beside.into_iter().chain(of_views).any(|focus| focus.is_focused(window)) && !self.covered(cx)
     }
 }
 
 /// The button that ends the shell, while one is open.
 fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
     open.then(|| {
-        quiet_button("terminal-end", i18n::text("files-terminal-end"), true).on_click(cx.listener(|root, _, _, cx| {
-            if let Some(terminal) = (root.terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id()) {
-                root.send_terminal(&ClientToHub::TerminalEnd {
-                    terminal: terminal.into(),
-                })
-                .ok();
-            }
-        }))
+        quiet_button("terminal-end", i18n::text("files-terminal-end"), true)
+            .debug_selector(|| "terminal-end".into())
+            .on_click(cx.listener(|root, _, _, cx| {
+                if let Some(terminal) = (root.dock.read(cx).terminal.as_ref()).and_then(|panel| panel.read(cx).id(cx)) {
+                    root.send_terminal(&ClientToHub::TerminalEnd {
+                        terminal: terminal.into(),
+                    })
+                    .ok();
+                }
+            }))
     })
 }
 
 /// The panel's title, and the button that ends the shell.
-pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
-    let open = (root.terminal.as_ref()).is_some_and(|panel| panel.read(cx).terminal.id().is_some());
+pub(super) fn heading(view: &DockView, cx: &Context<Root>) -> Heading {
+    let open = (view.terminal.as_ref()).is_some_and(|panel| panel.read(cx).id(cx).is_some());
     Heading {
         title: i18n::text("files-terminal-title").into(),
         subtitle: None,
@@ -645,8 +566,8 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
 }
 
 /// `alone`: it takes the conversation's place (a narrow window), whose top bar has its heading.
-pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement {
-    let Some(panel) = &root.terminal else {
+pub(super) fn render(view: &DockView, alone: bool, cx: &Context<Root>) -> AnyElement {
+    let Some(panel) = &view.terminal else {
         return div().into_any_element();
     };
     div()
@@ -654,7 +575,7 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .flex_col()
         .min_h_0()
         .h_full()
-        .when(!alone, |b| b.child(heading(root, cx).beside(cx)))
+        .when(!alone, |b| b.child(heading(view, cx).beside(cx)))
         // The panel's body (`px-4 py-4`).
         .child(div().flex().flex_col().flex_1().min_h_0().p_4().child(panel.clone()))
         .into_any_element()
@@ -684,14 +605,14 @@ impl Render for Panel {
                 (reconnecting, problem)
             })
             .unwrap_or_default();
-        let ended = problem.is_none() && matches!(self.terminal.status, Status::Failed(_) | Status::Exited(_));
-        let message = problem.clone().or_else(|| match &self.terminal.status {
-            Status::Failed(error) | Status::Exited(error) => Some(error.clone()),
+        let status = self.own.get(cx).map(|terminal| &terminal.status);
+        let ended = problem.is_none() && matches!(status, Some(Status::Failed(_) | Status::Exited(_)));
+        let message = problem.clone().or_else(|| match status {
+            Some(Status::Failed(error) | Status::Exited(error)) => Some(error.clone()),
             _ => None,
         });
-        let opening = message.is_none()
-            && !reconnecting
-            && matches!(self.terminal.status, Status::Waiting | Status::Opening { .. });
+        let opening =
+            message.is_none() && !reconnecting && matches!(status, Some(Status::Waiting | Status::Opening { .. }));
         let said = message.or_else(|| reconnecting.then(|| i18n::text(RECONNECTING).into()));
         let shown = problem.is_none().then(|| {
             let surface = div()
@@ -731,11 +652,11 @@ impl Render for Panel {
                     let left = if touch::on() { panel.scrolled } else { 0. };
                     let rows = left + event.delta.pixel_delta(height).y / height;
                     panel.scrolled = rows - rows.round();
-                    panel.terminal.scroll(rows.round() as isize);
+                    panel.own.change(cx, |terminal| terminal.scroll(rows.round() as isize));
                     cx.stop_propagation();
                     cx.notify();
                 }))
-                .child(surface(self, cx));
+                .children(surface(self, cx));
             reading::left_to_right(surface)
         });
         div()
@@ -798,6 +719,7 @@ impl Render for Panel {
 fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
     div()
         .id("terminal-retry")
+        .debug_selector(|| "terminal-retry".into())
         .rounded(px(RADIUS_MD))
         .border_1()
         .border_color(alpha(0xffffff, 0x4d))
@@ -805,7 +727,7 @@ fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
         .py(px(2.))
         .child(i18n::text("files-terminal-reopen"))
         .on_click(cx.listener(|panel, _, window, cx| {
-            panel.terminal.retry();
+            panel.own.change(cx, Terminal::retry);
             window.focus(&panel.focus, cx);
             panel.sync(cx);
             cx.notify();
@@ -815,15 +737,16 @@ fn retry_button(cx: &Context<Panel>) -> impl IntoElement + use<> {
 
 /// The screen of the terminal, which opens at the size it is first drawn at and is told each size it is drawn at
 /// after that.
-fn surface(panel: &Panel, cx: &Context<Panel>) -> impl IntoElement + use<> {
-    let previous_size = panel.measured.then(|| panel.terminal.size());
+fn surface(panel: &Panel, cx: &Context<Panel>) -> Option<impl IntoElement + use<>> {
+    let terminal = panel.own.get(cx)?;
+    let previous_size = panel.measured.then(|| terminal.size());
     let geometry = panel.geometry.clone();
     // Their rows' height is measured as they are drawn.
-    let unmeasured = lines(panel.terminal.screen(), 0.);
+    let unmeasured = lines(terminal.screen(), 0.);
     let seen = panel.scrollbar.seen();
     let weak = cx.weak_entity();
     let entity = cx.entity();
-    canvas(
+    let drawn = canvas(
         move |bounds, window, cx| {
             let cell = cell_size(window);
             geometry.set(Geometry {
@@ -862,11 +785,12 @@ fn surface(panel: &Panel, cx: &Context<Panel>) -> impl IntoElement + use<> {
             PAINTED_THUMB.set(None);
             let cell = drawn.cell;
             let panel = entity.read(cx);
+            let Some(terminal) = panel.own.get(cx) else { return };
             let bar = panel.scrollbar.look(drawn.lines, cx.background_executor().now());
             let bar_takes_presses = panel.scrollbar.shows();
             let focus = panel.focus.clone();
             let focused = panel.has_keys(window, cx);
-            let screen = panel.terminal.screen();
+            let screen = terminal.screen();
             let spans = screen_spans(screen, bounds, cell);
             let (cursor, under) = cursor_at(screen, bounds, cell);
             let under = under.filter(|_| !screen.hide_cursor());
@@ -875,7 +799,7 @@ fn surface(panel: &Panel, cx: &Context<Panel>) -> impl IntoElement + use<> {
                 (focused && window.is_window_active()).then(|| cursor_look(screen.cursor_style(), panel.cursor_on));
             let selected: Vec<_> = (0..screen.size().0.get())
                 .filter_map(|row| {
-                    let cols = panel.terminal.selected_cols(row)?;
+                    let cols = terminal.selected_cols(row)?;
                     Some(Bounds::new(
                         point(
                             bounds.origin.x + cell.width * f32::from(cols.start),
@@ -922,8 +846,8 @@ fn surface(panel: &Panel, cx: &Context<Panel>) -> impl IntoElement + use<> {
                 window.set_cursor_style(CursorStyle::Arrow, &drawn.track);
             }
         },
-    )
-    .size_full()
+    );
+    Some(drawn.size_full())
 }
 
 /// The terminal as laid out to be drawn.
@@ -949,7 +873,7 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
     // The lines as they are now, and the bar.
     let state = move |panel: &Entity<Panel>, cx: &App| {
         let panel = panel.read(cx);
-        (lines(panel.terminal.screen(), height), panel.scrollbar)
+        Some((lines(panel.own.get(cx)?.screen(), height), panel.scrollbar))
     };
     let pressed = panel.clone();
     let track = drawn.track.clone();
@@ -957,7 +881,9 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
         if phase != DispatchPhase::Bubble || !track.is_hovered(window) {
             return;
         }
-        let (lines, bar) = state(&pressed, cx);
+        let Some((lines, bar)) = state(&pressed, cx) else {
+            return;
+        };
         if !bar.shows() {
             return;
         }
@@ -981,7 +907,7 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
         if phase != DispatchPhase::Bubble {
             return;
         }
-        let (lines, bar) = state(&moved, cx);
+        let Some((lines, bar)) = state(&moved, cx) else { return };
         if bar.held() {
             moved.update(cx, |panel, cx| match event.pressed_button {
                 Some(MouseButton::Left) => panel.on_scrollbar(cx, |bar, _| bar.drag(lines, event.position)),
@@ -993,7 +919,7 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
             });
         }
         // Over the thumb as it is now, which a drag moves with the pointer.
-        let (lines, bar) = state(&moved, cx);
+        let Some((lines, bar)) = state(&moved, cx) else { return };
         let along = f32::from(event.position.y - track.top());
         let (over, on_thumb) = (
             area.is_hovered(window),
@@ -1010,7 +936,7 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
     });
     let released = panel.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && state(&released, cx).1.held() {
+        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && released.read(cx).scrollbar.held() {
             released.update(cx, |panel, cx| {
                 panel.on_scrollbar(cx, |bar, now| {
                     bar.release(now);
@@ -1021,7 +947,7 @@ fn listen_to_scrollbar(panel: &Entity<Panel>, drawn: &Drawn, window: &mut Window
     });
     let gone = panel.clone();
     window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && state(&gone, cx).1.pointed() != (false, false) {
+        if phase == DispatchPhase::Bubble && gone.read(cx).scrollbar.pointed() != (false, false) {
             gone.update(cx, |panel, cx| {
                 panel.on_scrollbar(cx, |bar, now| {
                     bar.point(false, false, now);
@@ -1553,7 +1479,7 @@ mod tests {
 
     use gasho_gpui::{
         state::{ClientToHub, HubToClient},
-        terminal::{Size, Status},
+        terminal::{Size, Status, Terminal},
     };
     use gpui::{
         App, AppContext, Bounds, Entity, EntityInputHandler, KeyDownEvent, Keystroke, Modifiers, MouseButton,
@@ -1590,13 +1516,21 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             let panel = root.update(cx, |root, cx| {
-                let (weak, focus) = (cx.weak_entity(), root.terminal_focus.clone());
-                let panel = cx.new(|_| {
-                    let mut panel = Panel::new(weak, TERMINAL_TEST.id().into(), Some(TERMINAL_TEST.api()), None, focus);
-                    panel.terminal.status = Status::Open("t1".into());
+                let (weak, focus) = (cx.weak_entity(), root.dock.read(cx).terminal_focus.clone());
+                let of = (weak, &root.terminal_controller);
+                let panel = cx.new(|cx| {
+                    let panel = Panel::new(
+                        of,
+                        TERMINAL_TEST.id().into(),
+                        Some(TERMINAL_TEST.api()),
+                        None,
+                        focus,
+                        cx,
+                    );
+                    open_as_t1(&panel, cx);
                     panel
                 });
-                root.terminal = Some(panel.clone());
+                root.dock.update(cx, |dock, _| dock.terminal = Some(panel.clone()));
                 panel
             });
             let (terminal, _counting) = notified(&panel, cx);
@@ -1605,13 +1539,23 @@ mod tests {
 
             let output = hub_event(json!({"type": "terminal.output", "terminal": "t1", "data": "$ ls"}));
             root.update(cx, |root, cx| root.ws_event(output, cx));
-            let screen = panel.read(cx).terminal.screen().contents();
+            let screen = panel.read(cx).shown(cx);
             assert_eq!(screen.trim_end(), "$ ls");
             assert_eq!(terminal.get(), 1);
             assert_eq!(conversation.get(), 0);
             assert_eq!(window_state.get(), 0, "the window's state is not looked over");
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    fn open_as_t1(panel: &Panel, cx: &mut App) {
+        (panel.own).change(cx, |terminal| terminal.status = Status::Open("t1".into()));
+    }
+
+    /// The terminal beside the conversation.
+    fn beside<'a>(root: &Root, cx: &'a App) -> &'a Terminal {
+        let panel = root.dock.read(cx).terminal.as_ref().expect("a terminal is open");
+        panel.read(cx).own.get(cx).expect("on the screen")
     }
 
     fn output(data: &str) -> HubToClient {
@@ -1644,9 +1588,10 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         root.update_in(cx, |root, window, cx| {
             root.open_terminal(TERMINAL_TEST, window, cx);
-            root.terminal.as_ref().unwrap().update(cx, |panel, _| {
+            let panel = root.dock.read(cx).terminal.clone().unwrap();
+            panel.update(cx, |panel, cx| {
                 panel.awaiting_snapshot = true;
-                panel.terminal.status = Status::Open("t1".into());
+                open_as_t1(panel, cx);
             });
         });
         cx.run_until_parked();
@@ -1657,10 +1602,7 @@ mod tests {
 
     /// The terminal drawn again, for what it draws to be read.
     fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext) {
-        root.update(cx, |root, cx| {
-            cx.notify();
-            root.parts.terminal.update(cx, |_, cx| cx.notify());
-        });
+        root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
@@ -1689,7 +1631,7 @@ mod tests {
             (f32::from(host.size.height).trunc() / f32::from(cell.height)).floor() as u16,
         );
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.terminal.as_ref().unwrap().read(cx).terminal.size(), fitted);
+            assert_eq!(beside(root, cx).size(), fitted);
         });
     }
 
@@ -1697,9 +1639,7 @@ mod tests {
     #[cfg(feature = "canary")]
     fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
         root.read_with(cx, |root, cx| {
-            let panel = root.terminal.as_ref().unwrap().read(cx);
-            let screen = panel.terminal.screen();
-            super::screen_spans(screen, Bounds::default(), size(px(8.), px(16.)))
+            super::screen_spans(beside(root, cx).screen(), Bounds::default(), size(px(8.), px(16.)))
                 .into_iter()
                 .map(|span| (span.text.to_string(), span.style.fg, span.style.bg))
                 .collect()
@@ -1787,7 +1727,9 @@ mod tests {
     fn the_cursor_blinks_while_the_terminal_has_the_focus(app: &mut TestAppContext) {
         let (root, cx) = terminal_window(app, "$ ");
         let on = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, cx| root.terminal.as_ref().unwrap().read(cx).cursor_on)
+            root.read_with(cx, |root, cx| {
+                root.dock.read(cx).terminal.as_ref().unwrap().read(cx).cursor_on
+            })
         };
         let wait = |cx: &mut VisualTestContext, time| {
             cx.executor().advance_clock(time);
@@ -1817,9 +1759,15 @@ mod tests {
     /// device used by touch up for it then.
     fn typed_in(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
         cx.update(|window, cx| {
-            let panel = root.read(cx).terminal.clone().expect("a terminal is open");
+            let panel = root
+                .read(cx)
+                .dock
+                .read(cx)
+                .terminal
+                .clone()
+                .expect("a terminal is open");
             let takes = panel.update(cx, |panel, cx| panel.accepts_text_input(window, cx));
-            (root.read(cx).terminal_focused(window), takes)
+            (root.read(cx).terminal_focused(window, cx), takes)
         })
     }
 
@@ -1849,7 +1797,9 @@ mod tests {
             cx.update(|window, cx| window.focus(&to, cx));
             drawn(&root, cx);
         };
-        let [message, terminal] = root.read_with(cx, |root, cx| [root.focus(INPUT, cx), root.terminal_focus.clone()]);
+        let [message, terminal] = root.read_with(cx, |root, cx| {
+            [root.focus(INPUT, cx), root.dock.read(cx).terminal_focus.clone()]
+        });
         focus(message, cx);
         focus(terminal, cx);
         assert_eq!(typed_in(&root, cx), (true, false), "the focus came back");
@@ -1872,10 +1822,7 @@ mod tests {
                     ..Default::default()
                 });
             }
-            let back = root.read_with(cx, |root, cx| {
-                let panel = root.terminal.as_ref().unwrap().read(cx);
-                panel.terminal.screen().scrollback()
-            });
+            let back = root.read_with(cx, |root, cx| beside(root, cx).screen().scrollback());
             assert_eq!(back, if touch { 6 } else { 0 }, "used by touch: {touch}");
         }
     }
@@ -1928,8 +1875,7 @@ mod tests {
             Some("second")
         );
         root.read_with(cx, |root, cx| {
-            let terminal = &root.terminal.as_ref().unwrap().read(cx).terminal;
-            assert_eq!(terminal.selected_cols(1), Some(0..6));
+            assert_eq!(beside(root, cx).selected_cols(1), Some(0..6));
         });
     }
 
@@ -1971,7 +1917,7 @@ mod tests {
         };
         let scrolled = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
-                let terminal = &root.terminal.as_ref().unwrap().read(cx).terminal;
+                let terminal = beside(root, cx);
                 let screen = terminal.screen();
                 let rows = screen.size().0.get();
                 assert!(
@@ -2110,20 +2056,22 @@ mod tests {
 
     /// What `typing` in the terminal sends to the shell: kept while the terminal opens, and sent as it does.
     fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, typing: impl FnOnce(&mut VisualTestContext)) -> String {
-        let panel = root.read_with(cx, |root, _| root.terminal.clone().unwrap());
-        panel.update(cx, |panel, _| {
-            (panel.terminal).open("r1".into(), "p".into(), "m1".into(), "s1".into());
+        let panel = root.read_with(cx, |root, cx| root.dock.read(cx).terminal.clone().unwrap());
+        panel.update(cx, |panel, cx| {
+            let asks = |terminal: &mut Terminal| terminal.open("r1".into(), "p".into(), "m1".into(), "s1".into());
+            panel.own.change(cx, asks);
         });
         typing(cx);
-        let messages = panel.update(cx, |panel, _| {
-            (panel.terminal).receive(HubToClient::TerminalOpened {
-                request_id: "r1".into(),
-                machine: "m1".into(),
-                terminal: Some("t1".into()),
-                error: None,
-            })
+        let opened = HubToClient::TerminalOpened {
+            request_id: "r1".into(),
+            machine: "m1".into(),
+            terminal: Some("t1".into()),
+            error: None,
+        };
+        let messages = panel.update(cx, |panel, cx| {
+            panel.own.change(cx, |terminal| terminal.receive(opened))
         });
-        let typed = messages.into_iter().filter_map(|message| match message {
+        let typed = messages.into_iter().flatten().filter_map(|message| match message {
             ClientToHub::TerminalInput { data, .. } => Some(data),
             _ => None,
         });
@@ -2159,7 +2107,7 @@ mod tests {
                 prefer_character_input: false,
             });
         };
-        let panel = root.read_with(cx, |root, _| root.terminal.clone().unwrap());
+        let panel = root.read_with(cx, |root, cx| root.dock.read(cx).terminal.clone().unwrap());
         panel.update_in(cx, |panel, window, cx| {
             panel.replace_and_mark_text_in_range(None, "に", None, window, cx);
         });

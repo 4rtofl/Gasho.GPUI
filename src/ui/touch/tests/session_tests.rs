@@ -339,12 +339,13 @@ fn what_to_clone_is_typed_over_the_keyboard_in_the_dialog_that_starts_a_session(
                     unreachable!("the tests' window is connected")
                 };
                 live.machines.list = serde_json::from_value(machine).expect("a machine");
-                live.launcher = Some(Launcher {
+                let launcher = Launcher {
                     folder: ("m1".into(), Some("/r1".into())),
                     tool: Some(Tool::Clone),
                     ..Launcher::new("m1", LaunchPlacement::Modal)
-                });
-                let field = root.inputs[index].clone();
+                };
+                live.open_launcher(launcher, "", cx);
+                let field = root.field(index, cx).clone();
                 field.update(cx, |field, _| field.set_touched(true));
                 window.focus(&field.focus_handle(cx), cx);
             })

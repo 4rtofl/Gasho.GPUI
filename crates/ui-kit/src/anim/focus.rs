@@ -5,7 +5,7 @@
 //! What changes as something lights, as gasho-web's `transition-colors` changes it when a field's focus changes the
 //! classes it has.
 
-use gasho_gpui::motion::Tween;
+use gasho_gpui_primitives::motion::Tween;
 use gpui::{
     AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window, prelude::*,
 };
@@ -16,7 +16,7 @@ use super::Course;
 type Draw = Box<dyn FnOnce(bool, f32) -> AnyElement>;
 
 /// What is drawn as it is lit ([`lit_along`]).
-pub(in crate::ui) struct FocusAlong {
+pub struct FocusAlong {
     id: ElementId,
     lit: bool,
     tween: Tween,
@@ -25,7 +25,7 @@ pub(in crate::ui) struct FocusAlong {
 
 /// What `draw` draws, given whether it is `lit` and how far its colors have gone from those without it (0) to those
 /// with it (1), over `tween`. It keeps where they are under `id`.
-pub(in crate::ui) fn lit_along(
+pub fn lit_along(
     id: impl Into<ElementId>,
     lit: bool,
     tween: Tween,

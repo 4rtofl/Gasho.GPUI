@@ -10,8 +10,8 @@ use gasho_gpui::devices_cards::{CardNote, Mark, Summary};
 use gasho_gpui::state::{CommandResult, SenjuInfo};
 use gpui::{AnyElement, Context, Div, Entity, InteractiveElement, SharedString, Window};
 
+use super::super::devices::UpdateAsk;
 use super::super::devices::cards::CardItem;
-use super::super::devices::{Devices, UpdateAsk};
 use super::super::{Live, Root};
 
 /// Nothing is asked of several at once: there is none of it.
@@ -61,14 +61,14 @@ pub(in crate::ui) fn update_together_holds_app(_: &mut Root) -> bool {
     false
 }
 
-pub(in crate::ui) fn update_together_failure(_: &Devices, _machine: Option<&str>) -> Option<String> {
+pub(in crate::ui) fn update_together_failure(_: &Together, _machine: Option<&str>) -> Option<String> {
     None
 }
 
 /// The sentence at the top and the number of 「すべて更新（N）」 are of the Gasho server and the working servers.
 pub(in crate::ui) fn update_together_summary(
     _: &Live,
-    _: &Devices,
+    _: &Together,
     summary: Summary,
     count: usize,
     _manual: bool,
@@ -89,7 +89,7 @@ pub(in crate::ui) fn senju_update_mark(_: &Live, _: &SenjuInfo) -> Option<Mark> 
     None
 }
 
-pub(in crate::ui) fn senju_update_notes(_: &Live, _: &Devices, _: &SenjuInfo) -> Vec<CardNote> {
+pub(in crate::ui) fn senju_update_notes(_: &Live, _: &Together, _: &SenjuInfo) -> Vec<CardNote> {
     vec![]
 }
 
@@ -100,6 +100,10 @@ pub(in crate::ui) fn update_lock_line(_back: bool) -> Option<String> {
 
 pub(in crate::ui) fn together_ask(_: &Live, ask: &TogetherAsk, _: &Context<Root>) -> (String, Div, SharedString) {
     match *ask {}
+}
+
+pub(in crate::ui) fn update_lock_shown(_: &Root) -> bool {
+    false
 }
 
 pub(in crate::ui) fn update_lock_focused(_: &Root, _: &Window) -> bool {
@@ -156,7 +160,7 @@ mod tests {
                 assert!(!senju_update_out(live), "no badge for a Senju alone");
                 assert!(senju_update_items(live, "d1", false).is_empty());
                 assert_eq!(senju_update_mark(live, &senju), None);
-                assert!(senju_update_notes(live, &root.devices, &senju).is_empty());
+                assert!(senju_update_notes(live, &root.together, &senju).is_empty());
                 let summary = Summary {
                     mark: SummaryMark::Latest,
                     title: "すべて最新です".into(),
@@ -165,7 +169,7 @@ mod tests {
                     update: false,
                     check: true,
                 };
-                let (said, count) = update_together_summary(live, &root.devices, summary.clone(), 0, false);
+                let (said, count) = update_together_summary(live, &root.together, summary.clone(), 0, false);
                 assert_eq!((said, count), (summary, 0));
                 assert_eq!(update_lock_line(false), None);
                 assert!(update_lock_panel(root, cx).is_none());

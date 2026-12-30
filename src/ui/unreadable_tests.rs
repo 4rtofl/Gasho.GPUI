@@ -56,7 +56,7 @@ fn window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTes
 
 fn take(root: &Entity<Root>, cx: &mut VisualTestContext, events: Vec<ws::Event>) {
     root.update(cx, |root, cx| {
-        root.ws_events(events, cx);
+        root.ws_events_for_test(events, cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -213,7 +213,7 @@ fn what_cannot_be_read_is_logged_once_on_each_connection_without_what_it_holds()
         let app = &mut TestAppContext::single();
         let root = app.new(|cx| root_for_test("m1", "s1", cx));
         for _ in 0..2 {
-            root.update(app, |root, cx| root.ws_events(told(&messages), cx));
+            root.update(app, |root, cx| root.ws_events_for_test(told(&messages), cx));
         }
         return;
     }

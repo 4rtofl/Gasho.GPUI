@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -29,6 +30,7 @@ use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
+use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
@@ -170,21 +172,21 @@ pub(in crate::ui) fn register_repos(root: &mut Root, _: &mut Window, cx: &mut Co
     root.show_add_repo(cx);
 }
 
-pub(in crate::ui) fn sidebar_panel_open(state: &SidebarState) -> bool {
+pub(in crate::ui) fn sidebar_panel_open(state: &SidebarView) -> bool {
     state.add_repo.is_open()
 }
 
-pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
+pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarView) {
     state.add_repo.close();
 }
 
 /// The panel that opened in the place of what was opened from `opener` gives the keys back there: whether it is open.
-pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarState, opener: &FocusHandle) -> bool {
+pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarView, opener: &FocusHandle) -> bool {
     state.add_repo.opened_from(opener)
 }
 
 /// The field a trial feature's panel in the sidebar has.
-pub(in crate::ui) fn sidebar_field(state: &SidebarState) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn sidebar_field(state: &SidebarView) -> Option<&Entity<TextInput>> {
     state.add_repo.field()
 }
 
@@ -195,12 +197,12 @@ pub(in crate::ui) fn no_repos(live: &Live, collapsed: bool, cx: &Context<Root>) 
 
 /// `body`, a part of the list of the repository in the folder `folder` of `machine`: lit from `top` down while that is
 /// the one registered last.
-pub(in crate::ui) fn lit_repo(state: &SidebarState, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
+pub(in crate::ui) fn lit_repo(state: &SidebarView, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
     add_repo::lit(state, machine, folder, top, body)
 }
 
 /// Last in the list, which scrolls in `scroll`: scrolls it to the repository lit.
-pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
+pub(in crate::ui) fn lit_repo_in_view(state: &SidebarView, scroll: &ScrollHandle) -> Option<AnyElement> {
     add_repo::lit_in_view(state, scroll)
 }
 
@@ -222,8 +224,8 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
 
 /// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
 /// that follow)…
-pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
-    encoding::asked(root)
+pub(in crate::ui) fn file_encoding(root: &Root, cx: &App) -> Option<String> {
+    encoding::asked(root, cx)
 }
 
 /// …whether the open session's working server takes one…
@@ -232,13 +234,13 @@ pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
 }
 
 /// …the one an image of a reply is asked for in…
-pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
-    encoding::of_reply_file(live)
+pub(in crate::ui) fn reply_file_encoding(root: &Root, key: &FileKey, cx: &App) -> Option<String> {
+    encoding::of_reply_file(root, key, cx)
 }
 
 /// …whether the file is read again, as its working server comes back, only once it says it takes one…
-pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
-    encoding::awaited(root)
+pub(in crate::ui) fn file_encodings_awaited(root: &Root, cx: &App) -> bool {
+    encoding::awaited(root, cx)
 }
 
 /// …which it now says…
@@ -319,11 +321,6 @@ pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeM
     themes::in_use(root.picked_theme, plugins).values()
 }
 
-/// Whether a theme's `values` are a light one's: Light's.
-pub(in crate::ui) fn is_light(values: &BTreeMap<String, String>) -> bool {
-    values.get("color-scheme").is_some_and(|scheme| scheme == "light")
-}
-
 /// The card to pick it in 設定 › 表示, which is found by these words too.
 pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
     Some(themes::card(page, cx))
@@ -371,8 +368,8 @@ pub(in crate::ui) fn island_words() -> String {
     island::words()
 }
 
-pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
-    language::field(root)
+pub(in crate::ui) fn language_field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
+    language::field(root, cx)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
@@ -383,11 +380,12 @@ pub(in crate::ui) fn item_tiles(
     look: &SidebarLook,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    (root.sidebar.item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
+    (root.sidebar_view.read(cx).item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
 }
 
-pub(in crate::ui) fn shows_item_tiles(sidebar: &SidebarState) -> bool {
-    sidebar.item_tiles && (sidebar.narrow || !sidebar.collapsed)
+pub(in crate::ui) fn shows_item_tiles(root: &Root, cx: &App) -> bool {
+    let place = &root.sidebar;
+    root.sidebar_view.read(cx).item_tiles && (place.narrow || !place.collapsed)
 }
 
 /// …which the keys come to: the focus of each on screen, in their order…
@@ -409,7 +407,7 @@ pub(in crate::ui) fn tab_item_tiles(root: &Root, back: bool, window: &mut Window
 /// gasho-hub's: each card says where.
 pub(in crate::ui) const ITEM_LOOK: bool = true;
 
-pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
+pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
 }
 
@@ -464,18 +462,13 @@ pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<
     settings.orchestration.fields()
 }
 
-/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
-/// window is about to be drawn.
+/// …and a candidate of a role dragged there, once the window is left, and at Esc (whether one was dragged).
 pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
     root.release_candidate(cx);
 }
 
 pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
     root.cancel_candidate_drag(cx)
-}
-
-pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
-    root.candidates_sorting_frame(window, cx);
 }
 
 /// At the top of the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who
@@ -546,8 +539,8 @@ pub(in crate::ui) fn tab_settings_modal(
     root.tab_settings_modal(back, window, cx)
 }
 
-pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    modal::render(root, live, cx)
+pub(in crate::ui) fn settings_modal(root: &Root, page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, page, cx)
 }
 
 /// Among them, what the agents' new sessions start with is in one category…

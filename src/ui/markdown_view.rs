@@ -16,6 +16,7 @@ use std::time::Duration;
 use gasho_gpui::github_refs::{self, Paragraph, Reading};
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
@@ -38,7 +39,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -165,9 +166,9 @@ pub(super) fn reply_picture(detail: &Detail, src: &str, online: bool) -> Option<
     }
     let (image, unread) = match detail.media.get(at.key()) {
         None => (None, true),
-        Some(MediaEntry::Loading(_)) => (None, false),
-        Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+        Some(Media::Reading(_)) => (None, false),
+        Some(Media::Done(Outcome::Loaded(image))) => (Some(image.clone()), false),
+        Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => return None,
     };
     Some(Picture { image, folder, unread })
 }

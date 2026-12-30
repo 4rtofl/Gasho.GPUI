@@ -28,7 +28,7 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 
 新しい `.ftl` を作ったときは、`crates/core/src/i18n.rs` の `language!` にも足します。
 
-どのファイルでも、`src/`・`crates/core/src/`・`crates/primitives/src/` に日本語を直接書くと検査が落ちます。利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけは、`not_shown!( … )`（`crates/core/src/i18n.rs`）に入れます。
+どのファイルでも、`src/`・`crates/core/src/`・`crates/primitives/src/`・`crates/ui-kit/src/` に日本語を直接書くと検査が落ちます。利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけは、`not_shown!( … )`（`crates/core/src/i18n.rs`）に入れます。
 
 よく使う書き方は、`crates/core/src/i18n.rs` にあります。
 

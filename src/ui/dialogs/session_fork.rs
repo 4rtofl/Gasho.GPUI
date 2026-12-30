@@ -289,7 +289,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some((m, session)) = live.machines.session(machine, session_id) else {
@@ -298,7 +298,9 @@ impl Root {
         let name = fork_name(&gasho_gpui::dashboard::session_label(session));
         let dialog = SessionFork::new(m, session);
         self.set_value(FORK_NAME, &name, cx);
-        self.inputs[FORK_NAME].update(cx, |field, cx| field.select_all(cx));
+        self.field(FORK_NAME, cx)
+            .clone()
+            .update(cx, |field, cx| field.select_all(cx));
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::SessionFork(dialog), cx);
         self.dialog_opener = opener;
@@ -306,11 +308,10 @@ impl Root {
     }
 
     fn pick_fork_account(&mut self, account: &str, cx: &mut Context<Self>) {
-        if let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::SessionFork(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
         {
             d.account = Some(account.to_owned());
-            cx.notify();
         }
     }
 
@@ -319,7 +320,8 @@ impl Root {
             return;
         }
         let name = self.value(FORK_NAME, cx);
-        let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) else {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::SessionFork(d)) = &mut overlay.dialog else {
             return;
         };
         if d.busy.is_some() || d.notice.is_some() {
@@ -327,10 +329,10 @@ impl Root {
         }
         if let Some(problem) = name_problem(&name) {
             d.error = Some(problem.into());
-            cx.notify();
             return;
         }
         let (machine, session_id, account) = (d.machine.clone(), d.session_id.clone(), d.account_field());
+        drop(overlay);
         let sent = self.send_command(|request_id| ClientToHub::SessionFork {
             request_id,
             machine,
@@ -338,7 +340,7 @@ impl Root {
             name: Some(name.trim().to_owned()),
             account,
         });
-        if let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::SessionFork(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -353,7 +355,7 @@ impl Root {
     /// The fork that started opens; the dialog closes unless it has something to tell.
     pub(super) fn forked(&mut self, machine: &str, opened: Option<String>, close: bool, cx: &mut Context<Self>) {
         if close && let Some(live) = self.live_mut() {
-            live.dialog = None;
+            live.drop_dialog(cx);
         }
         if let Some(session_id) = opened {
             self.open_session(machine, &session_id, cx);

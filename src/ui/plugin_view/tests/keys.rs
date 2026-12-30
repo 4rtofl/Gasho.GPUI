@@ -48,7 +48,7 @@ fn pressed(
 /// The text of the message box, which is emptied.
 fn message(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| {
+        root.message_box(cx).update(cx, |input, cx| {
             let text = input.text().to_owned();
             input.set_text("", cx);
             text
@@ -84,7 +84,7 @@ fn the_keys_press_buttons_once_the_message_box_is_left(app: &mut TestAppContext)
         root.update(cx, |root, cx| {
             window.focus(&root.focus(INPUT, cx), cx);
             // The tests' root is not told of what is typed, as `Root::new`'s is.
-            let input = root.inputs[INPUT].clone();
+            let input = root.message_box(cx);
             cx.subscribe_in(&input, window, |root, _, event, window, cx| {
                 root.input_event(INPUT, event, window, cx)
             })

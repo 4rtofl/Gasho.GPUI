@@ -9,21 +9,21 @@
 
 use crate::ui::theme::{HIGHLIGHT, RED_400, alpha, rgb};
 use std::collections::HashSet;
+use std::ops::Index;
 use std::time::Duration;
 
 use gasho_gpui::api_account::{self, ApiForm};
 use gasho_gpui::i18n;
 use gasho_gpui::state::{AccountLogin, AgentAccount, ApiKey, ClientToHub, CommandResult, MachineInfo};
-use gpui::{App, ClipboardItem, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{App, ClipboardItem, Context, Entity, Focusable, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::accounts::unified::{Provider, provider_mark};
 use super::super::accounts::{account_name, primary_button, small_button, spaced};
 use super::super::anim::{self, HoverColors, HoverColorsExt, Slots};
 use super::super::icons::icon;
-use super::super::input::{Placeholder, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
-use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
 use super::{Control, Dialog, DialogFocus, Root, Screen, Stop, lost, pressable_button, primary, secondary};
 
 /// How long the answers are waited for (gasho-web's `LOGIN_START_WAIT_MS`, `LOGIN_CODE_WAIT_MS`, `ACCOUNT_WAIT_MS`).
@@ -32,6 +32,98 @@ const CODE_WAIT: Duration = Duration::from_secs(45);
 const API_WAIT: Duration = Duration::from_secs(30);
 /// How long the account logged in is waited for once the login has ended, to name it.
 const NAMED_WAIT: Duration = Duration::from_secs(3);
+
+/// A field of the dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddField {
+    /// The code a login shows, pasted here.
+    Code,
+    /// An API connection's name, URL, model, context and key.
+    Name,
+    Url,
+    Model,
+    Tokens,
+    Key,
+}
+
+impl AddField {
+    pub(in crate::ui) const ALL: [Self; 6] = [Self::Code, Self::Name, Self::Url, Self::Model, Self::Tokens, Self::Key];
+    /// An API connection's form, in the order Tab goes through it.
+    const API: [Self; 5] = [Self::Name, Self::Url, Self::Model, Self::Tokens, Self::Key];
+}
+
+/// The fields of the dialog, by [`AddField`]: the accounts' ([`super::super::accounts::AccountsView`]), which the dialog
+/// open has.
+#[derive(Clone)]
+pub struct AddFields {
+    code: Entity<TextInput>,
+    name: Entity<TextInput>,
+    url: Entity<TextInput>,
+    model: Entity<TextInput>,
+    tokens: Entity<TextInput>,
+    key: Entity<TextInput>,
+}
+
+impl Index<AddField> for AddFields {
+    type Output = Entity<TextInput>;
+
+    fn index(&self, field: AddField) -> &Entity<TextInput> {
+        match field {
+            AddField::Code => &self.code,
+            AddField::Name => &self.name,
+            AddField::Url => &self.url,
+            AddField::Model => &self.model,
+            AddField::Tokens => &self.tokens,
+            AddField::Key => &self.key,
+        }
+    }
+}
+
+impl AddFields {
+    pub(in crate::ui) fn new(cx: &mut App) -> Self {
+        Self {
+            code: cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-login-code"), cx).small_code()),
+            name: cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("app-api-name"), cx)
+                    .form()
+                    .max_len(api_account::MAX_NAME)
+            }),
+            url: cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("accounts-api-url"), cx)
+                    .form()
+                    .mono()
+            }),
+            model: cx.new(|cx| {
+                TextInput::new(false, "", "qwen3-coder-480b", cx)
+                    .form()
+                    .mono()
+                    .max_len(api_account::MAX_MODEL)
+            }),
+            tokens: cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
+            key: cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
+        }
+    }
+
+    pub(in crate::ui) fn iter(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        AddField::ALL.into_iter().map(|field| &self[field])
+    }
+
+    fn text(&self, field: AddField, cx: &App) -> String {
+        self[field].read(cx).text().trim().to_owned()
+    }
+
+    fn set_text(&self, field: AddField, text: &str, cx: &mut App) {
+        self[field].update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.
+    fn api_ready(&self, cx: &App) -> bool {
+        [&self.name, &self.url, &self.model, &self.key]
+            .into_iter()
+            .map(|field| field.read(cx))
+            .all(|field| !field.text().trim().is_empty() && !field.is_composing())
+    }
+}
 
 /// What was added, as the dialog says it at its end.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,19 +276,19 @@ impl AccountAdd {
     }
 
     /// The fields it shows, in the order Tab goes through them.
-    pub(super) fn fields(&self) -> &'static [usize] {
+    fn fields(&self) -> &'static [AddField] {
         match (&self.added, self.api()) {
             (Some(_), _) => &[],
-            (None, true) => &[API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY],
-            (None, false) if self.login().is_some_and(|l| l.needs_code) => &[ACCOUNT_CODE],
+            (None, true) => &AddField::API,
+            (None, false) if self.login().is_some_and(|l| l.needs_code) => &[AddField::Code],
             (None, false) => &[],
         }
     }
 
     /// Whether something is written in the API connection's form, which opens empty and is not added yet.
     #[cfg(not(target_family = "wasm"))]
-    pub(in crate::ui) fn form_written(&self, inputs: &[Entity<TextInput>], cx: &App) -> bool {
-        self.api() && (self.fields().iter()).any(|&field| !inputs[field].read(cx).text().trim().is_empty())
+    pub(in crate::ui) fn form_written(&self, inputs: &AddFields, cx: &App) -> bool {
+        self.api() && (self.fields().iter()).any(|&field| !inputs.text(field, cx).is_empty())
     }
 
     /// Whether 「送る」 sends the code written in `field`.
@@ -209,12 +301,12 @@ impl AccountAdd {
     }
 
     /// Whether 「登録する」 sends the form.
-    fn can_add(&self, online: bool, inputs: &[Entity<TextInput>], cx: &App) -> bool {
-        api_ready(inputs, cx) && !self.busy() && online
+    fn can_add(&self, online: bool, inputs: &AddFields, cx: &App) -> bool {
+        inputs.api_ready(cx) && !self.busy() && online
     }
 
     /// What Tab goes through, in the order it shows, each with whether it can be used now.
-    pub(super) fn stops(&self, online: bool, inputs: &[Entity<TextInput>], cx: &App) -> Vec<(Stop, bool)> {
+    pub(super) fn stops(&self, online: bool, inputs: &AddFields, cx: &App) -> Vec<(Stop, bool)> {
         let control = |c: Control, usable: bool| (Stop::Control(c), usable);
         let free = !self.busy();
         let mut stops = vec![control(Control::Close, free)];
@@ -222,7 +314,7 @@ impl AccountAdd {
             stops.push(control(Control::Confirm, true));
             return stops;
         }
-        let fields = self.fields().iter().map(|&field| (Stop::Field(field), true));
+        let fields = self.fields().iter().map(|&field| (Stop::AccountAdd(field), true));
         if self.api() {
             stops.extend(fields);
             stops.push(control(Control::AccountKeyShown, true));
@@ -247,7 +339,7 @@ impl AccountAdd {
             }
             _ => {
                 stops.extend(fields);
-                let can_send = self.can_send(online, inputs[ACCOUNT_CODE].read(cx));
+                let can_send = self.can_send(online, inputs.code.read(cx));
                 stops.push(control(Control::AccountSend, can_send));
             }
         }
@@ -317,7 +409,7 @@ pub(in crate::ui) fn opens(login: &AccountLogin) -> bool {
 /// The dialog: its kind's mark and title, where it is saved, then what was added, the API form or the login's steps.
 pub(super) fn render(
     d: &AccountAdd,
-    inputs: &[Entity<TextInput>],
+    inputs: &AddFields,
     online: bool,
     focus: &DialogFocus,
     layer: &Slots,
@@ -378,7 +470,7 @@ pub(super) fn render(
     } else if d.api() {
         render_api(d, inputs, online, focus, cx).into_any_element()
     } else {
-        render_login(d, &inputs[ACCOUNT_CODE], online, focus, layer, cx).into_any_element()
+        render_login(d, &inputs.code, online, focus, layer, cx).into_any_element()
     };
     div().flex().flex_col().child(header).child(div().mt_5().child(body))
 }
@@ -691,28 +783,8 @@ fn field(label: impl Into<SharedString>, hint: Option<SharedString>, input: impl
         })
 }
 
-/// The field of the API's URL.
-pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
-    TextInput::new(false, "", Placeholder::Text("accounts-api-url"), cx)
-        .form()
-        .mono()
-}
-
-/// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.
-pub(super) fn api_ready(inputs: &[Entity<TextInput>], cx: &gpui::App) -> bool {
-    [API_NAME, API_URL, API_MODEL, API_KEY]
-        .iter()
-        .all(|&i| !inputs[i].read(cx).text().trim().is_empty() && !inputs[i].read(cx).is_composing())
-}
-
 /// An API connection's form (gasho-web's `ApiForm`).
-fn render_api(
-    d: &AccountAdd,
-    inputs: &[Entity<TextInput>],
-    online: bool,
-    focus: &DialogFocus,
-    cx: &Context<Root>,
-) -> gpui::Div {
+fn render_api(d: &AccountAdd, inputs: &AddFields, online: bool, focus: &DialogFocus, cx: &Context<Root>) -> gpui::Div {
     let busy = d.busy();
     let ready = d.can_add(online, inputs, cx);
     let shown = d.key_shown;
@@ -747,8 +819,8 @@ fn render_api(
         .flex()
         .flex_col()
         .gap_3()
-        .child(field(i18n::text("common-name"), None, inputs[API_NAME].clone()))
-        .child(field("URL", None, inputs[API_URL].clone()))
+        .child(field(i18n::text("common-name"), None, inputs.name.clone()))
+        .child(field("URL", None, inputs.url.clone()))
         .child(
             div()
                 .flex()
@@ -756,18 +828,18 @@ fn render_api(
                 .child(div().flex_1().min_w_0().child(field(
                     i18n::text("accounts-api-model"),
                     None,
-                    inputs[API_MODEL].clone(),
+                    inputs.model.clone(),
                 )))
                 .child(div().w(px(128.)).flex_none().child(field(
                     i18n::text("accounts-api-context"),
                     None,
-                    inputs[API_TOKENS].clone(),
+                    inputs.tokens.clone(),
                 ))),
         )
         .child(field(
             i18n::text("accounts-api-key"),
             Some(i18n::text("accounts-api-key-note").into()),
-            div().relative().child(inputs[API_KEY].clone()).child(eye),
+            div().relative().child(inputs.key.clone()).child(eye),
         ))
         .when_some(d.api_error.clone(), |b, error| {
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(error))
@@ -810,7 +882,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some(m) = live.machines.list.iter().find(|m| m.id == machine) else {
@@ -818,15 +890,17 @@ impl Root {
         };
         let dialog = AccountAdd::new(m, provider);
         let takes_up = dialog.told.is_some();
-        for field in [ACCOUNT_CODE, API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY] {
-            self.set_value(field, "", cx);
+        let fields = self.accounts.read(cx).add.clone();
+        for field in AddField::ALL {
+            fields.set_text(field, "", cx);
         }
-        self.inputs[API_KEY].update(cx, |field, cx| field.set_masked(true, cx));
+        fields.key.update(cx, |field, cx| field.set_masked(true, cx));
+        let name = fields.name.focus_handle(cx);
         let opener = self.dialog_opener_now(window, cx);
-        self.open_dialog(Dialog::AccountAdd(Box::new(dialog)), cx);
+        self.open_dialog(Dialog::AccountAdd(Box::new(dialog), fields), cx);
         self.dialog_opener = opener;
         if provider == Provider::Api {
-            window.focus(&self.focus(API_NAME, cx), cx);
+            window.focus(&name, cx);
             return;
         }
         window.focus(&self.focus, cx);
@@ -835,10 +909,68 @@ impl Root {
         }
     }
 
-    fn account_add_mut(&mut self) -> Option<&mut AccountAdd> {
-        match self.live_mut().and_then(|l| l.dialog.as_mut()) {
-            Some(Dialog::AccountAdd(d)) => Some(d),
+    fn account_add<'a>(&self, cx: &'a App) -> Option<&'a AccountAdd> {
+        match &self.overlay.read(cx).dialog {
+            Some(Dialog::AccountAdd(d, _)) => Some(d),
             _ => None,
+        }
+    }
+
+    fn change_account_add<T>(&self, cx: &mut App, change: impl FnOnce(&mut AccountAdd) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::AccountAdd(d, _)) => Some(change(d)),
+            _ => None,
+        }
+    }
+
+    /// The fields the dialog shows, while nothing is open over it.
+    pub(in crate::ui) fn account_add_fields<'a>(
+        &self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Entity<TextInput>> + use<'a> {
+        let open = match &self.screen {
+            Screen::Connected(live) if !self.palette_open(cx) => match live.dialog(cx) {
+                Some(Dialog::AccountAdd(d, fields)) => Some((d.fields(), fields)),
+                _ => None,
+            },
+            _ => None,
+        };
+        open.into_iter()
+            .flat_map(|(shown, fields)| shown.iter().map(|&field| &fields[field]))
+    }
+
+    /// What a field of the dialog says, as [`Root::input_event`] takes it from the window's own fields.
+    pub(in crate::ui) fn account_add_event(
+        &mut self,
+        field: AddField,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = &self.accounts.read(cx).add[field];
+        if !self.account_add_fields(cx).any(|shown| shown == input) {
+            return;
+        }
+        match (event, field) {
+            (InputEvent::Submit, AddField::Code) => self.send_account_code(cx),
+            (InputEvent::Submit, _) => self.send_api_account(cx),
+            // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
+            (InputEvent::Edited, AddField::Code) => self.account_add_opened(cx),
+            // The context takes digits alone (`replace(/\D/g, "")`).
+            (InputEvent::Edited, AddField::Tokens) => {
+                let input = input.clone();
+                let text = input.read(cx).text();
+                if text.chars().any(|c| !c.is_ascii_digit()) {
+                    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+                    input.update(cx, |input, cx| input.set_text(&digits, cx));
+                }
+                cx.notify();
+            }
+            (InputEvent::Edited, _) => cx.notify(),
+            (InputEvent::Tab { back }, _) => {
+                self.tab_dialog(*back, window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -852,9 +984,9 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let sent = self.send_command(message);
-        let Some(d) = self.account_add_mut() else {
+        if self.account_add(cx).is_none() {
             return;
-        };
+        }
         if let Ok(request_id) = &sent {
             let request_id = request_id.clone();
             cx.spawn(async move |this, cx| {
@@ -873,19 +1005,16 @@ impl Root {
             })
             .detach();
         }
-        keep(d, sent.map_err(|e| e.to_string()));
+        self.change_account_add(cx, |d| keep(d, sent.map_err(|e| e.to_string())));
         cx.notify();
     }
 
     pub(in crate::ui) fn start_account_login(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx).filter(|d| d.start_request.is_none() && !d.api()) else {
             return;
         };
-        if d.start_request.is_some() || d.api() {
-            return;
-        }
-        d.start_error = None;
         let (machine, agent) = (d.machine.clone(), d.provider.agent());
+        self.change_account_add(cx, |d| d.start_error = None);
         self.send_for_account_add(
             |request_id| ClientToHub::AccountLoginStart {
                 request_id,
@@ -903,20 +1032,19 @@ impl Root {
 
     /// The page was opened, or its URL copied, or a code typed.
     pub(in crate::ui) fn account_add_opened(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.account_add_mut()
-            && !d.opened
-        {
-            d.opened = true;
+        if self.account_add(cx).is_some_and(|d| !d.opened) {
+            self.change_account_add(cx, |d| d.opened = true);
             cx.notify();
         }
     }
 
     pub(in crate::ui) fn send_account_code(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[ACCOUNT_CODE], cx) {
+        let fields = &self.accounts.read(cx).add;
+        if fields.code.read(cx).is_composing() {
             return;
         }
-        let code = self.value(ACCOUNT_CODE, cx).trim().to_owned();
-        let Some(d) = self.account_add_mut() else {
+        let code = fields.text(AddField::Code, cx);
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         let Some(login) = d.login().map(|l| l.login_id.clone()) else {
@@ -925,8 +1053,8 @@ impl Root {
         if code.is_empty() || d.code_request.is_some() || d.code_ok {
             return;
         }
-        d.code_error = None;
         let machine = d.machine.clone();
+        self.change_account_add(cx, |d| d.code_error = None);
         self.send_for_account_add(
             |request_id| ClientToHub::AccountLoginCode {
                 request_id,
@@ -944,23 +1072,25 @@ impl Root {
     }
 
     pub(in crate::ui) fn toggle_api_key(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(shown) = self.change_account_add(cx, |d| {
+            d.key_shown = !d.key_shown;
+            d.key_shown
+        }) else {
             return;
         };
-        d.key_shown = !d.key_shown;
-        let shown = d.key_shown;
-        self.inputs[API_KEY].update(cx, |field, cx| field.set_masked(!shown, cx));
+        let key = self.accounts.read(cx).add.key.clone();
+        key.update(cx, |field, cx| field.set_masked(!shown, cx));
         cx.notify();
     }
 
     /// 「登録する」: what was typed, checked as gasho-daemon checks it, is sent once; the key is not kept here.
     pub(in crate::ui) fn send_api_account(&mut self, cx: &mut Context<Self>) {
-        if self.composing(&[API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY], cx) || !api_ready(&self.inputs, cx) {
+        let fields = &self.accounts.read(cx).add;
+        if fields.tokens.read(cx).is_composing() || !fields.api_ready(cx) {
             return;
         }
-        let [name, url, model, tokens, key] =
-            [API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY].map(|i| self.value(i, cx));
-        let Some(d) = self.account_add_mut() else {
+        let [name, url, model, tokens, key] = AddField::API.map(|field| fields.text(field, cx));
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         if d.busy() || d.added.is_some() {
@@ -971,13 +1101,13 @@ impl Root {
         let form = match checked {
             Ok(form) => form,
             Err(problem) => {
-                d.api_error = Some(problem);
+                self.change_account_add(cx, |d| d.api_error = Some(problem));
                 cx.notify();
                 return;
             }
         };
-        d.api_error = None;
         let machine = d.machine.clone();
+        self.change_account_add(cx, |d| d.api_error = None);
         let sent = form.clone();
         self.send_for_account_add(
             |request_id| ClientToHub::AccountApiAdd {
@@ -1005,19 +1135,19 @@ impl Root {
         result: &CommandResult,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let Some(Dialog::AccountAdd(d)) = &mut live.dialog else {
+        let answered = self.change_account_add(cx, |d| {
+            d.answered(&live.machines.list, request_id, result).then(|| d.api())
+        });
+        let Some(api) = answered.flatten() else {
             return false;
         };
-        let api = d.api();
-        if !d.answered(&live.machines.list, request_id, result) {
-            return false;
-        }
         // An API connection added: its key goes from the field.
         if api && result.ok {
-            self.set_value(API_KEY, "", cx);
+            let fields = self.accounts.read(cx).add.clone();
+            fields.set_text(AddField::Key, "", cx);
         }
         self.account_add_changed(cx);
         true
@@ -1026,22 +1156,22 @@ impl Root {
     /// After the dialog changed: what was added is said under the working server's rows once; an ended login whose
     /// account is not listed yet is waited for a little.
     pub(in crate::ui) fn account_add_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         if let Some(added) = d.added.clone().filter(|_| !d.reported) {
-            d.reported = true;
             let (machine, agent) = (d.machine.clone(), d.provider.agent());
+            self.change_account_add(cx, |d| d.reported = true);
             self.account_added(&machine, agent, &added.name, cx);
         } else if d.finished() && d.added.is_none() && !d.waiting {
-            d.waiting = true;
+            self.change_account_add(cx, |d| d.waiting = true);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(NAMED_WAIT).await;
                 this.update(cx, |this, cx| {
-                    if let Some(d) = this.account_add_mut() {
+                    this.change_account_add(cx, |d| {
                         d.waited = true;
                         d.settle();
-                    }
+                    });
                     this.account_add_changed(cx);
                     cx.notify();
                 })
@@ -1054,7 +1184,7 @@ impl Root {
 
     /// The dialog closes: a login not done yet is cancelled, and the key goes from its field.
     pub(super) fn account_add_closing(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         let cancel = (!d.finished() && d.added.is_none())
@@ -1068,8 +1198,9 @@ impl Root {
             })
             .ok();
         }
-        self.set_value(API_KEY, "", cx);
-        self.set_value(ACCOUNT_CODE, "", cx);
+        let fields = self.accounts.read(cx).add.clone();
+        fields.set_text(AddField::Key, "", cx);
+        fields.set_text(AddField::Code, "", cx);
     }
 }
 
@@ -1100,7 +1231,7 @@ mod tests {
         };
         d.start_request = Some("r1".into());
         assert!(d.answered(std::slice::from_ref(&m), "r1", &start));
-        assert_eq!(d.fields(), [ACCOUNT_CODE]);
+        assert_eq!(d.fields(), [AddField::Code]);
         assert!(!d.finished());
         d.code_request = Some("r2".into());
         assert!(d.answered(
@@ -1127,7 +1258,7 @@ mod tests {
         let told = server(json!({"codex": {"accounts": [], "login": login(false)}}));
         let mut d = AccountAdd::new(&told, Provider::Codex);
         assert!(d.login().is_some(), "the login under way is taken up");
-        assert_eq!(d.fields(), [] as [usize; 0]);
+        assert_eq!(d.fields(), [] as [AddField; 0]);
         d.sync(&[server(json!({"codex": {"accounts": []}}))]);
         assert!(d.finished());
         assert_eq!(d.added, None);
@@ -1146,7 +1277,7 @@ mod tests {
     fn an_api_connection_added_is_named_as_typed_until_it_is_listed() {
         let m = server(json!({}));
         let mut d = AccountAdd::new(&m, Provider::Api);
-        assert_eq!(d.fields(), [API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY]);
+        assert_eq!(d.fields(), AddField::API);
         let form = api_account::checked("社内", "https://api.example.com", "qwen3", "").unwrap();
         d.api_request = Some(("r1".into(), form));
         assert!(d.busy());

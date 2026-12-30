@@ -135,7 +135,9 @@ fn tab_goes_through_a_list_longer_than_the_panel(app: &mut TestAppContext) {
     tab(&root, cx, false);
     let after = at(&root, cx);
     assert!(!after.starts_with("files:file-tree-entry"), "{after}");
-    root.update(cx, |root, _| root.files.scroll.set_offset(gpui::point(px(0.), px(0.))));
+    root.update(cx, |root, cx| {
+        root.dock.read(cx).files.scroll.set_offset(gpui::point(px(0.), px(0.)))
+    });
     settle(&root, cx);
     tab(&root, cx, true);
     assert_eq!(at(&root, cx), row(&names[59]));

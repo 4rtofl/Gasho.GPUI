@@ -9,7 +9,6 @@ use gasho_gpui::trial::update_together::Stand;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::ui::INPUT;
 use crate::ui::test_hub::ws_hub;
 use crate::ui::tests::connect_for_test;
 
@@ -45,7 +44,8 @@ fn this_app_waits_for_the_rest_and_asks_before_it_opens_again_over_something_wri
         live.machines.server =
             serde_json::from_value(json!({"version": "1.0.0", "update": {"canUpdate": true}})).unwrap();
         live.machines.latest = serde_json::from_value(json!({"hub": "2.0.0"})).unwrap();
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     found(&root, cx, offer(Some(how)));
 

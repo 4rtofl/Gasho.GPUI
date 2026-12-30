@@ -84,7 +84,7 @@ fn run(root: &mut Root, ask: UpdateAsk, cx: &mut Context<Root>) {
 
 fn everything(root: &Root) -> UpdateAsk {
     UpdateAsk::Together(TogetherAsk {
-        targets: all_targets(live(root), &root.devices.together),
+        targets: all_targets(live(root), &root.together),
     })
 }
 
@@ -123,8 +123,8 @@ fn refused() -> CommandResult {
     }
 }
 
-fn dialog_open(root: &Root) -> bool {
-    live(root).dialog.is_some()
+fn dialog_open(root: &Root, cx: &gpui::App) -> bool {
+    live(root).dialog(cx).is_some()
 }
 
 fn progress(step: &str) -> Value {
@@ -146,7 +146,7 @@ fn update_all_sends_every_command_at_once_and_follows_each_to_its_end() {
             offer(root);
             let all = everything(root);
             run(root, all, cx);
-            assert!(!dialog_open(root), "the panel takes the dialog's place");
+            assert!(!dialog_open(root, cx), "the panel takes the dialog's place");
             let (phase, rows) = lock(root);
             assert_eq!(phase, "running");
             assert_eq!(
@@ -220,7 +220,7 @@ fn update_all_sends_every_command_at_once_and_follows_each_to_its_end() {
             // 「閉じる」: mac-studio's card says why by what the working server told, as before.
             root.press_update_lock(Press::Dismiss, cx);
             assert!(root.update_lock_for_test().is_none());
-            assert_eq!(update_together_failure(&root.devices, Some("studio")), None);
+            assert_eq!(update_together_failure(&root.together, Some("studio")), None);
         });
         quit(cx);
     });
@@ -277,15 +277,15 @@ fn a_card_s_own_update_goes_under_the_panel_with_one_line() {
             root.press_update_lock(Press::Dismiss, cx);
             assert!(root.update_lock_for_test().is_none());
             assert_eq!(
-                update_together_failure(&root.devices, Some("build")).as_deref(),
+                update_together_failure(&root.together, Some("build")).as_deref(),
                 Some(why)
             );
-            assert_eq!(update_together_failure(&root.devices, None), None);
+            assert_eq!(update_together_failure(&root.together, None), None);
 
             // Going back to a version is asked and answered in the dialog, as before.
             run(root, one(None, "Gasho サーバー", "1.133.0", true), cx);
             assert!(root.update_lock_for_test().is_none());
-            assert!(dialog_open(root));
+            assert!(dialog_open(root, cx));
             assert_eq!(next()["version"], "1.133.0");
         });
         quit(cx);
@@ -319,7 +319,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
                     update: false,
                     check: true,
                 };
-                let (summary, count) = update_together_summary(live(root), &root.devices, base, 0, false);
+                let (summary, count) = update_together_summary(live(root), &root.together, base, 0, false);
                 (summary.title, summary.sub, summary.update, count)
             };
 
@@ -367,7 +367,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
                 "canUpdate": true, "failed": {"version": NEW, "error": "sha256 が合いません", "at": 3.0}
             }))
             .unwrap();
-            let notes = senju_update_notes(live(root), &root.devices, &desk(root));
+            let notes = senju_update_notes(live(root), &root.together, &desk(root));
             assert_eq!(
                 notes.iter().map(|n| (n.tone, n.text.as_str())).collect::<Vec<_>>(),
                 [(
@@ -382,7 +382,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
             assert!(update_item(root).is_none());
             assert_eq!(senju_update_mark(live(root), &desk(root)), None);
             assert_eq!(badge(root), None);
-            let notes = senju_update_notes(live(root), &root.devices, &desk(root));
+            let notes = senju_update_notes(live(root), &root.together, &desk(root));
             assert_eq!(
                 notes.iter().map(|n| (n.tone, n.text.as_str())).collect::<Vec<_>>(),
                 [(Tone::Muted, "入れた場所に書けません。")]
@@ -392,7 +392,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
             machines(root).senju.as_mut().unwrap()[0].update = None;
             assert!(update_item(root).is_none());
             assert_eq!(senju_update_mark(live(root), &desk(root)), None);
-            assert!(senju_update_notes(live(root), &root.devices, &desk(root)).is_empty());
+            assert!(senju_update_notes(live(root), &root.together, &desk(root)).is_empty());
             assert_eq!(badge(root), None);
             assert_eq!(said(root).3, 0);
 
@@ -422,7 +422,7 @@ fn a_senju_that_went_back_is_updated_again_from_its_card_as_a_senju() {
                 "canUpdate": true, "rolledBack": {"from": NEW, "to": "1.133.0", "at": 3.0}
             }))
             .unwrap();
-            let all = all_targets(live(root), &root.devices.together);
+            let all = all_targets(live(root), &root.together);
             assert!(
                 !all.iter().any(|target| matches!(target.kind, Kind::Senju(_))),
                 "{all:?}"
@@ -498,7 +498,7 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
 
     // 「すべて更新（4）」 lists all four, with two sentences under them: this app is not among them.
     click(&root, cx, "devices-update-all");
-    root.read_with(cx, |root, _| match &live(root).dialog {
+    root.read_with(cx, |root, cx| match live(root).dialog(cx) {
         Some(Dialog::DeviceUpdate(UpdateDialog {
             ask: UpdateAsk::Together(ask),
             ..
@@ -542,8 +542,11 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
 
     // Neither a key nor a click reaches the screen under it, and Esc does not close it.
     let locked = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            root.update_lock_for_test().is_some() && !dialog_open(root) && root.palette.is_none() && root.menu.is_none()
+        root.read_with(cx, |root, cx| {
+            root.update_lock_for_test().is_some()
+                && !dialog_open(root, cx)
+                && !root.palette_open(cx)
+                && root.menu.is_none()
         })
     };
     for keys in [
@@ -599,5 +602,5 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
 
     // The screen takes clicks again.
     click(&root, cx, "devices-update-all");
-    assert!(root.read_with(cx, |root, _| dialog_open(root)));
+    assert!(root.read_with(cx, |root, cx| dialog_open(root, cx)));
 }
