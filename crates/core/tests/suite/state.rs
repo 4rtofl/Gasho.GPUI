@@ -3909,7 +3909,7 @@ fn reads_the_cards_of_a_text() {
 // 4rtofl/Gasho.Daemon#410: how far a pull request's CI is.
 #[test]
 fn reads_the_checks_of_a_pull_request() {
-    let item = |checks: Value| -> gasho_gpui::state::GitHubRefItem {
+    let item = |checks: Value| -> gasho_gpui_core::state::GitHubRefItem {
         let mut item = json!({"kind": "pr", "title": "t", "state": "open", "createdAt": "2026-12-20T00:00:00Z"});
         if !checks.is_null() {
             item["checks"] = checks;

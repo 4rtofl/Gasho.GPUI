@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::card::Card;
-use super::parts::Palette;
+use super::parts::{Palette, Way};
 use super::send::{self, DONE};
 use super::touch::{stay, touched};
 use crate::ui::anim::{Course, mix_oklab, motion_reduced};
@@ -75,6 +75,7 @@ pub(super) struct Pull<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> {
     pub(super) sent: bool,
     pub(super) enabled: bool,
     pub(super) colors: Palette,
+    pub(super) way: Way,
     pub(super) act: F,
 }
 
@@ -86,6 +87,7 @@ impl<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F>
             sent: self.sent,
             enabled: self.enabled,
             colors: self.colors,
+            way: self.way,
         };
         let kept = (self.card.pulled.borrow().get(&self.id)).map(|pulled| (pulled.track.clone(), pulled.sends.clone()));
         if let Some((track, sends)) = kept {
@@ -130,6 +132,7 @@ struct Is {
     sent: bool,
     enabled: bool,
     colors: Palette,
+    way: Way,
 }
 
 /// The handle held, with the mouse or a finger: where that took it, and how far along both were.
@@ -259,7 +262,7 @@ impl Track {
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() || !matches!(keystroke.key.as_str(), "enter" | "space" | "right") {
+        if keystroke.modifiers.modified() || !matches!(self.is.way.key(&keystroke.key), "enter" | "space" | "right") {
             return;
         }
         cx.stop_propagation();
@@ -361,7 +364,7 @@ impl Render for Track {
         let (face, mark) = if sent {
             (green, icon("check", 18., rgb(ON_DONE)))
         } else {
-            (colors.ink, icon("chevron-right", 18., colors.ground))
+            (colors.ink, self.is.way.icon("chevron-right", 18., colors.ground))
         };
         // A little larger while it is held.
         let grown = if held { HANDLE * 0.02 } else { 0. };

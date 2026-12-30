@@ -27,7 +27,7 @@ use super::touch::{FINGER, touched};
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
-use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::input::{InputEvent, Placeholder, TextInput};
 use crate::ui::select::{OnPick, Select, SelectOption};
 use crate::ui::tab_stops::{BUTTON_KEYS, on_keys};
 
@@ -244,7 +244,7 @@ struct Writes {
     id: SharedString,
     name: Arc<str>,
     value: Arc<str>,
-    placeholder: SharedString,
+    placeholder: Placeholder,
     multiline: bool,
     of: Of,
     sent: bool,
@@ -303,7 +303,10 @@ fn writes(ui: &Ui, name: &str, of: Of, field: &Field) -> AnyElement {
             id,
             name: field.name.clone(),
             value: field.value.clone(),
-            placeholder: SharedString::from(field.placeholder.as_deref().unwrap_or_default().to_owned()),
+            placeholder: match of {
+                Of::State => field.placeholder.as_deref().unwrap_or_default().to_owned().into(),
+                Of::Other => Placeholder::Text("g2rusl-other-answer"),
+            },
             multiline: field.kind == FieldKind::Multiline,
             of,
             sent: ui.sent,
@@ -380,13 +383,13 @@ impl Options {
         if ui.sent {
             return control;
         }
-        let (each, card) = (self.each.clone(), ui.card.clone());
+        let (each, card, way) = (self.each.clone(), ui.card.clone(), ui.way);
         control.on_key_down(move |event: &KeyDownEvent, window, cx| {
             if event.keystroke.modifiers.modified() {
                 return;
             }
             let last = each.len() - 1;
-            let to = match event.keystroke.key.as_str() {
+            let to = match way.key(&event.keystroke.key) {
                 "down" | "right" => {
                     if at == last {
                         0
@@ -571,7 +574,7 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
                         label: (&*label).into(),
                         kind: FieldKind::Text,
                         value: text.clone(),
-                        placeholder: Some((&*i18n::text("g2rusl-other-answer")).into()),
+                        placeholder: None,
                         assumed: false,
                     };
                     div()
@@ -736,7 +739,7 @@ pub(super) fn segment(ui: &Ui, choices: &Choices) -> AnyElement {
 }
 
 pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
-    let colors = ui.colors;
+    let (colors, way) = (ui.colors, ui.way);
     let button = |name: &str, mark: &'static str, to: f64, can: bool| {
         let (id, selector) = ui.id(&format!("{}-{name}", step.name));
         let button = ui.mark(div().id(id.clone()), selector);
@@ -759,7 +762,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
             .hover_along(move |button, along| {
                 button
                     .bg(colors.fill.opacity(if can { along } else { 0. }))
-                    .child(icon(mark, 16., colors.ink))
+                    .child(way.icon(mark, 16., colors.ink))
             })
             .focus_ring((can && !ui.sent).then_some(&stop.focus))
             .ring_color(colors.accent)
