@@ -5,10 +5,10 @@
 use gasho_gpui_core::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
     CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS, MAX_NOTIFICATIONS,
-    MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision, PermissionRequestInfo,
-    PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    MachineAgents as _, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
+    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
+    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
 };
 #[cfg(feature = "canary")]
 use gasho_gpui_core::state::{agent_login_command, agent_name};
