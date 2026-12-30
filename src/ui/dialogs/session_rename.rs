@@ -6,20 +6,20 @@
 //! the dialog opens over the page open, which stays where it is, with the name written and selected.
 
 use crate::ui::overlay_host::OverlayFields;
-use crate::ui::theme::rgb;
 use std::borrow::Cow;
 
 use gasho_gpui::dashboard::session_label;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CODEX, ClientToHub, CommandResult, QWEN};
 use gasho_gpui::worktree::name_problem;
+use gasho_gpui_ui_kit::inline_notice::{BoxTone, InlineNotice};
 use gpui::{Context, SharedString, Window, div, prelude::*};
 
 use super::super::info_tip::info_tip_at;
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, Root, Screen, error_text, field_label, lost, notice_box, pressable_button, primary,
-    rename_label, secondary, session_actions_unavailable,
+    Control, Dialog, DialogFocus, Root, Screen, error_text, field_label, lost, pressable_button, primary, rename_label,
+    secondary, session_actions_unavailable,
 };
 use crate::ui::SESSION_NAME;
 
@@ -95,13 +95,11 @@ pub(super) fn render(
                     .text_color(MUTED_FG())
                     .child(i18n::text("dialogs-session-renamed")),
             )
-            .child(
-                notice_box(AMBER)
-                    .debug_selector(|| "session-rename-notice".into())
-                    .mt_3()
-                    .text_color(rgb(AMBER_200))
-                    .child(notice.clone()),
-            )
+            .child(div().mt_3().flex().flex_col().child(InlineNotice::boxed(
+                "session-rename-notice",
+                BoxTone::Warning,
+                notice.clone(),
+            )))
             .child(div().mt_5().flex().justify_end().child(pressable_button(
                 primary("session-rename-close", i18n::text("common-close"), true),
                 focus.get(&Control::Cancel),

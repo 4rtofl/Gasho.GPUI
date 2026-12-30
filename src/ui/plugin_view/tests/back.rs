@@ -394,7 +394,7 @@ fn a_notice_stays_while_its_view_cannot_be_told() {
 
         leaves(&root, goes, cx);
         for _ in 0..2 {
-            let at = cx.debug_bounds("plugin-notice-1-button").expect("its button is drawn");
+            let at = cx.debug_bounds("plugin-notice-1-action").expect("its button is drawn");
             part_tests::click(&root, at, cx);
         }
         quiet(&sent);
@@ -409,7 +409,7 @@ fn a_notice_stays_while_its_view_cannot_be_told() {
 
         returns(&root, goes, cx);
         settled(&root, &sent, &shown, cx);
-        let at = cx.debug_bounds("plugin-notice-1-button").expect("it is still there");
+        let at = cx.debug_bounds("plugin-notice-1-action").expect("it is still there");
         part_tests::click(&root, at, cx);
         assert_eq!(event(&sent)["event"]["action"], "undo", "{goes:?}");
         redraw(&root, cx);
@@ -726,7 +726,7 @@ fn what_has_no_view_to_say_it_is_told_lost_by_a_notice() {
             says(&root, answer, cx);
             redraw(&root, cx);
             settled(&root, &sent, &shown, cx);
-            let at = cx.debug_bounds("plugin-notice-1-button").expect("its button is drawn");
+            let at = cx.debug_bounds("plugin-notice-1-action").expect("its button is drawn");
             part_tests::click(&root, at, cx);
             assert_eq!(event(&sent)["event"]["action"], "undo");
         }

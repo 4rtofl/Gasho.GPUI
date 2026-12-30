@@ -28,8 +28,7 @@ use gpui::{
 use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
 use super::dialogs::{
-    Control, DIALOG_TIP, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
-    tipped_label,
+    Control, DIALOG_TIP, DialogFocus, Stop, field_label, modal, pressable_button, primary, secondary, tipped_label,
 };
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -665,7 +664,12 @@ fn render_form(
         let pick = path.clone();
         let shown = offer && picked.as_ref() != Some(&path);
         folders = folders.child(
-            notice_box(EMERALD)
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_LG))
+                .bg(soft(EMERALD))
+                .tw_text_sm()
                 .flex()
                 .flex_wrap()
                 .items_center()

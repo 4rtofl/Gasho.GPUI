@@ -1103,11 +1103,6 @@ fn under_label(label: gpui::Div) -> gpui::Div {
         .child(label.tw_text_xs().text_color(MUTED_FG()))
 }
 
-/// A box in a color at 10%, for what is said of a result.
-pub fn notice_box(color: impl Tint) -> gpui::Div {
-    div().px_3().py_2().rounded(px(RADIUS_LG)).bg(soft(color)).tw_text_sm()
-}
-
 /// A dialog: the window dimmed under it, a press there or Esc closing it (unless something waits for its answer,
 /// which [`Root::close_modal`] tells). `scroll` follows the scrolling of its panel. It comes in as gasho-web's do
 /// ([`enter`]), each time it opens.
