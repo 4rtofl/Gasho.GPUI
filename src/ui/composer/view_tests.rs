@@ -19,7 +19,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::super::input::TextInput;
+use super::super::input::{Nav, TextInput};
 use super::super::parts::{drawn, window_for_test};
 use super::super::tests::{connect_for_test, root_for_test};
 use super::super::{INPUT, Picks, Popover, Root, Screen, Sending, anim};
@@ -491,6 +491,30 @@ fn the_skill_chosen_keeps_its_place_as_the_skills_come_and_go(app: &mut TestAppC
         cx.simulate_keystrokes("enter");
         assert_eq!(text(&root, cx), put, "back: {back}");
     }
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1: 候補が減ってから描き直す前のキーも、減った候補の最後の行を選ぶ.
+#[gpui::test]
+fn a_key_before_fewer_rows_are_drawn_picks_the_last_of_them(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input("/re");
+    cx.simulate_keystrokes("down down");
+    act(&root, cx, |root, _, cx| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.skills = serde_json::from_value(json!([{"name": "release"}])).expect("skills");
+        root.slash_nav(Nav::Enter, cx);
+    });
+    assert_eq!(text(&root, cx), "/release ");
+
+    write_anew(&root, cx, ":sm");
+    cx.simulate_keystrokes("down down");
+    let first = emoji::matches("sm").swap_remove(0);
+    let put = first.emoji;
+    act(&root, cx, |root, _, cx| {
+        root.update_composer(cx, |composer| composer.emoji_found = vec![first]);
+        root.emoji_nav(Nav::Enter, cx);
+    });
+    assert_eq!(text(&root, cx), put);
 }
 
 // 4rtofl/Gasho.GPUI#1129 の完了の条件 5.

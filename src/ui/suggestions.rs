@@ -29,8 +29,9 @@ pub(super) fn emoji_rows() -> EmojiRows {
     SelectableList::new(Start::First, None, 0)
 }
 
-/// What `nav` does in `list`. Tab picks the row chosen, or the first.
-fn press<Q: Clone + PartialEq>(list: &mut SelectableList<Q>, nav: Nav) -> Outcome {
+/// What `nav` does in `list`, of the `rows` rows `query` finds now. Tab picks the row chosen, or the first.
+fn press<Q: Clone + PartialEq>(list: &mut SelectableList<Q>, query: Q, rows: usize, nav: Nav) -> Outcome {
+    list.show(query, rows);
     let key = match nav {
         Nav::Up => Key::Up,
         Nav::Down => Key::Down,
@@ -189,10 +190,11 @@ impl Root {
         let Some(found) = self.emoji_matches(cx) else {
             return;
         };
+        let typed = self.composer.read(cx).emoji_typed.clone();
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        match press(&mut detail.emoji_list, nav) {
+        match press(&mut detail.emoji_list, typed, found.len(), nav) {
             Outcome::Moved(row) => composer::scroll_to_suggestion(&detail.emoji_scroll, row),
             Outcome::Picked(row) => {
                 if let Some(m) = found.get(row) {
@@ -230,10 +232,11 @@ impl Root {
         let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
             return;
         };
+        let query = slash::query(self.message_box(cx).read(cx).text()).map(str::to_owned);
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        match press(&mut detail.slash_list, nav) {
+        match press(&mut detail.slash_list, query, found.len(), nav) {
             Outcome::Moved(row) => composer::scroll_to_suggestion(&detail.slash_scroll, row),
             Outcome::Picked(row) => {
                 if let Some((skill, _)) = found.get(row) {
