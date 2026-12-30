@@ -22,6 +22,7 @@ use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
 use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, is_light, rgb};
 use super::super::{Command, Live, Root, Route, Screen, SidebarState, accounts, plugins, tooltip};
+use super::view::SidebarView;
 use super::{ROW_HEIGHT, items, more, route_page, row_text};
 
 /// The room between the tiles, and the narrowest one: a row has as many as leave each that much.
@@ -224,10 +225,10 @@ impl Tiles {
 
 /// The tiles, in the place of the rows.
 pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> AnyElement {
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     let items = items::items(live);
     let tiles = tiles(root, live, &items);
-    let inner = inner_width(state);
+    let inner = inner_width(&root.sidebar);
     // Not over the list of 「その他のツール」, nor while a row is dragged.
     let named = (state.tiles.named()).filter(|_| !state.more_open && !state.sort.dragging());
     div()
@@ -246,7 +247,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Any
 }
 
 /// `tile`, with its mark, its name under it while `named`, and, of 「その他のツール」, the list of the items `hidden`.
-fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, cx: &Context<Root>) -> Div {
+fn draw(tile: &Tile, state: &SidebarView, hidden: &[items::Item], named: bool, cx: &Context<Root>) -> Div {
     let page = tile.page;
     let selector = tile.selector();
     let listing = tile.pick == Pick::More && state.more_open;
@@ -293,8 +294,7 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
                 })),
         )
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-            this.sidebar.tiles.point(page, *over);
-            cx.notify();
+            this.sidebar_view.as_mut(cx).tiles.point(page, *over);
         }))
         .hover_colors(
             HoverColors::default()
@@ -313,9 +313,9 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
                 &focus,
                 BUTTON_KEYS,
                 Some(act(cx, move |this, _, cx| {
-                    this.sidebar.more_open = false;
+                    this.sidebar_view.as_mut(cx).more_open = false;
                     // The tile keeps the focus over the page it opens.
-                    *this.sidebar.tiles.over.borrow_mut() = None;
+                    *this.sidebar_view.read(cx).tiles.over.borrow_mut() = None;
                     this.open_sidebar_item(open.clone(), cx);
                 })),
             )
@@ -327,7 +327,7 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         this.keep_keys_off_tiles(window, cx);
-                        this.sidebar.more_pressed = false;
+                        this.update_sidebar(cx, |sidebar| sidebar.more_pressed = false);
                         this.toggle_more(cx);
                     }),
                 )
@@ -337,7 +337,7 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
                         let key = &event.keystroke;
                         if !event.is_held && !key.modifiers.modified() && BUTTON_KEYS.contains(&key.key.as_str()) {
                             this.toggle_more(cx);
-                            this.sidebar.more_highlight = Some(0);
+                            this.sidebar_view.as_mut(cx).more_highlight = Some(0);
                             cx.stop_propagation();
                         }
                     }))
@@ -345,7 +345,9 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
                 .focus_ring(Some(&focus));
             // Pressed with its list open, the press is not one outside the list: it closes by its button.
             div()
-                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.more_pressed = true))
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.more_pressed = true)),
+                )
                 .child(button)
                 .into_any_element()
         }
@@ -421,7 +423,7 @@ fn name(tile: &Tile) -> impl IntoElement + use<> {
 
 impl Root {
     /// The tiles on screen, in their order: none while the items show as rows, or the sidebar shows none of them.
-    fn tiles_on_screen(&self) -> Vec<Tile> {
+    fn tiles_on_screen(&self, cx: &App) -> Vec<Tile> {
         let state = &self.sidebar;
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
@@ -432,7 +434,7 @@ impl Root {
         } else {
             !state.collapsed && live.route != Route::Settings
         };
-        if !state.item_tiles || !on_screen {
+        if !self.sidebar_view.read(cx).item_tiles || !on_screen {
             return Vec::new();
         }
         tiles(self, live, &items::items(live))
@@ -448,16 +450,16 @@ impl Root {
 
 /// The focus of each tile on screen, in their order.
 pub(in crate::ui) fn stops(root: &Root, cx: &App) -> Vec<FocusHandle> {
-    (root.tiles_on_screen().iter())
-        .map(|tile| root.sidebar.tiles.stops.get(tile.page, cx))
+    (root.tiles_on_screen(cx).iter())
+        .map(|tile| root.sidebar_view.read(cx).tiles.stops.get(tile.page, cx))
         .collect()
 }
 
 /// Follows the focus as the window is drawn: whether a tile has it and keeps it, over the screen it came to it over, or
 /// one opened by a tile. Once another opens (a session, from the palette), the screen's first field takes the keys.
 pub(in crate::ui) fn keep_focus(root: &Root, window: &Window, cx: &App) -> bool {
-    let kept = &root.sidebar.tiles;
-    let on_screen = root.tiles_on_screen();
+    let kept = &root.sidebar_view.read(cx).tiles;
+    let on_screen = root.tiles_on_screen(cx);
     if !on_screen.iter().any(|tile| Some(tile.page) == kept.pointed.get()) {
         kept.pointed.set(None);
     }
@@ -471,7 +473,7 @@ pub(in crate::ui) fn keep_focus(root: &Root, window: &Window, cx: &App) -> bool 
         .find(|(_, focus)| focus.is_focused(window));
     let Some((page, focus)) = focused else {
         // The palette and the dialogs give the focus back to the tile, maybe with another screen open.
-        if root.palette.is_none() && !root.modal_open() {
+        if !root.palette_open(cx) && !root.modal_open(cx) {
             *over = None;
         }
         return false;
@@ -494,10 +496,10 @@ pub(in crate::ui) fn tab(root: &Root, back: bool, window: &mut Window, cx: &mut 
         return false;
     };
     // A session's screen steps through all it draws, the tiles too ([`Root::tab_session`]), or leaves Tab alone.
-    if root.palette.is_some()
+    if root.palette_open(cx)
         || root.menu.is_some()
-        || root.modal_open()
-        || root.sidebar.filter_open
+        || root.modal_open(cx)
+        || root.sidebar_view.read(cx).filter_open
         || (!drawer && (root.popover.is_some() || matches!(live.route, Route::Session { .. })))
     {
         return false;
@@ -529,7 +531,9 @@ mod tests {
     use std::time::Duration;
 
     use gasho_gpui::i18n;
-    use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        Bounds, Context, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::{Value, json};
 
     use super::super::super::{Command, Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
@@ -558,12 +562,15 @@ mod tests {
     }
 
     /// A window on the home, with `set_up` done to it before it is drawn.
-    fn home(app: &mut TestAppContext, set_up: impl FnOnce(&mut Root)) -> (Entity<Root>, &mut VisualTestContext) {
+    fn home(
+        app: &mut TestAppContext,
+        set_up: impl FnOnce(&mut Root, &mut Context<Root>),
+    ) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             live(&mut root).route = Route::Home;
             live(&mut root).detail = None;
-            set_up(&mut root);
+            set_up(&mut root, cx);
             root
         });
         cx.update(|window, _| window.activate_window());
@@ -602,7 +609,7 @@ mod tests {
     /// The tile that has the focus.
     fn focused(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| {
-            let stops = &root.read(cx).sidebar.tiles.stops;
+            let stops = &root.read(cx).sidebar_view.read(cx).tiles.stops;
             stops.focused_id(window).map(|id| id.to_string())
         })
     }
@@ -621,8 +628,8 @@ mod tests {
     #[test]
     fn the_items_are_rows_with_their_names_until_tiles_are_picked() {
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| {
-            root.restore_sidebar(serde_json::from_value(json!({})).unwrap());
+        let (root, cx) = home(&mut app, |root, cx| {
+            root.restore_sidebar(serde_json::from_value(json!({})).unwrap(), cx);
         });
         assert!(!drawn(cx, "sidebar-tiles"));
         let (home, devices) = (at(cx, "nav-home"), at(cx, "nav-devices"));
@@ -638,8 +645,8 @@ mod tests {
     fn five_tiles_are_in_one_row_in_the_narrowest_sidebar_and_the_widest() {
         for width in [200., 360.] {
             let mut app = TestAppContext::single();
-            let (_, cx) = home(&mut app, |root| {
-                root.sidebar.item_tiles = true;
+            let (_, cx) = home(&mut app, |root, cx| {
+                root.sidebar_view.as_mut(cx).item_tiles = true;
                 root.sidebar.width = width;
             });
             let tiles =
@@ -686,8 +693,8 @@ mod tests {
                 .into();
         });
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| {
-            root.sidebar.item_tiles = true;
+        let (root, cx) = home(&mut app, |root, cx| {
+            root.sidebar_view.as_mut(cx).item_tiles = true;
             root.sidebar.width = 248.;
         });
         let tops = pages.clone().map(|(page, _)| at(cx, &format!("nav-{page}")).top());
@@ -719,7 +726,7 @@ mod tests {
     #[test]
     fn a_tile_s_name_shows_under_it_by_the_pointer_and_by_the_keys() {
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| root.sidebar.item_tiles = true);
+        let (root, cx) = home(&mut app, |root, cx| root.sidebar_view.as_mut(cx).item_tiles = true);
         let tile = at(cx, "nav-devices");
         assert!(!drawn(cx, "tile-name-devices"));
         cx.simulate_mouse_move(tile.center(), None, Modifiers::none());
@@ -755,8 +762,8 @@ mod tests {
     #[test]
     fn a_session_opened_while_a_tile_has_the_focus_takes_the_keys() {
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| {
-            root.sidebar.item_tiles = true;
+        let (root, cx) = home(&mut app, |root, cx| {
+            root.sidebar_view.as_mut(cx).item_tiles = true;
             let machine = json!({"id": "m1", "name": "box", "connected": true, "sessions": [
                 {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}
             ]});
@@ -783,8 +790,8 @@ mod tests {
     #[test]
     fn the_tiles_are_in_the_order_set_and_those_hidden_are_in_the_list_of_more() {
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| {
-            root.sidebar.item_tiles = true;
+        let (root, cx) = home(&mut app, |root, cx| {
+            root.sidebar_view.as_mut(cx).item_tiles = true;
             just_chat(live(root), json!({"order": [], "hidden": []}));
         });
         // Those drawn, from the left.
@@ -850,8 +857,8 @@ mod tests {
     #[test]
     fn the_marks_are_at_the_tiles_corners_and_told_with_their_names() {
         let mut app = TestAppContext::single();
-        let (root, cx) = home(&mut app, |root| {
-            root.sidebar.item_tiles = true;
+        let (root, cx) = home(&mut app, |root, cx| {
+            root.sidebar_view.as_mut(cx).item_tiles = true;
             let live = live(root);
             let machine = json!({
                 "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.1.0", "update": {"canUpdate": true},

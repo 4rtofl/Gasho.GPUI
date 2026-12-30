@@ -11,13 +11,14 @@
 use gasho_gpui::i18n;
 use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, div, prelude::*, px, relative};
 
+use super::super::Root;
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::icons::icon;
+use super::super::sidebar::view::SidebarView;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border,
 };
-use super::super::{Root, SidebarState};
 use super::{Settings, error, headed, notes};
 
 /// What names the card for the tests.
@@ -33,7 +34,7 @@ const PICTURED: [(&str, &str); 5] = [
 ];
 
 /// The card, over 「サイドバーの項目」.
-pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Div {
+pub(in crate::ui) fn card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Div {
     let tiles = sidebar.item_tiles;
     let choices = div()
         .debug_selector(|| format!("settings-body-{KEY}"))
@@ -178,11 +179,12 @@ impl Root {
         if self.task.is_some() {
             return;
         }
-        self.sidebar.item_tiles = tiles;
-        self.sidebar.tiles.error = self
-            .write_sidebar()
+        self.sidebar_view.as_mut(cx).item_tiles = tiles;
+        let error = self
+            .write_sidebar(cx)
             .err()
             .map(|e| i18n::text_with("settings-item-look-not-saved", [("error", e.to_string().into())]).into());
+        self.sidebar_view.as_mut(cx).tiles.error = error;
         cx.notify();
     }
 }
@@ -214,7 +216,7 @@ mod tests {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.path = Ok(path.to_owned());
-            root.restore_sidebar(config::load(path).unwrap().unwrap().sidebar);
+            root.restore_sidebar(config::load(path).unwrap().unwrap().sidebar, cx);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -225,7 +227,7 @@ mod tests {
     fn show(root: &Entity<Root>, cx: &mut VisualTestContext, route: Route) {
         root.update(cx, |root, cx| {
             root.go(route, cx);
-            root.settings.show_sidebar();
+            root.change_settings(cx, |settings| settings.show_sidebar());
         });
         settle(root, cx);
     }
@@ -299,9 +301,15 @@ mod tests {
         show(&root, cx, Route::Settings);
         root.update(cx, |root, _| root.path = Err("設定ファイルの場所が分かりません".into()));
         pick(&root, cx, "item-look-tiles");
-        root.read_with(cx, |root, _| {
-            assert!(root.sidebar.item_tiles);
-            let error = root.sidebar.tiles.error.as_ref().expect("said under the card's title");
+        root.read_with(cx, |root, cx| {
+            assert!(root.sidebar_view.read(cx).item_tiles);
+            let error = root
+                .sidebar_view
+                .read(cx)
+                .tiles
+                .error
+                .as_ref()
+                .expect("said under the card's title");
             assert!(error.contains("保存できませんでした"), "{error}");
         });
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

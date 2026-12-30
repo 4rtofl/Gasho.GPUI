@@ -457,7 +457,7 @@ fn picture(language: &'static Language) -> Div {
 }
 
 /// The field that searches the languages, while the card is shown.
-pub(in crate::ui) fn field(root: &Root) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
@@ -465,7 +465,8 @@ pub(in crate::ui) fn field(root: &Root) -> Option<&Entity<TextInput>> {
         return None;
     }
     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-    let shown = root.settings.nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
+    let nav = &root.settings_page(cx).nav;
+    let shown = nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
     (shown.id == Category::Display).then_some(&root.language.search)
 }
 
@@ -517,9 +518,9 @@ impl Root {
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
-        window.set_layout_direction(reading::direction());
+        reading::turn(window);
         // Made in the language before: the sample of a conversation.
-        self.settings.sample = OnceCell::new();
+        self.change_settings(cx, |settings| settings.sample = OnceCell::new());
         self.language.error = self
             .save_config(|saved| saved.language = picked.map(|language| language.tag.to_owned()))
             .err()

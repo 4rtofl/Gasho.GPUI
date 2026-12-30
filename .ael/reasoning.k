@@ -114,19 +114,30 @@ ael.Decision("primitives_below_core") {
     }
 }
 
+ael.Decision("ui_kit_without_core") {
+    title = "画面の見た目の土台は core を知らない crate に"
+    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
+    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向き（src/ui/reading.rs が値で渡す）。"
+    rationale = "どの画面も使う見た目を、アプリの状態や通信を知らない層として独立させ、画面と別に組めるようにする。"
+    governs = [ref.component("ui_kit")]
+    rejected_alternatives = {
+        reads_plugins_and_os_itself = "ui_kit が、使うテーマ・言語や OS の設定を core から自分で読むと、見た目の土台が、通信と状態を持つ core のすべてに依ることになる。"
+    }
+}
+
 ael.Decision("crate_names_by_package") {
     title = "crate の名前の回り道"
     statement = "package 名がディレクトリ名と違う crate には、package 名を packages に持つ外の子の component を置き、forbids は親を指す。"
-    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_core（crates/core）・gasho_gpui_primitives（crates/primitives）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
+    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_core（crates/core）・gasho_gpui_primitives（crates/primitives）・gasho_gpui_ui_kit（crates/ui-kit）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
     rationale = "子の外の component への依存も、親の子孫への依存として arch/forbidden-dep で落ちる。forbids を親に向けたままにしておけば、AEL が直ったときに子を消すだけで済む。"
-    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("primitives_crate")]
+    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("primitives_crate"), ref.component("ui_kit_crate")]
     assumes = [ref.assumption("ael_reads_directory_names")]
 }
 
 ael.Assumption("ael_reads_directory_names") {
     title = "AEL がディレクトリ名を引く"
     statement = "AEL v0.3.0 は、Rust のワークスペースの crate の名前を Cargo.toml でなくディレクトリ名から引く。"
-    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・primitives_crate を外す。"
+    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・primitives_crate・ui_kit_crate を外す。"
     if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
 }
 

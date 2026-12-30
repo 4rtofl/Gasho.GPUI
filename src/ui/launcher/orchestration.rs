@@ -123,13 +123,13 @@ impl Root {
             return;
         };
         let entries = live.machines.list.worktrees();
-        let Some(target) = entries.iter().find(|e| e.key == key).filter(|_| !live.modal_busy()) else {
+        let Some(target) = entries.iter().find(|e| e.key == key).filter(|_| !live.modal_busy(cx)) else {
             return;
         };
         let (machine, folder) = (target.machine_id.clone(), target.path.clone());
         self.open_launcher(&machine, &folder, LaunchPlacement::Modal, cx);
         if let Screen::Connected(live) = &self.screen
-            && let Some(launcher) = &live.launcher
+            && let Some(launcher) = live.launcher(cx)
             && selected_machine(live, launcher).is_some_and(|m| !orchestrates(launcher.effective_agent(m, live)))
         {
             self.pick_launch_agent(CLAUDE, cx);
@@ -140,30 +140,33 @@ impl Root {
     /// Turns 「オーケストレーション」 on, picking the orchestrator set in the settings where it can start here, or off.
     /// Claude Code's question whether to trust the folder goes, as it was asked of the launch before.
     fn toggle_orchestration(&mut self, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let set =
-            (live.launcher.as_ref()).and_then(|launcher| commander(&live.machines, selected_machine(live, launcher)?));
-        let Some(launcher) = live.launcher.as_mut().filter(|l| !l.busy()) else {
+        let Some(launcher) = live.launcher(cx).filter(|l| !l.busy()) else {
             return;
         };
-        let form = (launcher.agent, launcher.account.take());
-        (launcher.agent, launcher.account) = launcher.orchestration.switch(form, set);
-        launcher.flow.cancel();
-        launcher.error = None;
+        let set = selected_machine(live, launcher).and_then(|machine| commander(&live.machines, machine));
+        live.change_launcher(cx, |launcher| {
+            let form = (launcher.agent, launcher.account.take());
+            (launcher.agent, launcher.account) = launcher.orchestration.switch(form, set);
+            launcher.flow.cancel();
+            launcher.error = None;
+        });
         cx.notify();
     }
 
     /// Picks the model of `agent` the orchestrator starts with, or none for its default; Claude Code's question goes,
     /// as in [`Self::toggle_orchestration`].
     pub(super) fn pick_launch_model(&mut self, agent: &str, model: Option<&str>, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+        if !self.launcher_free(cx) {
             return;
-        };
-        launcher.orchestration.pick_model(agent, model);
-        launcher.flow.cancel();
-        launcher.error = None;
+        }
+        self.change_launcher(cx, |launcher| {
+            launcher.orchestration.pick_model(agent, model);
+            launcher.flow.cancel();
+            launcher.error = None;
+        });
         cx.notify();
     }
 }

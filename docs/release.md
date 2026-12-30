@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 - `.github/workflows/release.yml` は `workflow_dispatch` で起動します（4rtofl/Gasho.Epic の `infra/release-trigger` の Worker が 15 分ごとに起動する。Actions の画面から手でも起動できる）。`scripts/release.ts` が gitlink を読み、版を決めます。gitlink が読めないときは止まります
 - 出すコミットの macOS の確かめ（main への push で流れる `macos.yml`）が通っているときだけ、ビルドして公開します。結果は `plan` の job が、出すものを決めたあとに続けて読みます（`scripts/macos-ci.ts`）。まだ終わっていなければその回は公開せず、落ちていれば失敗で終わります。結果が無いときだけ、リリースの中で同じ確かめを流します（`.github/workflows/macos-gate.yml`）。job は 1 つごとにランナーの空きを待つので、ふつうの回で通るのは `plan`・`native`・`release` の 3 つだけにしています（4rtofl/Gasho.Epic#1797）。詳しくは [CONTRIBUTING.md の「macOS の確かめ」](../CONTRIBUTING.md#macos-の確かめ)にあります
-- 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` の `[workspace.package]` と `Cargo.lock` の `gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
+- 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` の `[workspace.package]` と `Cargo.lock` の `gasho-gpui`・`gasho-gpui-core`・`gasho-gpui-primitives`・`gasho-gpui-ui-kit` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
 - 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから gitlink のコミットまでに `src`・`crates`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます（試験だけの `crates/core/tests`・`crates/primitives/tests`・`crates/test-support` は数えません）。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
 - 前のタグが gitlink のコミットの祖先でないとき（gitlink がタグより古いとき）は、何も公開せずに成功で終わります
 - gitlink のコミットがこの仕組みより前のとき（その `scripts/release.ts` が `GASHO_GITLINK_URL` を読まないとき）も、何も公開せずに成功で終わります。plan のあとの job は gitlink のコミットのスクリプトを動かすので、古いものだと版を main にコミットしてしまうためです

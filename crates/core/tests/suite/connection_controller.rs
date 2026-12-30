@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use gasho_gpui_core::auth_session::{SessionGen, accept};
 use gasho_gpui_core::config::{self, Device};
 use gasho_gpui_core::connection_controller::{
     Attempt, ConnectionController, HubEndpoint, HubEndpointProvider, Link, Phase, Retry, Step, check,
@@ -40,7 +41,7 @@ fn lost() -> Event {
     Event::Reconnecting { error: "lost".into() }
 }
 
-/// What the phase is, in a word: [`Phase`] has no `Debug`, as it holds the token.
+/// What the phase is, in a word.
 fn phase<P: HubEndpointProvider>(controller: &ConnectionController<P>) -> &'static str {
     match controller.phase() {
         Phase::SignedOut { why: None } => "signed out",
@@ -129,6 +130,11 @@ fn signing_out() -> (Controller, Attempt, Attempt) {
         Some(Step::SignOut(attempt)) => (controller, open, attempt),
         step => panic!("not {step:?} to sign out"),
     }
+}
+
+/// Which sign-in lasts, to ask something in.
+fn generation(controller: &Controller) -> SessionGen {
+    controller.session().expect("signed in").generation()
 }
 
 #[test]
@@ -322,6 +328,70 @@ fn a_logout_that_failed_opens_another_connection_of_the_same_sign_in() {
     assert_eq!(phase(&controller), "connected: connecting");
     assert_eq!(controller.event(open, Event::Connected), Some(Event::Connected));
     assert_eq!(phase(&controller), "connected: online");
+}
+
+#[test]
+fn an_answer_asked_for_before_a_logout_that_failed_is_still_taken() {
+    let (mut controller, open) = online();
+    let before = generation(&controller).stamp("before the logout");
+    let Some(Step::SignOut(attempt)) = controller.sign_out() else {
+        panic!("it signs out")
+    };
+    let during = generation(&controller).stamp("during the logout");
+    assert_eq!(accept(controller.session(), during), Some("during the logout"));
+    let late = generation(&controller).stamp("late");
+    let reopened = controller.signed_out(attempt, &Err(Error::Unreachable));
+    assert!(
+        matches!(reopened, Some(Step::Open(again)) if again != open),
+        "{reopened:?}"
+    );
+    assert_eq!(accept(controller.session(), before), Some("before the logout"));
+    assert_eq!(accept(controller.session(), late), Some("late"));
+}
+
+#[test]
+fn an_answer_asked_for_before_a_logout_is_dropped_after_it() {
+    let (mut controller, _, attempt) = signing_out();
+    let late = generation(&controller).stamp("late");
+    assert_eq!(controller.signed_out(attempt, &Ok(())), None);
+    assert_eq!(accept(controller.session(), late), None);
+}
+
+#[test]
+fn an_answer_asked_for_before_a_4401_is_dropped_though_the_same_device_registers_again() {
+    let (mut controller, open) = online();
+    let [at_once, later] = ["at once", "later"].map(|answer| generation(&controller).stamp(answer));
+    assert_eq!(controller.event(open, Event::Unauthorized), Some(Event::Unauthorized));
+    assert_eq!(accept(controller.session(), at_once), None);
+
+    let Some(Step::Register(attempt)) = controller.register() else {
+        panic!("it can register again")
+    };
+    assert!(controller.registered(attempt, Ok(connected())).is_some());
+    assert_eq!(controller.connected(), Some(&connected()), "the same device");
+    assert_eq!(accept(controller.session(), later), None);
+    let own = generation(&controller).stamp("its own");
+    assert_eq!(accept(controller.session(), own), Some("its own"));
+}
+
+#[test]
+fn a_connection_cut_and_opened_again_is_of_the_same_sign_in() {
+    let (mut controller, open) = online();
+    let asked_in = generation(&controller);
+    for event in [lost(), Event::Connecting, Event::Connected] {
+        assert_eq!(controller.event(open, event.clone()), Some(event));
+        assert_eq!(generation(&controller), asked_in);
+    }
+    assert_eq!(phase(&controller), "connected: online");
+}
+
+#[test]
+fn the_token_is_not_told_with_the_phase() {
+    for controller in [online().0, signing_out().0] {
+        let told = format!("{:?}", controller.phase());
+        assert!(told.contains("http://hub.example"), "{told}");
+        assert!(!told.contains("tok1"), "{told}");
+    }
 }
 
 #[test]

@@ -9,10 +9,17 @@
 use std::cell::Cell;
 
 use gasho_gpui::i18n;
-use gpui::{AnyElement, IntoElement, KeyDownEvent, LayoutDirection, div, prelude::*};
+use gpui::{AnyElement, IntoElement, KeyDownEvent, LayoutDirection, Window, div, prelude::*};
+
+/// Has `window`, and what points along the line in it, start from the side the language in use is read from: run it again
+/// as the language changes.
+pub(super) fn turn(window: &mut Window) {
+    window.set_layout_direction(direction());
+    gasho_gpui_ui_kit::reading::read_from_right(i18n::reads_right_to_left());
+}
 
 /// The side the screens start from: the window's.
-pub(super) fn direction() -> LayoutDirection {
+fn direction() -> LayoutDirection {
     if i18n::reads_right_to_left() {
         LayoutDirection::RightToLeft
     } else {

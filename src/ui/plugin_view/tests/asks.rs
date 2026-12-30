@@ -83,7 +83,7 @@ fn in_panel(root: &Entity<Root>, how: How, sent: &impl Fn() -> Option<Value>, cx
 }
 
 fn detail_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.update(cx, |root, _| match &root.live_mut().unwrap().dialog {
+    root.update(cx, |root, cx| match root.live_mut().unwrap().dialog(cx) {
         Some(Dialog::PluginDetail(id)) => Some(id.clone()),
         _ => None,
     })

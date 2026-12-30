@@ -92,7 +92,7 @@ pub(super) fn render_worktree(
     });
     let key = entry.key.clone();
     let forget = act(cx, move |this, _, cx| {
-        this.forget_worktree(&key);
+        this.forget_worktree(&key, cx);
         this.replacing(cx, |this, cx| this.go(Route::Home, cx));
     });
     div()
@@ -604,7 +604,7 @@ mod not_shown_tests {
                 machine: "m1".into(),
                 path: "/work/docs".into(),
             };
-            root.sidebar.kept = kept;
+            root.sidebar_view.as_mut(cx).kept = kept;
             cx.notify();
         });
         cx.run_until_parked();

@@ -19,6 +19,7 @@ pub mod app_icon;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod app_part;
 pub mod attachment;
+pub mod auth_session;
 pub mod automation;
 pub mod base64;
 pub mod bulk_update;
@@ -85,6 +86,7 @@ pub mod session_list;
 pub mod sidebar_items;
 pub mod slash;
 pub mod state;
+pub mod store;
 pub mod terminal;
 pub mod terminal_controller;
 pub mod transcript_group;

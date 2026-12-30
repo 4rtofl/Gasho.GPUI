@@ -369,7 +369,7 @@ impl Root {
     /// [`Root`] is being drawn, and what closed over it has given the focus back: the keys go to the panel just opened,
     /// if they are to ([`Keys`]). It waits for them while a dialog, the settings, an image or a file is open over it.
     pub(in crate::ui) fn focus_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_open() || self.detail_ref().is_some_and(|detail| detail.viewing()) {
+        if self.modal_open(cx) || self.detail_ref().is_some_and(|detail| detail.viewing()) {
             return;
         }
         let Some(live) = self.live_mut() else { return };
@@ -415,7 +415,7 @@ impl Root {
         };
         let keyed = placed_view(live, Kind::Panel).is_some_and(|view| view.read(cx).focused(window, cx));
         // What is open over the screen closes first.
-        if self.keys_owned() || !(keyed || self.panel_alone()) {
+        if self.keys_owned(cx) || !(keyed || self.panel_alone()) {
             return false;
         }
         self.close_panel(cx);
@@ -427,7 +427,7 @@ impl Root {
         let (Screen::Connected(live), SidePanel::Plugin(_)) = (&self.screen, &self.panel) else {
             return false;
         };
-        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned()) else {
+        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned(cx)) else {
             return false;
         };
         round_until(back, window, cx, |window, cx| {

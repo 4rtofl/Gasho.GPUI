@@ -51,11 +51,13 @@ pub struct Room {
 }
 
 /// What the footer is drawn for.
-pub struct FooterView {
+pub struct FooterView<'a> {
     pub popover: Option<Popover>,
     /// The window is narrow: the footer is a phone's (gasho-web's below `DESKTOP`).
     pub phone: bool,
     pub room: Room,
+    /// This device's name, as it is signed in.
+    pub device: &'a str,
 }
 
 /// The footer's height, and its words' size (`h-7 text-[11.5px]`, a phone's `h-9 text-[13px]`).
@@ -237,7 +239,7 @@ pub fn render(
     live: &Live,
     machine: &MachineInfo,
     session: &SessionInfo,
-    view: &FooterView,
+    view: &FooterView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let now = now_ms();
@@ -245,7 +247,7 @@ pub fn render(
     let wide = |from: f32| !phone && view.room.width >= from;
     let open = view.popover == Some(Popover::Usage);
     let connected = matches!(live.link, Link::Online);
-    let device = live.connected.me.name.clone();
+    let device = view.device.to_owned();
     let memory = machine
         .connected
         .then(|| live.machines.memory.get(&machine.id))
@@ -586,7 +588,7 @@ fn render_details(
     machine: &MachineInfo,
     session: &SessionInfo,
     limits: &Limits,
-    view: &FooterView,
+    view: &FooterView<'_>,
     now: f64,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -612,7 +614,7 @@ fn render_details(
             .tw_text_xs()
             .text_color(MUTED_FG())
             .child(dot(connected))
-            .child(connection_text(connected, &live.connected.me.name))
+            .child(connection_text(connected, view.device))
     });
     let memory_part = memory.map(|memory| {
         let percent = memory_percent(memory);

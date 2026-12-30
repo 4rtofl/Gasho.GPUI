@@ -919,7 +919,7 @@ impl Drawing {
             return self.not_shown(why);
         }
         let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
-            let picks = root.read(cx).plugin_picks(of);
+            let picks = root.read(cx).plugin_picks(of, cx);
             pickers::pickers(
                 machine,
                 session,

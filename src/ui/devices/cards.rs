@@ -21,7 +21,8 @@ use gasho_gpui::{
     usage::now_ms,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px,
+    relative,
 };
 
 use super::super::{
@@ -75,8 +76,8 @@ pub(in crate::ui) struct AppUpdate {
     pub(in crate::ui) done: Option<f32>,
 }
 
-/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
-/// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
+/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
+/// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
 /// sentence at the top goes by.
 pub(in crate::ui) fn render(
     live: &Live,
@@ -293,7 +294,7 @@ pub(in crate::ui) fn render(
     }
     // The code of the dialog over the screen counts down, and its copy button shows a check for a while: drawn again
     // with the screen's clock.
-    if let Some(d) = super::register::open(live) {
+    if let Some(d) = super::register::open(live, cx) {
         d.redraw_with(clock);
     }
     let screen = div()
@@ -1170,7 +1171,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
 impl Root {
     /// Opens a card's 「…」 under it, its right edge at the button's (`align="end" sideOffset={4}`).
     fn open_card_menu(&mut self, menu: Menu, key: &str, cx: &mut Context<Self>) {
-        let Some(bounds) = self.devices.triggers.borrow().get(key).copied() else {
+        let Some(bounds) = self.devices.read(cx).page.triggers.borrow().get(key).copied() else {
             return;
         };
         self.open_menu_anchored(
@@ -1183,8 +1184,10 @@ impl Root {
 
     /// The device of a card's 「…」: the one listed, else the working server or the Senju as one (gasho-web's
     /// `deviceOf`, and the Senjus' `{ id, kind: "senju", name }`).
-    pub(in crate::ui) fn card_device(&self, id: &str) -> Option<DeviceInfo> {
-        let listed = (self.devices.rows.iter().flatten()).find(|d| d.id == id).cloned();
+    pub(in crate::ui) fn card_device(&self, id: &str, cx: &App) -> Option<DeviceInfo> {
+        let listed = (self.devices.read(cx).page.rows.iter().flatten())
+            .find(|d| d.id == id)
+            .cloned();
         listed.or_else(|| {
             let Screen::Connected(live) = &self.screen else {
                 return None;
@@ -1214,12 +1217,12 @@ impl Root {
         match action {
             MenuAction::DeviceUpdate(target) => self.confirm_device_action(super::UpdateAsk::One(target), window, cx),
             MenuAction::DeviceRename(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_rename(&device, cx);
                 }
             }
             MenuAction::DeviceRevoke(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_revoke(&device, cx);
                 }
             }

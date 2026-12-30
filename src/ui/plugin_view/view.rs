@@ -25,6 +25,7 @@ use gasho_gpui::plugin_views::{
     old_daemon, starting,
 };
 use gasho_gpui::state::{not_connected, result_lost};
+use gasho_gpui::terminal_controller::TerminalController;
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -48,7 +49,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
-use super::super::{MediaEntry, Root, Screen, decoded};
+use super::super::{MediaEntry, Root, media::decoded};
 use super::embeds::{Errand, Turnover};
 use super::ends::IN_CONVERSATION;
 use super::head::Head;
@@ -268,6 +269,8 @@ pub(in crate::ui) struct PluginView {
     /// What it keeps to draw its tree.
     pub(super) kept: Rc<Kept>,
     pub(super) root: WeakEntity<Root>,
+    /// The terminals of the window, of which its own are.
+    pub(super) terminals: Entity<TerminalController>,
     /// It shows what is the app's own: terminals, conversations, sessions, worktrees.
     pub(super) embeds: bool,
     /// How its place holds it.
@@ -340,7 +343,7 @@ impl PluginView {
         label: String,
         item: Contributed,
         open: ViewOpen,
-        (agent, root): (hub::Agent, WeakEntity<Root>),
+        (agent, root, terminals): (hub::Agent, WeakEntity<Root>, Entity<TerminalController>),
         cx: &mut Context<Self>,
     ) -> Self {
         let kept = Rc::new(Kept::default());
@@ -381,6 +384,7 @@ impl PluginView {
             scroll,
             kept,
             root,
+            terminals,
             embeds: false,
             placed: Placed::default(),
             on_screen: Some(on_screen),
@@ -1811,10 +1815,8 @@ impl PluginView {
         // One the host of plugins gave is read through gasho-hub, as the conversation's own.
         let asset = asset_of(&src).and_then(|(machine, sha256)| {
             let root = self.root.upgrade()?;
-            let Screen::Connected(live) = &root.read(cx).screen else {
-                return None;
-            };
-            let (server, device) = (live.connected.server.clone(), live.connected.device.clone());
+            let connected = root.read(cx).connection.connected()?;
+            let (server, device) = (connected.server.clone(), connected.device.clone());
             Some((
                 server,
                 device,
@@ -1836,7 +1838,7 @@ impl PluginView {
                 hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
             };
             match read {
-                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).1,
+                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).into(),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{named}）: {e}");
                     MediaEntry::Failed
@@ -1899,7 +1901,7 @@ impl PluginView {
         };
         let (dialog, under_viewer) = (self.root.upgrade()).map_or((None, false), |root| {
             let root = root.read(cx);
-            (root.plugin_dialog(), root.viewer_shown())
+            (root.plugin_dialog(), root.viewer_shown(cx))
         });
         self.kept.shows(tree, &self.state, id, None)
             && dialog.map_or(!under_viewer, |dialog| {

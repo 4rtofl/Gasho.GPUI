@@ -19,13 +19,14 @@ use std::time::Duration;
 use gasho_gpui::attachment::{decoded_pixels, guess_mime};
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
+use gasho_gpui::media_controller::Outcome;
 use gpui::{Context, ImageFormat, RenderImage, SvgRenderer, Task};
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, ImageDecoder, ImageReader, Limits};
 
 use super::super::attached_image::AttachedViewer;
 use super::super::tab_stops::Stops;
-use super::super::{Detail, MediaEntry, Root};
+use super::super::{Detail, Root};
 use super::formats::Format;
 use super::local::local_name;
 use super::reader::{self, Failure, Untaken};
@@ -196,7 +197,7 @@ pub(super) fn close_image(detail: &mut Detail) -> bool {
     let Some(key) = detail.file_viewing.image.take() else {
         return false;
     };
-    detail.media.make_mut().remove(&key);
+    detail.media.forget(&key);
     detail.attached.take_if(|image| image.path == key).is_some()
 }
 
@@ -323,7 +324,7 @@ impl Root {
         viewing.image = Some(key.clone());
         // The other buttons go with what was said while it was read.
         viewing.to_focus = Some("close".into());
-        detail.media.make_mut().insert(key.clone(), MediaEntry::Loaded(image));
+        detail.media.put(&key, Outcome::Loaded(image));
         detail.attached = Some(AttachedViewer::new(key, name, true));
     }
 

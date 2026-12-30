@@ -690,7 +690,12 @@ pub(super) mod told {
     /// looked at the window is dragged. In none of them is anything pressed or typed in, which shows a pointer of its
     /// own.
     pub(in super::super) fn sweep(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> usize {
-        let mut dragged = 0;
+        swept(cx, left, right).0
+    }
+
+    /// [`sweep`], and in how many of the places something is pressed or typed in.
+    pub(in super::super) fn swept(cx: &mut VisualTestContext, left: Pixels, right: Pixels) -> (usize, usize) {
+        let (mut dragged, mut pressed) = (0, 0);
         for y in [4., 20., 34.] {
             let mut at = point(left + px(4.), px(y));
             while at.x < right {
@@ -698,11 +703,13 @@ pub(super) mod told {
                 if under_pointer(cx) {
                     assert_eq!(cursor, CursorStyle::Arrow, "what is pressed at {at:?} drags the window");
                     dragged += 1;
+                } else if cursor != CursorStyle::Arrow {
+                    pressed += 1;
                 }
                 at.x += px(16.);
             }
         }
-        dragged
+        (dragged, pressed)
     }
 }
 
@@ -960,6 +967,38 @@ mod window_tests {
         assert!(told::at(cx, empty), "right of the tabs");
     }
 
+    // The sidebar is a view of its own: the window is dragged by its top in the frames that draw the sidebar and not
+    // [`Root`], and in those that draw what is beside it, the sidebar from gpui's cache.
+    #[test]
+    fn on_windows_the_window_is_dragged_by_the_sidebar_s_top_whichever_of_them_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        for folded in [false, true] {
+            if folded {
+                root.update(cx, |root, cx| root.toggle_sidebar(cx));
+                cx.executor().advance_clock(std::time::Duration::from_millis(800));
+                redraw(&root, cx);
+            }
+            let top = laid(cx, "sidebar-drag");
+            let at = point(top.center().x, top.top() + px(4.));
+            assert!(drags_in_a_cached_frame(&root, cx, at), "folded: {folded}");
+            let (sidebar, conversation) = root.read_with(cx, |root, _| {
+                (root.sidebar_view.entity_id(), root.parts.conversation.entity_id())
+            });
+            for view in [sidebar, conversation] {
+                let (view_drawn, root_drawn) = (drawn::times(view), drawn::times(root.entity_id()));
+                cx.update(|_, cx| cx.notify(view));
+                cx.run_until_parked();
+                assert!(drawn::times(view) > view_drawn, "a frame was drawn");
+                assert_eq!(drawn::times(root.entity_id()), root_drawn, "Root from the cache");
+                assert!(told::under_pointer(cx), "folded: {folded}");
+                let under = point(at.x, top.bottom() + px(30.));
+                assert!(!told::at(cx, under), "under its top");
+                assert!(told::at(cx, at));
+            }
+        }
+    }
+
     #[test]
     fn on_windows_nothing_pressed_in_the_tabs_row_drags_the_window() {
         let mut app = TestAppContext::single();
@@ -1063,7 +1102,7 @@ mod window_tests {
     fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, panel: SidePanel) {
         root.update(cx, |root, cx| {
             root.panel = panel;
-            root.parts.redraw_dock(cx);
+            root.dock.update(cx, |_, cx| cx.notify());
         });
         redraw(root, cx);
     }
@@ -1285,9 +1324,14 @@ mod window_tests {
         go(&root, cx, Route::Home);
         let left = page_left(&root, cx);
         for down in [24., 120., 200.] {
-            root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-down))));
+            root.update(cx, |root, cx| {
+                root.home.read(cx).scroll.set_offset(point(px(0.), px(-down)))
+            });
             redraw(&root, cx);
-            assert_eq!(root.read_with(cx, |root, _| root.home_scroll.offset().y), px(-down));
+            assert_eq!(
+                root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y),
+                px(-down)
+            );
             assert!(
                 told::at(cx, point(left + px(8.), px(8.))),
                 "beside what it holds, {down} down"
@@ -1297,7 +1341,9 @@ mod window_tests {
         // Wide enough for the home, 1280 at most, to end before the window's buttons.
         cx.simulate_resize(size(px(2000.), px(300.)));
         redraw(&root, cx);
-        root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-24.))));
+        root.update(cx, |root, cx| {
+            root.home.read(cx).scroll.set_offset(point(px(0.), px(-24.)))
+        });
         redraw(&root, cx);
         let launch = laid(cx, "home-launch");
         let at = point(launch.center().x, px(HEIGHT - 4.));
@@ -1305,9 +1351,75 @@ mod window_tests {
         assert!(launch.right() < laid(cx, "window-controls").left(), "{launch:?}");
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
-        root.update(cx, |root, _| {
-            assert!(live(root).launcher_at(LaunchPlacement::Home).is_some(), "pressed");
+        root.update(cx, |root, cx| {
+            assert!(live(root).launcher_at(LaunchPlacement::Home, cx), "pressed");
         });
+    }
+
+    // A screen that is a view of its own is drawn after [`Root`], which holds only its place: what tells where the window
+    // is dragged is laid out after the screen all the same, and in the frames that draw the screen from the cache.
+    #[test]
+    fn on_windows_a_screen_of_its_own_is_dragged_by_what_is_empty_and_by_nothing_pressed_or_typed_in() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1100.);
+        // With something pressed on each.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            // Two, for the button of the first's accounts to be scrolled up to the window's top.
+            live.machines.list = ["m1", "m2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "name": id, "connected": true, "sessions": [],
+                        "canAutomations": true, "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}],
+                        "canManageAccounts": true, "agents": {"claude": {"status": "loggedIn"}},
+                    }))
+                    .unwrap()
+                })
+                .to_vec()
+                .into();
+            live.machines.received = true;
+            let run = super::super::automations::RunRow {
+                machine: "m1".into(),
+                run: serde_json::from_value(json!({
+                    "id": "p1", "automationId": "a1", "name": "ci-fix", "at": 0, "event": {"kind": "manual", "at": 0},
+                }))
+                .unwrap(),
+            };
+            root.automations
+                .update(cx, |automations, _| automations.page.runs = Some(vec![run]));
+        });
+        // Low, for all that each holds to be scrolled up to the window's top, however little it is.
+        cx.simulate_resize(size(px(1100.), px(120.)));
+        let mut seen = 0;
+        for (route, _) in screens() {
+            go(&root, cx, route.clone());
+            if root.read_with(cx, |root, _| root.screen_view().is_none()) {
+                continue;
+            }
+            seen += 1;
+            let left = page_left(&root, cx);
+            let empty = point(left + px(8.), px(8.));
+            assert!(told::at(cx, empty), "{route:?}");
+            assert!(drags_in_a_cached_frame(&root, cx, empty), "{route:?}, from the cache");
+            let mut pressed = 0;
+            for step in 0..24 {
+                // What each holds to be pressed is not as far down in Gasho as in Gasho Canary.
+                if step >= 6 && pressed > 0 {
+                    break;
+                }
+                pressed += told::swept(cx, left, px(1100.)).1;
+                cx.simulate_event(ScrollEvent {
+                    position: point(left + px(200.), px(60.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                    ..Default::default()
+                });
+                redraw(&root, cx);
+            }
+            assert!(pressed > 0, "{route:?}: something pressed came to the window's top");
+        }
+        assert!(seen > 0);
     }
 
     // What lies over the page keeps the mouse from what the window is dragged by.
@@ -1317,10 +1429,10 @@ mod window_tests {
         let (root, cx) = window(&mut app, true, 3, 1100.);
         go(&root, cx, Route::Home);
         let at = point(page_left(&root, cx) + px(8.), px(8.));
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
         assert!(!told::at(cx, at));
-        root.update(cx, |root, _| root.palette = None);
+        root.update(cx, |root, cx| root.drop_palette(cx));
         redraw(&root, cx);
         assert!(told::at(cx, at));
     }

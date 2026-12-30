@@ -191,10 +191,11 @@ impl Root {
         }
         self.picked_theme = Some(theme);
         draw_with(&theme.values(), cx);
-        self.settings.theme_error = self
+        let error = self
             .save_config(|saved| saved.picked_theme = Some(theme.id().to_owned()))
             .err()
             .map(|e| i18n::text_with("settings-theme-not-saved", [("error", e.into())]).into());
+        self.change_settings(cx, |settings| settings.theme_error = error);
         cx.notify();
     }
 }
