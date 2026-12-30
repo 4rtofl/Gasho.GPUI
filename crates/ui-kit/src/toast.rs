@@ -169,6 +169,15 @@ impl<I: Copy + Eq> ToastHandle<I> {
         (cards.shown.iter()).any(|card| card.id == id && (card.pointed || card.within.contains_focused(window, cx)))
     }
 
+    /// Whether the × of the toast `id`, or its button while it has one (`action`), has the focus: not what is around
+    /// them, which has it as its words are pressed.
+    pub fn control_focused(&self, id: I, action: bool, window: &Window) -> bool {
+        let cards = self.0.borrow();
+        (cards.shown.iter())
+            .filter(|card| card.id == id)
+            .any(|card| card.close.is_focused(window) || (action && card.action.is_focused(window)))
+    }
+
     fn set_pointed(&self, id: I, pointed: bool) {
         if let Some(card) = self.0.borrow_mut().shown.iter_mut().find(|card| card.id == id) {
             card.pointed = pointed;
