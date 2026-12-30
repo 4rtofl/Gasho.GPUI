@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What plays the sounds of the cards: one of them at a time, from when it is turned on by hand, for as long as its
-//! page of the conversation is shown. It goes on by the card's values, not by what is drawn of it: a sound goes on as
-//! its button is scrolled out of sight, and behind another window.
+//! What plays the sounds of the cards: one of them at a time, from when it is turned on by hand, for as long as what
+//! stops it is on the screen ([`is_open`]). It goes on by the card's values, not by what is drawn of it: a sound goes on
+//! as its button is scrolled out of sight, and behind another window.
 //!
 //! The device's thread waits for the lock of what it plays: the waves are written ([`Score::of`]) before it is taken.
 
 use std::cell::RefCell;
+use std::ptr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,9 +21,9 @@ use gpui::{App, WeakEntity};
 
 use super::card::{self, Card, Key};
 use crate::ui::sound_output::{Output, Source, Unplayed, lock};
-use crate::ui::{Root, Screen};
+use crate::ui::{Detail, Root, Screen};
 
-/// How often it is looked at whether the sound ended, and whether its page is still shown.
+/// How often it is looked at whether the sound ended, and whether what stops it is still on the screen.
 pub(super) const TICK: Duration = Duration::from_millis(50);
 /// The frames a second asked of a device that lets them be.
 const RATE: u32 = 48_000;
@@ -215,33 +216,38 @@ pub(super) fn leave(card: &Card) {
     }
 }
 
-/// Whether the sound is on the page shown of the conversation open, scrolled out of sight or not: from another page,
-/// nothing would be seen that stops it.
+/// Whether what stops the sound is on the screen, scrolled out of sight or not: its card is on the page shown of the
+/// conversation open, or in the conversation in the panel beside it, and nothing is open over the whole window.
 fn is_open(on: &On, cx: &App) -> bool {
     let Some(root) = on.root.as_ref().and_then(WeakEntity::upgrade) else {
         return false;
     };
-    let Screen::Connected(live) = &root.read(cx).screen else {
+    let root = root.read(cx);
+    let Screen::Connected(live) = &root.screen else {
         return false;
     };
-    let Some(detail) = &live.detail else { return false };
-    let transcript = &detail.transcript;
-    if !transcript.is_for(&on.key.machine, &on.key.session) {
+    if root.viewing() {
         return false;
     }
+    let is_in = |detail: &&Detail| detail.transcript.is_for(&on.key.machine, &on.key.session);
+    let Some(detail) = root.details().find(is_in) else {
+        return false;
+    };
+    let transcript = &detail.transcript;
     let entries = &transcript.entries;
-    let page = match live.pages() {
+    // The panel shows its conversation whole, whatever page the one open is on.
+    let by_pages = live.detail.as_ref().is_some_and(|open| ptr::eq(open, detail));
+    let page = match live.pages().filter(|_| by_pages) {
         Some(pages) => {
             let at = detail.paging.current(pages.turns.len());
             turn_range(&pages.turns, at, transcript.start, entries.len())
         }
-        // Shown whole.
         None => Some(0..entries.len()),
     };
     page.is_some_and(|page| entries[page].iter().any(|entry| entry.uuid == on.key.uuid))
 }
 
-/// Turns the sound off once it ended, once its page or its conversation is left and where the device failed, and lets
+/// Turns the sound off once it ended, once what stops it is on the screen no more and where the device failed, and lets
 /// the device go once the last of it is heard: false then.
 fn look(heard: &Arc<Mutex<Heard>>, cx: &mut App) -> bool {
     let on = PLAYER.with_borrow(|player| {
