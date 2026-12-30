@@ -154,8 +154,6 @@ dialogs-menu-unpin = 탭 고정 해제
 dialogs-menu-account-add = { $server }에 추가
 dialogs-menu-account-add-old = 사용하려면 gasho-daemon을 업데이트하세요
 dialogs-menu-account-default = { $provider }의 기본 계정으로 설정
-dialogs-menu-account-cvp = CVP 켜짐
-dialogs-menu-account-cvp-note = Opus, Sonnet, Mythos 세션의 모델 이름에 ‘CVP’ 표시
 dialogs-menu-account-remove = 제거…
 dialogs-menu-account-logout = 로그아웃…
 

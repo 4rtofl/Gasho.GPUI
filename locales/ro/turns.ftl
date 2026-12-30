@@ -126,7 +126,6 @@ turns-reply-not-regenerated = Nu s-a putut regenera răspunsul: { $error }
 turns-reply-not-sent = Nu s-a putut trimite promptul.
 turns-reply-maybe-sent = Este posibil ca promptul să nu fi fost trimis. Dacă nu apare în conversație, încercați din nou.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP este activat în setările contului
 turns-cvp-on = CVP este activat
 
 ## What the agent does while it works

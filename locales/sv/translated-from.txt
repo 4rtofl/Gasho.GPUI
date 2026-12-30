@@ -39,8 +39,6 @@ accounts-cancel-login 3804deb7 fc965dad
 accounts-code c0ad53fb c3a10ee9
 accounts-code-refused d09d2bf6 36b76d1b
 accounts-copy-url 56344532 d808adbd
-accounts-cvp-off 18ed36f5 ad3b3678
-accounts-cvp-on 54eac3ce 54ec8e97
 accounts-daemon-too-old 84bd0ec0 2d317fd7
 accounts-default-set f3225c56 d6380079
 accounts-default-set-stopped 98625edb cf25cd34
@@ -965,8 +963,6 @@ dialogs-fork-running 6487c81d f9d849a8
 dialogs-fork-title ea6c8ab5 ee5d1fcb
 dialogs-menu-account-add 1ff1a933 27bc6b90
 dialogs-menu-account-add-old fe01b2bb a9919ab1
-dialogs-menu-account-cvp cb318193 5e50f43d
-dialogs-menu-account-cvp-note 4d211f2d fde00ba4
 dialogs-menu-account-default c9d6f07c 4f4b7767
 dialogs-menu-account-logout 44997a68 80312599
 dialogs-menu-account-remove d17ef392 76bd013e
@@ -2149,7 +2145,6 @@ turns-awaiting-what 6093b37e 8e6a98c3
 turns-background 31025051 c7fd0e49
 turns-background-still 1011792b 513a6aae
 turns-cvp 63e8ed04 732faa27
-turns-cvp-account d383d444 71b5a787
 turns-cvp-on cb318193 ea882d5f
 turns-earlier 78664555 3fc31170
 turns-heading 029fa560 e6c671bd

@@ -106,7 +106,6 @@ turns-reply-not-regenerated = Không thể tạo lại phản hồi: { $error }
 turns-reply-not-sent = Không thể gửi prompt.
 turns-reply-maybe-sent = Có thể prompt chưa được gửi. Nếu không thấy trong cuộc trò chuyện, hãy thử lại.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP đang bật trong cài đặt của tài khoản
 turns-cvp-on = CVP đang bật
 
 ## What the agent does while it works

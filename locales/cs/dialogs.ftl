@@ -186,8 +186,6 @@ dialogs-menu-unpin = Odepnout kartu
 dialogs-menu-account-add = Přidat na pracovní server { $server }
 dialogs-menu-account-add-old = Nejdřív aktualizujte gasho-daemon
 dialogs-menu-account-default = Nastavit výchozí pro { $provider }
-dialogs-menu-account-cvp = CVP zapnuto
-dialogs-menu-account-cvp-note = Zobrazuje „CVP“ u názvu modelu v relacích Opus, Sonnet a Mythos
 dialogs-menu-account-remove = Odebrat…
 dialogs-menu-account-logout = Odhlásit…
 
