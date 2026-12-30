@@ -19,7 +19,7 @@ use gasho_gpui::turns::turn_range;
 use gpui::{App, WeakEntity};
 
 use super::card::{self, Card, Key};
-use crate::ui::sound_output::{AHEAD, Output, Source, lock};
+use crate::ui::sound_output::{AHEAD, Output, Source, Unplayed, lock};
 use crate::ui::{Root, Screen};
 
 /// How often it is looked at whether the sound ended, and whether its page is still shown.
@@ -32,7 +32,7 @@ const RATE: u32 = 48_000;
 struct Heard {
     synth: Synth,
     /// Why the device plays no more.
-    failed: Option<String>,
+    failed: Option<Unplayed>,
 }
 
 impl Source for Heard {
@@ -44,7 +44,7 @@ impl Source for Heard {
         self.synth.fill(out, channels, rate);
     }
 
-    fn fail(&mut self, why: String) {
+    fn fail(&mut self, why: Unplayed) {
         self.failed = Some(why);
     }
 }

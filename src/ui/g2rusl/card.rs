@@ -29,6 +29,7 @@ use super::pull::Pulled;
 use super::says::Unsent;
 use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
+use crate::ui::sound_output::Unplayed;
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use seen::forget;
@@ -135,7 +136,7 @@ pub(in crate::ui) struct Card {
     pub(super) slid: RefCell<Option<Slid>>,
     pub(super) live: super::live::Reading,
     /// Which sound of it could not be played, and why.
-    unheard: RefCell<Option<(Arc<str>, String)>>,
+    unheard: RefCell<Option<(Arc<str>, Unplayed)>>,
     #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
     #[cfg(all(test, target_os = "linux"))]
@@ -253,11 +254,11 @@ impl Card {
         self.inner.borrow().running
     }
 
-    pub(super) fn unheard(&self) -> Option<(Arc<str>, String)> {
+    pub(super) fn unheard(&self) -> Option<(Arc<str>, Unplayed)> {
         self.unheard.borrow().clone()
     }
 
-    pub(super) fn say_unheard(&self, unheard: Option<(Arc<str>, String)>) {
+    pub(super) fn say_unheard(&self, unheard: Option<(Arc<str>, Unplayed)>) {
         self.unheard.replace(unheard);
     }
 

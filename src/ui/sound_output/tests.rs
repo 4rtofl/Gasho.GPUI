@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::alsa::{Alsa, Pcm};
-use super::{Shared, Source};
+use super::{Shared, Source, Unplayed};
 
 /// `SND_PCM_NONBLOCK` of alsa-lib's `pcm.h`.
 const NONBLOCK: c_int = 1;
@@ -134,11 +134,11 @@ impl Source for Steps {
         }
     }
 
-    fn fail(&mut self, _: String) {}
+    fn fail(&mut self, _: Unplayed) {}
 }
 
 /// Plays on `device` until it stops that, or fails.
-fn play(device: Device) -> (Result<(), String>, Device) {
+fn play(device: Device) -> (Result<(), Unplayed>, Device) {
     let stop = device.stop.clone().unwrap_or_default();
     DEVICE.set(device);
     let alsa = Alsa {
@@ -159,8 +159,8 @@ fn play(device: Device) -> (Result<(), String>, Device) {
 
 #[test]
 fn a_computer_without_the_library_that_plays_sounds_is_told_so() {
-    let why = Alsa::load(c"libgasho-no-such-library.so.2").err().unwrap();
-    assert!(why.contains("ライブラリ"), "{why}");
+    let why = Alsa::load(c"libgasho-no-such-library.so.2").err();
+    assert_eq!(why, Some(Unplayed::NoLibrary));
 }
 
 #[test]
@@ -170,8 +170,7 @@ fn a_device_another_app_has_is_not_waited_for_and_is_said_to_be_so() {
         ..Device::default()
     });
     assert_eq!(device.mode, Some(NONBLOCK), "opened without a wait");
-    let why = played.unwrap_err();
-    assert!(why.contains("ほかのアプリ") && !why.contains("busy"), "{why}");
+    assert_eq!(played, Err(Unplayed::Busy));
     assert!(device.ended.is_empty(), "there is none to close");
 }
 
@@ -209,8 +208,7 @@ fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
         rooms: [961].into(),
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("応えません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoAnswer));
     // A device of PulseAudio's may have no room for two seconds as it starts.
     let waited: c_int = device.waits.iter().sum();
     assert!((3_000..=10_000).contains(&waited), "{waited}");
@@ -220,8 +218,7 @@ fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
         rooms: [961, -libc::ENODEV].into(),
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("見つかりません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoDevice));
     assert_eq!(device.ended, ["drop", "close"]);
 }
 
@@ -231,8 +228,7 @@ fn a_device_that_says_it_has_room_and_takes_nothing_is_not_asked_without_a_rest_
         takes_nothing: 100_000,
         ..Device::default()
     });
-    let why = played.unwrap_err();
-    assert!(why.contains("応えません"), "{why}");
+    assert_eq!(played, Err(Unplayed::NoAnswer));
     let rests = Duration::from_millis(1)..=Duration::from_millis(100);
     assert!(device.slept.iter().all(|time| rests.contains(time)));
     let slept: Duration = device.slept.iter().sum();

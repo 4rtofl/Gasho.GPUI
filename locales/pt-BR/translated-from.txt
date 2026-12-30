@@ -1156,6 +1156,7 @@ g2rusl-refused-shell 25000847 64c8b146
 g2rusl-send-text bbf2e757 fc344bf9
 g2rusl-sent e0fe904a a96e6d88
 g2rusl-show-words 30b4881f 38c97cef
+g2rusl-sound-no-answer 07f7c5c4 23ddb38d
 g2rusl-stop-bounds 05a1bfb0 afc3dfe4
 g2rusl-stop-calls 6a43f4d1 01658f3c
 g2rusl-stop-nesting eec3cd93 e10bccc9
@@ -1171,6 +1172,7 @@ g2rusl-stop-steps 4b159c26 37e1d0a6
 g2rusl-stop-text 11fed3a0 ae2e7535
 g2rusl-stop-unit ab278558 a3d76f46
 g2rusl-stopped 6030d61e 5fbffcc7
+g2rusl-unheard e0ddd9b0 ea6b1d8e
 g2rusl-yes 8f90d85e 9313455e
 graph-ahead f4555827 1982aedd
 graph-behind 8af66d44 65dcd728

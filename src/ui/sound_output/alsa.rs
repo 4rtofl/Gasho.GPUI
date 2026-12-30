@@ -12,11 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::{BUSY, NO_DEVICE, Shared, lock, not_played};
+use super::{Shared, Unplayed, lock};
 
 const LIBRARY: &CStr = c"libasound.so.2";
-const NO_LIBRARY: &str = "音を出すためのライブラリ（libasound.so.2）が、この端末にありません。";
-const NO_ANSWER: &str = "音を出す機器が応えません。";
 
 /// `SND_PCM_STREAM_PLAYBACK`, `SND_PCM_NONBLOCK`, `SND_PCM_FORMAT_FLOAT_LE` and `SND_PCM_ACCESS_RW_INTERLEAVED` of
 /// alsa-lib's `pcm.h`.
@@ -55,16 +53,16 @@ pub(super) struct Alsa {
 }
 
 impl Alsa {
-    pub(super) fn load(library: &CStr) -> Result<Self, String> {
+    pub(super) fn load(library: &CStr) -> Result<Self, Unplayed> {
         // SAFETY: the name is a C string. The library is never unloaded, so that what is found in it stays.
         let library = unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_NOW) };
         if library.is_null() {
-            return Err(NO_LIBRARY.into());
+            return Err(Unplayed::NoLibrary);
         }
         let find = |name: &CStr| {
             // SAFETY: the library is loaded, and the name is a C string.
             let found = unsafe { libc::dlsym(library, name.as_ptr()) };
-            (!found.is_null()).then_some(found).ok_or(NO_LIBRARY)
+            (!found.is_null()).then_some(found).ok_or(Unplayed::NoLibrary)
         };
         // SAFETY: each is the function of that name, whose type is the one alsa-lib's `pcm.h` and `error.h` give it.
         unsafe {
@@ -82,17 +80,21 @@ impl Alsa {
         }
     }
 
-    fn why(&self, error: c_int) -> String {
+    fn why(&self, error: c_int) -> Unplayed {
         match -error {
-            libc::ENOENT | libc::ENODEV | libc::ENXIO => NO_DEVICE.into(),
-            libc::EBUSY => BUSY.into(),
+            libc::ENOENT | libc::ENODEV | libc::ENXIO => Unplayed::NoDevice,
+            libc::EBUSY => Unplayed::Busy,
             // SAFETY: it answers a C string for any number, which stays.
-            _ => not_played(unsafe { CStr::from_ptr((self.said)(error)) }.to_string_lossy()),
+            _ => Unplayed::Failed(
+                unsafe { CStr::from_ptr((self.said)(error)) }
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
         }
     }
 
     /// Plays `source` until `stop` is set, or the device fails.
-    pub(super) fn play(&self, source: &Shared, stop: &AtomicBool) -> Result<(), String> {
+    pub(super) fn play(&self, source: &Shared, stop: &AtomicBool) -> Result<(), Unplayed> {
         let mut pcm: Pcm = null_mut();
         // Without `NONBLOCK`, a device another app has would be waited for, with nothing said of it.
         // SAFETY: the name is a C string, and `pcm` has the room for what is opened.
@@ -110,7 +112,7 @@ impl Alsa {
     }
 
     /// Plays `source` on `pcm`, which is open, until `stop` is set.
-    fn play_on(&self, pcm: Pcm, source: &Shared, stop: &AtomicBool) -> Result<(), String> {
+    fn play_on(&self, pcm: Pcm, source: &Shared, stop: &AtomicBool) -> Result<(), Unplayed> {
         let mut rate = lock(source).rate();
         // SAFETY: the device is open. It is let change the frames a second of a sound to its own.
         let set =
@@ -150,7 +152,7 @@ impl Alsa {
                     }
                     still += LOOK;
                     if still >= STILL {
-                        return Err(NO_ANSWER.into());
+                        return Err(Unplayed::NoAnswer);
                     }
                     continue;
                 }
@@ -166,6 +168,6 @@ impl Alsa {
 }
 
 /// Plays `source` until `stop` is set, or the device fails.
-pub(super) fn play(source: &Shared, stop: &Arc<AtomicBool>) -> Result<(), String> {
+pub(super) fn play(source: &Shared, stop: &Arc<AtomicBool>) -> Result<(), Unplayed> {
     Alsa::load(LIBRARY)?.play(source, stop)
 }

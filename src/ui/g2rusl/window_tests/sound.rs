@@ -13,7 +13,7 @@ use gasho_gpui::state::Transcript;
 
 use super::super::player::{TICK, plays, turned_on};
 use super::*;
-use crate::ui::sound_output::{DEVICE, Shared, lock};
+use crate::ui::sound_output::{DEVICE, Shared, Unplayed, lock};
 
 /// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.
 const ONCE: &str = r#"state on = false
@@ -83,7 +83,7 @@ thread_local! {
     static PLAYED: RefCell<Vec<(Shared, Arc<AtomicBool>)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn device(source: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+fn device(source: Shared, stop: Arc<AtomicBool>) -> Result<(), Unplayed> {
     PLAYED.with_borrow_mut(|played| played.push((source, stop)));
     Ok(())
 }
@@ -411,7 +411,7 @@ fn two_sounds_and_two_clocks_of_a_card_are_told_apart() {
 
     // Why one was not played is said of that one, and no more once the other is played.
     let unheard = || the_card().unheard().map(|(name, _)| name.to_string());
-    DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+    DEVICE.set(Some(|_, _| Err(Unplayed::NoDevice)));
     for name in ["low", "high"] {
         click(&root, cx, if name == "low" { "g2-low" } else { "g2-high" });
         look(&root, cx);
@@ -564,13 +564,12 @@ fn a_sound_stops_as_its_card_is_sent_from() {
 fn a_sound_no_device_plays_says_why_and_the_app_goes_on() {
     let mut app = TestAppContext::single();
     let (root, cx) = with_sound(&mut app, ONCE);
-    DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+    DEVICE.set(Some(|_, _| Err(Unplayed::NoDevice)));
     click(&root, cx, "g2-on");
     look(&root, cx);
     assert!(is_shown(cx, "g2-unheard"));
     assert!(!is_on("on"));
-    let said = the_card().unheard().expect("why").1;
-    assert_eq!(said, "音を出す機器が見つかりません。");
+    assert_eq!(the_card().unheard().expect("why").1, Unplayed::NoDevice);
     // Its other values go on.
     let slider = shown(cx, "g2-slider-high");
     cx.simulate_click(point(slider.right() - px(1.), slider.center().y), Modifiers::none());
@@ -584,7 +583,7 @@ fn a_sound_no_device_plays_says_why_and_the_app_goes_on() {
     assert!(is_heard(&hear(&root, cx, 0.2)));
 
     // The device is taken away.
-    PLAYED.with_borrow(|played| lock(&played[0].0).fail("外れました。".into()));
+    PLAYED.with_borrow(|played| lock(&played[0].0).fail(Unplayed::Failed("外れました".into())));
     look(&root, cx);
     assert!(is_shown(cx, "g2-unheard") && !is_on("on"));
     assert!(let_go());
