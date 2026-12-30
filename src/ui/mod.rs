@@ -59,6 +59,8 @@ mod key_bindings;
 mod key_tests;
 mod launcher;
 mod lazy_rows;
+#[cfg(all(test, target_os = "linux"))]
+mod machines_tests;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;

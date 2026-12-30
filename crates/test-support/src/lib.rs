@@ -132,6 +132,27 @@ impl Server {
 pub struct HubSocket(WebSocket<TcpStream>);
 
 impl HubSocket {
+    /// Tells the app `message`.
+    pub fn tell(&mut self, message: &serde_json::Value) {
+        self.0.send(Message::text(message.to_string())).unwrap();
+    }
+
+    /// What the app sent, in its order, up to the first of the type `kind`, which is left out.
+    pub fn sent_before(&mut self, kind: &str) -> Vec<serde_json::Value> {
+        self.0.get_ref().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut sent = Vec::new();
+        loop {
+            let Message::Text(text) = self.0.read().unwrap() else {
+                continue;
+            };
+            let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
+            if message["type"] == kind {
+                return sent;
+            }
+            sent.push(message);
+        }
+    }
+
     /// Ends the device's registration, as gasho-hub does.
     pub fn close_4401(mut self) {
         let refused = CloseFrame {
