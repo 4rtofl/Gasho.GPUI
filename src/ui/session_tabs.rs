@@ -19,6 +19,9 @@
 //! them). They are dragged among themselves only, in the same order kept as the others. One pinned before (by an
 //! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
 //! sessions a Reaction started.
+//!
+//! In Gasho Canary, a subtask open over the whole window has its tab right after its orchestrator's, whichever list that
+//! is in, as short as the pinned tabs: it is in none of the lists ([`subtask_tab`]).
 
 use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
@@ -75,6 +78,8 @@ use super::tooltip;
 use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
 
+#[cfg(feature = "canary")]
+pub(super) mod subtask_tab;
 pub(super) mod view;
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
@@ -264,7 +269,7 @@ fn tabbed(live: &Live) -> Option<(&MachineInfo, &SessionInfo)> {
     };
     let machine = live.machines.list.iter().find(|m| m.id == *machine)?;
     let session = (machine.sessions.iter())
-        .filter(|s| s.managed && machine.lists(s) && gasho_gpui::trial::in_tabs(machine, s))
+        .filter(|s| has_tab(machine, s))
         .find(|s| s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == path)?;
     Some((machine, session))
 }
@@ -276,16 +281,26 @@ fn worktree_tabs(live: &Live) -> Option<(String, &MachineInfo, Vec<&SessionInfo>
     Some((worktree::key(&machine.id, folder), machine, tabs))
 }
 
-/// The folder of the worktree `session` is in, and the sessions Gasho shows in it (`session` too) in the order they
-/// started.
+/// Whether the tabs of its worktree have `session`, whichever is open.
+fn has_tab(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    session.managed && machine.lists(session) && gasho_gpui::trial::in_tabs(machine, session)
+}
+
+/// The session among the tabs whose tab that of `session` goes right after while `session` is open: its orchestrator.
+fn tab_before<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a SessionInfo> {
+    gasho_gpui::trial::orchestrator_beside(machine, session).filter(|s| has_tab(machine, s))
+}
+
+/// The folder of the worktree `session` is in, and the sessions Gasho shows in it (`session` too, unless its tab goes
+/// after another's: [`tab_before`]) in the order they started.
 fn worktree_sessions<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> (&'a String, Vec<&'a SessionInfo>) {
     let folder = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
+    let alone = tab_before(machine, session).is_none();
     let mut tabs: Vec<&SessionInfo> = machine
         .sessions
         .iter()
         .filter(|s| {
-            machine.lists(s)
-                && (s.session_id == session.session_id || s.managed && gasho_gpui::trial::in_tabs(machine, s))
+            (has_tab(machine, s) || alone && s.session_id == session.session_id && machine.lists(s))
                 && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
         })
         .collect();
@@ -335,19 +350,17 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let Some((machine, _)) = tabbed(live) else {
+        let Some((machine, session)) = tabbed(live) else {
             return false;
         };
+        let shown = subtask_tab::shown(machine, session, self.tabs(cx));
         let machine = machine.id.clone();
         // None on a plugin's tab.
         let open = live
             .open_session()
             .map(|(_, s)| s.session_id.clone())
             .unwrap_or_default();
-        let Some(to) = self
-            .tab_ids(cx)
-            .and_then(|(_, _, shown)| key.pick(&shown.flat(), &open).cloned())
-        else {
+        let Some(to) = key.pick(&shown, &open).cloned() else {
             return false;
         };
         if to != open {
@@ -781,56 +794,49 @@ pub fn render_tabs(
             .collect();
         // The sidebar lists the sessions of a plugin's categories instead.
         let tabs = if hidden { Vec::new() } else { tabs };
+        // The open session and the one its tab goes right after, in the same item of the row.
+        let beside = (live.open_session()).and_then(|(machine, s)| Some((s, tab_before(machine, s)?)));
         let mut hasher = DefaultHasher::new();
         for (_, s) in &tabs {
             s.session_id.hash(&mut hasher);
         }
+        beside.map(|(s, _)| &s.session_id).hash(&mut hasher);
         let generation = hasher.finish();
-        if let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == open_id) {
+        let item = beside.map_or(open_id, |(_, before)| before.session_id.as_str());
+        if let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == item) {
             // After the past conversations' button, and those of a Reaction after "+" and their line too.
             let before = if list.kind == TabKind::Reaction { 3 } else { 1 };
             sort.opened((machine.id.clone(), open_id.to_owned()), i + before);
         }
+        let draw = |s: &SessionInfo, short: bool| {
+            render_tab(
+                machine,
+                s,
+                s.session_id == open_id,
+                short,
+                live,
+                &unread,
+                sort,
+                layers.tabs,
+                cx,
+            )
+            .children(super::trial::tab_bubble(live, open_id, &machine.id, &s.session_id, cx))
+        };
         let (sessions, reactions): (Vec<_>, Vec<_>) = tabs
             .into_iter()
             .map(|(list, s)| {
                 let id = s.session_id.clone();
                 let pressed = id.clone();
-                let tab = render_tab(
-                    machine,
-                    s,
-                    s.session_id == open_id,
-                    live,
-                    &unread,
-                    sort,
-                    layers.tabs,
-                    cx,
-                )
-                .when(sort.sort.lifted(&list, &id), |b| {
-                    // `rounded-md bg-background shadow-lg ring-1 ring-border`.
-                    b.rounded(px(RADIUS_MD))
-                        .bg(BACKGROUND())
-                        .shadow(TwShadow::Lg.layers())
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(-1.))
-                                .left(px(-1.))
-                                .right(px(-1.))
-                                .bottom(px(-1.))
-                                .rounded(px(RADIUS_MD + 1.))
-                                .border_1()
-                                .border_color(border()),
-                        )
-                })
                 // With the mouse, as gasho-web's.
-                .on_mouse_down(
+                let tab = draw(s, list.kind.short()).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.press_tab(&pressed, event.position, cx)
                     }),
-                )
-                .children(super::trial::tab_bubble(live, open_id, &machine.id, &id, cx));
+                );
+                let subtask = beside.filter(|(_, before)| before.session_id == id);
+                let subtask = subtask.map(|(subtask, _)| draw(subtask, true));
+                let tab = super::trial::with_subtask_tab(tab, subtask, sort.sort.lifted(&list, &id));
                 let kind = list.kind;
                 (kind, sort.sort.item(list, id, generation, tab).into_any_element())
             })
@@ -856,6 +862,24 @@ pub fn render_tabs(
     )
     // Outside the tabs, so it stays in view however far they scroll.
     .children(toggle.map(|open| div().mr_2().child(header_toggle("tabs-header", open, &sort.stops, cx))))
+}
+
+/// `b` while it is dragged over the other tabs (`rounded-md bg-background shadow-lg ring-1 ring-border`).
+pub(super) fn lifted<E: Styled + ParentElement>(b: E) -> E {
+    b.rounded(px(RADIUS_MD))
+        .bg(BACKGROUND())
+        .shadow(TwShadow::Lg.layers())
+        .child(
+            div()
+                .absolute()
+                .top(px(-1.))
+                .left(px(-1.))
+                .right(px(-1.))
+                .bottom(px(-1.))
+                .rounded(px(RADIUS_MD + 1.))
+                .border_1()
+                .border_color(border()),
+        )
 }
 
 /// The button that hides or shows the header (gasho-web's `SessionHeaderToggle`: `size-8 rounded-lg
@@ -1215,13 +1239,13 @@ fn row_button(
         })
 }
 
-/// A session's tab: pinned, or of a session a Reaction started, with its status and agent only, and without its "×"
-/// (gasho-web's `short`).
+/// A session's tab: `short`, with its status and agent only, and without its "×" (gasho-web's `short`).
 #[allow(clippy::too_many_arguments)]
 fn render_tab(
     machine: &MachineInfo,
     session: &SessionInfo,
     active: bool,
+    short: bool,
     live: &Live,
     unread: &Unread,
     sort: &TabSort,
@@ -1268,7 +1292,6 @@ fn render_tab(
         None => label.clone(),
     };
     let background = session.background.len();
-    let short = tab_kind()(session).short();
     let id = &session.session_id;
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
@@ -1433,6 +1456,7 @@ fn render_tab(
         .when(active, |b| {
             b.child(
                 div()
+                    .debug_selector(|| format!("tab-active-{id}"))
                     .absolute()
                     .left(px(6.))
                     .right(px(6.))
@@ -2854,6 +2878,9 @@ mod dragging {
     use super::super::tests::{connect_for_test, hub_event};
     use super::*;
 
+    #[cfg(feature = "canary")]
+    mod subtask_tests;
+
     const S: [&str; 3] = ["s1", "s2", "s3"];
 
     fn repo() -> String {
@@ -2920,12 +2947,28 @@ mod dragging {
             .iter()
             .enumerate()
             .map(|(i, told)| {
-                let mut s = json!({"cwd": "/repo", "managed": true, "status": "idle", "startedAt": i});
-                s.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
-                s
+                let session = json!({"cwd": "/repo", "managed": true, "status": "idle", "startedAt": i});
+                with(session, told.clone())
             })
             .collect();
         json!({"id": "m1", "name": "box", "connected": true, "canPinSessions": true, "sessions": sessions})
+    }
+
+    /// `session` with the fields `more`.
+    fn with(mut session: Value, more: Value) -> Value {
+        let Value::Object(more) = more else {
+            panic!("fields: {more}")
+        };
+        session.as_object_mut().expect("a session").extend(more);
+        session
+    }
+
+    /// The session c1, which the orchestrator s1 of the same folder handed work to, with the fields `more`.
+    fn subtask(more: Value) -> Value {
+        let session = json!({
+            "sessionId": "c1", "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": "c1"}
+        });
+        with(session, more)
     }
 
     /// [`window`] of [`machine_of`] `sessions`.
@@ -3517,6 +3560,35 @@ mod dragging {
             assert!(has(cx, format!("tab-label-{id}")), "{id}'s name");
             assert!(has(cx, format!("tab-close-{id}")), "{id}'s ×");
         }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.GPUI#1133 の完了の条件 9: Gasho has no orchestration.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn in_gasho_a_subtask_opened_shows_and_is_dragged_as_any_other() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let sessions = [
+            json!({"sessionId": "s1"}),
+            json!({"sessionId": "s2"}),
+            subtask(json!({})),
+        ];
+        let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
+        let three = ["s1", "s2", "c1"];
+        for open in ["s1", "c1"] {
+            root.update(cx, |root, cx| root.open_session("m1", open, cx));
+            settle(&root, cx);
+            assert_eq!(shown(cx, &three), three, "{open} open");
+            assert!(
+                has(cx, "tab-label-c1".into()) && has(cx, "tab-close-c1".into()),
+                "{open} open"
+            );
+        }
+        let to = tab(cx, "s1").center();
+        drag(&root, cx, "c1", to);
+        assert_eq!(shown(cx, &three), ["c1", "s1", "s2"]);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["c1", "s1", "s2"]))]));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

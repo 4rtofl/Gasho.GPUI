@@ -269,6 +269,7 @@ mod canary {
 
     use super::super::super::Route;
     use super::super::super::media_tests::{Shown, drawn_in, freed_since, ids, shown_in};
+    use super::super::super::parts::painted_boxes;
     use super::super::super::test_hub::ws_hub;
     use super::super::super::tests::{bmp, connect_for_test};
     use super::*;
@@ -338,6 +339,22 @@ mod canary {
 
     fn asked() -> Vec<Value> {
         delegated(json!([]))
+    }
+
+    /// The ground and the border painted on the box of `selector` with the pointer over it, as 0xRRGGBBAA: 0 without one.
+    /// gpui paints a border on a ground it cannot be seen by, of the border's color at no opacity: that is none.
+    fn under_pointer(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) -> (u32, u32) {
+        let place = at(cx, selector);
+        cx.simulate_mouse_move(place.center(), None, Modifiers::none());
+        settle(root, cx);
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+        (painted_boxes(cx).iter())
+            .filter(|b| near(b.bounds.left(), place.left()) && near(b.bounds.right(), place.right()))
+            .filter(|b| near(b.bounds.top(), place.top()) && near(b.bounds.bottom(), place.bottom()))
+            .fold((0, 0), |(ground, border), b| {
+                let seen = if b.ground & 0xff == 0 { 0 } else { b.ground };
+                (ground.max(seen), border.max(b.border))
+            })
     }
 
     // 完了の条件 1・11.
@@ -789,6 +806,29 @@ mod canary {
         );
         answer(&root, cx, &sent, json!({"ok": false, "error": "止められませんでした"}));
         assert!(drawn(cx, "subtask-error-c2"));
+    }
+
+    // 4rtofl/Gasho.Epic#2075.
+    #[test]
+    fn the_stop_of_the_panel_is_as_red_under_the_pointer_as_the_row_s_while_it_can_be_pressed() {
+        let mut app = TestAppContext::single();
+        let sessions = || vec![orchestrator("claude", json!({})), child("c1", "claude", json!({}))];
+        let (root, cx, _next) = on_hub(&mut app, sessions(), asked(), &["session.interrupt"]);
+        press(&root, cx, "subtask-open-c1");
+        let (ground, border) = under_pointer(&root, cx, "subtask-panel-full");
+        assert_eq!(ground, 0, "the button beside it takes no ground");
+        let (red, _) = under_pointer(&root, cx, "subtask-stop-c1");
+        assert_ne!(red, 0, "the row's is red");
+        let panel_s = under_pointer(&root, cx, "subtask-panel-stop");
+        assert_eq!(panel_s, (red, border), "its border is lit as the other button's");
+
+        let offline = with(machine(sessions()), json!({"connected": false}));
+        event(&root, cx, json!({"type": "machine", "machine": offline}));
+        assert_eq!(under_pointer(&root, cx, "subtask-panel-stop").0, 0, "not connected");
+        told(&root, cx, sessions());
+        assert_eq!(under_pointer(&root, cx, "subtask-panel-stop").0, red);
+        press(&root, cx, "subtask-panel-stop");
+        assert_eq!(under_pointer(&root, cx, "subtask-panel-stop").0, 0, "it is stopping");
     }
 
     // 完了の条件 9.

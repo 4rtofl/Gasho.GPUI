@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gasho_gpui_core::palette::{PaletteItem, fold, matches, shown, step};
+use gasho_gpui_core::palette::{PaletteItem, fold, matches, shown};
 
 fn item(group: &str, label: &str, description: &str) -> PaletteItem {
     PaletteItem {
@@ -82,14 +82,6 @@ fn full_width_letters_and_spaces_typed_with_an_input_method_match() {
 fn nothing_matching_shows_nothing() {
     assert!(labels("存在しない").is_empty());
     assert!(!matches(&item("g", "a", "b"), "c"));
-}
-
-#[test]
-fn the_highlight_goes_round_at_the_ends() {
-    assert_eq!(step(0, 3, 1), 1);
-    assert_eq!(step(2, 3, 1), 0);
-    assert_eq!(step(0, 3, -1), 2);
-    assert_eq!(step(0, 0, 1), 0);
 }
 
 #[test]

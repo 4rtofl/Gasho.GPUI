@@ -8,7 +8,7 @@
 use gasho_gpui::i18n;
 use gasho_gpui::trial::orchestration::subtasks::{self, Doing, Outcome, Row, Task};
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes, now_ms};
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, relative};
 
 use super::super::super::accordion::smooth_accordion;
 use super::super::super::agent_activity::asking_label;
@@ -252,7 +252,7 @@ impl Rows<'_> {
                     .debug_selector(selector("stop", session))
                     .tooltip(tooltip::text(i18n::text("conversation-subtask-stop-tip"))),
                 stop_label(row.stopping),
-                (alpha(RED_500, 0x1a).into(), DESTRUCTIVE_ON_RED().into()),
+                stop_lit(),
                 &(self.stop)(stop_id),
                 stop,
             )
@@ -313,6 +313,11 @@ pub(super) fn stop_label(stopping: bool) -> SharedString {
         "conversation-subtask-stop"
     })
     .into()
+}
+
+/// The ground and the ink of the button that stops a subtask, under the pointer.
+pub(super) fn stop_lit() -> (Hsla, Hsla) {
+    (alpha(RED_500, 0x1a).into(), DESTRUCTIVE_ON_RED().into())
 }
 
 /// The button `id` that opens the conversation of `session` in the panel beside its orchestrator's.

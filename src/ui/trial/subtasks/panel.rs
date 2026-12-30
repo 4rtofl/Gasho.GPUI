@@ -10,7 +10,7 @@ use gasho_gpui::trial::orchestration::subtasks::Row;
 use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px, relative};
 
-use super::super::super::anim::Slots;
+use super::super::super::anim::{HoverColorsExt as _, Slots, mix_oklab};
 use super::super::super::clock::Clock;
 use super::super::super::composer::{render_requests, screen_cards};
 use super::super::super::detail::{TranscriptLook, offline_over_box, render_transcript_area};
@@ -19,7 +19,7 @@ use super::super::super::reply_card::{CardsOf, cards_of_post};
 use super::super::super::tab_stops::act;
 use super::super::super::theme::*;
 use super::super::super::{Detail, Live, Root, tooltip};
-use super::list::{delegated, stop_label};
+use super::list::{delegated, stop_label, stop_lit};
 use super::{Conversation, beside, heard};
 
 /// What is said of the subtask `session`, unless it is one no more.
@@ -45,9 +45,15 @@ pub(in crate::ui) fn subtask_heading(
         let row = row_of(live, session).filter(Row::at_work)?;
         let can_stop = machine.connected && !row.stopping;
         let (stop, button) = button(detail, "subtask-panel-stop", can_stop);
+        let (ground, ink) = stop_lit();
         let button = button
             .tooltip(tooltip::text(i18n::text("conversation-subtask-stop-tip")))
-            .child(stop_label(row.stopping));
+            .child(stop_label(row.stopping))
+            .hover_along(move |b, along| {
+                let along = if can_stop { along } else { 0. };
+                b.bg(mix_oklab(gpui::transparent_black(), ground, along))
+                    .text_color(mix_oklab(FOREGROUND().into(), ink, along))
+            });
         let session = session.session_id.clone();
         let press = can_stop.then(|| act(cx, move |root, _, cx| root.stop_subtask(&session, cx)));
         Some(stop.button(button, press).into_any_element())
