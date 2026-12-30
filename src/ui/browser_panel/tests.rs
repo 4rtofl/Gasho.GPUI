@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::super::dialogs::Dialog;
-use super::super::parts::{drawn, painted_boxes, window_for_test};
+use super::super::parts::{painted_boxes, window_for_test};
 use super::super::tab_stops::session_tests::hub;
 use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
@@ -22,11 +22,13 @@ use super::super::{INPUT, LaunchPlacement, Link, Screen, SidePanel, sidebar, tra
 use super::look::{self, Body};
 use super::*;
 
+mod view;
+
 /// A pixel, as a PNG.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-/// A window on the session s1 of box, which `machine` says more of, with s2 beside it.
-fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+/// The working server box, which `more` says more of, with the sessions s1 and s2.
+fn machine(more: Value) -> Value {
     let mut m1 = json!({
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0", "canBrowser": true,
         "sessions": [
@@ -34,7 +36,13 @@ fn window(app: &mut TestAppContext, machine: Value) -> (Entity<Root>, &mut Visua
             {"sessionId": "s2", "cwd": "/repo", "managed": true, "status": "idle", "startedAt": 2}
         ]
     });
-    (m1.as_object_mut().unwrap()).extend(machine.as_object().unwrap().clone());
+    (m1.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+    m1
+}
+
+/// A window on the session s1 of [`machine`], with s2 beside it.
+fn window(app: &mut TestAppContext, more: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    let m1 = machine(more);
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         let Screen::Connected(live) = &mut root.screen else {

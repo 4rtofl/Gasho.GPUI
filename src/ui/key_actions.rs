@@ -127,8 +127,8 @@ pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, wi
 // A handler that has nothing to do with the key leaves it to what comes after the window (`cx.propagate`): an action is
 // taken otherwise.
 impl Root {
-    /// What `event` asks of the window: nothing while the terminal, the browser's page or the IME has the keys, nor before the connection
-    /// but Tab.
+    /// What `event` asks of the window: nothing while the terminal, the browser's page or the IME has the keys, nor
+    /// before the connection but Tab.
     fn key_action(
         &mut self,
         event: &KeyDownEvent,
