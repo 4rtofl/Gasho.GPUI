@@ -683,13 +683,13 @@ pub(super) fn session_status_dot(machine: &MachineInfo, session: &SessionInfo, u
     }
 }
 
-/// The working server and the session of each notification not read yet of a kind the home shows: with the sessions,
-/// what [`Unread`] is worked out from.
+/// The working server and the session of each notification not read yet of a kind the home shows, without those for an
+/// orchestrator alone ([`Machines::for_orchestrator_alone`]): with the sessions, what [`Unread`] is worked out from.
 pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str, &str)> {
     machines
         .notifications
         .iter()
-        .filter(|n| !n.read && machines.home_kind(n))
+        .filter(|n| !n.read && machines.home_kind(n) && !machines.for_orchestrator_alone(n))
         .map(|n| (n.machine.as_str(), n.session_id.as_str()))
 }
 

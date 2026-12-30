@@ -3466,6 +3466,83 @@ fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_anoth
     );
 }
 
+/// The orchestrator s1 in /repo and c1, which was c0 before /clear and which it handed work to there, with `more` of
+/// c1's fields; and a notification of each kind not read yet, of the session `of`.
+fn with_subtask(more: Value, of: &str) -> Machines {
+    let mut subtask = json!({
+        "sessionId": "c1", "previousSessionIds": ["c0"], "cwd": "/repo", "managed": true, "status": "idle",
+        "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": "c0"}
+    });
+    (subtask.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+    let notifications = ["done", "idle", "permission", "error"]
+        .map(|kind| json!({"id": kind, "machine": "m1", "sessionId": of, "kind": kind, "title": kind}));
+    let mut machines = Machines::default();
+    machines.apply(read(
+        &json!({
+            "type": "snapshot",
+            "machines": [{"id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy"}, subtask
+            ]}],
+            "notifications": notifications
+        })
+        .to_string(),
+    ));
+    machines
+}
+
+/// The kinds of the notifications the home lists and counts.
+fn told_at_home(machines: &Machines) -> Vec<&str> {
+    let listed: Vec<&str> = gasho_gpui_core::home_ui_state::unread_notifications(machines)
+        .map(|n| n.kind.as_str())
+        .collect();
+    assert_eq!(machines.unread(), listed.len());
+    listed
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 2・3.
+#[cfg(feature = "canary")]
+#[test]
+fn the_home_leaves_out_that_a_subtask_in_no_tab_ended_its_turn_and_lists_what_it_needs_its_person_for() {
+    for of in ["c1", "c0"] {
+        assert_eq!(
+            told_at_home(&with_subtask(json!({}), of)),
+            ["permission", "error"],
+            "{of}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 4.
+#[test]
+fn the_home_lists_what_a_session_with_a_tab_tells_whatever_its_kind() {
+    for (more, of, why) in [
+        (json!({"pinned": true}), "c1", "pinned"),
+        (
+            json!({"launchedBy": {"sessionId": "gone", "cwd": "/repo"}}),
+            "c1",
+            "its orchestrator is gone",
+        ),
+        (json!({"cwd": "/repo-fix"}), "c1", "in a worktree of its own"),
+        (json!({"subtask": null}), "c1", "no subtask"),
+        (json!({}), "s1", "the orchestrator itself"),
+    ] {
+        let machines = with_subtask(more, of);
+        assert_eq!(
+            told_at_home(&machines),
+            ["done", "idle", "permission", "error"],
+            "{why}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 7: Gasho has a tab for each session.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_lists_what_a_subtask_tells_as_that_of_any_session() {
+    let machines = with_subtask(json!({}), "c1");
+    assert_eq!(told_at_home(&machines), ["done", "idle", "permission", "error"]);
+}
+
 #[test]
 fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
     let mut machines = with_chat();
