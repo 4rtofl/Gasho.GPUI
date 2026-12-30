@@ -130,8 +130,10 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty())
-        .then(|| i18n::text("sidebar-devices-update").into())
+    (live.app_update
+        || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
+        || super::trial::senju_update_out(live))
+    .then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.

@@ -2394,6 +2394,9 @@ pub struct Root {
     /// The same a turn at a time, where it has its turns.
     pages_view: Entity<SessionPagesView>,
     devices: Entity<devices::DevicesView>,
+    /// Updating all at once, in Gasho Canary (update-together): its run, which the panel over the window shows, and
+    /// what the cards of the 端末 screen say of it.
+    together: trial::Together,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
@@ -2701,6 +2704,7 @@ impl Root {
             transcript_view,
             pages_view,
             devices,
+            together: trial::Together::default(),
             plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
@@ -3061,6 +3065,7 @@ impl Root {
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
+                self.together.connection_lost();
                 self.change_plugins(cx, plugins::Plugins::connection_lost);
                 self.change_settings(cx, settings::Settings::connection_lost);
                 self.change_accounts(cx, accounts::Accounts::connection_lost);
@@ -5323,6 +5328,7 @@ impl Render for Root {
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
+            && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
@@ -5369,6 +5375,7 @@ impl Render for Root {
                 _ => {}
             }
         }
+        trial::sync_update_lock(self, window, cx);
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         self.clone_palette_frame(cx);
@@ -5546,7 +5553,7 @@ impl Render for Root {
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
         let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu)
+        page.children(menu).children(trial::update_lock_panel(self, cx))
     }
 }
 
@@ -9375,6 +9382,7 @@ mod tests {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
+            together: trial::Together::default(),
             plugins: {
                 let root = cx.weak_entity();
                 cx.new(|cx| plugins::PluginsView::new(root, cx))
