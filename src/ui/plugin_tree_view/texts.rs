@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use gasho_gpui::hub::Media;
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::Block;
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
@@ -19,6 +20,7 @@ use super::super::MediaEntry;
 use super::super::anim::{self, HoverColorsExt};
 use super::super::conversation_pick::{Kind, TextPicks};
 use super::super::detail::chat_px;
+use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::markdown_view::{self, CheckTask, CopyCode, Look, Md, OfPlugin, Picture, Pictures, ReadPicture};
 use super::super::theme::*;
@@ -126,7 +128,7 @@ impl Drawing {
             None => (None, true),
             Some(MediaEntry::Loading(_)) => (None, false),
             Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-            Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+            Some(MediaEntry::Failed | MediaEntry::Unsupported) => return None,
         };
         Some(Picture {
             image,
@@ -211,6 +213,7 @@ impl Drawing {
             stops: &self.kept.stops,
             copied: copied.as_deref(),
             copy_code,
+            code: &|_, text| mono_text(text),
             reply: None,
             pictures: Some(Pictures {
                 find: &find,
@@ -509,7 +512,11 @@ impl Drawing {
         };
         let drawn = self.blocks(id, self.tree.state_key(id), &[block], &shown, cx);
         let Some(more) = more else { return drawn };
-        let says = if *from_end { "前の" } else { "残り" };
+        let says = if *from_end {
+            "plugins-view-lines-before"
+        } else {
+            "plugins-view-lines-after"
+        };
         let rest = div()
             .id(self.id("more", id))
             .flex_none()
@@ -520,7 +527,7 @@ impl Drawing {
             .tw_text_xs_by(self.scale)
             .text_color(MUTED_FG())
             .hover_now(|s| s.text_color(FOREGROUND()))
-            .child(format!("{says} {more} 行を表示"));
+            .child(i18n::text_with(says, [("count", i18n::plain(more))]));
         let rest = self.changes(rest, ("more", id), move || Act::Toggle(id), cx);
         let (over, under) = if *from_end {
             (Some(rest), None)
@@ -671,7 +678,10 @@ impl Drawing {
                 .rounded(px(4.))
                 .opacity(if ready { 0.7 } else { 0.4 })
                 .when(ready, |b| b.cursor_pointer())
-                .tooltip(tooltip::text(format!("{label} を外す")))
+                .tooltip(tooltip::text(i18n::text_with(
+                    "plugins-view-remove",
+                    [("name", label.as_str().into())],
+                )))
                 .hover_now(move |b| if ready { b.opacity(1.) } else { b })
                 .child(icon("x", 12., ink));
             self.sends(remove, ("remove", id), move || Act::Remove(id), cx)

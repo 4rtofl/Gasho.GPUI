@@ -7,6 +7,7 @@
 
 use crate::ui::theme::rgb;
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{SessionInfo, SessionStatus};
 use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, ElementId, Rgba, SharedString, div, prelude::*, px};
@@ -62,43 +63,51 @@ pub(super) fn badge(
 }
 
 /// A session's state as gasho-web's `StatusBadge` shows it: working and idle by a dot 10 across alone, in a place as
-/// high as a badge, which pings while the session works; waiting for an answer, a state not known and a session coming
-/// back by their words in a badge, whose dot pings while the session waits or comes back. One an error stopped
-/// (`failed`, [`Machines::stopped_by_error`](gasho_gpui::state::Machines::stopped_by_error)) is told by a badge too,
-/// with the mark of an error for its dot. Its dots ping `over` the layer of the cached view it is in; `id` names them.
+/// high as a badge, which pings while the session works; and the others by [`worded`]. Its dots ping `over` the layer of
+/// the cached view it is in; `id` names them.
 pub(super) fn status_badge(id: impl Into<ElementId>, s: &SessionInfo, failed: bool, over: &Slots) -> AnyElement {
+    let id = id.into();
+    worded(id.clone(), s, failed, over).unwrap_or_else(|| {
+        let busy = shown_status(s) == SessionStatus::Busy;
+        div()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .child(state_dot(
+                id,
+                if busy { AMBER } else { EMERALD },
+                10.,
+                Ping::if_working(busy),
+                Some(over),
+            ))
+            .into_any_element()
+    })
+}
+
+/// The states [`status_badge`] tells by their words in a badge, none for the others: waiting for an answer, a state not
+/// known and a session coming back, whose dot pings while the session waits or comes back; and one an error stopped
+/// (`failed`, [`Machines::stopped_by_error`](gasho_gpui::state::Machines::stopped_by_error)), with the mark of an error
+/// for its dot.
+pub(super) fn worded(id: impl Into<ElementId>, s: &SessionInfo, failed: bool, over: &Slots) -> Option<AnyElement> {
     let id = id.into();
     if failed {
         let mark = icon("circle-alert", 12., Tone::Danger.colors().2).debug_selector(|| "status-failed".into());
-        return badge(id, Tone::Danger, None, "エラー".into(), None)
-            .dot_element(mark)
-            .into_any_element();
+        return Some(
+            badge(id, Tone::Danger, None, i18n::text("sidebar-state-failed").into(), None)
+                .dot_element(mark)
+                .into_any_element(),
+        );
     }
-    let words = |tone, ping, words: &'static str| {
-        badge(id.clone(), tone, Some(ping), words.into(), Some(over)).into_any_element()
-    };
-    if s.hibernation.as_deref() == Some("resuming") {
-        return words(Tone::Neutral, Ping::Pinging, "再開中");
-    }
-    match shown_status(s) {
-        SessionStatus::Waiting => words(Tone::Warning, Ping::Pinging, "確認待ち"),
-        SessionStatus::Unknown => words(Tone::Neutral, Ping::Still, "不明"),
-        status => {
-            let busy = status == SessionStatus::Busy;
-            div()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .child(state_dot(
-                    id,
-                    if busy { AMBER } else { EMERALD },
-                    10.,
-                    Ping::if_working(busy),
-                    Some(over),
-                ))
-                .into_any_element()
+    let (tone, ping, words) = if s.hibernation.as_deref() == Some("resuming") {
+        (Tone::Neutral, Ping::Pinging, i18n::text("sidebar-state-resuming"))
+    } else {
+        match shown_status(s) {
+            SessionStatus::Waiting => (Tone::Warning, Ping::Pinging, i18n::text("sidebar-state-waiting")),
+            SessionStatus::Unknown => (Tone::Neutral, Ping::Still, i18n::text("common-unknown")),
+            SessionStatus::Busy | SessionStatus::Idle => return None,
         }
-    }
+    };
+    Some(badge(id, tone, Some(ping), words.into(), Some(over)).into_any_element())
 }
 
 #[cfg(test)]

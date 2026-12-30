@@ -8,9 +8,10 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Entity, MouseButton, MouseDownEvent, Pixels, Point, RenderOnce,
-    Window, anchored, deferred, div, prelude::*, px,
+    SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use super::super::palette;
@@ -62,13 +63,14 @@ impl Item {
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Paste => "貼り付け",
-            Self::Copy => "コピー",
-            Self::Cut => "切り取り",
-            Self::SelectAll => "すべて選択",
-        }
+    fn label(self) -> SharedString {
+        let id = match self {
+            Self::Paste => "common-paste",
+            Self::Copy => "common-copy",
+            Self::Cut => "common-cut",
+            Self::SelectAll => "common-select-all",
+        };
+        i18n::text(id).into()
     }
 }
 

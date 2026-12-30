@@ -8,16 +8,14 @@
 
 use std::collections::HashSet;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::plugin_views::Tone;
-use gasho_gpui::state::{ClientToHub, HubToClient, NOT_CONNECTED, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, HubToClient, not_connected, result_lost};
 use gpui::Context;
 
 use super::super::plugin_tree_view::{may_not_send, talkable};
 use super::super::{Link, Root};
-
-const NO_TERMINAL: &str = "このセッションのターミナルは開いていません。";
-const NOT_SENT: &str = "送れませんでした。";
 
 /// The messages sent, by their requests, that are not answered yet.
 #[derive(Default)]
@@ -33,14 +31,14 @@ impl Root {
             .find_map(|view| {
                 let shells = view.kept.shells.borrow();
                 let shell = shells.values().find(|shell| shell.session == *of)?;
-                shell.panel.read(cx).terminal.id().map(str::to_owned)
+                shell.panel.read(cx).id(cx).map(str::to_owned)
             });
         let Some(terminal) = open else {
-            self.plugin_notice_of(NO_TERMINAL.into(), Tone::Error, cx);
+            self.plugin_notice_of(i18n::text("plugins-view-no-terminal").into(), Tone::Error, cx);
             return;
         };
         if self.send_terminal(&ClientToHub::TerminalEnd { terminal }).is_err() {
-            self.plugin_notice_of(NOT_CONNECTED.into(), Tone::Error, cx);
+            self.plugin_notice_of(not_connected().into(), Tone::Error, cx);
         }
     }
 
@@ -50,8 +48,8 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         let refused = match (may_not_send(live, plugin), talkable(live, &of)) {
             (Some(why), _) | (None, Err(why)) => Some(why),
-            (None, Ok((machine, _))) if !machine.connected => Some("working server がオフラインです。".into()),
-            _ if !matches!(live.link, Link::Online) => Some(NOT_CONNECTED.into()),
+            (None, Ok((machine, _))) if !machine.connected => Some(i18n::text("common-working-server-offline").into()),
+            _ if !matches!(live.link, Link::Online) => Some(not_connected().into()),
             _ => None,
         };
         let refused = refused.or_else(|| {
@@ -89,7 +87,10 @@ impl Root {
             return false;
         }
         if !result.ok {
-            let why = result.error.clone().unwrap_or_else(|| NOT_SENT.into());
+            let why = result
+                .error
+                .clone()
+                .unwrap_or_else(|| i18n::text("app-not-sent").into());
             self.plugin_notice_of(why, Tone::Error, cx);
         } else if let Some(warning) = &result.warning {
             self.plugin_notice_of(warning.clone(), Tone::Warning, cx);
@@ -101,7 +102,7 @@ impl Root {
     pub(super) fn plugin_inputs_lost(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         for _ in std::mem::take(&mut live.plugin_views.sent.0) {
-            self.plugin_notice_of(RESULT_LOST.into(), Tone::Error, cx);
+            self.plugin_notice_of(result_lost().into(), Tone::Error, cx);
         }
     }
 }

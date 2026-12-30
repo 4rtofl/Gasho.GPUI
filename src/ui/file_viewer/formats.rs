@@ -6,23 +6,44 @@
 //! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
 //! row, with what makes a PDF of it ([`Reads::Pages`]).
 
+use std::io::Write;
+
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
+use super::archive::{self, Listing};
+use super::mail::{self, Mail};
 use super::table::Table;
-use super::{MAX_BYTES, TOO_LARGE, excel};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, word};
+
+/// The largest text shown as one, as gasho-daemon reads one for the file panel.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    /// A sound: its frames a second, all of them, and how loud it is all along, of 255 (`audio.rs`).
+    Sound {
+        rate: u32,
+        frames: u64,
+        peaks: Vec<u8>,
+    },
+    /// The part of a sound asked for, to be played: the left and the right of each frame.
+    Samples(Vec<i16>),
+    /// The files an archive holds.
+    Archive(Listing),
+    Mail(Mail),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
         table: Table,
     },
-    /// The id of why the file cannot be read ([`i18n::text`]): it has a password, or is broken.
+    /// The rows of a CSV, the first of them their heading.
+    Table(Table),
+    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
+    /// process that reads it does not know the language of the window.
     Refused(String),
     /// The bytes are not of the format.
     Unknown,
@@ -53,11 +74,42 @@ pub(super) struct Format {
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
     Format {
+        id: "archive",
+        takes: |name| {
+            has_extension(name, &["zip", "7z", "tgz"])
+                || has_extension(name, &["gz"]) && has_extension(&name[..name.len() - 3], &["tar"])
+        },
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(archive::read),
+    },
+    Format {
         id: "pdf",
-        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        takes: |name| has_extension(name, &["pdf"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(Ok),
+    },
+    Format {
+        id: "docx",
+        takes: |name| has_extension(name, &["docx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_docx),
+    },
+    Format {
+        id: "doc",
+        takes: |name| has_extension(name, &["doc"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_doc),
+    },
+    Format {
+        id: "audio",
+        takes: |name| has_extension(name, &["mp3", "wav", "m4a", "flac"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(audio::read),
     },
     Format {
         id: "excel",
@@ -67,14 +119,44 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(excel::read),
     },
     Format {
+        id: "csv",
+        takes: |name| has_extension(name, &["csv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read),
+    },
+    Format {
+        id: "tsv",
+        takes: |name| has_extension(name, &["tsv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read_tabs),
+    },
+    Format {
+        id: "mail",
+        takes: |name| has_extension(name, &["eml", "msg"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(mail::read),
+    },
+    Format {
         id: "text",
         takes: |_| true,
-        // As gasho-daemon reads one for the file panel.
-        max_bytes: 1024 * 1024,
+        max_bytes: MAX_TEXT as u64,
         too_large: "viewer-not-shown-large",
         reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
+
+/// Writes to `to` the file that a file of `format` holds under the number `part`, or gives the id of why it cannot
+/// be. A format whose files hold others has its line here.
+pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
+    match format.id {
+        "archive" => archive::take(bytes, part, to),
+        "mail" => mail::take(bytes, part, to),
+        _ => Err(NOT_SHOWN),
+    }
+}
 
 /// The id of what is said of a text larger than one is read.
 pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
@@ -97,13 +179,24 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
+    /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    pub(super) fn opens_over_text(name: &str) -> bool {
+        has_extension(name, &["eml"])
+    }
+
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
     pub(super) fn is_in(&self, text: &str) -> bool {
-        matches!(self.reads, Reads::Pages(_)) && text.contains("%PDF")
+        self.id == "pdf" && text.contains("%PDF")
     }
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// The id of what is said under the pages of a file that do not look as in the app that made it.
+    pub(super) fn note(&self) -> Option<&'static str> {
+        (self.id == "doc").then_some("viewer-word-doc-note")
     }
 }
 

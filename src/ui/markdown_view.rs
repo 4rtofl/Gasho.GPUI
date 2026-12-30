@@ -16,28 +16,30 @@ use std::time::Duration;
 use gasho_gpui::github_refs::{self, Paragraph, Reading};
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
+use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle, SharedString,
-    StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutDirection, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle,
+    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px,
+    relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
 use super::detail::{VisualTurn, place};
 use super::focus_ring::FocusRingExt;
-use super::fonts::{is_cjk, mono_text};
+use super::fonts::{MonoText, is_cjk, mono_text};
 use super::icons::icon;
+use super::reading;
 use super::reply_visuals;
-use super::rich_text::{CODE_ROOM, Follow, Inlines, Link, Piece, RichText, Title, rich_text, runs_of};
+use super::rich_text::{Follow, Inlines, Link, Piece, RichText, Title, code_rooms, rich_text, runs_of};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::trial;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -61,7 +63,7 @@ pub(super) enum Look {
 }
 
 /// What a link a card does not open says once the pointer rests on it (`Link`'s `title`).
-const DISABLED_LINK: &str = "安全のためリンクを無効にしました";
+const DISABLED_LINK: &str = "conversation-link-disabled";
 
 /// Copies the code (the second) of the code block of a key (the first), which then says it copied.
 pub(super) type CopyCode = Rc<dyn Fn(&str, &str, &mut App)>;
@@ -75,6 +77,8 @@ pub(super) struct Md<'a> {
     /// The key of the code block copied last, while its button says so.
     pub(super) copied: Option<&'a str>,
     pub(super) copy_code: CopyCode,
+    /// The text (the second) of a code block said to be in a language (the first), as it is drawn.
+    pub(super) code: &'a dyn Fn(&str, SharedString) -> MonoText,
     /// An agent's reply in the conversation, with what it has besides.
     pub(super) reply: Option<Reply<'a>>,
     /// Its images are pictures.
@@ -162,9 +166,9 @@ pub(super) fn reply_picture(detail: &Detail, src: &str, online: bool) -> Option<
     }
     let (image, unread) = match detail.media.get(at.key()) {
         None => (None, true),
-        Some(MediaEntry::Loading(_)) => (None, false),
-        Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-        Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+        Some(Media::Reading(_)) => (None, false),
+        Some(Media::Done(Outcome::Loaded(image))) => (Some(image.clone()), false),
+        Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => return None,
     };
     Some(Picture { image, folder, unread })
 }
@@ -172,16 +176,45 @@ pub(super) fn reply_picture(detail: &Detail, src: &str, online: bool) -> Option<
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub(super) fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
     let path = Path::new(key.to_owned(), Kind::Block);
-    stack(
-        blocks
-            .iter()
-            .enumerate()
-            .map(|(i, block)| md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path)),
-    )
+    stack(blocks.iter().enumerate().map(|(i, block)| {
+        let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
+        Flowed {
+            element: match read_from(block) {
+                Some(LayoutDirection::LeftToRight) => reading::left_to_right(flowed.element),
+                _ => flowed.element,
+            },
+            ..flowed
+        }
+    }))
     .0
     .text_size(px(14. * md.scale))
     .line_height(relative(LEADING))
     .into_any_element()
+}
+
+/// The side that `block` is read from, by its first letter, as a browser's `dir="auto"`: an English reply starts at the
+/// left on screens read from right to left too. None for what has no letters, and for a block of code, whose code alone
+/// is from left to right, as is what a figure draws ([`reply_visuals::figure`]).
+fn read_from(block: &Block) -> Option<LayoutDirection> {
+    fn spans(inlines: &[Inline]) -> Option<LayoutDirection> {
+        inlines.iter().find_map(|inline| match inline {
+            Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => LayoutDirection::of_text(text),
+            Inline::Strong(inlines) | Inline::Emphasis(inlines) | Inline::Strike(inlines) => spans(inlines),
+            Inline::Link { label, .. } => spans(label),
+            Inline::Break => None,
+        })
+    }
+    match block {
+        Block::Paragraph(inlines) | Block::Heading { spans: inlines, .. } => spans(inlines),
+        Block::List(list) => list_read_from(list),
+        Block::Quote(blocks) => blocks.iter().find_map(read_from),
+        Block::Table(table) => {
+            let cells = |row: &Vec<Vec<Inline>>| row.iter().find_map(|cell| spans(cell));
+            cells(&table.head).or_else(|| table.rows.iter().find_map(cells))
+        }
+        Block::CodeBlock { .. } | Block::Rule => None,
+        Block::Html(text) => LayoutDirection::of_text(text),
+    }
 }
 
 /// A block, and its margins above and under it.
@@ -311,6 +344,11 @@ fn heading(level: u8) -> Heading {
     }
 }
 
+/// The side that `list` is read from ([`read_from`]).
+fn list_read_from(list: &List) -> Option<LayoutDirection> {
+    (list.items.iter()).find_map(|item| item.blocks.iter().find_map(read_from))
+}
+
 /// The words that are quieter than the text: a list's numbers, a quote, what is struck. Markdown lies on gray grounds
 /// too: a plan's, and that of what the person sent.
 pub(super) fn quiet() -> gpui::Rgba {
@@ -329,7 +367,12 @@ pub(super) fn line() -> gpui::Rgba {
 fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gpui::Rgba>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(quiet()))),
+        (None, true) => {
+            // Read from the right, its dot is on the left of it.
+            let from_right = i18n::reads_right_to_left() && list_read_from(list) != Some(LayoutDirection::LeftToRight);
+            let side = if from_right { "\u{200f}" } else { "" };
+            Some((format!("{side}{}. ", list.start as usize + item), Some(quiet())))
+        }
         (None, false) if list.has_tasks() => None,
         (None, false) => Some(("• ".to_owned(), numbered.then_some(quiet()))),
     }
@@ -652,7 +695,7 @@ impl Md<'_> {
             )
             // `<pre tabIndex={0}>`: the keys come to it, ringed inside it (`ring-inset ring-ring`), where the block's
             // round corners cut it (`overflow-hidden rounded-xl`).
-            .child(
+            .child(reading::left_to_right(
                 code_stop
                     .drawn(div().id(SharedString::from(format!("{key}-code"))))
                     .track_focus(&code_stop.focus)
@@ -673,19 +716,24 @@ impl Md<'_> {
                             .text_size(px(12.5 * scale))
                             .line_height(relative(1.7))
                             .text_color(alpha(FOREGROUND(), 0xe6))
-                            .children(self.code_lines(key, code, &figure.inside(format!("{key}-pre"), Kind::Block))),
+                            .children(self.code_lines(
+                                key,
+                                lang,
+                                code,
+                                &figure.inside(format!("{key}-pre"), Kind::Block),
+                            )),
                     )
                     .scrollbars()
                     .handle(code_stop.scroll())
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
                     .inset(),
-            )
+            ))
     }
 
     /// The lines of `code`, in one piece; with some of them set off ([`OfPlugin::tones`]), each of those in a piece of its
     /// own, as wide as the whole.
-    fn code_lines(&self, key: &str, code: &str, path: &Path) -> Vec<AnyElement> {
+    fn code_lines(&self, key: &str, lang: &str, code: &str, path: &Path) -> Vec<AnyElement> {
         let piece = |n: usize, code: &str, path: Path| {
             let name = if n == 0 {
                 format!("{key}-code-text")
@@ -694,7 +742,7 @@ impl Md<'_> {
             };
             let drawn = SharedString::from(expand_tabs(code));
             let mark = Mark::new(name, drawn.clone(), path, Copied::code(code));
-            self.piece(mono_text(drawn), mark)
+            self.piece((self.code)(lang, drawn), mark)
         };
         let Some(plugin) = self.plugin.as_ref().filter(|plugin| !plugin.tones.is_empty()) else {
             return vec![piece(0, code, path.clone())];
@@ -1051,9 +1099,20 @@ impl TableFit {
                 let min = if head || self.numeric(c) {
                     max
                 } else {
+                    // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
+                    let apart = i18n::reads_right_to_left() && reading::has_right_to_left(&cell.inlines.text);
+                    let system = window.text_system();
                     words(&cell.inlines.text)
                         .into_iter()
-                        .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
+                        .map(|word| {
+                            if apart {
+                                let runs = [style.to_run(word.len())];
+                                let word = &cell.inlines.text[word];
+                                f32::from(system.layout_line(word, font_size, &runs, None).width)
+                            } else {
+                                f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
+                            }
+                        })
                         .fold(0., f32::max)
                 };
                 fit.min = fit.min.max(min + 2. * cell_x);
@@ -1251,8 +1310,19 @@ fn inlines_with(spans: &[Inline], look: Look, refs: Option<&Reading>) -> Inlines
         numbers: refs.map(Paragraph::new),
         ..Built::default()
     };
+    built.from_right = has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.take()
+}
+
+/// Whether `spans` have a letter read from the right.
+fn has_from_right(spans: &[Inline]) -> bool {
+    spans.iter().any(|span| match span {
+        Inline::Text(text) | Inline::Code(text) | Inline::Image { alt: text, .. } => reading::has_right_to_left(text),
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => has_from_right(spans),
+        Inline::Link { label, .. } => has_from_right(label),
+        Inline::Break => false,
+    })
 }
 
 /// A part of a text, as [`cut_at_pictures`] cuts it.
@@ -1279,6 +1349,7 @@ pub(super) fn cut_at_pictures(
         picture: Some(picture),
         ..Built::default()
     };
+    built.from_right = has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.cut();
     built.cuts
@@ -1301,6 +1372,8 @@ struct Built<'p> {
     titles: Vec<Title>,
     /// The numbers of issues and pull requests are read, with the text before them, and are links with their cards.
     numbers: Option<Paragraph<'p>>,
+    /// It has letters read from the right: its code is marked off from them.
+    from_right: bool,
 }
 
 impl Built<'_> {
@@ -1361,13 +1434,14 @@ impl Built<'_> {
                 }
                 Inline::Code(code) => {
                     self.unread(code);
-                    self.push(CODE_ROOM, style, false);
+                    let (open, close) = code_rooms(self.from_right);
+                    self.push(open, style, false);
                     let code_style = HighlightStyle {
                         color: Some(FOREGROUND().into()),
                         ..style
                     };
                     self.push(code, code_style, true);
-                    self.push(CODE_ROOM, style, false);
+                    self.push(close, style, false);
                     self.grounds.push(start..self.text.len());
                 }
                 Inline::Strong(children) => self.add(
@@ -1418,7 +1492,7 @@ impl Built<'_> {
                             self.add(label, style);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                     }
@@ -1446,7 +1520,7 @@ impl Built<'_> {
                             self.push(&label, style, false);
                             if self.text.len() > start {
                                 self.dotted.push(start..self.text.len());
-                                self.title(start, DISABLED_LINK.into());
+                                self.title(start, i18n::text(DISABLED_LINK).into());
                             }
                         }
                         None => self.push(&label, style, false),
@@ -1556,6 +1630,7 @@ mod tests {
     use gpui::TextStyle;
 
     use super::*;
+    use crate::ui::rich_text::{CODE_CLOSE, CODE_OPEN, CODE_ROOM};
 
     fn spans_of(text: &str) -> Vec<Inline> {
         match parse(text, Html::Skip).as_slice() {
@@ -1572,6 +1647,20 @@ mod tests {
             (vec![8., 16., 16.], 20., 16.)
         );
         assert_eq!(collapse([]), (vec![], 0., 0.));
+    }
+
+    // 4rtofl/Gasho.Epic#1310: as a browser's `dir="auto"`.
+    #[test]
+    fn a_block_is_read_from_the_side_its_first_letter_is_read_from() {
+        let sides = |text: &str| -> Vec<_> { parse(text, Html::Skip).iter().map(read_from).collect() };
+        let (left, right) = (Some(LayoutDirection::LeftToRight), Some(LayoutDirection::RightToLeft));
+        assert_eq!(sides("Hello\n\nمرحبا Hello\n\n`cargo` مرحبا"), [left, right, left]);
+        assert_eq!(
+            sides("# שלום\n\n- 1.\n- שלום\n\n> **日本語** שלום"),
+            [right, right, left]
+        );
+        assert_eq!(sides("| 1 | شيء |\n|--|--|\n| a | b |"), [right]);
+        assert_eq!(sides("123\n\n---\n\n```\nlet a;\n```"), [None, None, None]);
     }
 
     #[test]
@@ -1633,6 +1722,29 @@ mod tests {
             marker(&list(false, 1, vec![item(Some(false)), item(None)]), 1, false),
             None
         );
+    }
+
+    // Its brackets would go to its left, as those of a word of the text's language.
+    #[test]
+    fn inline_code_is_from_left_to_right_in_a_text_read_from_the_right() {
+        let built = inlines(&spans_of("يحذف `f()` الآن"));
+        assert_eq!(built.text.as_ref(), format!("يحذف {CODE_OPEN}f(){CODE_CLOSE} الآن"));
+        assert_eq!(
+            &built.text[built.grounds[0].clone()],
+            format!("{CODE_OPEN}f(){CODE_CLOSE}")
+        );
+        assert_eq!(&built.text[built.pieces[0].range.clone()], "f()");
+    }
+
+    #[test]
+    fn the_number_of_an_item_goes_as_its_list_is_read() {
+        i18n::use_language_on_this_thread(&i18n::ARABIC);
+        let numbers = |text: &str| match &parse(text, Html::Skip)[0] {
+            Block::List(list) => marker(list, 0, false).unwrap().0,
+            _ => panic!("a list"),
+        };
+        assert_eq!(numbers("1. افتح الملف"), "\u{200f}1. ");
+        assert_eq!(numbers("1. Open the file"), "1. ");
     }
 
     #[test]
@@ -2018,6 +2130,7 @@ mod window_tests {
                     stops: &detail.stops,
                     copied: None,
                     copy_code: std::rc::Rc::new(|_: &str, _: &str, _: &mut gpui::App| {}),
+                    code: &|_, text| super::mono_text(text),
                     reply: reply.then_some(super::Reply {
                         detail,
                         data_table: false,

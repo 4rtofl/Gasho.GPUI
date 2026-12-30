@@ -10,7 +10,8 @@ use std::collections::HashSet;
 #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
 use std::pin::Pin;
 
-use gasho_gpui::notify::{self, Notice};
+use gasho_gpui::i18n;
+use gasho_gpui::notify::{self, Clicked, Notice, Press};
 use gasho_gpui::state::{GashoNotification, HubToClient, Machines};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context};
@@ -19,8 +20,11 @@ use super::Root;
 #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
 use super::Screen;
 
+#[cfg(target_os = "linux")]
+mod xdg_activation;
+
 /// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
-pub(super) type Show = Box<dyn Fn(Notice, Box<dyn FnOnce() + Send>)>;
+pub(super) type Show = Box<dyn Fn(Notice, Clicked)>;
 
 /// The OS's notifications, asked for from the first one on.
 pub(super) fn os(cx: &mut Context<Root>) -> Show {
@@ -68,6 +72,39 @@ pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
         window_active
     } else {
         cx.active_window().is_some()
+    }
+}
+
+/// Whether the app comes to the front by its window: gpui 0.3.0 does nothing for the app on Windows and Linux.
+pub(super) const BY_WINDOW: bool = cfg!(any(target_os = "windows", target_os = "linux"));
+
+/// Brings the app to the front, as a notification is pressed. Its window ([`BY_WINDOW`]) comes by the token of `press`
+/// where Wayland takes one, and is restored on Windows where it is minimized.
+pub(super) fn bring_to_front(
+    by_window: bool,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_variables, reason = "only Linux's has a token")
+    )]
+    press: &Press,
+    cx: &mut App,
+) {
+    if !by_window {
+        cx.activate(true);
+        return;
+    }
+    for window in cx.windows() {
+        window
+            .update(cx, |_, window, _| {
+                #[cfg(target_os = "linux")]
+                if let Some(token) = &press.activation_token
+                    && xdg_activation::activate(window, token)
+                {
+                    return;
+                }
+                window.activate_window();
+            })
+            .ok();
     }
 }
 
@@ -136,9 +173,10 @@ impl Root {
 
     /// The OS showed a notification, or why it did not.
     pub(super) fn notice_told(&mut self, told: Result<(), String>, cx: &mut Context<Self>) {
-        self.settings.notify_failed = told
+        let failed = told
             .err()
-            .map(|why| format!("この端末に通知を出せませんでした：{why}").into());
+            .map(|why| i18n::text_with("settings-notify-not-shown", [("why", why.into())]).into());
+        self.change_settings(cx, |settings| settings.notify_failed = failed);
         cx.notify();
     }
 }
@@ -149,7 +187,7 @@ mod tests {
     use std::rc::Rc;
 
     use gasho_gpui::hub::Error;
-    use gpui::{AppContext, Entity, TestAppContext};
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
@@ -260,6 +298,47 @@ mod tests {
         assert!(in_front(app, false, false));
     }
 
+    // gpui's `App::activate` does nothing on Windows (4rtofl/Gasho.GPUI#1050) and Linux (4rtofl/Gasho.GPUI#1061).
+    #[gpui::test]
+    fn a_notification_pressed_opens_its_session_and_the_window_itself_comes_to_the_front(app: &mut TestAppContext) {
+        let (root, cx) = window_for_test(app, |cx| root_for_test("", "", cx));
+        cx.deactivate_window();
+        let pressed = Rc::new(RefCell::new(None));
+        root.update(cx, |_, cx| {
+            let show: Show = Box::new({
+                let pressed = pressed.clone();
+                move |_, clicked| *pressed.borrow_mut() = Some(clicked)
+            });
+            let told = serde_json::from_value(told("n1", "s1", false)).unwrap();
+            Root::show_notification(&show, &told, &Machines::default(), cx);
+        });
+        // The tests' window is not Wayland's: it comes to the front as without a token.
+        let press = Press {
+            activation_token: Some("token".into()),
+        };
+        pressed.take().expect("it is shown")(press.clone());
+        cx.run_until_parked();
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            assert!(matches!(&live.route, Route::Session { session_id, .. } if session_id == "s1"));
+        });
+
+        let in_front = |cx: &mut VisualTestContext| cx.cx.update(|cx| super::in_front(false, false, cx));
+        assert!(in_front(cx));
+
+        let mut brought = |by_window, press: &Press| {
+            cx.deactivate_window();
+            // Away from the window, as the press comes: the one being updated cannot be brought.
+            cx.cx.update(|cx| bring_to_front(by_window, press, cx));
+            cx.run_until_parked();
+            in_front(cx)
+        };
+        assert!(!brought(false, &press), "macOS is asked for the app alone, as before");
+        assert!(brought(true, &Press::default()), "no token came with the press");
+    }
+
     // The registration of an app removed and installed again is still in the phone's Keychain, and what it was allowed is
     // not.
     #[test]
@@ -273,10 +352,7 @@ mod tests {
                     Box::pin(std::future::ready(Ok(())))
                 }
             });
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let mut registered = live.connected.clone();
+            let mut registered = root.connection.connected_for_test().clone();
             // Nowhere to connect to: the test tells what comes.
             registered.server.clear();
             let mut opens = |enabled, result| {
@@ -319,15 +395,12 @@ mod tests {
     fn the_first_connection_after_registering_again_shows_nothing() {
         run(|root, shown, cx| {
             root.ws_event(snapshot(&[]), cx);
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let mut registered = live.connected.clone();
+            let mut registered = root.connection.connected_for_test().clone();
             // Nowhere to connect to: the test tells what comes.
             registered.server.clear();
             root.ws_event(ws::Event::Unauthorized, cx);
             assert!(matches!(root.screen, Screen::Pair));
-            root.connected(registered, cx);
+            root.register_for_test(registered, cx);
             root.ws_event(snapshot(&[told("meanwhile", "s1", false)]), cx);
             assert!(shown.borrow().is_empty(), "{shown:?}");
         });

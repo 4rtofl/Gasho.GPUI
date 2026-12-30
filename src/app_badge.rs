@@ -149,6 +149,8 @@ fn show_on_taskbar(count: usize, badge: Option<&[u8]>) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, LR_DEFAULTCOLOR};
     use windows::core::{HSTRING, PCWSTR};
 
+    use crate::i18n;
+
     /// The version `CreateIconFromResourceEx` asks for.
     const ICON_VERSION: u32 = 0x0003_0000;
     let side = badge::SIDE as i32;
@@ -178,7 +180,7 @@ fn show_on_taskbar(count: usize, badge: Option<&[u8]>) -> Result<(), String> {
     let description = HSTRING::from(if count == 0 {
         String::new()
     } else {
-        format!("確認待ち {count} 件")
+        i18n::text_with("app-badge", [("count", i18n::plain(count))])
     });
     let shown = app_windows().into_iter().try_for_each(|window| {
         // SAFETY: `window` is a window of this process, the icon is valid or null (none), and the description lives for
@@ -228,6 +230,8 @@ fn app_windows() -> Vec<windows::Win32::Foundation::HWND> {
 #[cfg(any(target_os = "windows", test))]
 mod badge {
     use gpui::{DevicePixels, SvgRenderer, SvgSize, size};
+
+    use crate::not_shown;
 
     /// The side of the badge: Chromium's `kOverlayIconSize`, an overlay's size at 96 dpi.
     pub const SIDE: usize = 16;
@@ -312,7 +316,7 @@ mod badge {
             bottom = bottom.max(row + 1);
         }
         if left == usize::MAX {
-            return Err(format!("「{text}」を描くフォントがありません"));
+            return Err(not_shown!(format!("「{text}」を描くフォントがありません")));
         }
         Ok(Ink {
             left: (left as f32 - x) / em,
@@ -331,7 +335,7 @@ mod badge {
         image
             .as_bytes(0)
             .map(<[u8]>::to_vec)
-            .ok_or_else(|| "SVG の画像が空です".into())
+            .ok_or_else(|| not_shown!("SVG の画像が空です").into())
     }
 
     /// The icon resource `CreateIconFromResourceEx` makes an icon of, as an .ico file holds it: a BITMAPINFOHEADER

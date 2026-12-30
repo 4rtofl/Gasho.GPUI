@@ -35,7 +35,7 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
 /// The name field heard as `Root::new` hears its fields, which the tests' window does not: Enter, Tab and what is typed.
 fn hear_the_name(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update_in(cx, |root, window, cx| {
-        let field = root.inputs[REACTION_NAME].clone();
+        let field = root.field(REACTION_NAME, cx).clone();
         cx.subscribe_in(&field, window, |root, _, event: &InputEvent, window, cx| {
             root.input_event(REACTION_NAME, event, window, cx)
         })
@@ -55,15 +55,15 @@ fn can_send(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let dialog = live.dialog.as_ref().expect("the dialog is open");
-        let stops = dialog.stops(live, &root.inputs, &root.dialog_focus, cx);
+        let dialog = live.dialog(cx).expect("the dialog is open");
+        let stops = dialog.stops(live, &root.overlay.read(cx).fields, &root.dialog_focus, cx);
         let stops = stops.expect("its stops");
         stops.contains(&(Stop::Control(Control::Confirm), true))
     })
 }
 
 fn dialog_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.update(cx, |root, _| match &live(root).dialog {
+    root.update(cx, |root, cx| match live(root).dialog(cx) {
         Some(Dialog::Reaction(d)) => d.error.as_ref().map(ToString::to_string),
         _ => panic!("the dialog is open"),
     })
@@ -123,7 +123,8 @@ fn a_name_too_long_is_said_and_cannot_be_sent(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     let long = "あ".repeat(81);
     root.update_in(cx, |root, window, cx| {
-        root.inputs[REACTION_NAME] = cx.new(|cx| TextInput::new(false, "", "", cx));
+        let field = cx.new(|cx| TextInput::new(false, "", "", cx));
+        root.overlay.as_mut(cx).fields.replace(REACTION_NAME, field);
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx);
         root.set_value(REACTION_NAME, &long, cx);
     });
@@ -210,13 +211,13 @@ fn a_new_reaction_cannot_be_made_while_no_working_server_is_connected(app: &mut 
         redraw(&root, cx);
         assert_eq!(border_alpha(cx, button), lit * 0.5, "{button}: `disabled:opacity-50`");
         click(&root, cx, button);
-        root.update(cx, |root, _| assert!(live(root).dialog.is_none(), "{button}"));
+        root.update(cx, |root, cx| assert!(live(root).dialog(cx).is_none(), "{button}"));
 
         root.update(cx, |root, _| live(root).machines.list[0].connected = true);
         redraw(&root, cx);
         click(&root, cx, button);
         root.update(cx, |root, cx| {
-            assert!(live(root).dialog.is_some(), "{button}: connected again");
+            assert!(live(root).dialog(cx).is_some(), "{button}: connected again");
             root.close_modal(cx);
         });
         redraw(&root, cx);
@@ -332,7 +333,7 @@ fn an_emoji_not_offered_has_its_own_cell_at_the_end(app: &mut TestAppContext) {
         redraw(root, cx);
     };
     let picked = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.update(cx, |root, _| match &live(root).dialog {
+        root.update(cx, |root, cx| match live(root).dialog(cx) {
             Some(Dialog::Reaction(d)) => d.emoji.clone(),
             _ => panic!("the dialog is open"),
         })
@@ -524,7 +525,8 @@ fn the_records_are_found_and_sorted_by_the_name_a_reaction_has_now(app: &mut Tes
             .told("m1", run("p1", T, Some("CI を直しました。")));
         live.reaction_records.told("m1", other);
         root.open_reaction_runs(cx);
-        root.automations.change_sort(Column::Name);
+        root.automations
+            .update(cx, |automations, _| automations.page.change_sort(Column::Name));
     });
     redraw(&root, cx);
     let (zebra, epic) = ("automation-name-m1-p1", "automation-name-m1-p2");

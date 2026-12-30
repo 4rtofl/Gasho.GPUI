@@ -19,6 +19,7 @@ use g2rusl::tree::{
     Anchor, Canvas, Color, Form, NodeId, Paint, Part, Plot, PlotPoint, Press, Series, SeriesKind, Shape, Theme, Weight,
 };
 use g2rusl::{Scalar, Tree};
+use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::path::{Point as At, Segment, ellipse, read, rounded};
 use gasho_gpui::reply_visual::cards::seen::{dashes, laps, within};
 use gasho_gpui::reply_visual::cards::ticks::{ACROSS, UP, between, step};
@@ -32,7 +33,7 @@ use gpui::{
 use super::STILL;
 use super::card::Card;
 use super::controls;
-use super::parts::{Palette, Ui, color, number};
+use super::parts::{Palette, Ui, color, in_window, number};
 use crate::ui::anim::{Motion, motion_reduced};
 use crate::ui::conversation_pick::TextPicks;
 use crate::ui::detail::place;
@@ -763,7 +764,8 @@ const PLOT: f64 = 400.;
 fn scalar(value: &Scalar) -> String {
     match value {
         Scalar::None => "—".to_owned(),
-        Scalar::Flag(on) => if *on { "はい" } else { "いいえ" }.to_owned(),
+        Scalar::Flag(true) => i18n::text("g2rusl-yes").into_owned(),
+        Scalar::Flag(false) => i18n::text("g2rusl-no").into_owned(),
         Scalar::Number(n) => number(*n),
         Scalar::Text(text) => text.to_string(),
     }
@@ -1069,7 +1071,7 @@ fn paint(
         if !phase.bubble() {
             pressed.pressing.replace(None);
         } else if let Some(at) = under_mouse(&down, event.position, window) {
-            picks.hold(event.position);
+            picks.hold(in_window(event.position, window));
             pressed.pressing.replace(Some((own.clone(), down[at].0.clone())));
         }
     });

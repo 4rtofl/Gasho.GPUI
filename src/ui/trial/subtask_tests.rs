@@ -1,0 +1,693 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The sessions an orchestrator handed work to (4rtofl/Gasho.Epic#1941, 4rtofl/Gasho.GPUI#1046) in each app: in Gasho
+//! Canary's, the orchestrator's conversation and a panel beside it show them, and its tabs leave them out; Gasho's
+//! shows nothing of them.
+
+use std::time::Duration;
+
+use gasho_gpui::usage::now_ms;
+use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use serde_json::{Value, json};
+
+use super::super::anim::set_motion_reduced;
+use super::super::parts::window_for_test;
+use super::super::tests::root_for_test;
+use super::super::{Root, Screen};
+
+/// The orchestrator s1 of `agent`, at work, with `more` of its fields.
+fn orchestrator(agent: &str, more: Value) -> Value {
+    with(
+        json!({
+            "sessionId": "s1", "agent": agent, "name": "司令塔", "cwd": "/repo", "managed": true, "status": "busy",
+            "startedAt": 1, "work": {"startedAt": now_ms() - 600_000.}
+        }),
+        more,
+    )
+}
+
+/// The session `id` of `agent`, which the orchestrator s1 handed work to, at work for three minutes, with `more` of its
+/// fields.
+fn child(id: &str, agent: &str, more: Value) -> Value {
+    with(
+        json!({
+            "sessionId": id, "agent": agent, "name": format!("{id} の作業"), "cwd": "/repo", "managed": true,
+            "status": "busy", "startedAt": 2, "work": {"startedAt": now_ms() - 190_000.},
+            "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": id}
+        }),
+        more,
+    )
+}
+
+fn with(mut session: Value, more: Value) -> Value {
+    let Value::Object(more) = more else {
+        panic!("fields: {more}")
+    };
+    session.as_object_mut().expect("a session").extend(more);
+    session
+}
+
+fn said(uuid: &str, role: &str, block: Value) -> Value {
+    json!({"uuid": uuid, "role": role, "blocks": [block]})
+}
+
+fn text(uuid: &str, role: &str, text: &str) -> Value {
+    said(uuid, role, json!({"type": "text", "text": text}))
+}
+
+/// The orchestrator's conversation: its person asks, and it hands out `tasks` as gasho-daemon answers it.
+fn delegated(tasks: Value) -> Vec<Value> {
+    vec![
+        text("e0", "user", "3 つに分けて進めて"),
+        said(
+            "a0",
+            "assistant",
+            json!({"type": "tool_use", "id": "t1", "name": "mcp__gasho__orchestration_delegate", "input": "{}"}),
+        ),
+        said(
+            "r0",
+            "user",
+            json!({"type": "tool_result", "toolUseId": "t1", "content": json!({"tasks": tasks}).to_string()}),
+        ),
+    ]
+}
+
+/// A window on the orchestrator s1 among `sessions` of the working server m1, its conversation of `entries` shown a turn
+/// at a time.
+fn window(
+    app: &mut TestAppContext,
+    sessions: Vec<Value>,
+    entries: Vec<Value>,
+) -> (Entity<Root>, &mut VisualTestContext) {
+    let machine = machine(sessions);
+    let turns: Vec<Value> = (entries.iter())
+        .enumerate()
+        .filter(|(_, entry)| entry["role"] == "user" && entry["blocks"][0]["type"] == "text")
+        .map(|(index, entry)| json!({"index": index, "uuid": entry["uuid"], "prompt": entry["blocks"][0]["text"]}))
+        .collect();
+    let (root, cx) = window_for_test(app, move |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
+        live.follow_open_session();
+        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        transcript.loaded = true;
+        transcript.total = entries.len() as u64;
+        transcript.entries = serde_json::from_value(Value::Array(entries)).expect("entries");
+        transcript.turns = serde_json::from_value(Value::Array(turns)).expect("turns");
+        root
+    });
+    cx.update(|window, cx| {
+        window.activate_window();
+        set_motion_reduced(cx, true);
+    });
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    settle(&root, cx);
+    (root, cx)
+}
+
+fn machine(sessions: Vec<Value>) -> Value {
+    json!({
+        "id": "m1", "name": "box", "connected": true, "canLaunch": true, "canPinSessions": true,
+        "features": ["background", "files"], "sessions": sessions
+    })
+}
+
+/// Drawn again once what moves has come to rest: gpui keeps where a part it does not draw again was drawn.
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        root.update(cx, |root, cx| {
+            root.redraw_conversation(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn place(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(selector.to_owned().leak())
+}
+
+fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
+    place(cx, selector).is_some()
+}
+
+// 完了の条件 12.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_subtask_as_any_session() {
+    let tasks = json!([{"name": "調べる", "status": "started", "session": "c1", "agent": "claude"}]);
+    let mut app = TestAppContext::single();
+    let asks = json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]});
+    let sessions = vec![orchestrator("claude", json!({})), child("c1", "claude", asks)];
+    let (_, cx) = window(&mut app, sessions, delegated(tasks));
+    assert!(drawn(cx, "tab-s1") && drawn(cx, "tab-c1"));
+    for selector in [
+        "background-list",
+        "subtasks",
+        "subtasks-over-box",
+        "delegated",
+        "subtask-c1",
+    ] {
+        assert!(!drawn(cx, selector), "{selector}");
+    }
+}
+
+#[cfg(feature = "canary")]
+mod canary {
+    use gasho_gpui::attachment::base64_encode;
+    use gpui::Modifiers;
+
+    use super::super::super::Route;
+    use super::super::super::media_tests::{Shown, drawn_in, freed_since, ids, shown_in};
+    use super::super::super::test_hub::ws_hub;
+    use super::super::super::tests::{bmp, connect_for_test, hub_event};
+    use super::*;
+
+    fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+        place(cx, selector).unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+        let center = at(cx, selector).center();
+        cx.simulate_click(center, Modifiers::none());
+        settle(root, cx);
+    }
+
+    fn event(root: &Entity<Root>, cx: &mut VisualTestContext, event: Value) {
+        root.update(cx, |root, cx| root.ws_event(hub_event(event), cx));
+        settle(root, cx);
+    }
+
+    /// gasho-hub tells the working server's sessions as they are now.
+    fn told(root: &Entity<Root>, cx: &mut VisualTestContext, sessions: Vec<Value>) {
+        event(root, cx, json!({"type": "machine", "machine": machine(sessions)}));
+    }
+
+    /// The conversation of `session` as gasho-hub answers with it.
+    fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: Value) {
+        let total = entries.as_array().map_or(0, Vec::len);
+        event(
+            root,
+            cx,
+            json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": total,
+                "entries": entries}),
+        );
+    }
+
+    /// A window as [`window`] makes, on a hub that tells which of `kinds` it is sent.
+    fn on_hub<'a>(
+        app: &'a mut TestAppContext,
+        sessions: Vec<Value>,
+        entries: Vec<Value>,
+        kinds: &'static [&'static str],
+    ) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
+        let (url, next) = ws_hub(kinds);
+        let (root, cx) = window(app, sessions, entries);
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        settle(&root, cx);
+        (root, cx, next)
+    }
+
+    fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, sent: &Value, result: Value) {
+        event(
+            root,
+            cx,
+            json!({"type": "command.result", "requestId": sent["requestId"], "machine": "m1", "result": result}),
+        );
+    }
+
+    fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |root, _| match &root.screen {
+            Screen::Connected(live) => match &live.route {
+                Route::Session { session_id, .. } => session_id.clone(),
+                _ => panic!("a session is open"),
+            },
+            _ => panic!("the tests' window is connected"),
+        })
+    }
+
+    fn asked() -> Vec<Value> {
+        delegated(json!([]))
+    }
+
+    // 完了の条件 1・11.
+    #[test]
+    fn the_tabs_leave_out_the_subtasks_beside_their_orchestrator() {
+        let mut app = TestAppContext::single();
+        let elsewhere = json!({"cwd": "/repo-fix", "worktree": {"path": "/repo-fix", "repo": "/repo"}});
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c1", "claude", json!({})),
+            child("c2", "claude", json!({"pinned": true})),
+            child(
+                "c3",
+                "claude",
+                json!({"launchedBy": {"sessionId": "gone", "cwd": "/repo"}}),
+            ),
+            // Started with `gasho-daemon session launch`, or by an older gasho-daemon.
+            child("c4", "claude", json!({"subtask": null})),
+            child("c5", "claude", elsewhere),
+        ];
+        let (root, cx) = window(&mut app, sessions, asked());
+        for id in ["s1", "c2", "c3", "c4"] {
+            assert!(drawn(cx, &format!("tab-{id}")), "{id}");
+        }
+        assert!(!drawn(cx, "tab-label-c2"), "pinned: its status and agent alone");
+        for id in ["c1", "c5"] {
+            assert!(!drawn(cx, &format!("tab-{id}")), "{id}");
+        }
+        // The one of a worktree of its own has its tab there; one opened over the whole window has its tab meanwhile.
+        for id in ["c5", "c1"] {
+            root.update(cx, |root, cx| root.open_session("m1", id, cx));
+            settle(&root, cx);
+            assert!(drawn(cx, &format!("tab-{id}")), "{id}");
+        }
+        root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+        settle(&root, cx);
+        assert!(!drawn(cx, "tab-c1"));
+    }
+
+    // 完了の条件 2・3.
+    #[test]
+    fn the_subtasks_at_work_are_in_the_orchestrators_conversation() {
+        for agent in ["claude", "codex", "antigravity"] {
+            let mut app = TestAppContext::single();
+            let elsewhere = json!({"cwd": "/repo-fix", "worktree": {"path": "/repo-fix", "repo": "/repo"}});
+            let sessions = vec![
+                orchestrator(agent, json!({})),
+                child("c1", "codex", json!({})),
+                child("c2", "antigravity", elsewhere),
+            ];
+            let (root, cx) = window(&mut app, sessions, asked());
+            let list = at(cx, "background-list");
+            assert!(list.contains(&at(cx, "subtasks").center()), "{agent}");
+            for id in ["c1", "c2"] {
+                let row = at(cx, &format!("subtask-{id}"));
+                for part in ["agent", "name", "working", "elapsed", "open", "stop"] {
+                    let part = at(cx, &format!("subtask-{part}-{id}"));
+                    assert!(row.contains(&part.center()), "{agent} {id}: {part:?} in {row:?}");
+                }
+            }
+            assert!(!drawn(cx, "background-list-stop"), "no shell runs");
+
+            let background =
+                json!({"background": [{"id": "b1", "kind": "shell", "title": "npm test", "startedAt": 1}]});
+            let sessions = vec![orchestrator(agent, background), child("c1", "codex", json!({}))];
+            told(&root, cx, sessions);
+            let shell = at(cx, "background-list-stop");
+            let subtasks = at(cx, "subtasks");
+            assert!(
+                shell.bottom() <= subtasks.top(),
+                "{agent}: under a heading of their own"
+            );
+            assert!(!drawn(cx, "subtask-open-b1") && !drawn(cx, "subtask-c2"), "{agent}");
+        }
+    }
+
+    // 完了の条件 4.
+    #[test]
+    fn a_subtask_done_is_in_the_line_of_where_it_was_handed_out() {
+        let mut app = TestAppContext::single();
+        let tasks = json!([
+            {"name": "調べる", "status": "started", "session": "c1", "agent": "claude"},
+            {"name": "直す", "status": "started", "session": "c2", "agent": "codex"},
+            {"name": "撮る", "status": "failed", "error": "モデルが見つかりません"},
+            {"name": "消えた", "status": "started", "session": "c9", "agent": "claude"}
+        ]);
+        let sessions = |c1: Value| {
+            vec![
+                orchestrator("claude", json!({})),
+                child("c1", "claude", c1),
+                child("c2", "codex", json!({})),
+            ]
+        };
+        let (root, cx) = window(&mut app, sessions(json!({})), delegated(tasks));
+        assert!(drawn(cx, "subtask-c1") && drawn(cx, "subtask-c2"));
+        // Not over yet: gasho-daemon tells how it went a moment later.
+        told(&root, cx, sessions(json!({"status": "idle", "work": null})));
+        assert!(drawn(cx, "subtask-c1"));
+        let done = json!({"status": "idle", "work": null, "subtask": {"firstSessionId": "c1", "outcome": "done"}});
+        told(&root, cx, sessions(done));
+        assert!(!drawn(cx, "subtask-c1") && drawn(cx, "subtask-c2"));
+
+        assert!(!drawn(cx, "delegated-0"), "closed");
+        press(&root, cx, "delegated");
+        for row in 0..4 {
+            assert!(drawn(cx, &format!("delegated-{row}")), "{row}");
+        }
+        assert!(drawn(cx, "delegated-done-0"));
+        assert!(drawn(cx, "delegated-working-1"));
+        assert!(drawn(cx, "delegated-error-2"));
+        assert!(drawn(cx, "delegated-open-0") && drawn(cx, "delegated-open-1"));
+        assert!(!drawn(cx, "delegated-open-2"), "it never started");
+        assert!(!drawn(cx, "delegated-open-3"), "it is gone");
+        let line = place(cx, "delegated").expect("the line");
+        let open = place(cx, "delegated-open-0").expect("its button");
+        assert!(
+            open.right() + px(2.) <= line.right(),
+            "the ring around it is not cut off"
+        );
+        press(&root, cx, "delegated-open-0");
+        assert!(drawn(cx, "subtask-panel"));
+        assert_eq!(open_session(&root, cx), "s1");
+    }
+
+    // 完了の条件 5・8.
+    #[test]
+    fn a_subtask_opens_beside_its_orchestrators_conversation() {
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c1", "claude", json!({})),
+            child("c2", "codex", json!({"status": "idle", "startedAt": 3})),
+        ];
+        let kinds = &["transcript.watch", "transcript.get"];
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), kinds);
+        // What is asked for as the connection opens.
+        let sent_of = |kind: &str, session: &str| {
+            for _ in 0..20 {
+                let sent = next();
+                let of = match kind {
+                    "transcript.watch" => sent["sessions"].to_string().contains(&format!("\"{session}\"")),
+                    _ => sent["sessionId"] == session,
+                };
+                if sent["type"] == kind && of {
+                    return sent;
+                }
+            }
+            panic!("no {kind} of {session}")
+        };
+        press(&root, cx, "subtask-open-c1");
+        let watched = sent_of("transcript.watch", "c1");
+        assert!(watched["sessions"].to_string().contains("\"s1\""), "{watched}");
+        sent_of("transcript.get", "c1");
+        assert_eq!(open_session(&root, cx), "s1");
+        assert!(drawn(cx, "background-list"), "the orchestrator's conversation stays");
+        assert!(!drawn(cx, "working-said"));
+
+        page(&root, cx, "c1", json!([text("u1", "user", "調べて")]));
+        assert!(!drawn(cx, "working-said"));
+        event(
+            &root,
+            cx,
+            json!({"type": "transcript.append", "machine": "m1", "sessionId": "c1",
+                "entries": [text("a1", "assistant", "読んでいます")]}),
+        );
+        let panel = at(cx, "subtask-panel");
+        assert!(
+            panel.contains(&at(cx, "working-said").center()),
+            "it goes on in the panel"
+        );
+
+        // Another in its place.
+        press(&root, cx, "subtask-open-c2");
+        sent_of("transcript.get", "c2");
+        assert!(!drawn(cx, "working-said"));
+        page(
+            &root,
+            cx,
+            "c2",
+            json!([text("u2", "user", "直して"), text("a2", "assistant", "直しました")]),
+        );
+        assert!(panel.contains(&at(cx, "reply-card").center()));
+
+        press(&root, cx, "subtask-panel-full");
+        assert_eq!(open_session(&root, cx), "c2");
+        assert!(!drawn(cx, "subtask-panel"));
+    }
+
+    // 4rtofl/Gasho.GPUI#1106: the same path in the two sessions on the screen.
+    #[test]
+    fn an_image_of_a_subtasks_reply_is_drawn_in_its_panel() {
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c2", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), &["file.get"]);
+        press(&root, cx, "subtask-open-c2");
+        root.update(cx, |root, cx| root.read_reply_image("docs/a.png", cx));
+        assert_eq!(next()["sessionId"], "s1");
+        page(
+            &root,
+            cx,
+            "c2",
+            json!([
+                text("u2", "user", "撮って"),
+                text("a2", "assistant", "![図](docs/a.png)")
+            ]),
+        );
+        let sent = next();
+        assert_eq!(
+            (&sent["sessionId"], &sent["path"]),
+            (&json!("c2"), &json!("docs/a.png"))
+        );
+
+        let image = json!({"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))});
+        let file = json!({"path": "docs/a.png", "size": 1, "mtime": 0, "writable": false, "image": image});
+        for (session, shown) in [("s1", false), ("c2", true)] {
+            let answer = json!({
+                "type": "file", "machine": "m1", "sessionId": session, "path": "docs/a.png", "file": file
+            });
+            event(&root, cx, answer);
+            assert_eq!(drawn(cx, "reply-image:docs/a.png"), shown, "{session}");
+        }
+        assert!(at(cx, "subtask-panel").contains(&at(cx, "reply-image:docs/a.png").center()));
+    }
+
+    // 4rtofl/Gasho.GPUI#1107: each conversation on the screen has its own pictures.
+    #[test]
+    fn a_subtask_put_away_frees_its_pictures_and_not_those_of_its_orchestrator() {
+        const KEY: &str = "/repo/docs/a.png";
+        let mut app = TestAppContext::single();
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c2", "claude", json!({"status": "idle", "work": null})),
+        ];
+        let (root, cx, _next) = on_hub(&mut app, sessions, asked(), &["file.get"]);
+        let answer = |root: &Entity<Root>, cx: &mut VisualTestContext, session: &str| {
+            let image = json!({"mime": "image/bmp", "data": base64_encode(&bmp(40, 30))});
+            let file = json!({"path": "docs/a.png", "size": 1, "mtime": 0, "writable": false, "image": image});
+            let answer = json!({
+                "type": "file", "machine": "m1", "sessionId": session, "path": "docs/a.png", "file": file
+            });
+            event(root, cx, answer);
+        };
+        let read_beside = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            press(root, cx, "subtask-open-c2");
+            let reply = text("a2", "assistant", "![図](docs/a.png)");
+            page(root, cx, "c2", json!([text("u2", "user", "撮って"), reply]));
+        };
+        let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| -> Vec<Shown> {
+            root.read_with(cx, |root, _| {
+                root.details().map(|detail| shown_in(detail, KEY)).collect()
+            })
+        };
+
+        root.update(cx, |root, cx| root.read_reply_image("docs/a.png", cx));
+        read_beside(&root, cx);
+        assert_eq!(shown(&root, cx), [Shown::Reading, Shown::Reading]);
+        answer(&root, cx, "c2");
+        assert_eq!(shown(&root, cx), [Shown::Reading, Shown::Drawn], "that was of c2");
+        answer(&root, cx, "s1");
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Drawn]);
+        let pictures: Vec<_> = root.read_with(cx, |root, _| {
+            root.details().map(|detail| drawn_in(detail, KEY)).collect()
+        });
+        let beside = ids(&[&pictures[1]]);
+        assert_eq!(freed_since(), []);
+
+        root.update(cx, |root, cx| root.close_panel(cx));
+        settle(&root, cx);
+        assert_eq!(freed_since(), beside);
+        assert_eq!(shown(&root, cx), [Shown::Drawn]);
+        assert!(pictures[0].strong_count() > 0);
+
+        // Put away while its image is read, and open again: the answer goes to the one open now.
+        read_beside(&root, cx);
+        root.update(cx, |root, cx| root.close_panel(cx));
+        settle(&root, cx);
+        read_beside(&root, cx);
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Reading]);
+        answer(&root, cx, "c2");
+        assert_eq!(shown(&root, cx), [Shown::Drawn, Shown::Drawn]);
+        assert_eq!(freed_since(), []);
+    }
+
+    // 完了の条件 6.
+    #[test]
+    fn what_a_subtask_asks_is_answered_in_its_panel() {
+        let mut app = TestAppContext::single();
+        let ask = |request: Value| json!({"status": "waiting", "permissionRequests": [request]});
+        let sessions = |request: Value| vec![orchestrator("claude", json!({})), child("c1", "claude", ask(request))];
+        let bash = json!({"id": "p1", "toolName": "Bash", "input": "{\"command\":\"ls\"}"});
+        let (root, cx, next) = on_hub(&mut app, sessions(bash), asked(), &["permission.answer"]);
+        press(&root, cx, "subtask-open-c1");
+        page(&root, cx, "c1", json!([text("u1", "user", "調べて")]));
+        let panel = at(cx, "subtask-panel");
+        assert!(panel.contains(&at(cx, "allow-0").center()));
+        press(&root, cx, "allow-0");
+        let sent = next();
+        assert_eq!(
+            (&sent["sessionId"], &sent["permissionId"], &sent["decision"]),
+            (&json!("c1"), &json!("p1"), &json!("allow"))
+        );
+        answer(&root, cx, &sent, json!({"ok": true}));
+
+        let question = json!({"id": "p2", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+            {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+        ]});
+        told(&root, cx, sessions(question));
+        press(&root, cx, "option-0-1");
+        press(&root, cx, "answer-questions");
+        let sent = next();
+        assert_eq!(
+            (&sent["sessionId"], &sent["permissionId"]),
+            (&json!("c1"), &json!("p2"))
+        );
+        assert_eq!(sent["answers"], json!([{"picked": [1]}]));
+    }
+
+    // 完了の条件 7.
+    #[test]
+    fn a_subtask_is_stopped_alone() {
+        let mut app = TestAppContext::single();
+        let sessions = |c1: Value, c2: Value| {
+            vec![
+                orchestrator("claude", json!({})),
+                child("c1", "claude", c1),
+                child("c2", "codex", c2),
+            ]
+        };
+        let (root, cx, next) = on_hub(
+            &mut app,
+            sessions(json!({}), json!({})),
+            asked(),
+            &["session.interrupt", "session.stopTask"],
+        );
+        press(&root, cx, "subtask-stop-c1");
+        let sent = next();
+        assert_eq!(
+            (&sent["type"], &sent["sessionId"]),
+            (&json!("session.interrupt"), &json!("c1"))
+        );
+        // Pressed again, it sends nothing more.
+        press(&root, cx, "subtask-stop-c1");
+        answer(&root, cx, &sent, json!({"ok": true}));
+        assert!(drawn(cx, "subtask-c1"), "it is stopping");
+        // Claude Code's tells how it went half a minute later: it is gone from the list as it stops.
+        told(&root, cx, sessions(json!({"status": "idle", "work": null}), json!({})));
+        assert!(!drawn(cx, "subtask-c1") && drawn(cx, "subtask-c2"));
+        // It was told to go on.
+        told(&root, cx, sessions(json!({}), json!({})));
+        assert!(drawn(cx, "subtask-c1"));
+
+        press(&root, cx, "subtask-open-c2");
+        press(&root, cx, "subtask-panel-stop");
+        let sent = next();
+        assert_eq!(
+            (&sent["type"], &sent["sessionId"]),
+            (&json!("session.interrupt"), &json!("c2"))
+        );
+        answer(&root, cx, &sent, json!({"ok": false, "error": "止められませんでした"}));
+        assert!(drawn(cx, "subtask-error-c2"));
+    }
+
+    // 完了の条件 9.
+    #[test]
+    fn a_subtask_that_asks_comes_first_and_over_the_message_box() {
+        let mut app = TestAppContext::single();
+        let asks =
+            json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]});
+        let sessions = |c2: Value| {
+            vec![
+                orchestrator("claude", json!({})),
+                child("c1", "claude", json!({})),
+                child("c2", "codex", c2),
+            ]
+        };
+        let mut entries = vec![
+            text("b0", "user", "前の依頼"),
+            text("b1", "assistant", &"前の答え。\n\n".repeat(60)),
+        ];
+        entries.extend(asked());
+        let (root, cx) = window(&mut app, sessions(asks), entries);
+        assert!(at(cx, "subtask-c2").bottom() <= at(cx, "subtask-c1").top());
+        assert!(drawn(cx, "subtask-asking-c2") && !drawn(cx, "subtask-asking-c1"));
+        assert!(!drawn(cx, "subtasks-over-box"), "the latest turn is shown");
+
+        // The turn before.
+        root.update(cx, |root, cx| root.go_page(0, cx));
+        settle(&root, cx);
+        let over = at(cx, "subtasks-over-box");
+        assert!(over.contains(&at(cx, "subtask-c1").center()));
+        assert!(over.contains(&at(cx, "subtask-c2").center()));
+        assert!(over.bottom() <= at(cx, "message-box").top());
+
+        // The list hidden, the one that asks stays until it no longer does.
+        root.update(cx, |root, cx| root.toggle_background(cx));
+        settle(&root, cx);
+        assert!(drawn(cx, "subtask-c2") && !drawn(cx, "subtask-c1"));
+        told(&root, cx, sessions(json!({})));
+        assert!(!drawn(cx, "subtasks-over-box") && !drawn(cx, "subtask-c2"));
+    }
+
+    // 完了の条件 10.
+    #[test]
+    fn a_subtask_another_took_over_is_the_row_of_the_one_that_goes_on() {
+        let mut app = TestAppContext::single();
+        let tasks = json!([{"name": "調べる", "status": "started", "session": "c1", "agent": "claude"}]);
+        let replaced = json!({"status": "idle", "subtask": {"firstSessionId": "c1", "replacedBy": "c2"}});
+        let sessions = vec![
+            orchestrator("claude", json!({})),
+            child("c1", "claude", replaced),
+            child("c2", "codex", json!({"subtask": {"firstSessionId": "c1"}})),
+        ];
+        let (root, cx) = window(&mut app, sessions, delegated(tasks));
+        assert!(drawn(cx, "subtask-c2") && !drawn(cx, "subtask-c1"));
+        press(&root, cx, "delegated");
+        assert!(drawn(cx, "delegated-working-0"));
+        press(&root, cx, "delegated-open-0");
+        let shown = root.read_with(cx, |root, _| format!("{:?}", root.panel));
+        assert!(shown.contains("c2"), "{shown}");
+    }
+
+    // 完了の条件 13: nothing leaves the list where the window is narrow, the names are long and there are many.
+    #[test]
+    fn many_subtasks_of_long_names_stay_in_their_list() {
+        let ids: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
+        for width in [1600., 800., 400.] {
+            let mut app = TestAppContext::single();
+            let long = "とても長い名前の作業".repeat(12);
+            let sessions = std::iter::once(orchestrator("claude", json!({})))
+                .chain(ids.iter().map(|id| child(id, "claude", json!({"name": long}))))
+                .collect();
+            let (root, cx) = window(&mut app, sessions, asked());
+            cx.simulate_resize(size(px(width), px(900.)));
+            settle(&root, cx);
+            let list = at(cx, "background-list");
+            assert!(list.left() >= px(0.) && list.right() <= px(width), "{width}: {list:?}");
+            for id in &ids {
+                for part in ["name", "elapsed", "open", "stop"] {
+                    let place = at(cx, &format!("subtask-{part}-{id}"));
+                    assert!(
+                        list.left() <= place.left() && place.right() <= list.right(),
+                        "{width} {id}: {part} {place:?} in {list:?}"
+                    );
+                }
+                let (name, stop) = (
+                    at(cx, &format!("subtask-name-{id}")),
+                    at(cx, &format!("subtask-stop-{id}")),
+                );
+                assert!(name.size.width >= px(60.), "{width} {id}: {name:?}");
+                assert!(!name.intersects(&stop), "{width} {id}: {name:?} {stop:?}");
+            }
+        }
+    }
+}

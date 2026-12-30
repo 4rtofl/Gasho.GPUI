@@ -36,8 +36,8 @@ use gasho_gpui::markdown::Block;
 use gasho_gpui::plugin_drafts::Columns;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{
-    Align, Dropped, Gap, Icon, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, UNKNOWN_PART, ViewState,
-    WorktreeRef,
+    Align, Dropped, Gap, Icon, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, ViewState, WorktreeRef,
+    unknown_part,
 };
 use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
@@ -643,7 +643,7 @@ impl Drawing {
             Part::Unknown(_) => framed()
                 .tw_text_xs_by(self.scale)
                 .text_color(MUTED_FG())
-                .child(UNKNOWN_PART)
+                .child(unknown_part())
                 .into_any_element(),
         }
     }

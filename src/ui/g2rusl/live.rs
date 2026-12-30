@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use g2rusl::{Github, Live, Now, Session};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{
     ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError,
     SessionStatus, TranscriptBlock, display_name,
@@ -20,7 +21,7 @@ use gpui::{App, Context, WeakEntity};
 use web_time::Instant;
 
 use super::card::{self, Card};
-use crate::ui::{Root, Screen};
+use crate::ui::{Detail, Root, Screen};
 
 /// How often the session is looked at, and GitHub is read: it answers so many times an hour alone.
 const LOOK: Duration = Duration::from_secs(2);
@@ -35,21 +36,32 @@ pub(super) struct Reading {
     pub(super) asked_at: Cell<Option<Instant>>,
     request: RefCell<Option<String>>,
     /// Why it is not read, said under the card.
-    pub(super) trouble: Cell<Option<&'static str>>,
+    pub(super) trouble: Cell<Option<Trouble>>,
 }
 
-const NOT_READ_HERE: &str = "PR の今の状態は、この working server では読めません。";
-const NOT_CONNECTED: &str = "接続していないため、PR の今の状態を読めません。";
-const MISSING: &str = "PR が見つかりません。";
+/// Why a pull request is not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trouble {
+    /// This working server's gasho-daemon does not read GitHub.
+    NotHere,
+    NotConnected,
+    Missing,
+    Failed(GitHubRefsError),
+}
 
-fn why(error: Option<GitHubRefsError>) -> &'static str {
-    match error {
-        Some(GitHubRefsError::GhMissing) => "PR の今の状態を読めません。working server に gh が入っていません。",
-        Some(GitHubRefsError::GhAuth) => "PR の今の状態を読めません。working server の gh がログインしていません。",
-        Some(GitHubRefsError::RateLimit) => {
-            "PR の今の状態を読めません。API の上限に当たりました。しばらくすると読みます。"
-        }
-        Some(GitHubRefsError::Failed) | None => "PR の今の状態を読めませんでした。1 分後にもう一度読みます。",
+impl Trouble {
+    pub(super) fn text(self) -> String {
+        let why = match self {
+            Self::NotHere => return i18n::text("g2rusl-pr-not-here").into_owned(),
+            Self::NotConnected => return i18n::text("g2rusl-pr-not-connected").into_owned(),
+            Self::Missing => return i18n::text("g2rusl-pr-missing").into_owned(),
+            Self::Failed(GitHubRefsError::Failed) => return i18n::text("g2rusl-pr-failed").into_owned(),
+            // As the card of an issue says it.
+            Self::Failed(GitHubRefsError::GhMissing) => i18n::text("app-ref-gh-missing"),
+            Self::Failed(GitHubRefsError::GhAuth) => i18n::text("app-ref-gh-logged-out"),
+            Self::Failed(GitHubRefsError::RateLimit) => i18n::text("app-ref-rate-limit"),
+        };
+        i18n::text_with("g2rusl-pr-unread", [("why", why.into())])
     }
 }
 
@@ -96,18 +108,15 @@ pub(super) fn look(card: &Rc<Card>, root: &WeakEntity<Root>, cx: &mut App) {
 
 impl Root {
     /// Tells `card` of its session as it is now, and asks for its pull requests once they were read a while ago.
-    /// Whether the session it is in is the one open.
+    /// Whether the session it is in is on the screen: open, or in the panel beside it.
     fn look_at(&mut self, card: &Rc<Card>, cx: &mut Context<Self>) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let Some(detail) = &live.detail else {
+        let is_in = |detail: &&Detail| detail.transcript.is_for(&card.key.machine, &card.key.session);
+        let Some(Detail { transcript, .. }) = self.details().find(is_in) else {
             return false;
         };
-        let transcript = &detail.transcript;
-        if !transcript.is_for(&card.key.machine, &card.key.session) {
-            return false;
-        }
         if card.lives().contains(&Live::Session) {
             let info = live.machines.session(&card.key.machine, &card.key.session);
             let plan = (transcript.entries.iter().rev())
@@ -157,14 +166,14 @@ impl Root {
         };
         let machine = live.machines.list.iter().find(|machine| machine.id == card.key.machine);
         let trouble = if !machine.is_some_and(|machine| machine.can_read_github_refs) {
-            Some(NOT_READ_HERE)
+            Some(Trouble::NotHere)
         } else {
             let sent = live.send(&ClientToHub::GitHubRefs {
                 request_id: request_id.clone(),
                 machine: card.key.machine.clone(),
                 refs,
             });
-            sent.is_err().then_some(NOT_CONNECTED)
+            sent.is_err().then_some(Trouble::NotConnected)
         };
         *card.live.request.borrow_mut() = trouble.is_none().then_some(request_id);
         if let Some(trouble) = trouble {
@@ -173,7 +182,7 @@ impl Root {
     }
 }
 
-fn say(card: &Card, trouble: Option<&'static str>, cx: &mut App) {
+fn say(card: &Card, trouble: Option<Trouble>, cx: &mut App) {
     if card.live.trouble.replace(trouble) != trouble {
         card.redraw(cx);
     }
@@ -193,7 +202,8 @@ pub(in crate::ui) fn answered(_: &mut Root, request_id: &str, result: &CommandRe
         return;
     }
     let Some(read) = result.github_refs.as_ref().filter(|_| result.ok) else {
-        say(&card, Some(why(result.github_error)), cx);
+        let why = result.github_error.unwrap_or(GitHubRefsError::Failed);
+        say(&card, Some(Trouble::Failed(why)), cx);
         return;
     };
     let mut missing = false;
@@ -210,7 +220,7 @@ pub(in crate::ui) fn answered(_: &mut Root, request_id: &str, result: &CommandRe
         }
     }
     card.tell(cx, |now: &mut Now| now.github.extend(found));
-    say(&card, missing.then_some(MISSING), cx);
+    say(&card, missing.then_some(Trouble::Missing), cx);
 }
 
 fn github(item: &GitHubRefItem) -> Github {

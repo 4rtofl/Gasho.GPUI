@@ -8,6 +8,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use g2rusl::RefusedSend;
 use gasho_gpui::config;
 use gasho_gpui::state::CommandResult;
 use gpui::{
@@ -17,6 +18,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::card::{self, Card};
+use super::says::Unsent;
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
@@ -323,13 +325,12 @@ fn a_message_that_was_not_sent_gives_the_card_back() {
     answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
     assert!(!the_card().is_sent());
     assert!(is_shown(cx, "g2-error"));
-    assert_eq!(the_card().error().as_deref(), Some("忙しい"));
+    assert_eq!(the_card().error(), Some(Unsent::Said("忙しい".into())));
 }
 
 // 完了の条件 3: with no answer, the message may have come there: it can be sent again, once the conversation was looked at.
 #[test]
 fn a_message_that_may_have_been_sent_is_said_to_be_so() {
-    const MAYBE: &str = "届いたかどうか分かりません。会話に出ていなければ、もう一度送ってください。";
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, CHOOSE);
     click(&root, cx, "g2-plan-0");
@@ -343,7 +344,7 @@ fn a_message_that_may_have_been_sent_is_said_to_be_so() {
     let said = |cx: &mut VisualTestContext, when: &str| {
         settle(&root, cx);
         assert!(!the_card().is_sent(), "{when}: it can be sent again");
-        assert_eq!(the_card().error().as_deref(), Some(MAYBE), "{when}");
+        assert_eq!(the_card().error(), Some(Unsent::Maybe), "{when}");
         assert!(is_shown(cx, "g2-error"));
     };
 
@@ -1181,13 +1182,13 @@ let some = all.filter((x, i) => i < most)
 fn what_would_do_more_than_say_it_is_not_sent_and_the_card_says_why() {
     // Words go, with a path and an address in them.
     const WORDS: &str = "/home/a/b で ls を実行し、a@example.com に知らせてください";
-    const REFUSED: [(&str, char); 4] = [
-        ("!ls", '!'),
-        ("　 !ls", '!'),
-        ("/compact 要点だけ", '/'),
-        ("まず @src/main.rs を見て", '@'),
+    const REFUSED: [(&str, RefusedSend); 4] = [
+        ("!ls", RefusedSend::Shell),
+        ("　 !ls", RefusedSend::Shell),
+        ("/compact 要点だけ", RefusedSend::Command),
+        ("まず @src/main.rs を見て", RefusedSend::File),
     ];
-    for (starts, (text, mark)) in ["", " starts"]
+    for (starts, (text, why)) in ["", " starts"]
         .into_iter()
         .flat_map(|starts| REFUSED.map(|text| (starts, text)))
     {
@@ -1209,8 +1210,7 @@ fn what_would_do_more_than_say_it_is_not_sent_and_the_card_says_why() {
         assert!(!the_card().is_sent(), "{text}{starts}");
         assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
         assert!(is_shown(cx, "g2-error"), "{text}{starts}");
-        let why = the_card().error().expect("why it was not sent");
-        assert!(why.contains(mark), "{text}: {why}");
+        assert_eq!(the_card().error(), Some(Unsent::Refused(why)), "{text}{starts}");
 
         the_card().set_for_test("what", WORDS);
         settle(&root, cx);

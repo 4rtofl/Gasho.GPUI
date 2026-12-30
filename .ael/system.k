@@ -2,24 +2,29 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Gasho.GPUI の作り：ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、窓を描くバイナリ（src/main.rs と
-# src/ui/）、Just Chat の型の crate（plugins/just-chat）、配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
+# Gasho.GPUI の作り：画面に依らない crate `gasho-gpui-core`（crates/core）、画面の部品の土台の crate
+# `gasho-gpui-primitives`（crates/primitives）、その 2 つを再輸出し、gpui の要るモジュールを足す
+# ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、画面の見た目の土台の crate `gasho-gpui-ui-kit`（crates/ui-kit）、窓を描くバイナリ（src/main.rs と src/ui/）、
+# 配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
 
 import ael
 import ael.impl
 import ael.ref
 
-# ライブラリ（src/lib.rs から下）。窓を開かずに tests/ の試験から使える。
+# ライブラリ（src/gasho_gpui.rs から下）。窓を開かずに crates/core/tests/ と tests/ の試験から使える。
 
 ael.Component("library") {
     title = "アプリのライブラリ"
-    statement = "gasho-hub とのやりとり、画面に出す状態、設定の保存、画面に依らない計算を、窓を開かずに試せる形で持つ。"
-    description = "Cargo の package `gasho-gpui` のライブラリ（src/lib.rs）。バイナリの ui からは `gasho_gpui::…` で使う。"
-    satisfies = [ref.requirement("work_with_sessions")]
+    statement = "画面に依らない crate（component.core）と、画面の部品の土台の crate（component.primitives）を元の名前のまま再輸出し、gpui の要るモジュールを足して、画面と試験が使う 1 つのライブラリにする。"
+    description = "Cargo の package `gasho-gpui` のライブラリ（src/gasho_gpui.rs）。バイナリの ui からは `gasho_gpui::…` で使う。src/lib.rs の名前にしないわけは、Cargo.toml の [lib] に書いた。"
+    uses = [
+        ael.Use(ref.component("core_crate")) {purpose = "モジュールを再輸出する。feature canary が gasho-gpui-core と同じかを、組むときに確かめる。"}
+        ael.Use(ref.component("primitives_crate")) {purpose = "motion と text_edit を再輸出する。"}
+    ]
 }
 
 impl.Bind(ref.component("library")) {
-    owns = [impl.glob("src/lib.rs", purpose = "モジュールを並べるだけの crate の根")]
+    owns = [impl.glob("src/gasho_gpui.rs", purpose = "モジュールを並べるだけの crate の根")]
 }
 
 ael.Component("library_crate") {
@@ -33,11 +38,113 @@ impl.Bind(ref.component("library_crate")) {
     packages = ["gasho_gpui"]
 }
 
+ael.Component("core") {
+    title = "画面に依らない crate"
+    statement = "gasho-hub とのやりとり、画面に出す状態、設定の保存、画面に依らない計算を、gpui を知らない crate として、窓を開かずに試せる形で持つ。"
+    description = "Cargo の package `gasho-gpui-core`（crates/core）。モジュールは、子の component が持つ。gpui の禁止は、子に受け継がれる。"
+    satisfies = [ref.requirement("work_with_sessions")]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
+        ael.Forbid(ref.component("primitives")) {per = [ref.decision("core_without_gpui")]}
+        ael.Forbid(ref.component("ui_kit")) {per = [ref.decision("core_without_gpui")]}
+    ]
+}
+
+# crates/core/** をまとめて持たせない。持ち主の無い新しいファイルが、bind/unowned-file で落ちなくなる。
+impl.Bind(ref.component("core")) {
+    owns = [impl.glob("crates/core/src/lib.rs", purpose = "モジュールを並べるだけの crate の根")]
+}
+
+ael.Component("core_crate") {
+    title = "画面に依らない crate の名前"
+    statement = "package 名 gasho-gpui-core で名指しする import を、ディレクトリ core の component に結ぶための外の component。"
+    parent = ref.component("core")
+    external = True
+}
+
+impl.Bind(ref.component("core_crate")) {
+    packages = ["gasho_gpui_core"]
+}
+
+ael.Component("primitives") {
+    title = "画面の部品の土台の crate"
+    statement = "動きの曲線や入力欄の編集のような、画面の部品の土台になる計算を、gasho-hub も画面の状態も知らない、いちばん下の層の crate として持つ。"
+    description = "Cargo の package `gasho-gpui-primitives`（crates/primitives）。モジュールは、子の component が持つ。gpui は使ってよい。core の禁止は、子に受け継がれる。"
+    forbids = [
+        ael.Forbid(ref.component("core")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("library")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("ui_kit")) {per = [ref.decision("primitives_below_core")]}
+        ael.Forbid(ref.component("ui")) {per = [ref.decision("primitives_below_core")]}
+    ]
+}
+
+# core と同じく、crates/primitives/** をまとめて持たせない。
+impl.Bind(ref.component("primitives")) {
+    owns = [impl.glob("crates/primitives/src/lib.rs", purpose = "モジュールを並べるだけの crate の根")]
+}
+
+ael.Component("primitives_crate") {
+    title = "画面の部品の土台の crate の名前"
+    statement = "package 名 gasho-gpui-primitives で名指しする import を、ディレクトリ primitives の component に結ぶための外の component。"
+    parent = ref.component("primitives")
+    external = True
+}
+
+impl.Bind(ref.component("primitives_crate")) {
+    packages = ["gasho_gpui_primitives"]
+}
+
+ael.Component("ui_kit") {
+    title = "画面の見た目の土台の crate"
+    statement = "gasho-web と同じ色・大きさ・影・字体・アイコンと、押す・重ねる・入れ替わるときの動きを、どの画面からも同じものとして使える、アプリの状態を知らない crate として持つ。"
+    description = "Cargo の package `gasho-gpui-ui-kit`（crates/ui-kit）。ui が `theme`・`fonts`・`icons`・`anim` の名前で再輸出する。feature `test-support` は、描かれたものを試験が読む口で、dev-dependencies だけで入れる（scripts/stable-deps.test.ts が確かめる）。"
+    uses = [
+        ael.Use(ref.component("primitives_crate")) {purpose = "動きの曲線とばねを使う。"}
+        ael.Use(ref.component("gpui")) {purpose = "描くものの型と、egpui の動く部品を使う。"}
+    ]
+    preserves = [ref.invariant("only_hub_client_speaks_http")]
+    forbids = [
+        ael.Forbid(ref.component("core")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("library")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("ui")) {per = [ref.decision("ui_kit_without_core")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("hub_only_connection")]}
+    ]
+}
+
+impl.Bind(ref.component("ui_kit")) {
+    owns = [impl.glob("crates/ui-kit/src/**")]
+}
+
+ael.Component("ui_kit_crate") {
+    title = "画面の見た目の土台の crate の名前"
+    statement = "package 名 gasho-gpui-ui-kit で名指しする import を、ディレクトリ ui-kit の component に結ぶための外の component。"
+    parent = ref.component("ui_kit")
+    external = True
+}
+
+impl.Bind(ref.component("ui_kit_crate")) {
+    packages = ["gasho_gpui_ui_kit"]
+}
+
+ael.Component("test_support") {
+    title = "試験の代役の gasho-hub"
+    statement = "gasho-hub の代わりに 127.0.0.1 で答える HTTP と WebSocket のサーバーと、試験の一時フォルダーを、画面に依らない試験と画面の試験に同じものとして渡す。"
+    description = "Cargo の package `gasho-gpui-test-support`（crates/test-support）。gasho-gpui と gasho-gpui-core の dev-dependencies だけに書き、アプリには入れない（scripts/stable-deps.test.ts が確かめる）。"
+    uses = [ael.Use(ref.component("http_stack")) {purpose = "WebSocket のサーバーとして、つなぎに来たアプリの送るものを読む。"}]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
+    ]
+}
+
+impl.Bind(ref.component("test_support")) {
+    owns = [impl.glob("crates/test-support/**")]
+}
+
 ael.Component("hub_client") {
     title = "gasho-hub との接続"
     statement = "gasho-hub の /api/ への HTTP と /ws/client の WebSocket を、画面のスレッドと別のところで送り受けする。"
-    description = "src/hub.rs が HTTP（pair・me・logout・メディアの取得）、src/session.rs が画面の手順（接続・再接続・pair・logout）、src/ws.rs と src/ws/ が /ws/client につなぎ続けるもの。送り方は、デスクトップ（src/http/native.rs・src/ws/native.rs）が http_stack とスレッド、wasm32（src/http/web.rs・src/ws/web.rs）がページの gashoHost とページのタスク（docs/web-host.md）。wasm32 のつなぎ直しは、src/ws/link.rs が時刻と出来事だけで決める。"
-    parent = ref.component("library")
+    description = "crates/core/src/hub.rs が HTTP（pair・me・logout・メディアの取得）、crates/core/src/session.rs が画面の手順（接続・再接続・pair・logout）、crates/core/src/ws.rs と crates/core/src/ws/ が /ws/client につなぎ続けるもの。送り方は、デスクトップ（crates/core/src/http/native.rs・crates/core/src/ws/native.rs）が http_stack とスレッド、wasm32（crates/core/src/http/web.rs・crates/core/src/ws/web.rs）がページの gashoHost とページのタスク（docs/web-host.md）。wasm32 のつなぎ直しは、crates/core/src/ws/link.rs が時刻と出来事だけで決める。"
+    parent = ref.component("core")
     consumes = [ref.interface("hub_api")]
     satisfies = [ref.requirement("pair_and_stay_connected")]
     preserves = [
@@ -59,20 +166,22 @@ ael.Component("hub_client") {
 
 impl.Bind(ref.component("hub_client")) {
     owns = [
-        impl.glob("src/http.rs")
-        impl.glob("src/http/**")
-        impl.glob("src/hub.rs")
-        impl.glob("src/session.rs")
-        impl.glob("src/ws.rs")
-        impl.glob("src/ws/**")
+        impl.glob("crates/core/src/auth_session.rs", purpose = "認証の寿命と世代。前の認証の応答を捨てる")
+        impl.glob("crates/core/src/connection_controller.rs", purpose = "接続のライフサイクルの状態機械と、gasho-hub の場所を答える口（HubEndpointProvider）")
+        impl.glob("crates/core/src/http.rs")
+        impl.glob("crates/core/src/http/**")
+        impl.glob("crates/core/src/hub.rs")
+        impl.glob("crates/core/src/session.rs")
+        impl.glob("crates/core/src/ws.rs")
+        impl.glob("crates/core/src/ws/**")
     ]
 }
 
 ael.Component("local_config") {
     title = "設定ファイル"
     statement = "端末のトークンと画面の覚えておく値を、アプリごとの設定ファイルに保存し、次に開いたときに読み直す。"
-    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/ の下の、Gasho は gpui.json、Gasho Canary は gpui-canary.json（src/config.rs）。Gasho Canary は、自分のファイルが無ければ Gasho のものを 1 度だけ写して始める（docs/canary.md）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（src/config/page.rs）。"
-    parent = ref.component("library")
+    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/ の下の、Gasho は gpui.json、Gasho Canary は gpui-canary.json（crates/core/src/config.rs）。Gasho Canary は、自分のファイルが無ければ Gasho のものを 1 度だけ写して始める（docs/canary.md）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（crates/core/src/config/page.rs）。"
+    parent = ref.component("core")
     preserves = [ref.invariant("config_readable_only_by_the_user")]
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "サイドバーや外のセッションの覚えておく形を、状態の型で書く。"}
@@ -88,33 +197,32 @@ ael.Component("local_config") {
 }
 
 impl.Bind(ref.component("local_config")) {
-    owns = [impl.glob("src/config.rs"), impl.glob("src/config/**")]
+    owns = [impl.glob("crates/core/src/config.rs"), impl.glob("crates/core/src/config/**")]
 }
 
 ael.Component("edition") {
     title = "どちらのアプリか"
     statement = "このビルドが Gasho か Gasho Canary かで決まる、名前・ID・アイコン・設定のファイル名を、定数として一か所に持つ。"
-    description = "cargo の feature `canary` で選ぶ（src/edition.rs。4rtofl/Gasho.Epic#1016、docs/canary.md）。ライブラリのほかのファイルを使わない。local_config と platform が読むので、platform を使う screen_state には入れず、分けて置く。ui は `gasho_gpui::edition` で読む（component.library_crate）。trial の機能を持つかは src/trial.rs（component.screen_state）が答える。"
-    parent = ref.component("library")
+    description = "cargo の feature `canary` で選ぶ（crates/core/src/edition.rs。4rtofl/Gasho.Epic#1016、docs/canary.md）。ライブラリのほかのファイルを使わない。local_config と platform が読むので、platform を使う screen_state には入れず、分けて置く。ui は `gasho_gpui::edition` で読む（component.library_crate）。trial の機能を持つかは crates/core/src/trial.rs（component.screen_state）が答える。"
+    parent = ref.component("core")
 }
 
 impl.Bind(ref.component("edition")) {
-    owns = [impl.glob("src/edition.rs")]
+    owns = [impl.glob("crates/core/src/edition.rs")]
 }
 
 ael.Component("screen_state") {
     title = "画面に出す状態"
     statement = "gasho-hub から届いたメッセージを当てて、マシン・セッション・会話・ホームの各カードに出す状態を組み立てる。"
-    description = "src/state.rs が /ws/client の型（手で書いた HubToClient・ClientToHub）と、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。src/trial.rs と src/trial/ は、trial の機能を持つか（Gasho Canary だけが持つ。docs/canary.md）を答える。"
-    parent = ref.component("library")
+    description = "crates/core/src/state.rs が /ws/client の型（手で書いた HubToClient・ClientToHub）と、それを当てる状態を持つ。ほかのファイルは、その状態から各画面の値を求める。crates/core/src/just_chat.rs は、組み込みの Chat が使うプラグイン just-chat の名前・API の版・会話の状態の判断を持つ（decision.just_chat_in_core）。crates/core/src/trial.rs と crates/core/src/trial/ は、trial の機能を持つか（Gasho Canary だけが持つ。docs/canary.md）を答える。"
+    parent = ref.component("core")
     satisfies = [ref.requirement("work_with_sessions")]
     uses = [
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
-        ael.Use(ref.component("just_chat_crate")) {purpose = "Just Chat のプラグインの型を読む。"}
         ael.Use(ref.component("digits")) {purpose = "ホームのカードと PR のカードの数を、桁を区切って書く。"}
-        ael.Use(ref.component("texts")) {purpose = "src/trial/ が、選べる言語の並びを、言語の型で持つ。"}
-        ael.Use(ref.component("app_parts")) {purpose = "Gasho Canary の trial の口（src/trial/）が、プラグインの app の部分と、画面の場所・サイドバーの一覧を聞く。"}
+        ael.Use(ref.component("texts")) {purpose = "crates/core/src/trial/ が、選べる言語の並びを、言語の型で持つ。"}
+        ael.Use(ref.component("app_parts")) {purpose = "Gasho Canary の trial の口（crates/core/src/trial/）が、プラグインの app の部分と、画面の場所・サイドバーの一覧を聞く。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("state_without_io")]}
@@ -125,49 +233,56 @@ ael.Component("screen_state") {
 
 impl.Bind(ref.component("screen_state")) {
     owns = [
-        impl.glob("src/attachment.rs")
-        impl.glob("src/automation.rs")
-        impl.glob("src/bulk_update.rs")
-        impl.glob("src/chat_availability.rs")
-        impl.glob("src/cloneable.rs")
-        impl.glob("src/dashboard.rs")
-        impl.glob("src/devices_cards.rs")
-        impl.glob("src/github_refs.rs")
-        impl.glob("src/graph_layout.rs")
-        impl.glob("src/launch.rs")
-        impl.glob("src/model.rs")
-        impl.glob("src/outside.rs")
-        impl.glob("src/pending.rs")
-        impl.glob("src/plugin.rs")
-        impl.glob("src/plugin_call.rs")
-        impl.glob("src/plugin_drafts.rs")
-        impl.glob("src/question.rs")
-        impl.glob("src/question_bubbles.rs")
-        impl.glob("src/reply_turns.rs")
-        impl.glob("src/schedule.rs")
-        impl.glob("src/senju.rs")
-        impl.glob("src/sidebar_items.rs")
-        impl.glob("src/slash.rs")
-        impl.glob("src/state.rs")
-        impl.glob("src/terminal.rs")
-        impl.glob("src/transcript_group.rs")
-        impl.glob("src/trial.rs")
-        impl.glob("src/trial/**")
-        impl.glob("src/turns.rs")
-        impl.glob("src/usage.rs")
-        impl.glob("src/work_steps.rs")
-        impl.glob("src/working.rs")
-        impl.glob("src/working/**")
-        impl.glob("src/worktree.rs")
-        impl.glob("src/worktree/**")
+        impl.glob("crates/core/src/attachment.rs")
+        impl.glob("crates/core/src/automation.rs")
+        impl.glob("crates/core/src/bulk_update.rs")
+        impl.glob("crates/core/src/chat_availability.rs")
+        impl.glob("crates/core/src/cloneable.rs")
+        impl.glob("crates/core/src/dashboard.rs")
+        impl.glob("crates/core/src/devices_cards.rs")
+        impl.glob("crates/core/src/file_editor.rs")
+        impl.glob("crates/core/src/file_router.rs")
+        impl.glob("crates/core/src/github_refs.rs")
+        impl.glob("crates/core/src/graph_layout.rs")
+        impl.glob("crates/core/src/just_chat.rs")
+        impl.glob("crates/core/src/launch.rs")
+        impl.glob("crates/core/src/media_controller.rs")
+        impl.glob("crates/core/src/model.rs")
+        impl.glob("crates/core/src/outside.rs")
+        impl.glob("crates/core/src/pending.rs")
+        impl.glob("crates/core/src/plugin.rs")
+        impl.glob("crates/core/src/plugin_call.rs")
+        impl.glob("crates/core/src/plugin_drafts.rs")
+        impl.glob("crates/core/src/question.rs")
+        impl.glob("crates/core/src/question_bubbles.rs")
+        impl.glob("crates/core/src/reply_turns.rs")
+        impl.glob("crates/core/src/schedule.rs")
+        impl.glob("crates/core/src/senju.rs")
+        impl.glob("crates/core/src/sidebar_items.rs")
+        impl.glob("crates/core/src/slash.rs")
+        impl.glob("crates/core/src/state.rs")
+        impl.glob("crates/core/src/store.rs")
+        impl.glob("crates/core/src/store/**")
+        impl.glob("crates/core/src/terminal.rs")
+        impl.glob("crates/core/src/terminal_controller.rs")
+        impl.glob("crates/core/src/transcript_group.rs")
+        impl.glob("crates/core/src/trial.rs")
+        impl.glob("crates/core/src/trial/**")
+        impl.glob("crates/core/src/turns.rs")
+        impl.glob("crates/core/src/usage.rs")
+        impl.glob("crates/core/src/work_steps.rs")
+        impl.glob("crates/core/src/working.rs")
+        impl.glob("crates/core/src/working/**")
+        impl.glob("crates/core/src/worktree.rs")
+        impl.glob("crates/core/src/worktree/**")
     ]
 }
 
 ael.Component("pure_logic") {
     title = "画面に依らない計算"
     statement = "gasho-web の lib の関数と同じ答えを返す計算を、状態・通信・gpui に依らない関数として持つ。"
-    description = "Markdown の読み（markdown.rs・md_looks.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査など。"
-    parent = ref.component("library")
+    description = "Markdown の読み（markdown.rs・md_looks.rs）、gasho-ui のブロックの検査（reply_visual）、パレットの照合、絵文字の候補、フォルダーの名前、画像の拡大、送った入力の履歴、API の接続の検査、版の読み方と比べ方（version.rs）、暦と時刻の計算（calendar.rs）、base64 など。"
+    parent = ref.component("core")
     satisfies = [ref.requirement("same_answers_as_gasho_web")]
     forbids = [
         ael.Forbid(ref.component("screen_state")) {per = [ref.decision("pure_logic_apart")]}
@@ -182,18 +297,23 @@ ael.Component("pure_logic") {
 
 impl.Bind(ref.component("pure_logic")) {
     owns = [
-        impl.glob("src/api_account.rs")
-        impl.glob("src/emoji.rs")
-        impl.glob("src/file_text.rs")
-        impl.glob("src/folders.rs")
-        impl.glob("src/markdown.rs")
-        impl.glob("src/markdown/**")
-        impl.glob("src/md_looks.rs")
-        impl.glob("src/palette.rs")
-        impl.glob("src/prompt_history.rs")
-        impl.glob("src/reply_image.rs")
-        impl.glob("src/reply_visual.rs")
-        impl.glob("src/reply_visual/**")
+        impl.glob("crates/core/src/api_account.rs")
+        impl.glob("crates/core/src/base64.rs")
+        impl.glob("crates/core/src/calendar.rs")
+        impl.glob("crates/core/src/emoji.rs")
+        impl.glob("crates/core/src/file_text.rs")
+        impl.glob("crates/core/src/folders.rs")
+        impl.glob("crates/core/src/markdown.rs")
+        impl.glob("crates/core/src/markdown/**")
+        impl.glob("crates/core/src/md_looks.rs")
+        impl.glob("crates/core/src/notice_queue.rs")
+        impl.glob("crates/core/src/palette.rs")
+        impl.glob("crates/core/src/prompt_history.rs")
+        impl.glob("crates/core/src/reply_image.rs")
+        impl.glob("crates/core/src/reply_visual.rs")
+        impl.glob("crates/core/src/reply_visual/**")
+        impl.glob("crates/core/src/selectable_list.rs")
+        impl.glob("crates/core/src/version.rs")
     ]
 }
 
@@ -205,59 +325,56 @@ ael.Component("digits") {
 }
 
 impl.Bind(ref.component("digits")) {
-    owns = [impl.glob("src/digits.rs")]
+    owns = [impl.glob("crates/core/src/digits.rs")]
 }
 
 ael.Component("image_view") {
     title = "画像の拡大と移動"
     statement = "ファイルパネルの画像の置き場所・ホイールとドラッグでの拡大と移動・同じフォルダーの画像の行き来を求める。"
-    description = "gasho-web の lib/image-preview（Image Preview プラグイン 1.1.0、4rtofl/Gasho.Epic#222）の写し。pure_logic の禁止を受け継ぐが、今は src/state.rs の DirEntry を読んでいる（.ael/changes/image_view_reads_dir_entry.k）。"
+    description = "gasho-web の lib/image-preview（Image Preview プラグイン 1.1.0、4rtofl/Gasho.Epic#222）の写し。pure_logic の禁止を受け継ぐが、今は crates/core/src/state.rs の DirEntry を読んでいる（.ael/changes/image_view_reads_dir_entry.k）。"
     parent = ref.component("pure_logic")
 }
 
 impl.Bind(ref.component("image_view")) {
-    owns = [impl.glob("src/image_view.rs")]
+    owns = [impl.glob("crates/core/src/image_view.rs")]
 }
 
 ael.Component("ui_support") {
     title = "画面の部品の計算"
     statement = "gasho-web と同じ動きの曲線と、入力欄の編集を、gpui の型に合わせて窓を開かずに試せる形で持つ。"
-    description = "src/motion.rs はイージングとばね、src/text_edit.rs は IME が話す UTF-16 の位置での編集。"
-    parent = ref.component("library")
-    uses = [
-        ael.Use(ref.component("gpui")) {purpose = "Animation のイージングと EntityInputHandler の型に合わせる。"}
-        ael.Use(ref.component("pure_logic")) {purpose = "ファイルの文字の表し方を使う。"}
-    ]
+    description = "crates/primitives/src/motion.rs はイージングとばね、crates/primitives/src/text_edit.rs は IME が話す UTF-16 の位置での編集。"
+    parent = ref.component("primitives")
+    uses = [ael.Use(ref.component("gpui")) {purpose = "Animation のイージングと EntityInputHandler の型に合わせる。"}]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("connection_on_its_own_thread")]}
     ]
 }
 
 impl.Bind(ref.component("ui_support")) {
-    owns = [impl.glob("src/motion.rs"), impl.glob("src/text_edit.rs")]
+    owns = [impl.glob("crates/primitives/src/motion.rs"), impl.glob("crates/primitives/src/text_edit.rs")]
 }
 
 ael.Component("texts") {
     title = "画面の文の訳"
     statement = "画面の文を、使っている言語の訳のファイルから引く。その言語の訳が無い文は、英語で返す。"
-    description = "src/i18n.rs と、言語ごとの Fluent のファイル locales/<言語のタグ>/<画面>.ftl（4rtofl/Gasho.Epic#1286）。"
-    parent = ref.component("library")
+    description = "crates/core/src/i18n.rs と、言語ごとの Fluent のファイル locales/<言語のタグ>/<画面>.ftl（4rtofl/Gasho.Epic#1286）。"
+    parent = ref.component("core")
     uses = [ael.Use(ref.component("digits")) {purpose = "文に入れる数の桁を区切る。"}]
 }
 
 impl.Bind(ref.component("texts")) {
-    owns = [impl.glob("src/i18n.rs"), impl.glob("locales/**")]
+    owns = [impl.glob("crates/core/src/i18n.rs"), impl.glob("locales/**")]
 }
 
 ael.Component("platform") {
     title = "OS とのつなぎ"
-    statement = "アイコン・バッジ・通知・動きを減らす設定・時刻のずれを、macOS・Linux・Windows と、wasm32 のページのそれぞれの仕組みで扱う。"
-    parent = ref.component("library")
+    statement = "アイコン・通知・動きを減らす設定・時刻のずれを、macOS・Linux・Windows と、wasm32 のページのそれぞれの仕組みで扱う。"
+    parent = ref.component("core")
     uses = [
-        ael.Use(ref.component("screen_state")) {purpose = "通知の中身と日付の計算を使う。"}
+        ael.Use(ref.component("screen_state")) {purpose = "通知の中身を使う。"}
+        ael.Use(ref.component("pure_logic")) {purpose = "UTC からのずれを当てた日付と時刻を計算する。"}
         ael.Use(ref.component("local_config")) {purpose = "通知の設定を読む。"}
-        ael.Use(ref.component("gpui")) {purpose = "バッジを描くときに窓の型を使う。"}
-        ael.Use(ref.component("web_host")) {purpose = "wasm32 で、通知とバッジをページに頼む。"}
+        ael.Use(ref.component("web_host")) {purpose = "wasm32 で、通知をページに頼む。"}
         ael.Use(ref.component("edition")) {purpose = "アイコンとデスクトップのエントリー、通知に出すアプリの名前・ID・絵を読む。"}
     ]
     forbids = [
@@ -267,19 +384,37 @@ ael.Component("platform") {
 
 impl.Bind(ref.component("platform")) {
     owns = [
-        impl.glob("src/app_badge.rs")
-        impl.glob("src/app_icon.rs")
-        impl.glob("src/local_time.rs")
-        impl.glob("src/notify.rs")
-        impl.glob("src/reduced_motion.rs")
+        impl.glob("crates/core/src/app_icon.rs")
+        impl.glob("crates/core/src/local_time.rs")
+        impl.glob("crates/core/src/notify.rs")
+        impl.glob("crates/core/src/notify/**")
+        impl.glob("crates/core/src/reduced_motion.rs")
     ]
+}
+
+ael.Component("badge") {
+    title = "アプリのアイコンのバッジ"
+    statement = "確認待ちの数を、macOS・Linux・Windows と、wasm32 のページのそれぞれの仕組みで、アプリのアイコンに出す。"
+    description = "バッジを描くのに gpui の型が要るので、OS とのつなぎ（component.platform）と分けて、根の crate に置く。"
+    parent = ref.component("library")
+    uses = [
+        ael.Use(ref.component("gpui")) {purpose = "バッジを描くときに窓の型を使う。"}
+        ael.Use(ref.component("web_host")) {purpose = "wasm32 で、バッジをページに頼む。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("hub_client")) {per = [ref.decision("connection_on_its_own_thread")]}
+    ]
+}
+
+impl.Bind(ref.component("badge")) {
+    owns = [impl.glob("src/app_badge.rs")]
 }
 
 ael.Component("self_update") {
     title = "アプリの自己更新"
     statement = "自分の新しいリリースを調べ、落として確かめ、今のアプリと置き換え、起動しなければ前の版に戻す。"
     description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。wasm32 では組まない（プログラムは、表示するアプリが運ぶ）。"
-    parent = ref.component("library")
+    parent = ref.component("core")
     uses = [
         ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
         ael.Use(ref.component("platform")) {purpose = "利用者のデータのフォルダーの場所を聞く。"}
@@ -292,14 +427,14 @@ ael.Component("self_update") {
 }
 
 impl.Bind(ref.component("self_update")) {
-    owns = [impl.glob("src/self_update.rs"), impl.glob("src/self_update/**")]
+    owns = [impl.glob("crates/core/src/self_update.rs"), impl.glob("crates/core/src/self_update/**")]
 }
 
 ael.Component("web_host") {
     title = "ページとの約束事"
     statement = "wasm32 のアプリが、通信・設定の保存・ファイル・通知・バッジを、ページの `globalThis.gashoHost` に頼む入口を持つ。"
-    description = "約束の正は docs/web-host.md（4rtofl/Gasho.GPUI#828）。ホストは Gasho.iOS のアプリが持つ。src/web_host.rs は wasm32 のときだけ組む。"
-    parent = ref.component("library")
+    description = "約束の正は docs/web-host.md（4rtofl/Gasho.GPUI#828）。ホストは Gasho.iOS のアプリが持つ。crates/core/src/web_host.rs は wasm32 のときだけ組む。"
+    parent = ref.component("core")
     satisfies = [ref.requirement("runs_in_a_page")]
     preserves = [ref.invariant("starts_only_with_a_known_host")]
     forbids = [
@@ -310,14 +445,14 @@ ael.Component("web_host") {
 }
 
 impl.Bind(ref.component("web_host")) {
-    owns = [impl.glob("src/web_host.rs")]
+    owns = [impl.glob("crates/core/src/web_host.rs")]
 }
 
 ael.Component("app_parts") {
     title = "プラグインの app の部分と view の木"
     statement = "plugin API 2 のプラグインの app の部分（app.wasm）を wasmtime で動かし、app・daemon・hub の部分が返す view の木を読み、どの部分で描くかを選ぶ。"
-    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs と src/plugin_tree/ が revision 1 と 2 の木の読み方とタブ・開閉・打った文字の保ち方、src/unified_diff.rs が部品 diff の差分の読み方、src/plugin_views.rs が場所と部分の選び方、src/session_list.rs がサイドバーのセッションの一覧をプラグインの分け方で並べる計算、src/plugin_host.rs が plugin API 2.2 で足された、プラグインに伝えるこのアプリの様子・この端末に覚えるもの・木の画像の住所の計算。cargo の feature canary のときだけ組む。"
-    parent = ref.component("library")
+    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。crates/core/src/app_part.rs と crates/core/src/app_part/ が app の部分を動かす host（gasho-wasm-host）、crates/core/src/plugin_tree.rs と crates/core/src/plugin_tree/ が revision 1 と 2 の木の読み方とタブ・開閉・打った文字の保ち方、crates/core/src/unified_diff.rs が部品 diff の差分の読み方、crates/core/src/plugin_views.rs が場所と部分の選び方、crates/core/src/session_list.rs がサイドバーのセッションの一覧をプラグインの分け方で並べる計算、crates/core/src/plugin_host.rs が plugin API 2.2 で足された、プラグインに伝えるこのアプリの様子・この端末に覚えるもの・木の画像の住所の計算。cargo の feature canary のときだけ組む。"
+    parent = ref.component("core")
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
         ael.Use(ref.component("platform")) {purpose = "木の時刻を、UTC からのずれで出す。"}
@@ -332,14 +467,14 @@ ael.Component("app_parts") {
 
 impl.Bind(ref.component("app_parts")) {
     owns = [
-        impl.glob("src/app_part.rs")
-        impl.glob("src/app_part/**")
-        impl.glob("src/plugin_tree.rs")
-        impl.glob("src/plugin_tree/**")
-        impl.glob("src/unified_diff.rs")
-        impl.glob("src/plugin_views.rs")
-        impl.glob("src/plugin_host.rs")
-        impl.glob("src/session_list.rs")
+        impl.glob("crates/core/src/app_part.rs")
+        impl.glob("crates/core/src/app_part/**")
+        impl.glob("crates/core/src/plugin_tree.rs")
+        impl.glob("crates/core/src/plugin_tree/**")
+        impl.glob("crates/core/src/unified_diff.rs")
+        impl.glob("crates/core/src/plugin_views.rs")
+        impl.glob("crates/core/src/plugin_host.rs")
+        impl.glob("crates/core/src/session_list.rs")
     ]
 }
 
@@ -356,7 +491,7 @@ impl.Bind(ref.component("wasm_host")) {
 ael.Component("wasm_probe") {
     title = "試験の app の部分"
     statement = "app-plugin の world で作る試験用の component（wasm-probe）として、app の部分の試験と、署名した macOS の版の確かめに使う。"
-    description = "wasm32-wasip3 向けに scripts/wasm-probe.ts が組み、tests/app_part.rs と CI の wasm-check が動かす。"
+    description = "wasm32-wasip3 向けに scripts/wasm-probe.ts が組み、crates/core/tests/app_part.rs と CI の wasm-check が動かす。"
 }
 
 impl.Bind(ref.component("wasm_probe")) {
@@ -373,8 +508,8 @@ ael.Component("ui") {
     consumes = [ref.interface("hub_api")]
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
+        ael.Use(ref.component("ui_kit_crate")) {purpose = "テーマ・字体・アイコン・基本の動きを、元の名前のまま再輸出して使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
-        ael.Use(ref.component("just_chat_crate")) {purpose = "組み込みの Chat の型と、プラグインの ID・対応する API を読む。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
     forbids = [
@@ -387,31 +522,6 @@ impl.Bind(ref.component("ui")) {
 }
 
 # ほかの crate とファイル。
-
-ael.Component("just_chat") {
-    title = "Just Chat の型"
-    statement = "Just Chat のプラグインの名前と状態の型を、アプリから切り離した crate として持つ。"
-    description = "Cargo の package `gasho-gpui-just-chat`（plugins/just-chat）。機能 `just-chat` で入る。"
-    forbids = [
-        ael.Forbid(ref.component("library")) {per = [ref.decision("just_chat_crate_apart")]}
-        ael.Forbid(ref.component("ui")) {per = [ref.decision("just_chat_crate_apart")]}
-    ]
-}
-
-impl.Bind(ref.component("just_chat")) {
-    owns = [impl.glob("plugins/just-chat/**")]
-}
-
-ael.Component("just_chat_crate") {
-    title = "Just Chat の crate の名前"
-    statement = "package 名 gasho-gpui-just-chat で名指しする import を、ディレクトリ just-chat の component に結ぶための外の component。"
-    parent = ref.component("just_chat")
-    external = True
-}
-
-impl.Bind(ref.component("just_chat_crate")) {
-    packages = ["gasho_gpui_just_chat"]
-}
 
 ael.Component("terminal_test_plugin") {
     title = "ターミナルの試験用プラグイン"

@@ -24,8 +24,9 @@
 //   - older, or the series cannot be read: the plan stops
 // The release says which Gasho.Epic issue moved the series, and the pull request of Gasho.Epic that moved the gitlink when
 // it can tell. Nothing is committed: the tag goes on the gitlink's commit as it is, and only the tag is pushed. The version
-// is written into the source ([workspace.package] in Cargo.toml, and the package gasho-gpui in Cargo.lock) only to build
-// it; on main, the source keeps an old version (the tag wins).
+// is written into the source ([workspace.package] in Cargo.toml, and the packages gasho-gpui, gasho-gpui-core,
+// gasho-gpui-primitives and gasho-gpui-ui-kit in Cargo.lock) only to build it; on main, the source keeps an old version
+// (the tag wins).
 //
 // A release is made as a draft, given all its files, and then published: a version counts as released when its release
 // is published (not a draft). A tag pushed without a published release (a run that failed after the push) is published
@@ -52,7 +53,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CARGO_LOCK, CARGO_TOML, OUT, pack, readManifest, releaseFiles, writeVersion } from "./pack.ts";
-import { ROOT, SOURCES as BUILT_FROM } from "./native.ts";
+import { ROOT, SOURCES as BUILT_FROM, TESTS } from "./native.ts";
 
 export const TAG_PREFIX = "gpui-v";
 /** The tags of Gasho (Stable), which stable.ts plans. */
@@ -74,6 +75,9 @@ export const SOURCES = [
   "scripts/sign.ts",
   "scripts/gasho-gpui.entitlements",
 ];
+
+/** SOURCES without the tests, as git takes paths. */
+const RELEASED = [...SOURCES, ...TESTS.map((t) => `:(exclude)${t}`)];
 
 /** series: x.y up to the series (<series>.0); patch: z up; first: <series>.0 with no tag before it. Of Stable
  * (stable.ts), cut: from a version of Gasho Canary; fix: z up from the Stable before it. Its release has `notes`. */
@@ -351,7 +355,7 @@ export async function makePlan(options: PlanOptions = {}): Promise<Plan> {
     return { base, ref: base };
   }
   const series = await seriesOrFail(options.versionsUrl);
-  const changed = git(root, "diff", "--name-only", tag, base, "--", ...SOURCES).split("\n").filter(Boolean);
+  const changed = git(root, "diff", "--name-only", tag, base, "--", ...RELEASED).split("\n").filter(Boolean);
   let next: ReturnType<typeof nextVersion>;
   try {
     next = nextVersion(from, series.series, changed.length > 0);
@@ -421,7 +425,7 @@ export function planOutputs(plan: Plan): Record<string, string> {
 
 /** The merged pull requests of the commits in `range` that touch the sources. A commit pushed to main directly has none. */
 function pullRequests(root: string, range: string): Pull[] {
-  const shas = git(root, "log", "--format=%H", range, "--", ...SOURCES).split("\n").filter(Boolean);
+  const shas = git(root, "log", "--format=%H", range, "--", ...RELEASED).split("\n").filter(Boolean);
   const pulls = new Map<number, Pull>();
   for (const sha of shas) {
     const args = ["api", `repos/{owner}/{repo}/commits/${sha}/pulls`, "--jq", "[.[] | select(.merged_at != null) | {number, title}]"];
