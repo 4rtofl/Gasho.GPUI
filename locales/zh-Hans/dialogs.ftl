@@ -154,8 +154,6 @@ dialogs-menu-unpin = 取消固定标签页
 dialogs-menu-account-add = 添加到 { $server }
 dialogs-menu-account-add-old = 更新 gasho-daemon 后即可使用
 dialogs-menu-account-default = 设为 { $provider } 的默认账号
-dialogs-menu-account-cvp = 启用 CVP
-dialogs-menu-account-cvp-note = 在 Opus、Sonnet、Mythos 会话的模型名称旁显示“CVP”
 dialogs-menu-account-remove = 移除…
 dialogs-menu-account-logout = 退出登录…
 

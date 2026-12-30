@@ -65,8 +65,6 @@ accounts-logged-in = Angemeldet.
 accounts-logged-out = Abgemeldet: { $name }.
 accounts-removed = Entfernt: { $name }.
 accounts-added = Hinzugefügt: { $name }.
-accounts-cvp-on = CVP aktiviert für { $name }. In Sitzungen dieses Kontos mit Opus, Sonnet und Mythos steht „CVP“ neben dem Modellnamen.
-accounts-cvp-off = CVP deaktiviert für { $name }.
 accounts-switched = Jetzt aktiv: { $name }. Neue Sitzungen verwenden dieses Konto.
 accounts-switched-stopped = { $count ->
     [one] Jetzt aktiv: { $name }. { $count } Codex-Runde wurde gestoppt.
