@@ -14,6 +14,7 @@ struct Form {
     field: Entity<TextInput>,
     controls: [Stop; 3],
     busy: bool,
+    named: Option<SharedString>,
     tall: f32,
 }
 
@@ -25,6 +26,7 @@ impl Form {
             field: cx.new(|cx| TextInput::new(false, "", "", cx)),
             controls: std::array::from_fn(|_| Stop::new(cx)),
             busy: false,
+            named: None,
             tall: 100.,
         }
     }
@@ -47,6 +49,10 @@ impl Modal for Form {
 
     fn busy(&self) -> bool {
         self.busy
+    }
+
+    fn named(&self) -> Option<SharedString> {
+        self.named.clone()
     }
 }
 
@@ -328,4 +334,69 @@ fn keys_it_has_no_use_for_go_on_to_the_screen(app: &mut TestAppContext) {
     let (screen, _, cx) = opened(app);
     cx.simulate_keystrokes("tab ctrl-k");
     assert_eq!(screen.read_with(cx, |screen, _| screen.keys.clone()), ["k"]);
+}
+
+#[gpui::test]
+fn it_is_closed_though_it_waits_with_the_focus_left_to_the_caller(app: &mut TestAppContext) {
+    let (screen, form, cx) = opened(app);
+    form.update(cx, |form, _| form.busy = true);
+    let (host, button) = screen.read_with(cx, |screen, _| (screen.host.clone(), screen.button.clone()));
+    let had = focused(cx);
+    let opener = host.update(cx, |host, cx| host.close_though_busy(cx));
+    assert_eq!(opener, Some(button));
+    assert_eq!(focused(cx), had, "it gives the focus to nothing");
+    assert!(!is_open(&screen, cx));
+    assert_eq!(host.update(cx, |host, cx| host.close_though_busy(cx)), None);
+}
+
+#[gpui::test]
+fn it_tells_whether_it_has_the_focus(app: &mut TestAppContext) {
+    let (screen, _, cx) = opened(app);
+    let (host, focus) = screen.read_with(cx, |screen, _| (screen.host.clone(), screen.focus.clone()));
+    let has = |cx: &mut VisualTestContext| cx.update(|window, cx| host.read(cx).has_focus(window, cx));
+    assert!(has(cx), "in its field");
+    cx.simulate_keystrokes("tab");
+    assert!(has(cx), "on its control");
+    cx.update(|window, cx| window.blur(cx));
+    settle(cx);
+    assert!(has(cx), "as a whole");
+    cx.update(|window, cx| window.focus(&focus, cx));
+    assert!(!has(cx), "on the screen");
+}
+
+/// How much of its darkness the window under the dialog has.
+fn dimmed(cx: &mut VisualTestContext) -> f32 {
+    let quads = cx.update(|window, _| window.painted_quads());
+    let dark = quads.iter().filter_map(|quad| quad.background.as_solid());
+    dark.filter(|color| color.l == 0. && color.a < 0.9)
+        .map(|color| color.a)
+        .fold(0., f32::max)
+}
+
+#[gpui::test]
+fn one_opened_over_another_comes_in_unless_it_is_named_the_same(app: &mut TestAppContext) {
+    let (screen, _, cx) = opened(app);
+    let full = dimmed(cx);
+    assert!(full > 0.);
+    let host = screen.read_with(cx, |screen, _| screen.host.clone());
+    let open_named = |name: Option<&'static str>, cx: &mut VisualTestContext| {
+        let form = cx.new(|cx| Form {
+            named: name.map(Into::into),
+            ..Form::new(cx)
+        });
+        cx.update(|window, cx| host.update(cx, |host, cx| host.open(form, window, cx)));
+        cx.run_until_parked();
+    };
+    for (name, comes_in) in [
+        (Some("a"), true),
+        (Some("a"), false),
+        (Some("b"), true),
+        (None, true),
+        (None, true),
+    ] {
+        open_named(name, cx);
+        assert_eq!(dimmed(cx) < full, comes_in, "{name:?}");
+        settle(cx);
+        assert_eq!(dimmed(cx), full);
+    }
 }

@@ -14,13 +14,13 @@ use std::time::Duration;
 use gasho_gpui::auth_session::accept;
 use gasho_gpui::config;
 use gasho_gpui::connection_controller::{RETRY_EVERY, Step};
-use gasho_gpui::hub::Error;
+use gasho_gpui::hub::{DeviceInfo, Error};
 use gasho_gpui::ws;
 use gpui::{Entity, EntityInputHandler, SharedString, TestAppContext, VisualTestContext};
 
 use super::connection::Connection;
-use super::devices::DeviceDialog;
-use super::dialogs::Dialog;
+use super::devices::DeviceRevoke;
+use super::dialogs::{Answer, Dialog, told};
 use super::parts::{run_until, window_for_test};
 use super::reconnect::tests::{advance, answers, end, started, tried};
 use super::test_hub::{HubSocket, Reply, Request, Server, closed_url, temp_dir};
@@ -698,14 +698,15 @@ fn a_logout_that_failed_connects_again_and_says_why_where_it_was_asked_for(app: 
         *open.lock().unwrap() = Some(socket);
         root.update(cx, |root, cx| {
             if in_dialog {
-                let dialog = DeviceDialog {
+                let mut dialog = DeviceRevoke::new(&DeviceInfo {
                     id: "dev".into(),
-                    name: "test".into(),
                     kind: "browser".into(),
+                    name: "test".into(),
+                    created_at: 1.,
+                    last_seen_at: None,
                     current: true,
-                    busy: true,
-                    error: None,
-                };
+                });
+                dialog.busy = Some(Answer::new().0);
                 root.open_dialog(Dialog::DeviceRevoke(dialog), cx);
             }
             root.logout(in_dialog, cx);
@@ -715,13 +716,12 @@ fn a_logout_that_failed_connects_again_and_says_why_where_it_was_asked_for(app: 
         assert_eq!(signed_in(&root, cx), server);
         root.update(cx, |root, cx| {
             let notice = root.notice.take();
-            let in_it = root.change_device_dialog(cx, |dialog| (dialog.busy, dialog.error.clone()));
-            let (said, other) = match in_it {
-                Some((busy, error)) => {
-                    assert!(!busy);
-                    (error, notice)
+            let (said, other) = match &root.overlay.read(cx).dialog {
+                Some(Dialog::DeviceRevoke(dialog)) => {
+                    assert!(dialog.busy.is_none());
+                    (told::last(), notice)
                 }
-                None => (notice, None),
+                _ => (notice, None),
             };
             assert!(
                 said.is_some_and(|said| said.contains("busy")),

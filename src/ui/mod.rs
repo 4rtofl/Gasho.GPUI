@@ -5145,6 +5145,7 @@ impl Render for Root {
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
+        self.sync_confirming(window, cx);
         if let Some(opener) = self.closed_opener(cx) {
             self.focus_back(&opener, window, cx);
         }
@@ -5210,6 +5211,7 @@ impl Render for Root {
             && !self.revise_focused(window)
             && !self.terminal_focused(window, cx)
             && !self.dialog_control_focused(window, cx)
+            && !self.confirming_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
             && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
@@ -10400,11 +10402,10 @@ mod tests {
                             worktree_path: "/repo".into(),
                             worktree_key: key_repo.clone(),
                             sessions: vec![],
-                            busy: Some("req-1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-1")),
                             pending: vec![],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10440,11 +10441,10 @@ mod tests {
                             worktree_path: "/repo2".into(),
                             worktree_key: key_repo2.clone(),
                             sessions: vec![],
-                            busy: Some("req-2".into()),
+                            busy: Some(dialogs::Asked::for_test("req-2")),
                             pending: vec![],
                             ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10534,11 +10534,10 @@ mod tests {
                                     working: false,
                                 },
                             ],
-                            busy: Some("req-b1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-b1")),
                             pending: vec!["ext-2".into()],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10565,7 +10564,7 @@ mod tests {
                 let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                     panic!("dialog must stay open showing batch-2 send error");
                 };
-                assert!(d.error.is_some());
+                assert!(dialogs::told::last().is_some() && d.busy.is_none());
                 assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                 assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
                 assert_eq!(d.sessions.len(), 1);
@@ -10620,10 +10619,14 @@ mod tests {
                     let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                         panic!("dialog must remain open while retry request is in flight");
                     };
-                    assert!(d.error.is_none());
+                    assert_eq!(dialogs::told::last(), None);
                     assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                     assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
-                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                    let asked = d
+                        .busy
+                        .as_ref()
+                        .expect("confirm_end_outside must issue retry request_id");
+                    asked.request_id.clone()
                 };
                 let wire: serde_json::Value =
                     serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();

@@ -1757,16 +1757,13 @@ mod tests {
                     pending: vec![],
                     ended_so_far: vec![],
                     warnings: vec![],
-                    error: None,
                 }),
                 cx,
             );
         });
         root.update(cx, |_, cx| cx.notify());
-        let cancel = cx
-            .debug_bounds("end-outside-cancel")
-            .expect("the dialog's button is drawn");
-        let view = root.read_with(cx, |root, _| root.overlay.entity_id());
+        let cancel = cx.debug_bounds("confirm-cancel").expect("the dialog's button is drawn");
+        let view = root.read_with(cx, |root, cx| root.confirming_view(cx).expect("the dialog"));
         let still = drawn_times(&root, cx);
         let asked = anim::hover_frames::times(view);
 
