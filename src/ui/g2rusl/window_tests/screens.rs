@@ -147,23 +147,36 @@ fn a_drag_from_a_card_picks_no_text_on_screens_read_from_right_to_left() {
     }
 }
 
+/// `color` as it is on the screen: on the way there and back, one with a hue may be a little off.
+fn hex(color: gpui::Hsla) -> [u8; 4] {
+    let color = gpui::Rgba::from(color);
+    [color.r, color.g, color.b, color.a].map(|part| (part * 255.).round() as u8)
+}
+
 /// Whether the card is on the ground `color`.
 fn is_on(cx: &mut VisualTestContext, color: gpui::Hsla) -> bool {
     let card = shown(cx, "g2-card");
     let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
     quads.iter().any(|quad| {
         let long = quad.bounds.size.width.0 / scale;
-        quad.background.as_solid() == Some(color) && (long - f32::from(card.size.width)).abs() < 4.
+        quad.background
+            .as_solid()
+            .is_some_and(|ground| hex(ground) == hex(color))
+            && (long - f32::from(card.size.width)).abs() < 4.
     })
 }
 
 #[test]
-fn a_card_with_no_picture_and_no_theme_is_on_the_ground_of_the_screen() {
-    const NAMED: &str = r#"<Card title="紙" theme="paper"><Text>紙の色</Text></Card>"#;
+fn a_card_with_no_picture_is_on_the_ground_of_the_screen_and_one_with_a_picture_on_its_theme_s() {
+    const NAMED: &str = r#"<Card title="紙" theme="paper">
+  <Canvas width={400} height={100} label="紙"><Rect x={40} y={20} w={100} h={60} fill="c1" /></Canvas>
+</Card>"#;
+    // g2rusl gives a theme to the cards with something drawn or played alone.
+    const WORDS: &str = r#"<Card title="紙" theme="paper"><Text>紙の色</Text></Card>"#;
     let ink = gpui::Hsla::from(gpui::rgb(0x0a0a0a));
     let paper = gpui::Hsla::from(gpui::rgb(0xf7f5f0));
     for theme in [BuiltinTheme::Light, BuiltinTheme::TokyoNight] {
-        for (source, own) in [(CHOOSE, None), (GEAR, Some(ink)), (NAMED, Some(paper))] {
+        for (source, own) in [(CHOOSE, None), (WORDS, None), (GEAR, Some(ink)), (NAMED, Some(paper))] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, source);
             cx.update(|_, cx| theme::draw_with(&theme.values(), cx));

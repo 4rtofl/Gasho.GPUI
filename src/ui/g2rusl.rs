@@ -37,7 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egpui::SpotlightCard;
-use g2rusl::tree::{NodeId, Part, Theme};
+use g2rusl::tree::{NodeId, Part};
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::Inline;
 use gasho_gpui::reply_visual::cards::layout::{self, Kind as Group};
@@ -190,15 +190,10 @@ fn lines(md: &Md, key: &str, words: &str, path: &Path) -> AnyElement {
         .into_any_element()
 }
 
-/// The colors of a card: its theme's, where it names one. What is drawn is, without one, on the ink its text was checked
-/// for (g2rusl's `look`), and what has nothing drawn is as the screen it is on.
-fn palette(tree: &g2rusl::Tree, root: &g2rusl::tree::Card) -> Palette {
-    let draws = |part: &Part| matches!(part, Part::Canvas(_) | Part::Plot(_) | Part::Scene(_) | Part::Sound(_));
-    match root.theme {
-        Some(theme) => Palette::of(theme),
-        None if tree.nodes.iter().any(|node| draws(&node.part)) => Palette::of(Theme::Ink),
-        None => Palette::of_the_screen(),
-    }
+/// The colors of a card: its theme's, which one with something drawn or played alone has (the ink its text was checked
+/// on, where it names none), and the screen's for the others.
+fn palette(root: &g2rusl::tree::Card) -> Palette {
+    root.theme.map_or_else(Palette::of_the_screen, Palette::of)
 }
 
 /// A card in its frame, with what is under it.
@@ -224,7 +219,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         reply,
         key,
         path: &path,
-        colors: palette(&tree, root),
+        colors: palette(root),
         tree: tree.clone(),
         room: Cell::new(sides.1),
         pad: if beside { 0. } else { pad },
