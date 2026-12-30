@@ -6,7 +6,7 @@
 //! what is done in it draws neither the rest of the window's state nor the conversation again, and it keeps where it is
 //! scrolled to, its focus and what is written in it.
 
-use gasho_gpui::terminal::REQUEST_PREFIX;
+use gasho_gpui::terminal_controller::Folder;
 use gpui::{
     Bounds, Entity, EntityId, Focusable, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, point, size,
@@ -315,21 +315,20 @@ fn how_the_panel_shows_what_it_shows_draws_only_it(app: &mut TestAppContext) {
     std::fs::remove_dir_all(dir).expect("the test's folder");
 }
 
-/// The terminal open in the panel, whose shell was asked for as `r1`.
-fn terminal(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    root.update_in(cx, |root, window, cx| {
+/// The terminal open in the panel, whose shell was asked for: the answer that opens it.
+fn terminal(root: &Entity<Root>, cx: &mut VisualTestContext) -> Value {
+    let request = root.update_in(cx, |root, window, cx| {
         root.open_terminal(TERMINAL_TEST, window, cx);
         let panel = root.dock.read(cx).terminal.clone().expect("the terminal");
-        panel.update(cx, |panel, _| {
-            let request = format!("{REQUEST_PREFIX}r1");
-            panel.terminal.open(request, "t".into(), "m1".into(), "s1".into());
-        });
+        let folder = Folder {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+        };
+        let asked = panel.update(cx, |panel, cx| panel.own.open(folder, cx));
+        asked.expect("it waits to be opened").0
     });
     settle(root, cx);
-}
-
-fn shell_opened() -> Value {
-    json!({"type": "terminal.opened", "requestId": format!("{REQUEST_PREFIX}r1"), "machine": "m1", "terminal": "t1"})
+    json!({"type": "terminal.opened", "requestId": request.as_str(), "machine": "m1", "terminal": "t1"})
 }
 
 // 完了の条件 2.
@@ -337,8 +336,8 @@ fn shell_opened() -> Value {
 fn what_the_shell_writes_draws_only_the_panel(app: &mut TestAppContext) {
     for width in WIDTHS {
         let (root, cx) = window(app, width);
-        terminal(&root, cx);
-        told(&root, cx, shell_opened());
+        let opened = terminal(&root, cx);
+        told(&root, cx, opened);
         let output = json!({"type": "terminal.output", "terminal": "t1", "data": "$ ls"});
         let drawn = drawn_by(&root, cx, |cx| told(&root, cx, output));
         assert_eq!(drawn, PANEL_ONLY, "{width} wide");
@@ -350,9 +349,9 @@ fn what_the_shell_writes_draws_only_the_panel(app: &mut TestAppContext) {
 fn the_button_that_ends_the_shell_comes_and_goes_with_it(app: &mut TestAppContext) {
     for width in WIDTHS {
         let (root, cx) = window(app, width);
-        terminal(&root, cx);
+        let opened = terminal(&root, cx);
         assert!(cx.debug_bounds("terminal-end").is_none(), "{width} wide");
-        told(&root, cx, shell_opened());
+        told(&root, cx, opened);
         at(cx, "terminal-end");
         told(&root, cx, json!({"type": "terminal.exit", "terminal": "t1"}));
         assert!(cx.debug_bounds("terminal-end").is_none(), "ended, {width} wide");

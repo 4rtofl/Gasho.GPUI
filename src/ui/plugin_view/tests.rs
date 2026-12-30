@@ -76,6 +76,8 @@ mod text_size;
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod told;
+/// A terminal beside the conversation and one in a view, open at once (4rtofl/Gasho.Epic#2030).
+mod two_terminals;
 
 const KINDS: [&str; 5] = [
     "plugin.view.render",
@@ -1118,7 +1120,7 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let app = (self.agent.clone(), cx.weak_entity());
+                let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let heads = cx.observe(&view, |_, _, _| {});

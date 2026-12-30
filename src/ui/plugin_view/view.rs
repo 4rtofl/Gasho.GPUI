@@ -25,6 +25,7 @@ use gasho_gpui::plugin_views::{
     old_daemon, starting,
 };
 use gasho_gpui::state::{not_connected, result_lost};
+use gasho_gpui::terminal_controller::TerminalController;
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -268,6 +269,8 @@ pub(in crate::ui) struct PluginView {
     /// What it keeps to draw its tree.
     pub(super) kept: Rc<Kept>,
     pub(super) root: WeakEntity<Root>,
+    /// The terminals of the window, of which its own are.
+    pub(super) terminals: Entity<TerminalController>,
     /// It shows what is the app's own: terminals, conversations, sessions, worktrees.
     pub(super) embeds: bool,
     /// How its place holds it.
@@ -340,7 +343,7 @@ impl PluginView {
         label: String,
         item: Contributed,
         open: ViewOpen,
-        (agent, root): (hub::Agent, WeakEntity<Root>),
+        (agent, root, terminals): (hub::Agent, WeakEntity<Root>, Entity<TerminalController>),
         cx: &mut Context<Self>,
     ) -> Self {
         let kept = Rc::new(Kept::default());
@@ -381,6 +384,7 @@ impl PluginView {
             scroll,
             kept,
             root,
+            terminals,
             embeds: false,
             placed: Placed::default(),
             on_screen: Some(on_screen),

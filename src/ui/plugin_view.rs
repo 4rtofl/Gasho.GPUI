@@ -322,7 +322,7 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let app = (self.agent.clone(), cx.weak_entity());
+        let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
         let on_device = self.plugin_on_device();
         let writing = self.live_mut()?.plugin_views.writing.clone();
         let view = cx.new(|cx| {

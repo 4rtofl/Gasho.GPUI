@@ -115,6 +115,9 @@ mod tab_stops;
 mod tabs;
 mod terminal;
 mod terminal_scrollbar;
+mod terminals;
+#[cfg(all(test, target_os = "linux"))]
+mod terminals_tests;
 mod toolbar_keys;
 mod tooltip;
 mod touch;
@@ -207,6 +210,7 @@ use gasho_gpui::state::{
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
     result_lost,
 };
+use gasho_gpui::terminal_controller::TerminalController;
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
 use gasho_gpui::usage::{self, now_ms};
@@ -2389,6 +2393,8 @@ pub struct Root {
     starting_tick: Option<Task<()>>,
     /// For the next `requestId` sent on `/ws/client`.
     next_request: u64,
+    /// The terminals of the window, wherever they are drawn ([`terminals`]).
+    terminal_controller: Entity<TerminalController>,
     /// For the generation of the next image asked for.
     next_media: u64,
     /// Monotonic id for async file dialog / download operations.
@@ -2701,6 +2707,7 @@ impl Root {
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
+            terminal_controller: cx.new(|_| TerminalController::default()),
             next_media: 0,
             next_file_op: 0,
             images: vec![],
@@ -9857,6 +9864,7 @@ mod tests {
             usage_tick: None,
             starting_tick: None,
             next_request: 0,
+            terminal_controller: cx.new(|_| TerminalController::default()),
             next_media: 0,
             next_file_op: 0,
             images: vec![],

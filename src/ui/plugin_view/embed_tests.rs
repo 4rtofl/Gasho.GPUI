@@ -140,7 +140,7 @@ fn a_view_s_terminal_shows_its_shell_and_takes_what_is_typed(app: &mut TestAppCo
         cx,
     );
     let panel = terminal_of(&root, cx);
-    let shown = panel.read_with(cx, |panel, _| panel.shown());
+    let shown = panel.read_with(cx, |panel, cx| panel.shown(cx));
     assert!(shown.contains("$ hello"), "{shown}");
 
     let host = cx.debug_bounds("terminal-host").expect("it is drawn");
