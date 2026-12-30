@@ -166,6 +166,12 @@ fn what_the_agent_does_draws_the_panel_alone() {
         for _ in 0..5 {
             wait(&root, cx, 1000);
         }
+        // So are the frames asked for meanwhile: gpui keeps those of every view until the next one, which would draw them
+        // here.
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
 
         let panel = browser(&root, cx).entity_id();
         let others = root.read_with(cx, |root, _| {
@@ -184,13 +190,14 @@ fn what_the_agent_does_draws_the_panel_alone() {
         let before = count(cx);
         root.update(cx, |root, cx| root.ws_event(message(presses((240., 160.), 400)), cx));
         let mut last = count(cx);
+        assert_eq!(last.0, before.0, "it sets off, {width} wide");
         assert!(last.1 > before.1, "it sets off, {width} wide");
         // On its way, frame after frame; there, as it presses; and as its words go and it comes to rest.
-        for ms in [100, 100, 100, 150, 700, 400, 400, 400] {
+        for (frame, ms) in [100, 100, 100, 150, 700, 400, 400, 400].into_iter().enumerate() {
             cx.executor().advance_clock(Duration::from_millis(ms));
             cx.update(|window, cx| window.simulate_next_frame(cx));
             let now = count(cx);
-            assert_eq!(now.0, before.0, "{width} wide");
+            assert_eq!(now.0, before.0, "frame {frame}, {width} wide");
             last = now;
         }
         assert!(last.1 > before.1 + 4, "it is drawn on its way, {width} wide");
