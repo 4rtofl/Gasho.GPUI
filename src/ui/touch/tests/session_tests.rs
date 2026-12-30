@@ -150,7 +150,7 @@ fn what_the_message_box_holds_is_kept_over_the_keyboard() {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, true, changes);
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("open").transcript;
+            let transcript = root.detail_mut().expect("open").transcript_mut();
             transcript.loaded = true;
             transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "最初"}])).expect("a turn");

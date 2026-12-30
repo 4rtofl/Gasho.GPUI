@@ -59,7 +59,7 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str)
 fn reply(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
     root.update(cx, |root, cx| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let entries = vec![serde_json::from_value(entry).expect("an entry")];
         assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
         transcript.loaded = true;

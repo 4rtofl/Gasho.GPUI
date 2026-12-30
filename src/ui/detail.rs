@@ -207,9 +207,9 @@ struct Rows {
 /// `layout`: the work in the background shows there.
 pub(super) fn latest_turn_shown(detail: &Detail, layout: Layout) -> bool {
     layout.cards
-        && detail.transcript.loaded
+        && detail.transcript().loaded
         && matches!(
-            detail.transcript_cache.rows(&detail.transcript, layout).rows.last(),
+            detail.transcript_cache.rows(detail.transcript(), layout).rows.last(),
             Some(Row::Card { latest: true, .. })
         )
 }
@@ -895,7 +895,7 @@ pub(super) fn render_transcript_area(
 ) -> AnyElement {
     let Transcript {
         machine, session_id, ..
-    } = &detail.transcript;
+    } = detail.transcript();
     let session = live.machines.session(machine, session_id);
     let files = Files {
         narrow: view.narrow,
@@ -1014,7 +1014,7 @@ fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl In
 /// What the top of the conversation is worked out from. `pending`: an input sent is shown, not in it yet.
 fn transcript_input(detail: &Detail, online: bool, pending: bool) -> TranscriptInput<'_> {
     TranscriptInput {
-        transcript: &detail.transcript,
+        transcript: detail.transcript(),
         loading: detail.loading,
         older_error: detail.older_error.as_deref(),
         error: detail.transcript_error.as_deref(),
@@ -1124,7 +1124,7 @@ fn render_transcript(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let pending = view.pending;
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let anchor = detail
         .prepend_anchor
         .take()
@@ -1810,7 +1810,7 @@ fn sent_step(from: Option<usize>, key: &str, len: usize) -> Option<usize> {
 /// Moves the highlight of the open list of the messages sent as `key` moves it, and scrolls the list to it: whether
 /// the key moves it.
 pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
-    let len = detail.transcript_cache.drawn_rows(&detail.transcript).sent.len();
+    let len = detail.transcript_cache.drawn_rows(detail.transcript()).sent.len();
     let Some(to) = sent_step(detail.sent_highlight, key, len) else {
         return false;
     };
@@ -1827,7 +1827,7 @@ pub(super) fn step_sent_highlight(detail: &mut Detail, key: &str) -> bool {
 
 /// The row of the transcript of the message sent highlighted in the list of them.
 pub(super) fn highlighted_sent_row(detail: &Detail) -> Option<usize> {
-    let rows = detail.transcript_cache.drawn_rows(&detail.transcript);
+    let rows = detail.transcript_cache.drawn_rows(detail.transcript());
     let at = rows.sent.len().checked_sub(detail.sent_highlight? + 1)?;
     Some(rows.sent[at].row)
 }
@@ -4495,9 +4495,9 @@ mod history_tests {
     #[test]
     fn a_page_that_could_not_be_read_is_said_above_the_entries_until_it_is_asked_for_again() {
         let mut detail = Detail::new("m1", "s1", false);
-        detail.transcript.loaded = true;
-        detail.transcript.start = 50;
-        detail.transcript.entries = vec![TranscriptEntry {
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().start = 50;
+        detail.transcript_mut().entries = vec![TranscriptEntry {
             uuid: "u1".into(),
             ..TranscriptEntry::default()
         }];
@@ -4515,7 +4515,7 @@ mod history_tests {
             failed_message(&detail).as_deref(),
             Some("会話を読み込めませんでした：見つかりません")
         );
-        detail.transcript.entries.clear();
+        detail.transcript_mut().entries.clear();
         assert_eq!(failed_message(&detail), None);
     }
 
@@ -4626,20 +4626,20 @@ mod history_tests {
         );
 
         detail.transcript_error = None;
-        detail.transcript.loaded = true;
+        detail.transcript_mut().loaded = true;
         assert_eq!(said(&detail, true, false), note("まだ会話がありません"));
         // A message sent is shown instead.
         assert_eq!(said(&detail, true, true), None);
-        detail.transcript.entries = vec![TranscriptEntry::default()];
+        detail.transcript_mut().entries = vec![TranscriptEntry::default()];
         assert_eq!(said(&detail, false, false), None);
     }
 
     #[test]
     fn losing_the_connection_while_loading_older_history_shows_only_the_top_error() {
         let mut detail = Detail::new("m1", "s1", false);
-        detail.transcript.loaded = true;
-        detail.transcript.start = 50;
-        detail.transcript.entries = vec![TranscriptEntry::default()];
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().start = 50;
+        detail.transcript_mut().entries = vec![TranscriptEntry::default()];
         detail.loading = Some(Loading::Older);
 
         detail.connection_lost();
@@ -4759,8 +4759,8 @@ pub(super) mod layer_tests {
             .map(|(path, kind)| serde_json::json!({"path": path, "kind": kind}))
             .collect();
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.loaded = true;
-        detail.transcript.entries = vec![
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().entries = vec![
             serde_json::from_value(serde_json::json!({
                 "uuid": "a", "role": "assistant", "blocks": [
                     {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}}
@@ -4768,7 +4768,7 @@ pub(super) mod layer_tests {
             }))
             .expect("an entry"),
         ];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
         for (path, came) in media {
             detail.media.put(path, came);
         }
@@ -4800,7 +4800,7 @@ pub(super) mod layer_tests {
         let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.start = 10;
             transcript.entries = vec![entry(serde_json::json!({
                 "uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": "ここまで"}]
@@ -4812,7 +4812,7 @@ pub(super) mod layer_tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("compaction-summary").is_some(), "opened");
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.start = 9;
             let mark = serde_json::json!({"uuid": "m", "role": "system", "compaction": "mark", "blocks": []});
             transcript.entries.insert(0, entry(mark));
@@ -4936,7 +4936,7 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let said = |root: &mut Root, online: bool| {
             sending(root, online, &[], vec![]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
@@ -4988,7 +4988,7 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let said = |root: &mut Root, file: &str| {
             sending(root, true, &[], vec![]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
                 role: TranscriptRole::User,
@@ -5050,7 +5050,7 @@ pub(super) mod layer_tests {
         let square = picture(40, 40, cx);
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, square)]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
                     "uuid": "u", "role": "user", "ts": "2026-12-10T12:34:56Z",
@@ -5079,7 +5079,7 @@ pub(super) mod layer_tests {
         assert_eq!(time.origin.y - thumbnail.bottom(), px(4.));
 
         root.update(cx, |root, _| {
-            root.detail_mut().expect("the session is open").transcript.turns =
+            root.detail_mut().expect("the session is open").transcript_mut().turns =
                 serde_json::from_value(serde_json::json!([{"index": 0, "uuid": "u", "prompt": "見て"}]))
                     .expect("the turns");
         });
@@ -5115,7 +5115,7 @@ pub(super) mod layer_tests {
 
         root.update(cx, |root, _| {
             sending(root, true, &[], vec![(SHOT, attached)]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![
                 serde_json::from_value(serde_json::json!({
                     "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{SHOT}")}]
@@ -5142,13 +5142,13 @@ pub(super) mod layer_tests {
     /// Claude's reply, `text`, as the conversation.
     fn replied(root: &mut Root, text: &str) {
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.entries = vec![
+        detail.transcript_mut().entries = vec![
             serde_json::from_value(serde_json::json!({
                 "uuid": "r", "role": "assistant", "blocks": [{"type": "text", "text": text}]
             }))
             .expect("an entry"),
         ];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
     }
 
     // As gasho-web's `ReplyImage` (`IMG`): an image of Claude's is a picture as large as it is, at most as wide as the
@@ -5506,7 +5506,7 @@ pub(super) mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = vec![TranscriptEntry {
                 uuid: "u".into(),
@@ -5563,7 +5563,7 @@ pub(super) mod layer_tests {
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         let width = |text: &str, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                let transcript = root.detail_mut().expect("the session is open").transcript_mut();
                 transcript.loaded = true;
                 transcript.entries = vec![TranscriptEntry {
                     uuid: "u".into(),
@@ -5597,8 +5597,8 @@ pub(super) mod layer_tests {
 
         root.update(cx, |root, cx| {
             let detail = root.detail_mut().expect("the session is open");
-            detail.transcript.loaded = true;
-            detail.transcript.start = 50;
+            detail.transcript_mut().loaded = true;
+            detail.transcript_mut().start = 50;
             detail.loading = Some(Loading::Older);
             cx.notify();
         });
@@ -5642,7 +5642,7 @@ pub(super) mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = vec![
                 entry(TranscriptRole::Assistant, vec![call("t1"), call("t2")]),
@@ -5681,7 +5681,7 @@ pub(super) mod layer_tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         let mut shown = |entries: serde_json::Value, open: Option<&str>| {
             root.update(cx, |root, cx| {
-                let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                let transcript = root.detail_mut().expect("the session is open").transcript_mut();
                 transcript.loaded = true;
                 transcript.entries = serde_json::from_value(entries).expect("the entries");
                 transcript.revision += 1;
@@ -5765,7 +5765,7 @@ pub(super) mod layer_tests {
         let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
             sending(root, true, &[], vec![]);
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             let said = |i: usize| serde_json::json!({"uuid": format!("a{i}"), "role": "assistant", "blocks": [{"type": "text", "text": format!("{i} 行目")}]});
             let sent = |id: &str, text: &str| serde_json::json!({"uuid": id, "role": "user", "blocks": [{"type": "text", "text": text}]});
             let entries: Vec<_> = [sent("u0", &long), sent("u1", SHORT)]
@@ -5822,7 +5822,7 @@ pub(super) mod layer_tests {
                 .expect("a machine"),
             ]
             .into();
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.loaded = true;
             transcript.entries = std::iter::once(entry(TranscriptRole::User, "直して"))
                 .chain((0..100).map(|i| entry(TranscriptRole::Assistant, &format!("{i} 行目"))))
@@ -6531,7 +6531,7 @@ mod attachment_tests {
                     .into();
                     let detail = live.detail.as_mut().unwrap();
                     detail.media = Images::of("m1", "s1");
-                    detail.transcript.entries = serde_json::from_value(serde_json::json!([
+                    detail.transcript_mut().entries = serde_json::from_value(serde_json::json!([
                         {"uuid": "u1", "role": "user", "blocks": [
                             {"type": "text", "text": format!("見て\n@{IMAGE}\n@{NOTES}")}
                         ]},

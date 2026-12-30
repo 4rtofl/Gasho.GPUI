@@ -74,10 +74,6 @@ fn failed(page: Page, error: &str) -> Reading {
     }
 }
 
-fn transcript(detail: &Detail) -> &Transcript {
-    &detail.transcript
-}
-
 fn reading(detail: &Detail) -> Reading {
     match (detail.loading, &detail.older_error, &detail.transcript_error) {
         (Some(Loading::Last), ..) => Reading::Waiting(Page::Latest),
@@ -129,7 +125,7 @@ impl Expected {
             transcript.asked_turns |= awaited;
             transcript
         };
-        assert_eq!(of(transcript(detail)), of(self.conversation.transcript()));
+        assert_eq!(of(detail.transcript()), of(self.conversation.transcript()));
     }
 }
 
@@ -141,7 +137,7 @@ fn what_is_read_of_a_conversation_leaves_the_screen_with_what_the_reducer_makes_
     let root = app.new(|cx| root_for_test("m1", "s1", cx));
     root.update(&mut app, |root, cx| {
         let sent = connect_to(root, vec!["transcript.get"], cx);
-        let known = transcript(live(root).detail.as_ref().unwrap()).clone();
+        let known = live(root).detail.as_ref().unwrap().transcript().clone();
         let mut expected = Expected {
             conversation: Conversation::new(known),
             asks: Vec::new(),
@@ -273,8 +269,8 @@ fn what_comes_late_for_the_conversation_left_changes_nothing_of_the_one_shown() 
         root.ws_event(hub_event(snapshot()), cx);
         let shown = |root: &mut Root| {
             let detail = live(root).detail.as_ref().unwrap();
-            let entries = &transcript(detail).entries;
-            (transcript(detail).clone(), reading(detail), entries.as_ptr())
+            let entries = &detail.transcript().entries;
+            (detail.transcript().clone(), reading(detail), entries.as_ptr())
         };
         open(root, "s2", cx);
         let awaited = shown(root);
@@ -298,7 +294,7 @@ fn open_reading(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<(usiz
     root.read_with(cx, |root, _| match &root.screen {
         Screen::Connected(live) => {
             let detail = live.detail.as_ref()?;
-            Some((transcript(detail).entries.len(), reading(detail)))
+            Some((detail.transcript().entries.len(), reading(detail)))
         }
         _ => None,
     })

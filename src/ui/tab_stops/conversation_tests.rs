@@ -41,7 +41,7 @@ fn change(root: &Entity<Root>, cx: &mut VisualTestContext, state: Value) {
 /// The conversation in pages, of `turns`.
 fn in_pages(root: &Entity<Root>, cx: &mut VisualTestContext, turns: Value) {
     root.update(cx, |root, _| {
-        root.detail_mut().unwrap().transcript.turns = serde_json::from_value(turns).unwrap();
+        root.detail_mut().unwrap().transcript_mut().turns = serde_json::from_value(turns).unwrap();
     });
     redraw(root, cx);
 }
@@ -553,7 +553,7 @@ fn enter_reads_again_the_page_that_could_not_be_read(app: &mut TestAppContext) {
     let _next = hub(&root, cx, &["transcript.get"]);
     root.update(cx, |root, _| {
         let detail = root.detail_mut().unwrap();
-        detail.transcript.start = 6;
+        detail.transcript_mut().start = 6;
         detail.older_error = Some("切れました".into());
     });
     in_pages(

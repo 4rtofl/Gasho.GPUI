@@ -74,7 +74,7 @@ fn window(
 /// The conversation open, that of `session`, is read: nothing but what is sent waits for an answer.
 fn read(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str) {
     root.update(cx, |root, cx| {
-        assert_eq!(root.detail_ref().unwrap().transcript.session_id, session);
+        assert_eq!(root.detail_ref().unwrap().transcript().session_id, session);
         let page = json!({
             "type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": 0, "entries": []
         });

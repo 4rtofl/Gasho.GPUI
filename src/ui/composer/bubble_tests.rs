@@ -173,7 +173,7 @@ fn deliver(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
         let entry = json!({
             "uuid": "u1", "ts": "2100-01-01T00:00:00Z", "role": "user", "blocks": [{"type": "text", "text": text}]
         });
-        let transcript = &mut root.detail_mut().expect("s1 is open").transcript;
+        let transcript = root.detail_mut().expect("s1 is open").transcript_mut();
         transcript
             .entries
             .push(serde_json::from_value(entry).expect("an entry"));

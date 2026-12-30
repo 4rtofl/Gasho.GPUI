@@ -148,7 +148,7 @@ pub(in crate::ui) fn beside(subtasks: &Subtasks) -> Option<&Detail> {
 
 /// The session whose conversation is in the panel, by its working server and id.
 pub(in crate::ui) fn subtask_talk(subtasks: &Subtasks) -> Option<(String, String)> {
-    let transcript = &subtasks.beside.as_ref()?.transcript;
+    let transcript = subtasks.beside.as_ref()?.transcript();
     Some((transcript.machine.clone(), transcript.session_id.clone()))
 }
 
@@ -195,7 +195,7 @@ pub(in crate::ui) fn subtask_message(root: &mut Root, message: &HubToClient, cx:
         }
         | HubToClient::TranscriptAppend {
             machine, session_id, ..
-        } => detail.transcript.is_for(machine, session_id),
+        } => detail.transcript().is_for(machine, session_id),
         HubToClient::CommandResult { request_id, .. } => {
             let answers = |a: &Answer| matches!(a, Answer::Sending { request_id: sent, .. } if sent == request_id);
             detail.answers.values().any(answers) || detail.stopping.as_ref().is_some_and(|(sent, _)| sent == request_id)

@@ -432,7 +432,7 @@ pub(super) mod tests {
                 assert_eq!(error.as_deref(), Some(&*result_lost()), "{name}");
             }
 
-            detail.transcript.start = 50;
+            detail.transcript_mut().start = 50;
             detail.loading = Some(Loading::Older);
             detail.connection_lost();
             assert_eq!(detail.older_error.as_deref(), Some(&*result_lost()));

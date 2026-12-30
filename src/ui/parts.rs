@@ -1568,7 +1568,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
             // Its conversation read, the pages wait no more.
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
-                let transcript = &mut root.detail_mut().unwrap().transcript;
+                let transcript = root.detail_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.asked_turns = true;
             }));
@@ -2611,7 +2611,11 @@ mod tests {
         let (root, cx) = window(&mut app, 1400., |root| {
             let live = live(root);
             // The inputs sent show over the message box with the pages of the conversation.
-            live.detail.as_mut().expect("the session is open").transcript.turns = Some(vec![
+            live.detail
+                .as_mut()
+                .expect("the session is open")
+                .transcript_mut()
+                .turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             live.machines.list = vec![
@@ -2889,7 +2893,7 @@ mod tests {
                 unreachable!()
             };
             let detail = live.detail.as_mut().unwrap();
-            detail.transcript.turns = Some(vec![
+            detail.transcript_mut().turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             detail.paging.list_open = true;

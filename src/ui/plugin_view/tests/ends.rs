@@ -33,7 +33,7 @@ fn rested<'a>(
     root.update(cx, |root, _| {
         let live = root.live_mut().unwrap();
         live.machines.list[0].sessions[0].status = serde_json::from_value(json!("idle")).unwrap();
-        let transcript = &mut live.detail.as_mut().unwrap().transcript;
+        let transcript = live.detail.as_mut().unwrap().transcript_mut();
         transcript.entries = serde_json::from_value(json!([
             said("u1", "user", "一つめ"),
             said("a1", "assistant", &long),
@@ -121,7 +121,7 @@ fn the_view_of_a_reply_is_in_the_latest_card_alone(app: &mut TestAppContext) {
 fn the_view_of_a_reply_is_on_its_page(app: &mut TestAppContext) {
     let (root, cx, sent) = rested(app, "replyCardEnd");
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().unwrap().transcript;
+        let transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.turns = serde_json::from_value(json!([
             {"index": 0, "uuid": "u1", "prompt": "一つめ"}, {"index": 2, "uuid": "u2", "prompt": "二つめ"}]))
         .unwrap();
@@ -318,7 +318,7 @@ fn the_views_at_the_ends_never_drawn_leave_it_to_the_conversation_to_say_it_is_o
 
 /// The conversation of s1 is a page at a time, its latest reply `lines` lines long by now: of none, it has not come.
 fn writes(root: &mut Root, lines: usize) {
-    let transcript = &mut root.detail_mut().unwrap().transcript;
+    let transcript = root.detail_mut().unwrap().transcript_mut();
     let (entries, turns) = match lines {
         0 => (json!([]), json!([])),
         _ => (

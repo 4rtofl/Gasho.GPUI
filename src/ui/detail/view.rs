@@ -168,7 +168,7 @@ impl Root {
             .detail
             .as_ref()
             .filter(|_| matches!(live.route, Route::Session { .. }))?;
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let pending = self
             .pending_inputs
             .iter()
@@ -249,7 +249,10 @@ impl Root {
         };
         detail.transcript_cache.hold();
         detail.text_picks.forget_drawn();
-        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         let look = TranscriptLook {
             popover: self.popover,
             chat_text_size: self.chat_text_size,

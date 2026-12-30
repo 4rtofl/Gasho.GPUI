@@ -1513,6 +1513,16 @@ impl Detail {
         scroll.offset().y <= -scroll.max_offset().y + px(FOLLOW)
     }
 
+    fn transcript(&self) -> &Transcript {
+        &self.transcript
+    }
+
+    /// For a test to write what its pages would bring.
+    #[cfg(test)]
+    fn transcript_mut(&mut self) -> &mut Transcript {
+        &mut self.transcript
+    }
+
     fn can_load_older(&self) -> bool {
         self.transcript.loaded && self.transcript.start > 0 && self.loading.is_none()
     }
@@ -1641,7 +1651,7 @@ impl Live {
     fn open_session(&self) -> Option<(&MachineInfo, &SessionInfo)> {
         let detail = self.detail.as_ref()?;
         self.machines
-            .session(&detail.transcript.machine, &detail.transcript.session_id)
+            .session(&detail.transcript().machine, &detail.transcript().session_id)
     }
 
     fn removable_session_machine(&self) -> Option<&MachineInfo> {
@@ -1676,10 +1686,10 @@ impl Live {
         else {
             return vec![];
         };
-        if !detail.transcript.is_for(machine, session_id) {
+        if !detail.transcript().is_for(machine, session_id) {
             return vec![];
         }
-        let new = entries.iter().filter(|e| !detail.transcript.shows(&e.uuid));
+        let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
             .flat_map(shown_images)
             .filter(|path| detail.media.get(path).is_some())
@@ -1743,7 +1753,8 @@ impl Live {
     /// the panel; it sends the appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
-        let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        let open =
+            (self.detail.as_ref()).map(|d| (d.transcript().machine.as_str(), d.transcript().session_id.as_str()));
         let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
@@ -1885,7 +1896,7 @@ impl Live {
     /// Gasho did not start it. Before the first list of the working servers, nothing is known to be missing.
     fn not_shown(&self, now: Instant) -> Option<pages::NotShown> {
         let detail = self.detail.as_ref().filter(|_| self.machines.received)?;
-        let (machine_id, session_id) = (&detail.transcript.machine, &detail.transcript.session_id);
+        let (machine_id, session_id) = (&detail.transcript().machine, &detail.transcript().session_id);
         let machine = self.machines.list.iter().find(|m| m.id == *machine_id);
         let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == *session_id));
         let starting = self
@@ -1965,11 +1976,11 @@ impl Live {
         if detail.skills_request.is_some() || detail.skills_at.is_some_and(|at| at.elapsed() < SKILLS_FRESH) {
             return;
         }
-        let request_id = format!("gpui-skills-{}", detail.transcript.session_id);
+        let request_id = format!("gpui-skills-{}", detail.transcript().session_id);
         let message = ClientToHub::SessionSkills {
             request_id: request_id.clone(),
             machine: id,
-            session_id: detail.transcript.session_id.clone(),
+            session_id: detail.transcript().session_id.clone(),
         };
         if self.send(&message).is_ok()
             && let Some(detail) = &mut self.detail
@@ -1995,7 +2006,7 @@ impl Live {
         if detail.loading.is_some() {
             return;
         }
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let before = match which {
             Loading::Last => None,
             Loading::Older if detail.can_load_older() => Some(transcript.start),
@@ -2074,8 +2085,9 @@ impl Live {
                     return false;
                 };
                 let older = loading == Loading::Older;
-                let previous = (older && error.is_none()).then(|| detail::row_ids(&detail.transcript.entries, layout));
-                let previous_len = detail.transcript.entries.len();
+                let previous =
+                    (older && error.is_none()).then(|| detail::row_ids(&detail.transcript().entries, layout));
+                let previous_len = detail.transcript().entries.len();
                 if !detail
                     .transcript
                     .apply_page(&machine, &session_id, entries, start, total, error.as_deref(), older)
@@ -2098,8 +2110,8 @@ impl Live {
                         detail.transcript_error = Some(error.into());
                     }
                 } else if let Some(previous) = previous {
-                    let added = detail.transcript.entries.len() - previous_len;
-                    let rows = detail::row_ids(&detail.transcript.entries, layout);
+                    let added = detail.transcript().entries.len() - previous_len;
+                    let rows = detail::row_ids(&detail.transcript().entries, layout);
                     detail
                         .prepend_anchor
                         .set(detail::prepend_anchor(&detail.scroll, &previous, &rows, added));
@@ -2113,13 +2125,13 @@ impl Live {
                 session_id,
                 turn,
             } => {
-                let before = detail.transcript.turns.as_ref().map_or(0, Vec::len);
+                let before = detail.transcript().turns.as_ref().map_or(0, Vec::len);
                 if !detail.transcript.apply_turn(&machine, &session_id, turn) {
                     return false;
                 }
                 // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
                 // does.
-                if detail.transcript.turns.as_ref().map_or(0, Vec::len) > before {
+                if detail.transcript().turns.as_ref().map_or(0, Vec::len) > before {
                     self.read_skills();
                 }
                 return true;
@@ -2161,7 +2173,7 @@ impl Live {
                     // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
                     let session = self
                         .machines
-                        .session(&detail.transcript.machine, &detail.transcript.session_id);
+                        .session(&detail.transcript().machine, &detail.transcript().session_id);
                     if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
                         detail.wake_error = Some(WakeError::new(error.clone(), session));
                     }
@@ -2171,7 +2183,7 @@ impl Live {
                     || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
                 {
                     if let Some(session_id) = detail.history.result(&request_id, &result) {
-                        detail.open_next = Some((detail.transcript.machine.clone(), session_id));
+                        detail.open_next = Some((detail.transcript().machine.clone(), session_id));
                     }
                 } else if let Some(answer) = detail
                     .answers
@@ -2229,7 +2241,7 @@ impl MediaState {
             session: live
                 .detail
                 .as_ref()
-                .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone())),
+                .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone())),
             online: files.online,
             thumbnails: files.thumbnails,
         }
@@ -3693,7 +3705,7 @@ impl Root {
     fn keep_draft(&mut self, cx: &mut App) {
         let Some((key, attachments, thumbs, picks)) = self.detail_mut().map(|d| {
             (
-                (d.transcript.machine.clone(), d.transcript.session_id.clone()),
+                (d.transcript().machine.clone(), d.transcript().session_id.clone()),
                 std::mem::take(&mut d.attachments),
                 std::mem::take(&mut d.attachment_thumbs),
                 std::mem::take(&mut d.picks),
@@ -3741,7 +3753,7 @@ impl Root {
         }
         let same = self
             .detail_ref()
-            .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+            .is_some_and(|d| d.transcript().machine == machine && d.transcript().session_id == session_id);
         let mut carried = None;
         if !same {
             self.devices.update(cx, |devices, _| devices.page.leave());
@@ -3831,7 +3843,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        if detail.loading.is_some() || (detail.transcript.loaded && detail.transcript_error.is_none()) {
+        if detail.loading.is_some() || (detail.transcript().loaded && detail.transcript_error.is_none()) {
             return;
         }
         detail.transcript_error = None;
@@ -3888,7 +3900,10 @@ impl Root {
         let over = over_limit(&raw_text);
         let request_id = self.request_id();
         let key = match self.detail_ref() {
-            Some(detail) => (detail.transcript.machine.clone(), detail.transcript.session_id.clone()),
+            Some(detail) => (
+                detail.transcript().machine.clone(),
+                detail.transcript().session_id.clone(),
+            ),
             None => return,
         };
         let Screen::Connected(live) = &mut self.screen else {
@@ -3942,7 +3957,7 @@ impl Root {
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
-        let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        let after = detail.transcript().start + detail.transcript().entries.len() as u64;
         // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
         let page = live.sends_new_page() && turns::begins_turn(&text);
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
@@ -4024,7 +4039,7 @@ impl Root {
             }
             // The bubble of the input tells of the loss: it is not said again once that goes.
             if let Some(detail) = self.detail_mut()
-                && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+                && detail.transcript().is_for(&sending.key.0, &sending.key.1)
             {
                 detail.error.take_if(|error| error.as_str() == result_lost());
             }
@@ -4033,7 +4048,7 @@ impl Root {
                 && session.profile == Some(SessionProfile::Chat)
             {
                 if let Some(detail) = &mut live.detail
-                    && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+                    && detail.transcript().is_for(&sending.key.0, &sending.key.1)
                 {
                     detail.notice = None;
                     detail.sent_unknown = true;
@@ -4059,7 +4074,7 @@ impl Root {
 
     /// What is said over the box of `detail`'s inputs whose results were lost.
     fn unsent_view(&self, detail: &Detail, cx: &App) -> Option<detail::UnsentView> {
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let list = (self.composer.read(cx).unsent).get(&(transcript.machine.clone(), transcript.session_id.clone()))?;
         let first = list.first()?;
         Some(detail::UnsentView {
@@ -4203,7 +4218,7 @@ impl Root {
     /// The open session's `(machine, session_id)`.
     fn open_key(&self) -> Option<(String, String)> {
         self.detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
     }
 
     /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
@@ -4214,7 +4229,7 @@ impl Root {
         if let Some(detail) = &mut live.detail
             && let Some((machine, session)) = live
                 .machines
-                .session(&detail.transcript.machine, &detail.transcript.session_id)
+                .session(&detail.transcript().machine, &detail.transcript().session_id)
         {
             detail
                 .picks
@@ -4240,7 +4255,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let key = (transcript.machine.clone(), transcript.session_id.clone());
         let mut delivered = Vec::new();
         if let Some(list) = self.pending_inputs.get_mut(&key) {
@@ -4313,7 +4328,7 @@ impl Root {
                 .is_some_and(|(_, s)| s.status == SessionStatus::Busy),
             _ => false,
         };
-        let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
+        let is_open = self.detail_ref().is_some_and(|d| d.transcript().is_for(&key.0, &key.1));
         if result.ok {
             let shell = transcript_group::is_shell_input(&sending.text);
             let mut page = false;
@@ -4436,7 +4451,7 @@ impl Root {
         }
         let detail = live.detail.as_ref()?;
         let (machine, session) = live.open_session()?;
-        working::shown(machine, session, &live.machines.events, &detail.transcript.entries)
+        working::shown(machine, session, &live.machines.events, &detail.transcript().entries)
     }
 
     fn sync_working(&mut self, cx: &mut Context<Self>) -> Option<Working> {
@@ -4539,7 +4554,7 @@ impl Root {
                 .await;
             this.update(cx, |this, cx| {
                 let open = match &this.screen {
-                    Screen::Connected(live) => live.detail.as_ref().map(|d| &d.transcript),
+                    Screen::Connected(live) => live.detail.as_ref().map(|d| d.transcript()),
                     _ => None,
                 };
                 let mut changed = false;
@@ -4629,7 +4644,7 @@ impl Root {
         }
         let Some((machine, session_id)) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         else {
             return;
         };
@@ -4664,7 +4679,7 @@ impl Root {
             this.update(cx, |this, cx| {
                 if !this
                     .detail_ref()
-                    .is_some_and(|d| d.transcript.is_for(&machine, &session_id))
+                    .is_some_and(|d| d.transcript().is_for(&machine, &session_id))
                 {
                     return;
                 }
@@ -4697,8 +4712,8 @@ impl Root {
     fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some((machine, session_id, existing_count, existing_bytes, existing_dedup)) = self.detail_ref().map(|d| {
             (
-                d.transcript.machine.clone(),
-                d.transcript.session_id.clone(),
+                d.transcript().machine.clone(),
+                d.transcript().session_id.clone(),
                 d.attachments.len(),
                 d.attachments.total_bytes(),
                 d.attachments
@@ -4740,8 +4755,8 @@ impl Root {
         }
         let Some((machine, session_id, existing_count, existing_bytes)) = self.detail_ref().map(|d| {
             (
-                d.transcript.machine.clone(),
-                d.transcript.session_id.clone(),
+                d.transcript().machine.clone(),
+                d.transcript().session_id.clone(),
                 d.attachments.len(),
                 d.attachments.total_bytes(),
             )
@@ -4783,7 +4798,7 @@ impl Root {
                 let Some(detail) = this.detail_ref() else {
                     return;
                 };
-                if !detail.transcript.is_for(&machine, &session_id) {
+                if !detail.transcript().is_for(&machine, &session_id) {
                     return;
                 }
                 let mut names_taken: HashSet<String> =
@@ -4831,7 +4846,7 @@ impl Root {
         let can_attach = self.can_attach_open();
         if !self
             .detail_ref()
-            .is_some_and(|d| d.transcript.is_for(machine, session_id))
+            .is_some_and(|d| d.transcript().is_for(machine, session_id))
         {
             return;
         }
@@ -4981,8 +4996,8 @@ impl Root {
         if detail.saving_file.is_some() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
+        let machine = detail.transcript().machine.clone();
+        let session_id = detail.transcript().session_id.clone();
         detail.saving_file = Some((op_id, path.clone()));
         detail.error = None;
         detail.notice = None;
@@ -5042,8 +5057,8 @@ impl Root {
         if detail.saving_file.is_some() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
+        let machine = detail.transcript().machine.clone();
+        let session_id = detail.transcript().session_id.clone();
         detail.saving_file = Some((op_id, path));
         detail.error = None;
         detail.notice = None;
@@ -5080,7 +5095,7 @@ impl Root {
                 Ok(Ok(None)) | Err(_) => {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
+                            && detail.transcript().is_for(&machine, &session_id)
                             && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                         {
                             detail.saving_file = None;
@@ -5093,7 +5108,7 @@ impl Root {
                 Ok(Err(e)) => {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
+                            && detail.transcript().is_for(&machine, &session_id)
                             && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
                             let error = ("error", e.to_string().into());
@@ -5109,7 +5124,7 @@ impl Root {
             let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
-                    && detail.transcript.is_for(&machine, &session_id)
+                    && detail.transcript().is_for(&machine, &session_id)
                     && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
                     match result {
@@ -5179,8 +5194,8 @@ impl Root {
         };
         let message = ClientToHub::PermissionAnswer {
             request_id: request_id.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
             permission_id: permission_id.to_owned(),
             decision,
             answers,
@@ -7302,7 +7317,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
-        let transcript = &live.detail.as_ref()?.transcript;
+        let transcript = live.detail.as_ref()?.transcript();
         let (machine, session_id) = to.unwrap_or_else(|| (transcript.machine.clone(), transcript.session_id.clone()));
         let message = build(request_id.clone(), machine, session_id);
         let sent = live.send(&message);
@@ -8056,8 +8071,8 @@ impl Root {
         }
         let message = ClientToHub::SessionWake {
             request_id: request_id.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
         };
         let sent = live.send(&message).map_err(|e| WakeError::new(e.to_string(), session));
         let Some(detail) = &mut live.detail else {
@@ -8590,7 +8605,7 @@ impl Root {
     fn history_edited(&self, cx: &mut App) {
         if let Some(key) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         {
             self.update_composer(cx, |composer| {
                 if let Some(history) = composer.prompt_histories.get_mut(&key) {
@@ -8603,7 +8618,7 @@ impl Root {
     fn recall_history(&mut self, nav: HistoryNav, cx: &mut Context<Self>) {
         let Some(key) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         else {
             return;
         };
@@ -8873,8 +8888,8 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let detail = root.detail_mut().unwrap();
-                detail.transcript.loaded = true;
-                detail.transcript.entries = ["直して", "テストも"]
+                detail.transcript_mut().loaded = true;
+                detail.transcript_mut().entries = ["直して", "テストも"]
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
@@ -8992,9 +9007,9 @@ mod tests {
             live.message_for_detail(page);
             let detail = live.detail.as_ref().unwrap();
             assert!(detail.loading.is_none());
-            assert!(detail.transcript.entries[1].unreadable);
+            assert!(detail.transcript().entries[1].unreadable);
             assert_eq!(
-                transcript_group::group(&detail.transcript.entries),
+                transcript_group::group(&detail.transcript().entries),
                 [
                     Item::Entry {
                         entry: 0,
@@ -9166,8 +9181,8 @@ mod tests {
             // turns, as gasho-web's `fallback` (the pages show once it has them).
             detail: Some({
                 let mut detail = Detail::new(open_machine, open_session, false);
-                detail.transcript.loaded = true;
-                detail.transcript.asked_turns = true;
+                detail.transcript_mut().loaded = true;
+                detail.transcript_mut().asked_turns = true;
                 detail
             }),
             worktree_history: History::default(),
@@ -9462,7 +9477,7 @@ mod tests {
 
                 live.message_for_detail(page(0, Some("履歴を取得できませんでした".into())));
                 let detail = live.detail.as_ref().unwrap();
-                assert_eq!(detail.transcript.start, 50);
+                assert_eq!(detail.transcript().start, 50);
                 assert_eq!(
                     detail.older_error.as_ref().map(SharedString::as_str),
                     Some("履歴を取得できませんでした")
@@ -9544,7 +9559,7 @@ mod tests {
                 }]
                 .into();
                 live.load(Loading::Last);
-                assert!(live.detail.as_ref().unwrap().transcript.asked_turns);
+                assert!(live.detail.as_ref().unwrap().transcript().asked_turns);
                 assert_eq!(
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
                     json!({"type": "transcript.get", "machine": "m1", "sessionId": "s1", "limit": PAGE, "turns": true})
@@ -9710,7 +9725,7 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.detail.as_mut().unwrap().transcript.turns = Some(vec![]);
+                live.detail.as_mut().unwrap().transcript_mut().turns = Some(vec![]);
 
                 // Read as the session opens.
                 live.read_extras(USAGE_MAX_AGE_MS);
@@ -9805,7 +9820,7 @@ mod tests {
                 ]))]
                 .into();
                 let detail = live.detail.as_mut().unwrap();
-                detail.transcript.turns = Some(
+                detail.transcript_mut().turns = Some(
                     serde_json::from_value(json!([
                         {"index": 0, "uuid": "e0", "prompt": "最初"},
                         {"index": 4, "uuid": "e4", "prompt": "最新"}
@@ -10512,7 +10527,7 @@ mod tests {
 
                 root.close_modal(cx);
                 assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
-                assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                 root.remove_asked(cx);
                 assert_eq!(root.next_request, 0);
 
@@ -10673,7 +10688,7 @@ mod tests {
                     let entry = serde_json::json!({
                         "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
                     });
-                    let transcript = &mut root.detail_mut().unwrap().transcript;
+                    let transcript = root.detail_mut().unwrap().transcript_mut();
                     transcript.entries.push(serde_json::from_value(entry).unwrap());
                     root.settle_open_pending(cx);
                     root.composer.read(cx).unsent.get(&key).map_or(0, Vec::len)
@@ -11344,7 +11359,7 @@ mod tests {
                         }),
                         cx,
                     );
-                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                     assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
                     assert!(root.launcher(cx).is_none());
                     assert!(!root.modal_open(cx));
@@ -11411,7 +11426,7 @@ mod tests {
                     assert!(!root.panel_alone());
                     assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
                     assert_eq!(route_of(root), session);
-                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Opened while narrow: in the conversation's place at once; widened, beside it.
@@ -12009,7 +12024,7 @@ mod tests {
                 };
                 let detail = live.detail.as_ref().unwrap();
                 (
-                    detail.transcript.entries.clone(),
+                    detail.transcript().entries.clone(),
                     live.machines.clone(),
                     media_asked(root),
                     live.route.clone(),

@@ -877,7 +877,7 @@ pub(super) mod session_tests {
                 .unwrap();
                 live.machines.received = true;
             }
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(entries).unwrap();
             transcript.revision += 1;

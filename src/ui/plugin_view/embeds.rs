@@ -937,7 +937,7 @@ impl Root {
 
     /// What was picked for the next message to the session `of`, on its own screen or in a view.
     pub(in crate::ui) fn plugin_picks(&self, of: &SessionRef, cx: &App) -> Picks {
-        let open = (self.detail_ref()).filter(|detail| detail.transcript.is_for(&of.machine, &of.session_id));
+        let open = (self.detail_ref()).filter(|detail| detail.transcript().is_for(&of.machine, &of.session_id));
         let picks = match open {
             Some(detail) => Some(&detail.picks),
             None => self
@@ -953,7 +953,7 @@ impl Root {
     fn change_picks(&mut self, of: &SessionRef, cx: &mut App, change: impl FnOnce(&mut Picks)) {
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
-            && detail.transcript.is_for(&of.machine, &of.session_id)
+            && detail.transcript().is_for(&of.machine, &of.session_id)
         {
             return change(&mut detail.picks);
         }
@@ -1078,8 +1078,8 @@ impl Root {
         // The session's own screen may have asked for a page of it too: each takes the one it asked for.
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let open = (live.detail.as_ref())
-            .filter(|detail| detail.transcript.is_for(machine, session_id))
-            .and_then(|detail| Some((detail.loading? == Loading::Older, detail.transcript.start)));
+            .filter(|detail| detail.transcript().is_for(machine, session_id))
+            .and_then(|detail| Some((detail.loading? == Loading::Older, detail.transcript().start)));
         let waiting = (views.iter()).filter(|view| view.read(cx).waits_for_page()).count();
         let alone = waiting + usize::from(open.is_some()) <= 1;
         for view in &views {

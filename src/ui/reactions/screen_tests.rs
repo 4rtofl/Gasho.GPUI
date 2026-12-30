@@ -311,7 +311,10 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     assert!(at(cx, "reaction-group-Paused").is_none(), "no group with none");
     assert!(at(cx, "reaction-chat").unwrap().left() >= list.right());
     root.update(cx, |root, _| {
-        assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c1"));
+        assert_eq!(
+            root.detail_ref().map(|d| d.transcript().session_id.as_str()),
+            Some("c1")
+        );
         assert_eq!(
             root.reactions.last.as_deref(),
             Some("m1/a1"),
@@ -341,7 +344,10 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     redraw(&root, cx);
     starts_under_its_heading(cx);
     root.update(cx, |root, _| {
-        assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c2"));
+        assert_eq!(
+            root.detail_ref().map(|d| d.transcript().session_id.as_str()),
+            Some("c2")
+        );
         let live = live(root);
         assert!(live.pages().is_some_and(|p| p.reaction().is_some_and(|a| a.id == "a2")));
         assert_eq!(
@@ -455,7 +461,9 @@ fn lit(cx: &mut VisualTestContext) -> Option<&'static str> {
 
 /// The session of the conversation open.
 fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.read_with(cx, |root, _| root.detail_ref().map(|d| d.transcript.session_id.clone()))
+    root.read_with(cx, |root, _| {
+        root.detail_ref().map(|d| d.transcript().session_id.clone())
+    })
 }
 
 // The parent's 6 (gasho-web's `fallback`, `groups[0]?.items[0]`, from 4rtofl/Gasho.Web#274): with nothing picked and
@@ -582,8 +590,11 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
         live.reaction_records.told("m1", run("p1", T, None));
         let pages = live.pages().unwrap();
         assert_eq!(pages.turns.len(), 3);
@@ -637,8 +648,11 @@ fn a_post_s_event_is_a_line_of_15px_text_at_1_8(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
         live.reaction_records.told("m1", run("p1", T, None));
     });
     root.update(cx, |root, cx| root.go_page(1, cx));
@@ -1313,7 +1327,7 @@ fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut T
         let mut asked = turn(0, T - HOUR);
         asked.title = Some(serde_json::from_value(json!({"text": "どちらにしますか", "state": "ask"})).unwrap());
         // Their entries read: the page of what asked has its card.
-        let transcript = &mut live.detail.as_mut().expect("the conversation is open").transcript;
+        let transcript = live.detail.as_mut().expect("the conversation is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!(
             (0..6)
@@ -1346,8 +1360,11 @@ fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - 2. * HOUR), turn(4, T - HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - 2. * HOUR), turn(4, T - HOUR)]);
         live.reaction_records
             .told("m1", run("p1", T, Some("CI を直しました。")));
         let c1 = live.machines.list[0]
@@ -1426,7 +1443,11 @@ fn at_work_in_r1(live: &mut Live, background: serde_json::Value) {
     live.machines.list[0]
         .sessions
         .push(serde_json::from_value(session).unwrap());
-    live.detail.as_mut().expect("the conversation is open").transcript.turns = Some(vec![turn(0, T - HOUR)]);
+    live.detail
+        .as_mut()
+        .expect("the conversation is open")
+        .transcript_mut()
+        .turns = Some(vec![turn(0, T - HOUR)]);
     live.reaction_records.told("m1", run("p1", T, None));
 }
 
@@ -1645,7 +1666,7 @@ fn a_post_at_work_shows_what_its_session_does_as_it_goes(app: &mut TestAppContex
     assert!(card.contains(&working.center()));
     root.update(cx, |root, _| {
         let live = live(root);
-        let open = &live.detail.as_ref().expect("the conversation is open").transcript;
+        let open = live.detail.as_ref().expect("the conversation is open").transcript();
         assert_eq!(
             (open.session_id.as_str(), open.entries.len()),
             ("c1", 0),
@@ -1751,9 +1772,9 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
         let detail = live(root).detail.as_mut().expect("the conversation is open");
         // Its turns asked for, and none told: the conversation shown whole.
         detail.transcript_error = None;
-        detail.transcript.loaded = true;
-        detail.transcript.asked_turns = true;
-        detail.transcript.entries = serde_json::from_value(json!([
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().asked_turns = true;
+        detail.transcript_mut().entries = serde_json::from_value(json!([
             said("u0", "user", "調べて"),
             said("a0", "assistant", &reply),
             said("u1", "user", "続けて"),
