@@ -33,7 +33,8 @@ pub(in crate::ui) struct ComposerView {
     pub(in crate::ui) toolbar_focus: ToolbarFocus,
     /// The open model list's or effort menu's row lit, and the letters typed in it.
     pub(in crate::ui) list_keys: ListKeys,
-    /// The "/" query the list's row was picked in: another one starts from the first row.
+    /// What followed the "/" when it was last looked at, in whichever session was open: the skills are read again as a
+    /// "/" is begun.
     pub(in crate::ui) slash_query: Option<String>,
     /// The ":" and name typed before the cursor, found as the text changed (see [`Root::sync_emoji`]).
     pub(in crate::ui) emoji_typed: Option<emoji::Query>,

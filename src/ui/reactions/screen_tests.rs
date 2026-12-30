@@ -1268,7 +1268,7 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
                 rows.iter().position(|i| entries[*i].item.label == label)
             })
             .expect("listed");
-        root.overlay.as_mut(cx).palette = Some(row);
+        root.overlay.as_mut(cx).open_palette();
         root.run_palette_row(row, window, cx);
     });
     redraw(root, cx);

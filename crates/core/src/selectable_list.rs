@@ -62,13 +62,21 @@ impl<Q: Clone + PartialEq> SelectableList<Q> {
     }
 
     /// Takes the `rows` rows `query` finds now. A new query starts the highlight over; rows that come and go under the
-    /// same one leave it at its place, or at the last row while there are fewer.
-    pub fn show(&mut self, query: Q, rows: usize) {
-        if query != self.query {
+    /// same one leave it at its place, or at the last row while there are fewer. Whether the query is a new one.
+    pub fn show(&mut self, query: Q, rows: usize) -> bool {
+        let new = query != self.query;
+        if new {
             self.query = query;
             self.place = self.start.place();
         }
         self.rows = rows;
+        new
+    }
+
+    /// Closes the list at `query`, as Esc does at the one it shows, which may be another: the list is then open, its
+    /// highlight where it was, until `query` is shown.
+    pub fn close_at(&mut self, query: Q) {
+        self.closed_at = Some(query);
     }
 
     pub fn is_open(&self) -> bool {
@@ -95,7 +103,7 @@ impl<Q: Clone + PartialEq> SelectableList<Q> {
         let highlighted = self.highlighted();
         let to = match key {
             Key::Escape => {
-                self.closed_at = Some(self.query.clone());
+                self.close_at(self.query.clone());
                 return Outcome::Closed;
             }
             Key::Enter => return highlighted.map_or(Outcome::Ignored, Outcome::Picked),
