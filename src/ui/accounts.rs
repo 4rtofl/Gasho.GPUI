@@ -301,6 +301,13 @@ impl Accounts {
                 .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    /// What takes the keys as the button that has them goes with what it is asked in ([`asked_place`]).
+    pub(super) fn around_asked(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let id = self.stops.focused_id(window)?;
+        let row = id.strip_suffix("/dismiss").or_else(|| id.strip_suffix("/confirm"))?;
+        Some(self.stops.get(asked_id(row), cx))
+    }
+
     /// Closes the list beside the button.
     fn close(&mut self) {
         self.open = false;
@@ -1267,6 +1274,7 @@ fn render_agent(
                 l, code, code_error, online, &doing, &stop, layer, cx, &send,
             ))
         })
+        .child(asked_place(stops, &format!("{}/{agent}", machine.id), cx))
         .when_some(confirm, |b, operation| {
             let id = machine.id.clone();
             let (text, label) = match operation {
@@ -1353,6 +1361,19 @@ fn render_agent(
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))
         })
+}
+
+/// The id of [`asked_place`] of `row`, `<working server>/<agent>`.
+fn asked_id(row: &str) -> String {
+    format!("{row}/asked")
+}
+
+/// Where something is asked of `row` (`<working server>/<agent>`), drawn whether it is or not, and not seen: it takes
+/// the keys as the buttons there go ([`Accounts::around_asked`]), for Tab to go on from where they were, as a
+/// browser's does.
+fn asked_place(stops: &Stops, row: &str, cx: &App) -> Stateful<Div> {
+    let id = asked_id(row);
+    stops.stop(id.clone(), cx).around(div().id(SharedString::from(id)))
 }
 
 /// What is asked before switching Codex's default, which stops its turns under way.

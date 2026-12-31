@@ -301,6 +301,7 @@ pub(super) fn render_machine(
                 .children(add),
         )
         .child(body)
+        .children(AGENTS.map(|agent| asked_place(&accounts.stops, &format!("{}/{agent}", m.id), cx)))
         .when_some(asking, |b, (agent, op)| {
             b.child(render_asking(m, &machine_id, agent, op, &accounts.stops, cx))
         })
