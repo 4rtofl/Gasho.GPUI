@@ -11,17 +11,21 @@ use std::time::Duration;
 
 use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::ws;
-use gpui::{Entity, ImageId, RenderImage, TestAppContext, VisualTestContext};
+use gpui::{Entity, Image, ImageFormat, ImageId, Pixels, RenderImage, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
-use super::file_reads_tests::{asked, file_answer, file_in, get, picture, told, window, working_server};
+use super::file_reads_tests::{
+    asked, file_answer, file_in, get, picture, told, window, working_server, working_server_told,
+};
 use super::parts::run_until;
 use super::test_hub::{Reply, Request, Server, not_found};
-use super::tests::hub_event;
+use super::tests::{bmp, hub_event};
 use super::{Detail, Page, Root, Screen};
 
 /// Sent by Claude, and read through gasho-hub's `/media/`.
 const SENT: &str = "/tmp/sent.svg";
+/// Another, sent with it.
+const ALSO_SENT: &str = "/tmp/also-sent.svg";
 /// Of a reply, in the session's folder, and read with `file.get`.
 const REPLIED: &str = "docs/a.png";
 const REPLIED_KEY: &str = "/repo/docs/a.png";
@@ -143,9 +147,13 @@ fn replying(uuid: &str, text: &str) -> Value {
 }
 
 /// gasho-hub's answer with the whole conversation of `session`.
+fn page_told(session: &str, entries: &[Value]) -> Value {
+    json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0,
+        "total": entries.len(), "entries": entries})
+}
+
+/// The whole conversation of `session` is asked for, and answered.
 fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &[Value]) {
-    let answer = json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0,
-        "total": entries.len(), "entries": entries});
     root.update(cx, |root, _| {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
@@ -153,7 +161,7 @@ fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries:
         // A page is taken only once it was asked for.
         live.load(Page::Latest);
     });
-    told(root, cx, answer);
+    told(root, cx, page_told(session, entries));
     redraw(root, cx);
 }
 
@@ -454,4 +462,173 @@ fn an_image_that_failed_is_read_again_as_the_user_opens_it_from_their_message() 
         redraw(&root, cx);
     }
     assert_eq!(freed_since(), [], "closed, it is drawn in the conversation still");
+}
+
+/// A conversation higher than the window, which ends with images: two sent, and one of the folder in the reply.
+fn ending_with_images() -> [Value; 3] {
+    [
+        replying("t", &"読み返す行です。\n\n".repeat(80)),
+        sending("a", &[SENT, ALSO_SENT]),
+        replying("r", &format!("![図]({REPLIED})\n\n終わりました。")),
+    ]
+}
+
+/// The image of the reply, asked for as it is drawn, comes.
+fn replied_comes(root: &Entity<Root>, cx: &mut VisualTestContext, next: &impl Fn() -> Value) {
+    assert_eq!(asked(next), get("file.get", "s1", REPLIED));
+    file_in(root, cx, "s1", REPLIED, picture());
+    until_read(root, cx, &[SENT, ALSO_SENT, REPLIED_KEY]);
+    for key in [SENT, ALSO_SENT, REPLIED_KEY] {
+        assert_eq!(shown(root, cx, key), Shown::Drawn, "{key}");
+    }
+}
+
+/// How far the conversation is scrolled, and how far it can be.
+fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("a session is open").scroll;
+        (scroll.offset().y, scroll.max_offset().y)
+    })
+}
+
+#[track_caller]
+fn assert_at_its_end(root: &Entity<Root>, cx: &mut VisualTestContext, when: &str) {
+    let (offset, max) = scrolled(root, cx);
+    assert!(max > px(600.), "{when}: it is higher than the window: {max:?}");
+    assert_eq!(offset, -max, "{when}");
+}
+
+/// The conversation is scrolled to `y`, and drawn there.
+fn read_at(root: &Entity<Root>, cx: &mut VisualTestContext, y: Pixels) {
+    root.update(cx, |root, _| {
+        let detail = root.detail_ref().expect("a session is open");
+        detail.scroll.set_offset(point(px(0.), y));
+    });
+    redraw(root, cx);
+    assert_eq!(scrolled(root, cx).0, y);
+}
+
+/// The working server goes with another conversation open, and that of s1, which ends with images, is open again.
+fn back_in_it_while_away(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    open(root, cx, "s3");
+    working_server(root, cx, false);
+    open(root, cx, "s1");
+    page(root, cx, "s1", &ending_with_images());
+    assert_eq!(
+        shown(root, cx, SENT),
+        Shown::Unasked,
+        "nothing is asked of a server away"
+    );
+}
+
+/// A gasho-hub that gives no image until the sender it comes with is dropped.
+fn images_held() -> (Server, mpsc::Sender<()>) {
+    let (let_through, held) = mpsc::channel::<()>();
+    let server = Server::start(move |request| {
+        held.recv().ok();
+        images(request)
+    });
+    (server, let_through)
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1. Away, its images are but their names: they take their room again as the server
+// is back, whatever comes of them, and whenever.
+#[test]
+fn read_at_its_end_a_conversation_stays_there_as_the_working_server_is_back() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &ending_with_images());
+    replied_comes(&root, cx, &next);
+    assert_at_its_end(&root, cx, "read");
+    for time in 0..2 {
+        working_server(&root, cx, false);
+        redraw(&root, cx);
+        assert_at_its_end(&root, cx, &format!("away, {time}"));
+        working_server(&root, cx, true);
+        redraw(&root, cx);
+        assert_at_its_end(&root, cx, &format!("back, {time}"));
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1.
+#[test]
+fn read_at_its_end_a_conversation_stays_there_however_soon_its_images_come() {
+    for drawn_before_they_come in [false, true] {
+        let when = |then: &str| format!("drawn before they come: {drawn_before_they_come}, {then}");
+        let mut app = TestAppContext::single();
+        let (server, let_through) = images_held();
+        let (root, cx, next) = window_at(&mut app, &server);
+        back_in_it_while_away(&root, cx);
+        assert_at_its_end(&root, cx, &when("away"));
+        if drawn_before_they_come {
+            working_server(&root, cx, true);
+            assert_eq!(shown(&root, cx, SENT), Shown::Reading);
+        } else {
+            // A test's window is drawn after each update: that the server is back, and the images, come in one.
+            root.update(cx, |root, cx| {
+                root.ws_event(hub_event(working_server_told(true)), cx);
+                for key in [SENT, ALSO_SENT] {
+                    let Some(Media::Reading(read)) = root.detail_ref().and_then(|detail| detail.media.get(key)) else {
+                        panic!("{key} is not being read")
+                    };
+                    let read = read.clone();
+                    let image = Image::from_bytes(ImageFormat::Bmp, bmp(40, 30));
+                    let image = image.to_image_data(cx.svg_renderer()).expect("an image");
+                    root.media_came(&read, Outcome::Loaded(image), cx);
+                }
+            });
+        }
+        drop(let_through);
+        replied_comes(&root, cx, &next);
+        assert_at_its_end(&root, cx, &when("back"));
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1: the end it is to stay at.
+#[test]
+fn a_conversation_opened_while_the_working_server_is_away_is_at_its_end_however_soon_it_is_read() {
+    for drawn_before_it_comes in [true, false] {
+        let mut app = TestAppContext::single();
+        let server = Server::start(images);
+        let (root, cx, _next) = window_at(&mut app, &server);
+        if drawn_before_it_comes {
+            back_in_it_while_away(&root, cx);
+        } else {
+            open(&root, cx, "s3");
+            working_server(&root, cx, false);
+            root.update(cx, |root, cx| {
+                root.open_session("m1", "s1", cx);
+                root.ws_event(hub_event(page_told("s1", &ending_with_images())), cx);
+            });
+            redraw(&root, cx);
+        }
+        assert_at_its_end(&root, cx, &format!("drawn before it comes: {drawn_before_it_comes}"));
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 2.
+#[test]
+fn read_above_its_end_a_conversation_stays_as_the_working_server_is_back_and_its_images_come() {
+    for place in [px(0.), px(-300.)] {
+        let mut app = TestAppContext::single();
+        let (server, let_through) = images_held();
+        let (root, cx, next) = window_at(&mut app, &server);
+        back_in_it_while_away(&root, cx);
+        read_at(&root, cx, place);
+        working_server(&root, cx, true);
+        redraw(&root, cx);
+        assert_eq!(scrolled(&root, cx).0, place, "back");
+        drop(let_through);
+        replied_comes(&root, cx, &next);
+        assert_eq!(scrolled(&root, cx).0, place, "its images came");
+
+        // Read, they are drawn at once as the server is back again.
+        working_server(&root, cx, false);
+        redraw(&root, cx);
+        assert_eq!(scrolled(&root, cx).0, place, "away again");
+        working_server(&root, cx, true);
+        redraw(&root, cx);
+        assert_eq!(scrolled(&root, cx).0, place, "back again");
+    }
 }
