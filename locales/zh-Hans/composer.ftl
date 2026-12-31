@@ -28,6 +28,8 @@ composer-effort-max = 最仔细地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
+composer-tools-goal = 目标
+composer-tools-goal-about = 将下一条消息设为目标
 
 ## The message box
 
@@ -110,6 +112,7 @@ composer-schedule-change = 更改
 composer-schedule-cancel = 取消
 composer-schedule-dismiss = 清除
 composer-schedule-no-files = 带附件的消息无法定时发送。请移除附件，或取消定时。
+composer-schedule-no-goal = 目标无法定时发送。请关闭“目标”，或取消定时。
 composer-schedule-past = 发送时间已过。请重新选择时间。
 composer-schedule-not-kept = 无法设置定时发送。
 composer-schedule-not-canceled = 取消失败。

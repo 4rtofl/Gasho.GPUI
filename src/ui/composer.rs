@@ -2500,8 +2500,13 @@ fn render_prompt(
             .text_color(count_color(count, NEUTRAL_500()))
             .child(format!("{}/{MAX_INPUT}", count.len))
     });
-    // The buttons leave it no room beside them on a device used by touch: it is over them there.
-    let (counted_over, counted) = if touch::on() { (counted, None) } else { (None, counted) };
+    let crowded = matches!(&toolbar.buttons, Buttons::Session(Some(of)) if of.tools.is_some_and(pickers::Tools::crowd));
+    // The buttons leave it no room beside them on a device used by touch, or among many tools: it is over them there.
+    let (counted_over, counted) = if touch::on() || crowded {
+        (counted, None)
+    } else {
+        (None, counted)
+    };
     let toolbar_row = div()
         .mt_1()
         .flex()
@@ -2510,6 +2515,7 @@ fn render_prompt(
         .gap_2()
         .child(
             Row::default()
+                .when(crowded, |b| b.fitted(if view.wide { 36. } else { 40. }))
                 .when(shell, |b| {
                     // Its paddings and its mark, 4px before the word, which is said whole or not at all.
                     b.named(

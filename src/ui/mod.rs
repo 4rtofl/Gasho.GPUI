@@ -8,6 +8,8 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+#[cfg(feature = "canary")]
+mod agent_tools;
 mod anchored_list;
 #[cfg(feature = "canary")]
 mod animated_image;
@@ -777,8 +779,13 @@ pub struct Picks {
     model: Option<String>,
     effort: Option<String>,
     ultracode: Option<bool>,
-    /// Claude Code's Fast.
+    /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
+    /// These three Gasho Canary alone offers ([`trial::agent_tools`]).
+    plan: Option<bool>,
+    /// Of the next message alone: gone as it is sent.
+    goal: Option<bool>,
+    orchestration: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -803,6 +810,12 @@ impl Picks {
         if self.fast == Some(session.fast) {
             self.fast = None;
         }
+        if self.plan == Some(session.plan) {
+            self.plan = None;
+        }
+        if self.orchestration == Some(session.orchestration) {
+            self.orchestration = None;
+        }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
         }
@@ -820,6 +833,9 @@ impl Picks {
                 "effort" if self.effort == sent.effort => self.effort = None,
                 "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
                 "fast" if self.fast == sent.fast => self.fast = None,
+                "plan" if self.plan == sent.plan => self.plan = None,
+                "orchestration" if self.orchestration == sent.orchestration => self.orchestration = None,
+                // "goal" is gone since the message was sent: one picked is for the next.
                 _ => {}
             }
         }
@@ -1059,6 +1075,8 @@ impl Sending {
 /// shows it.
 struct Unsent {
     text: String,
+    /// Whether the text was a goal ([`Picks::goal`]), as it is again once put back.
+    goal: Option<bool>,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     after: u64,
@@ -1170,6 +1188,9 @@ struct Detail {
     awaiting: bool,
     /// What became of the last input or answer.
     notice: Option<SharedString>,
+    /// The request of the last input whose switches were not all made, and why, as `notice` says it: that stays as this
+    /// input is delivered and worked on, which comes at once after it was told.
+    unswitched: Option<(String, SharedString)>,
     error: Option<SharedString>,
     /// The connection was lost before the result of a chat's input came.
     sent_unknown: bool,
@@ -1366,6 +1387,7 @@ impl Detail {
             interrupting: None,
             awaiting,
             notice: None,
+            unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
             scrolled: 0,
@@ -3876,6 +3898,14 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
+        let tools = trial::agent_tools(machine, session, picks);
+        let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
+        let fast = fast.or(switched(tools.fast));
+        let (plan, goal, orchestration) = (
+            switched(tools.plan),
+            switched(tools.goal),
+            switched(tools.orchestration),
+        );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
@@ -3896,6 +3926,9 @@ impl Root {
             effort,
             ultracode,
             fast,
+            plan,
+            goal,
+            orchestration,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -3913,6 +3946,7 @@ impl Root {
         detail.error = None;
         detail.sent_unknown = false;
         detail.attach_error = None;
+        detail.picks.goal = None;
         detail.scroll_to_bottom();
         // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
         // one's result is awaited, and what it held comes back should it not be taken.
@@ -3983,6 +4017,7 @@ impl Root {
             let unsent = Unsent {
                 waited,
                 text: sending.text,
+                goal: sending.picks.goal,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
                 after: sending.after,
@@ -4021,6 +4056,7 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let goal = first.goal;
         let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
@@ -4059,6 +4095,9 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+            if let Some(detail) = self.detail_mut() {
+                detail.picks.goal = goal.or(detail.picks.goal);
+            }
         }
         if let Some(over) = over {
             self.say_attach_error(over.into(), cx);
@@ -4130,7 +4169,10 @@ impl Root {
         let seen = (machine.connected, session.status);
         let states = [false, true].map(|paged| State::of(machine, session, paged));
         if let Some(detail) = &mut live.detail {
-            if detail.seen_state.replace(seen).is_some_and(|before| before != seen) {
+            let unswitched = detail.unswitched.as_ref().map(|(_, why)| why);
+            if detail.seen_state.replace(seen).is_some_and(|before| before != seen)
+                && detail.notice.as_ref() != unswitched
+            {
                 detail.notice = None;
             }
             detail.closed_state.take_if(|closed| !states.contains(&Some(*closed)));
@@ -4196,7 +4238,8 @@ impl Root {
                 }
             }
         });
-        if !delivered.is_empty() {
+        let unswitched = detail.unswitched.as_ref().map(|(request, _)| request);
+        if delivered.iter().any(|request| Some(request) != unswitched) {
             detail.notice = None;
         }
     }
@@ -4272,6 +4315,9 @@ impl Root {
                 self.settle_open_pending(cx);
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
+                    detail.unswitched = (result.warning.clone())
+                        .filter(|_| gasho_gpui::trial::PROMPT_TOOLS && !result.unapplied.is_empty())
+                        .map(|why| (request_id.to_owned(), why.into()));
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
@@ -4291,11 +4337,16 @@ impl Root {
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {
             let composing = self.message_box(cx).read(cx).is_composing();
-            if self.message_box(cx).read(cx).text().is_empty() && !composing {
+            let empty = self.message_box(cx).read(cx).text().is_empty() && !composing;
+            if empty {
                 self.message_box(cx)
                     .update(cx, |input, cx| input.set_text(&sending.typed, cx));
             }
             if let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal.
+                if empty {
+                    detail.picks.goal = sending.picks.goal.or(detail.picks.goal);
+                }
                 if detail.attachments.is_empty() {
                     detail.attachments = sending.attachments;
                     detail.attachment_thumbs = sending.thumbs;
@@ -4310,13 +4361,16 @@ impl Root {
             cx.notify();
         } else {
             self.update_composer(cx, |composer| {
-                let draft = composer.drafts.entry(key).or_insert_with(|| Draft {
+                let draft = composer.drafts.entry(key.clone()).or_insert_with(|| Draft {
                     text: String::new(),
                     attachments: AttachmentQueue::default(),
                     thumbs: HashMap::new(),
                 });
                 if draft.text.is_empty() {
                     draft.text = sending.typed;
+                    if sending.picks.goal.is_some() {
+                        composer.kept_picks.entry(key).or_default().goal = sending.picks.goal;
+                    }
                 }
                 if draft.attachments.is_empty() {
                     draft.attachments = sending.attachments;
@@ -8085,6 +8139,9 @@ impl Root {
             let pick = match tool {
                 pickers::Tool::Ultracode => &mut detail.picks.ultracode,
                 pickers::Tool::Fast => &mut detail.picks.fast,
+                pickers::Tool::Plan => &mut detail.picks.plan,
+                pickers::Tool::Goal => &mut detail.picks.goal,
+                pickers::Tool::Orchestration => &mut detail.picks.orchestration,
             };
             *pick = Some(!pick.unwrap_or(now));
         }

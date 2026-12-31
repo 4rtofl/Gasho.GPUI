@@ -28,6 +28,8 @@ composer-effort-max = सबसे ज़्यादा ध्यान से 
 composer-effort-and-ultracode = Effort और Ultracode
 composer-tools-heading = टूल
 composer-tools-both = Ultracode और Fast
+composer-tools-goal = लक्ष्य
+composer-tools-goal-about = अगला मैसेज लक्ष्य बनेगा
 
 ## The message box
 
@@ -119,6 +121,7 @@ composer-schedule-change = बदलें
 composer-schedule-cancel = रद्द करें
 composer-schedule-dismiss = हटाएँ
 composer-schedule-no-files = अटैचमेंट वाला मैसेज शेड्यूल नहीं किया जा सकता। अटैचमेंट हटाएँ या मैसेज शेड्यूल न करें।
+composer-schedule-no-goal = लक्ष्य शेड्यूल नहीं किया जा सकता। लक्ष्य बंद करें या मैसेज शेड्यूल न करें।
 composer-schedule-past = भेजने का समय निकल चुका है। कोई और समय चुनें।
 composer-schedule-not-kept = शेड्यूल नहीं हो सका।
 composer-schedule-not-canceled = रद्द नहीं किया जा सका।

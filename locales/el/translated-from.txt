@@ -684,6 +684,7 @@ composer-schedule-in-hours b96d5cce accf8357
 composer-schedule-in-hours-minutes 90c9be5a 552e2e9e
 composer-schedule-in-minutes 81f11269 8df48fb0
 composer-schedule-no-files 41f02de3 cbef4960
+composer-schedule-no-goal 46b33f9b ef5bf6b7
 composer-schedule-not-canceled 66245610 371c1ed6
 composer-schedule-not-changed 591fa5f0 d4705fad
 composer-schedule-not-kept 47207398 843ab84c
@@ -717,6 +718,8 @@ composer-terminal-unanswerable 39eee9e7 0f8c14c0
 composer-terminal-undelivered caa9341c 56386ad8
 composer-too-long 4ee4f16c 98fdff24
 composer-tools-both 83eaa657 16cf4755
+composer-tools-goal 3ee7099e ff187c37
+composer-tools-goal-about 81801bb7 f77d5a61
 composer-tools-heading 76389aaa 520d833a
 composer-unsent a063c2a6 30508f99
 composer-unsent-put-back c8b2b428 674ceea4

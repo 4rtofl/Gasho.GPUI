@@ -28,6 +28,8 @@ composer-effort-max = যতটা সম্ভব ভালোভাবে ভ�
 composer-effort-and-ultracode = Effort ও Ultracode
 composer-tools-heading = টুল
 composer-tools-both = Ultracode ও Fast
+composer-tools-goal = লক্ষ্য
+composer-tools-goal-about = পরের মেসেজটি লক্ষ্য হবে
 
 ## The message box
 
@@ -110,6 +112,7 @@ composer-schedule-change = বদলান
 composer-schedule-cancel = বাতিল করুন
 composer-schedule-dismiss = সরিয়ে দিন
 composer-schedule-no-files = অ্যাটাচমেন্টসহ মেসেজ শিডিউল করা যায় না। অ্যাটাচমেন্ট সরান, অথবা শিডিউল বাদ দিন।
+composer-schedule-no-goal = লক্ষ্য শিডিউল করা যায় না। লক্ষ্য বন্ধ করুন, অথবা শিডিউল বাদ দিন।
 composer-schedule-past = পাঠানোর সময় পেরিয়ে গেছে। অন্য সময় বেছে নিন।
 composer-schedule-not-kept = শিডিউল করা যায়নি।
 composer-schedule-not-canceled = বাতিল করা যায়নি।

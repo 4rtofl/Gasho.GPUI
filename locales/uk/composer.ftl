@@ -28,6 +28,8 @@ composer-effort-max = Думає якнайретельніше
 composer-effort-and-ultracode = Effort і Ultracode
 composer-tools-heading = Інструменти
 composer-tools-both = Ultracode і Fast
+composer-tools-goal = Ціль
+composer-tools-goal-about = Наступне повідомлення стане ціллю
 
 ## The message box
 
@@ -135,6 +137,7 @@ composer-schedule-change = Змінити
 composer-schedule-cancel = Скасувати
 composer-schedule-dismiss = Прибрати
 composer-schedule-no-files = Не можна запланувати повідомлення з вкладеннями. Вилучіть їх або не плануйте надсилання.
+composer-schedule-no-goal = Ціль не можна запланувати. Вимкніть «Ціль» або не плануйте надсилання.
 composer-schedule-past = Час надсилання вже минув. Виберіть інший час.
 composer-schedule-not-kept = Не вдалося запланувати.
 composer-schedule-not-canceled = Не вдалося скасувати.

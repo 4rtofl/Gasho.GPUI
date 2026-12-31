@@ -28,6 +28,8 @@ composer-effort-max = Denkt zo zorgvuldig mogelijk na
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = Tools
 composer-tools-both = Ultracode en Fast
+composer-tools-goal = Doel
+composer-tools-goal-about = Maakt van je volgende bericht het doel
 
 ## The message box
 
@@ -125,6 +127,7 @@ composer-schedule-change = Wijzigen
 composer-schedule-cancel = Annuleren
 composer-schedule-dismiss = Verwijderen
 composer-schedule-no-files = Een bericht met bijlagen kan niet worden ingepland. Verwijder de bijlagen of plan het bericht niet in.
+composer-schedule-no-goal = Een doel kan niet worden ingepland. Zet Doel uit of plan het bericht niet in.
 composer-schedule-past = Het tijdstip om te versturen is voorbij. Kies een ander tijdstip.
 composer-schedule-not-kept = Inplannen is niet gelukt.
 composer-schedule-not-canceled = Annuleren is niet gelukt.
