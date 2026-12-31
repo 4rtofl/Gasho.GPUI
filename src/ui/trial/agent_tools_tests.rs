@@ -516,6 +516,47 @@ mod canary {
         assert_eq!(switched(next()), json!({"fast": true}));
     }
 
+    // 完了の条件 8: why is still read as that message is delivered and the agent works on it, both of which come at once
+    // after the answer. It goes with the next message.
+    #[test]
+    fn why_it_was_not_switched_stays_until_the_next_message() {
+        const WHY: &str = "コマンドはゴールにできないため、そのまま送りました。";
+        let said = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().expect("the session is open");
+                detail.notice.as_ref().map(ToString::to_string)
+            })
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, all("codex", json!({})));
+        let next = hub(&root, cx, &["session.input"]);
+        press(&root, cx, "goal-row");
+        send(&root, cx, "始めて");
+        let result = json!({"ok": true, "warning": WHY, "unapplied": ["goal"]});
+        answered(&root, cx, &next(), result);
+        root.update(cx, |root, cx| {
+            let entry = json!({
+                "uuid": "u1", "ts": "2100-01-01T00:00:00Z", "role": "user",
+                "blocks": [{"type": "text", "text": "始めて"}]
+            });
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            transcript
+                .entries
+                .push(serde_json::from_value(entry).expect("an entry"));
+            drop(transcript);
+            root.settle_open_pending(cx);
+            assert!(root.pending_inputs.is_empty(), "it is delivered");
+        });
+        assert_eq!(said(&root, cx).as_deref(), Some(WHY));
+        for status in ["idle", "busy", "idle"] {
+            told(&root, cx, all("codex", json!({"status": status})));
+            root.update(cx, |root, cx| root.sync_pending_for_machines(cx));
+            assert_eq!(said(&root, cx).as_deref(), Some(WHY), "{status}");
+        }
+        send(&root, cx, "続けて");
+        assert_eq!(said(&root, cx), None);
+    }
+
     // 完了の条件 9
     #[test]
     fn the_keys_come_to_each_row_and_switch_it() {
