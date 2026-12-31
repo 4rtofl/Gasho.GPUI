@@ -23,9 +23,9 @@ fn home(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, Poin
     });
     settle(&root, cx);
     let middle = laid(cx, CARD).center().y + offset(&root, cx) * -1.;
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let up = (px(HEIGHT / 2.) - middle).min(px(-100.));
-        root.home_scroll.set_offset(point(px(0.), up));
+        root.home.read(cx).scroll.set_offset(point(px(0.), up));
     });
     settle(&root, cx);
     let at = laid(cx, CARD).center();
@@ -34,7 +34,7 @@ fn home(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, Poin
 }
 
 fn offset(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
-    root.read_with(cx, |root, _| root.home_scroll.offset().y)
+    root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y)
 }
 
 /// A finger goes down at `at` and moves by `by`, and stays down.

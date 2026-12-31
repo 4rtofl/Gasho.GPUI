@@ -6,17 +6,19 @@
 //! remove and set), and the plugins of GashoPlugins' catalog by genre (to search and add). What a plugin's web part and
 //! daemon part do is not run here: this app only manages them (4rtofl/Gasho.GPUI#53).
 
-use crate::ui::theme::SURFACE;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{SURFACE, rgb};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{
-    self, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll, UpdateTarget,
+    self, DaemonStateText as _, PluginCatalog, PluginDaemonState, PluginInfo, PluginSetting, SettingKind, UpdateAll,
+    UpdateTarget,
 };
-use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected, result_lost};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
@@ -27,7 +29,7 @@ use super::anim::{self, HoverColorsExt, Hovered, Slots};
 use super::devices::{note, row};
 use super::dialogs::{Dialog, PluginAsk};
 use super::icons::icon;
-use super::input::{InputEvent, TextInput};
+use super::input::{InputEvent, Placeholder, TextInput};
 use super::select::{OnPick, SelectOption, select};
 use super::settings::Settings;
 use super::tab_stops::Stops;
@@ -36,6 +38,10 @@ use super::theme::{
     SKY_400, TwText, alpha, border, border_hover,
 };
 use super::{Link, Live, Root, Route, Screen};
+
+mod view;
+
+pub(super) use view::PluginsView;
 
 /// Adding and updating fetch the plugin's file first (gasho-hub gives up after 2 minutes).
 const INSTALL_WAIT: Duration = Duration::from_secs(150);
@@ -60,13 +66,13 @@ impl Op {
         }
     }
 
-    pub(super) fn failure(self) -> &'static str {
-        match self {
-            Self::Enable | Self::Setting => "変えられませんでした。",
-            Self::Put => "入れられませんでした。",
-            Self::Update => "更新できませんでした。",
-            Self::Remove => "外せませんでした。",
-        }
+    pub(super) fn failure(self) -> Cow<'static, str> {
+        i18n::text(match self {
+            Self::Enable | Self::Setting => "common-not-changed",
+            Self::Put => "plugins-not-installed-now",
+            Self::Update => "plugins-not-updated",
+            Self::Remove => "plugins-not-removed",
+        })
     }
 }
 
@@ -96,6 +102,7 @@ struct Field {
     _submit: Subscription,
 }
 
+/// What the プラグイン screen keeps and shows ([`PluginsView`]), and the settings of the plugins with it.
 pub(super) struct Plugins {
     /// The search box of the grid of cards.
     pub(super) search: Entity<TextInput>,
@@ -120,9 +127,9 @@ pub(super) struct Plugins {
 }
 
 impl Plugins {
-    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+    fn new(cx: &mut Context<PluginsView>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", "名前・できることで探す", cx)
+            TextInput::new(false, "", Placeholder::Text("plugins-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -161,17 +168,17 @@ impl Plugins {
     pub(super) fn connection_lost(&mut self) {
         let requests: Vec<String> = self.pending.values().map(|p| p.request_id.clone()).collect();
         for request_id in requests {
-            let finished = self.finish(&request_id, false, Some(RESULT_LOST.into()));
+            let finished = self.finish(&request_id, false, Some(result_lost().into()));
             if let Some((plugin, _)) = finished
                 && self.grid.removal.sent.remove(&plugin)
             {
-                self.errors.insert(plugin, RESULT_LOST.into());
+                self.errors.insert(plugin, result_lost().into());
             }
         }
         for (plugin, changes) in self.changes.drain() {
             for (asked, _) in changes {
                 self.setting_errors
-                    .insert((plugin.clone(), asked.key), RESULT_LOST.into());
+                    .insert((plugin.clone(), asked.key), result_lost().into());
             }
         }
         self.leave();
@@ -221,7 +228,7 @@ impl Plugins {
             .as_mut()
             .is_some_and(|all| all.answered(request_id, ok, why.as_deref()));
         if !ok && !in_all {
-            let error = why.unwrap_or_else(|| pending.op.failure().to_owned());
+            let error = why.unwrap_or_else(|| pending.op.failure().into());
             self.fail(&plugin, pending.op, error.into());
         } else if let Some(asked) = self.setting_sent.remove(&plugin)
             && let Some(typed) = asked.typed
@@ -253,7 +260,7 @@ impl Plugins {
 impl Root {
     /// Leaving the plugins screen: 「すべて更新」 starts no other, and what waits to be removed is removed now.
     pub(super) fn plugins_leave(&mut self, cx: &mut Context<Self>) {
-        self.plugins.leave();
+        self.change_plugins(cx, Plugins::leave);
         self.grid_leave(cx);
     }
 
@@ -262,7 +269,33 @@ impl Root {
     }
 
     pub(super) fn plugins_reset(&mut self, cx: &mut Context<Self>) {
-        self.plugins = Plugins::new(cx);
+        self.plugins.update(cx, PluginsView::reset);
+    }
+
+    /// What the screen keeps.
+    pub(super) fn plugins_page<'a>(&self, cx: &'a App) -> &'a Plugins {
+        &self.plugins.read(cx).page
+    }
+
+    /// `change` of what the screen keeps, which by itself draws nothing again ([`Self::plugins_changed`]).
+    pub(super) fn change_plugins<T>(&self, cx: &mut App, change: impl FnOnce(&mut Plugins) -> T) -> T {
+        self.plugins.update(cx, |plugins, _| change(&mut plugins.page))
+    }
+
+    /// What the screen keeps changed, and is drawn again where it shows: on the screen alone or in the settings, unless a
+    /// plugin's detail is open, which is drawn as the window's state is.
+    pub(super) fn plugins_changed(&self, cx: &mut Context<Self>) {
+        if super::trial::settings_shown(self) && !self.dialog_open(cx) {
+            self.update_settings(cx, |_| ());
+            // Behind them, where they are a dialog.
+            if self.plugins_open() {
+                self.plugins.update(cx, |_, cx| cx.notify());
+            }
+        } else if self.plugins_open() && !self.modal_open(cx) {
+            self.plugins.update(cx, |_, cx| cx.notify());
+        } else {
+            cx.notify();
+        }
     }
 
     /// Asks gasho-hub to read the catalog again: if it is older than 10 minutes, or now (`refresh`).
@@ -271,7 +304,7 @@ impl Root {
             && matches!(live.link, Link::Online)
         {
             live.send(&ClientToHub::PluginCatalogGet { refresh }).ok();
-            cx.notify();
+            self.plugins_changed(cx);
         }
     }
 
@@ -284,7 +317,7 @@ impl Root {
         build: impl FnOnce(String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) -> Option<Result<String, String>> {
-        if self.plugins.pending.contains_key(plugin) {
+        if self.plugins_page(cx).pending.contains_key(plugin) {
             return None;
         }
         let request_id = self.request_id();
@@ -292,28 +325,27 @@ impl Root {
             return None;
         };
         if live.send(&build(request_id.clone())).is_err() {
-            return Some(Err(NOT_CONNECTED.into()));
+            return Some(Err(not_connected().into()));
         }
         let id = request_id.clone();
         let timer = cx.background_executor().timer(op.wait());
         let timeout = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                const NO_ANSWER: &str = "応答がありませんでした。";
-                if let Some((plugin, op)) = this.plugins.finish(&id, false, Some(NO_ANSWER.into())) {
+                let no_answer = i18n::text("common-no-reply").into();
+                let finished = this.change_plugins(cx, |page| page.finish(&id, false, Some(no_answer)));
+                if let Some((plugin, op)) = finished {
                     this.plugin_free(&plugin, op, cx);
                 }
             })
             .ok();
         });
-        self.plugins.pending.insert(
-            plugin.to_owned(),
-            Pending {
-                request_id: request_id.clone(),
-                op,
-                _timeout: timeout,
-            },
-        );
+        let pending = Pending {
+            request_id: request_id.clone(),
+            op,
+            _timeout: timeout,
+        };
+        self.change_plugins(cx, |page| page.pending.insert(plugin.to_owned(), pending));
         Some(Ok(request_id))
     }
 
@@ -325,26 +357,30 @@ impl Root {
         build: impl FnOnce(String) -> ClientToHub,
         cx: &mut Context<Self>,
     ) {
-        if self.plugins.pending.contains_key(plugin) {
+        if self.plugins_page(cx).pending.contains_key(plugin) {
             return;
         }
-        self.plugins.errors.remove(plugin);
+        self.change_plugins(cx, |page| page.errors.remove(plugin));
         if let Some(Err(e)) = self.send_plugin_command(plugin, op, build, cx) {
-            self.plugins.fail(plugin, op, e.into());
+            self.change_plugins(cx, |page| page.fail(plugin, op, e.into()));
         }
-        cx.notify();
+        self.plugins_changed(cx);
     }
 
     pub(super) fn plugins_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
         let why = result.error.clone().filter(|e| !e.is_empty());
-        let in_all = self.plugins.all.as_ref().is_some_and(|all| all.waits_for(request_id));
-        let Some((plugin, op)) = self.plugins.finish(request_id, result.ok, why.clone()) else {
+        let finished = self.change_plugins(cx, |page| {
+            let in_all = page.all.as_ref().is_some_and(|all| all.waits_for(request_id));
+            let (plugin, op) = page.finish(request_id, result.ok, why)?;
+            if result.ok && op == Op::Remove {
+                page.forget(&plugin);
+                page.changes.remove(&plugin);
+            }
+            Some((plugin, op, in_all))
+        });
+        let Some((plugin, op, in_all)) = finished else {
             return;
         };
-        if result.ok && op == Op::Remove {
-            self.plugins.forget(&plugin);
-            self.plugins.changes.remove(&plugin);
-        }
         if result.ok && !in_all && matches!(op, Op::Put | Op::Update) {
             self.grid_done(&plugin, op == Op::Put, cx);
         }
@@ -353,22 +389,24 @@ impl Root {
 
     /// `plugin` waits for no command now, as `op` ended: what waited for that goes on, its removal first.
     fn plugin_free(&mut self, plugin: &str, op: Op, cx: &mut Context<Self>) {
-        if op != Op::Remove && self.plugins.grid.removal.sent.contains(plugin) {
+        if op != Op::Remove && self.plugins_page(cx).grid.removal.sent.contains(plugin) {
             self.grid_send_removal(plugin, cx);
         }
         self.send_plugin_changes(plugin, cx);
         self.plugins_update_all_step(cx);
-        cx.notify();
+        self.plugins_changed(cx);
     }
 
     fn start_plugin_update_all(&mut self, targets: Vec<UpdateTarget>, cx: &mut Context<Self>) {
-        if targets.is_empty() || self.plugins.updating_all() {
+        if targets.is_empty() || self.plugins_page(cx).updating_all() {
             return;
         }
-        for target in &targets {
-            self.plugins.errors.remove(&target.id);
-        }
-        self.plugins.all = Some(UpdateAll::new(targets));
+        self.change_plugins(cx, |page| {
+            for target in &targets {
+                page.errors.remove(&target.id);
+            }
+            page.all = Some(UpdateAll::new(targets));
+        });
         self.plugins_update_all_step(cx);
     }
 
@@ -376,23 +414,20 @@ impl Root {
     /// updated or removed meanwhile, leaving for later those that wait for another command, and going on past one that
     /// cannot be sent.
     fn plugins_update_all_step(&mut self, cx: &mut Context<Self>) {
-        if !self.plugins.updating_all() {
+        if !self.plugins_page(cx).updating_all() {
             return;
         }
         loop {
             let Screen::Connected(live) = &self.screen else {
                 return;
             };
-            let still: HashSet<String> = (self.plugins.update_targets(live).into_iter()).map(|t| t.id).collect();
-            let Plugins {
-                all: Some(all),
-                pending,
-                ..
-            } = &mut self.plugins
-            else {
-                return;
-            };
-            let next = all.begin_next_free(|t| still.contains(&t.id), |t| pending.contains_key(&t.id));
+            let still: HashSet<String> = (self.plugins_page(cx).update_targets(live).into_iter())
+                .map(|t| t.id)
+                .collect();
+            let next = self.change_plugins(cx, |Plugins { all, pending, .. }| {
+                all.as_mut()?
+                    .begin_next_free(|t| still.contains(&t.id), |t| pending.contains_key(&t.id))
+            });
             let Some(target) = next else {
                 break;
             };
@@ -403,15 +438,16 @@ impl Root {
                 |request_id| ClientToHub::PluginUpdate { request_id, plugin: id },
                 cx,
             );
-            let (Some(all), Some(sent)) = (&mut self.plugins.all, sent) else {
+            let Some(sent) = sent else {
                 return;
             };
-            match sent {
-                Ok(request_id) => all.sent(request_id),
-                Err(why) => all.send_failed(&why),
-            }
+            self.change_plugins(cx, |page| match (&mut page.all, sent) {
+                (Some(all), Ok(request_id)) => all.sent(request_id),
+                (Some(all), Err(why)) => all.send_failed(&why),
+                (None, _) => {}
+            });
         }
-        cx.notify();
+        self.plugins_changed(cx);
     }
 
     pub(super) fn set_plugin_enabled(&mut self, plugin: &str, enabled: bool, cx: &mut Context<Self>) {
@@ -429,12 +465,14 @@ impl Root {
     }
 
     pub(super) fn update_plugin(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        if self.plugins.updating_all() {
+        if self.plugins_page(cx).updating_all() {
             return;
         }
-        if let Some(all) = &mut self.plugins.all {
-            all.forget(plugin);
-        }
+        self.change_plugins(cx, |page| {
+            if let Some(all) = &mut page.all {
+                all.forget(plugin);
+            }
+        });
         let id = plugin.to_owned();
         self.plugin_command(
             plugin,
@@ -469,7 +507,6 @@ impl Root {
     }
 
     /// Stores a value shared by the clients of a plugin (its web part's `useSharedState`), as its settings are stored.
-    #[cfg(feature = "just-chat")]
     pub(super) fn set_plugin_shared(&mut self, plugin: &str, key: &str, value: Value, cx: &mut Context<Self>) {
         let (id, shared) = (plugin.to_owned(), key.to_owned());
         let build = move |request_id| ClientToHub::PluginShared {
@@ -486,51 +523,56 @@ impl Root {
     /// Sends the change of a setting once `plugin` waits for no other command (gasho-web sends each at once), in place
     /// of one of the same setting that waits still.
     fn change_plugin(&mut self, plugin: &str, asked: Asked, build: Build, cx: &mut Context<Self>) {
-        self.plugins.errors.remove(plugin);
-        self.plugins
-            .setting_errors
-            .remove(&(plugin.to_owned(), asked.key.clone()));
-        let changes = self.plugins.changes.entry(plugin.to_owned()).or_default();
-        changes.retain(|(other, _)| other.key != asked.key);
-        changes.push_back((asked, build));
+        self.change_plugins(cx, |page| {
+            page.errors.remove(plugin);
+            page.setting_errors.remove(&(plugin.to_owned(), asked.key.clone()));
+            let changes = page.changes.entry(plugin.to_owned()).or_default();
+            changes.retain(|(other, _)| other.key != asked.key);
+            changes.push_back((asked, build));
+        });
         self.send_plugin_changes(plugin, cx);
     }
 
     /// Sends the next change of the settings of `plugin` that waits, unless it waits for a command: one that cannot be
     /// sent is said under its setting, and the next is.
     fn send_plugin_changes(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        while !self.plugins.pending.contains_key(plugin)
-            && let Some((asked, build)) = self.plugins.changes.get_mut(plugin).and_then(VecDeque::pop_front)
-        {
+        let next = |page: &mut Plugins| {
+            if page.pending.contains_key(plugin) {
+                return None;
+            }
+            let (asked, build) = page.changes.get_mut(plugin)?.pop_front()?;
             // Why the change before it of the same setting failed.
-            self.plugins
-                .setting_errors
-                .remove(&(plugin.to_owned(), asked.key.clone()));
-            self.plugins.setting_sent.insert(plugin.to_owned(), asked);
+            page.setting_errors.remove(&(plugin.to_owned(), asked.key.clone()));
+            page.setting_sent.insert(plugin.to_owned(), asked);
+            Some(build)
+        };
+        while let Some(build) = self.change_plugins(cx, next) {
             // Not `plugin_command`: why the plugin was not removed stays on its card.
             if let Some(Err(e)) = self.send_plugin_command(plugin, Op::Setting, build, cx) {
-                let error = format!("{}{e}", Op::Setting.failure());
-                self.plugins.fail(plugin, Op::Setting, error.into());
+                let error = plugin::failed_why(&Op::Setting.failure(), &e.to_string());
+                self.change_plugins(cx, |page| page.fail(plugin, Op::Setting, error.into()));
             }
         }
-        cx.notify();
+        self.plugins_changed(cx);
     }
 
     /// Saves what was typed for a text or number setting: on Enter, and as it loses the focus (`onBlur`) when something
     /// was typed since it was last saved, or it could not be (`typed`); not while the same is being saved already.
     fn save_plugin_text(&mut self, plugin: &str, key: &str, typed: bool, cx: &mut Context<Self>) {
         let at = (plugin.to_owned(), key.to_owned());
-        let Some(field) = self.plugins.fields.get(&at) else {
+        let page = self.plugins_page(cx);
+        let Some(field) = page.fields.get(&at) else {
             return;
         };
-        let input = field.input.read(cx);
+        let field_input = field.input.clone();
+        let input = field_input.read(cx);
         if input.is_composing() {
             return;
         }
         let text = input.text().to_owned();
-        let done = match self.plugins.asked_text(plugin, key) {
+        let done = match page.asked_text(plugin, key) {
             Some(asked) => text == asked,
-            None => typed && text == field.saved && !self.plugins.setting_errors.contains_key(&at),
+            None => typed && text == field.saved && !page.setting_errors.contains_key(&at),
         };
         if done {
             return;
@@ -549,8 +591,8 @@ impl Root {
             Some(SettingKind::Number { .. }) => match plugin::parse_number(&text) {
                 Ok(value) => value,
                 Err(why) => {
-                    self.plugins.setting_errors.insert(at, why.into());
-                    cx.notify();
+                    self.change_plugins(cx, |page| page.setting_errors.insert(at, why.into()));
+                    self.plugins_changed(cx);
                     return;
                 }
             },
@@ -560,7 +602,7 @@ impl Root {
         // As it is saved: "09" is 9.
         let saved = plugin::setting_text(Some(&value));
         if saved != text {
-            field.input.update(cx, |input, cx| input.set_text(&saved, cx));
+            field_input.update(cx, |input, cx| input.set_text(&saved, cx));
         }
         self.save_plugin_setting(plugin, key, value, Some(saved), cx);
     }
@@ -579,7 +621,8 @@ impl Root {
             "down" => false,
             _ => return,
         };
-        let Some(field) = self.plugins.fields.get(&(plugin.to_owned(), key.to_owned())) else {
+        let at = (plugin.to_owned(), key.to_owned());
+        let Some(field) = self.plugins_page(cx).fields.get(&at) else {
             return;
         };
         let input = field.input.read(cx);
@@ -587,7 +630,7 @@ impl Root {
             return;
         }
         if let Some(text) = plugin::step_number(kind, input.text(), &field.saved, up) {
-            field.input.update(cx, |input, cx| input.set_text(&text, cx));
+            field.input.clone().update(cx, |input, cx| input.set_text(&text, cx));
         }
         cx.stop_propagation();
     }
@@ -596,7 +639,7 @@ impl Root {
     /// Opens a plugin's settings, on the settings screen at its section (gasho-web's `#/settings/p/<plugin>`).
     pub(super) fn open_plugin_settings(&mut self, plugin: &str, cx: &mut Context<Self>) {
         self.go(Route::Settings, cx);
-        self.settings.show_plugin(plugin);
+        self.change_settings(cx, |settings| settings.show_plugin(plugin));
         cx.notify();
     }
 
@@ -622,18 +665,14 @@ impl Root {
         };
         // A plugin removed is no longer hidden by the grid: installed again later, it shows.
         let installed: HashSet<String> = live.machines.plugins.iter().map(|i| i.id.clone()).collect();
-        self.plugins.grid.removal.sent.retain(|id| installed.contains(id));
         let shown: Vec<String> = with_settings(live).iter().map(|info| info.id.clone()).collect();
-        let gone: Vec<String> = self
-            .plugins
-            .open
-            .iter()
-            .filter(|id| !shown.contains(id))
-            .cloned()
-            .collect();
-        for plugin in gone {
-            self.plugins.forget(&plugin);
-        }
+        self.change_plugins(cx, |page| {
+            page.grid.removal.sent.retain(|id| installed.contains(id));
+            let gone: Vec<String> = (page.open.iter()).filter(|id| !shown.contains(id)).cloned().collect();
+            for plugin in gone {
+                page.forget(&plugin);
+            }
+        });
         for plugin in shown {
             self.make_plugin_fields(&plugin, cx);
         }
@@ -661,15 +700,24 @@ impl Root {
                 Some((key.clone(), text, max))
             })
             .collect();
-        self.plugins.open.insert(plugin.to_owned());
-        (self.plugins.fields).retain(|(id, key), _| id != plugin || texts.iter().any(|(k, ..)| k == key));
+        self.change_plugins(cx, |page| {
+            page.open.insert(plugin.to_owned());
+            (page.fields).retain(|(id, key), _| id != plugin || texts.iter().any(|(k, ..)| k == key));
+        });
         for (key, text, max) in texts {
-            if let Some(field) = self.plugins.fields.get_mut(&(plugin.to_owned(), key.clone())) {
+            let at = (plugin.to_owned(), key);
+            let made = self.plugins.update(cx, |plugins, cx| {
+                let Some(field) = plugins.page.fields.get_mut(&at) else {
+                    return false;
+                };
                 if field.kept != text && field.input.read(cx).text() == field.saved {
                     field.input.update(cx, |input, cx| input.set_text(&text, cx));
                     field.saved.clone_from(&text);
                 }
-                field.kept = text;
+                field.kept.clone_from(&text);
+                true
+            });
+            if made {
                 continue;
             }
             // `<input maxLength>`: no longer than the setting's `maxLength` as it is typed.
@@ -680,21 +728,19 @@ impl Root {
                     None => input,
                 }
             });
-            let (id, setting) = (plugin.to_owned(), key.clone());
+            let (id, setting) = at.clone();
             let submit = cx.subscribe(&input, move |this, _, event, cx| match event {
                 InputEvent::Submit => this.save_plugin_text(&id, &setting, false, cx),
                 InputEvent::Blur => this.save_plugin_text(&id, &setting, true, cx),
                 _ => {}
             });
-            self.plugins.fields.insert(
-                (plugin.to_owned(), key),
-                Field {
-                    input,
-                    saved: text.clone(),
-                    kept: text,
-                    _submit: submit,
-                },
-            );
+            let field = Field {
+                input,
+                saved: text.clone(),
+                kept: text,
+                _submit: submit,
+            };
+            self.change_plugins(cx, |page| page.fields.insert(at, field));
         }
     }
 
@@ -706,7 +752,12 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        let Some(Dialog::Plugin(d)) = live.dialog.take_if(|d| matches!(d, Dialog::Plugin(_))) else {
+        let Some(Dialog::Plugin(d)) = live
+            .overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|d| matches!(d, Dialog::Plugin(_)))
+        else {
             return;
         };
         match d.ask {
@@ -728,17 +779,6 @@ pub(super) fn update_count(live: &Live) -> usize {
 /// How many installed plugins the catalog no longer lists (the sidebar's badge counts them too).
 pub(super) fn not_in_catalog_count(live: &Live) -> usize {
     plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).len()
-}
-
-pub(super) fn render(
-    live: &Live,
-    plugins: &Plugins,
-    width: f32,
-    layer: &Slots,
-    window: &mut Window,
-    cx: &mut Context<Root>,
-) -> AnyElement {
-    super::plugins_grid::render(live, plugins, width, layer, window, cx).into_any_element()
 }
 
 /// 「すべて更新（N）」, or which one a run is updating (gasho-web's `UpdateAllButton`): `ArrowUpCircle` while it waits, the
@@ -774,8 +814,18 @@ pub(super) fn update_all_button(label: String, running: bool, enabled: bool, lay
 /// What 「すべて更新」 says: how many it can update, or which one it is updating.
 pub(super) fn update_all_label(plugins: &Plugins, count: usize) -> (String, bool) {
     match (plugins.all.as_ref()).and_then(|all| all.progress().or_else(|| all.waiting())) {
-        Some((index, total, target)) => (format!("更新しています（{index}/{total}）：{}", target.name), true),
-        None => (format!("すべて更新（{count}）"), false),
+        Some((index, total, target)) => {
+            let args = [
+                ("index", i18n::plain(index)),
+                ("total", i18n::plain(total)),
+                ("name", target.name.as_str().into()),
+            ];
+            (i18n::text_with("plugins-updating-all", args), true)
+        }
+        None => (
+            i18n::text_with("plugins-update-all", [("count", i18n::plain(count))]),
+            false,
+        ),
     }
 }
 
@@ -800,14 +850,14 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
             div()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child("Gasho サーバーに入っているプラグインです。"),
+                .child(i18n::text("plugins-on-server")),
         );
     };
     catalog.error.as_ref().map(|error| {
-        div()
-            .tw_text_xs()
-            .text_color(rgb(RED_400))
-            .child(format!("一覧を読めませんでした：{error}"))
+        div().tw_text_xs().text_color(rgb(RED_400)).child(i18n::text_with(
+            "plugins-catalog-failed",
+            [("why", error.as_str().into())],
+        ))
     })
 }
 
@@ -821,16 +871,18 @@ pub(super) fn web_unused(info: &PluginInfo) -> bool {
 }
 
 /// The dot and the words of a daemon part's state (gasho-web's `STATE`): none for a state it has no words for.
-pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<&'static str>, gpui::Rgba, Rgba) {
-    let muted = MUTED_FG();
-    match state {
-        Some(PluginDaemonState::Running) => (Some("動いている"), rgb(EMERALD_400), rgb(EMERALD_400)),
-        Some(PluginDaemonState::Old) => (Some("gasho-daemon が古い"), rgb(AMBER_400), rgb(AMBER_400)),
-        Some(PluginDaemonState::Failed) => (Some("失敗"), rgb(RED_400), rgb(RED_400)),
-        Some(PluginDaemonState::Offline) => (Some("オフライン"), MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-        Some(s @ (PluginDaemonState::Stopped | PluginDaemonState::Off)) => (Some(s.label()), MUTED_FG(), muted),
-        Some(PluginDaemonState::Unknown) | None => (None, MUTED_FG(), alpha(MUTED_FG(), 0x80)),
-    }
+pub(super) fn state_look(state: Option<PluginDaemonState>) -> (Option<Cow<'static, str>>, gpui::Rgba, Rgba) {
+    let words = state
+        .filter(|s| *s != PluginDaemonState::Unknown)
+        .map(PluginDaemonState::label);
+    let (color, dot) = match state {
+        Some(PluginDaemonState::Running) => (rgb(EMERALD_400), rgb(EMERALD_400)),
+        Some(PluginDaemonState::Old) => (rgb(AMBER_400), rgb(AMBER_400)),
+        Some(PluginDaemonState::Failed) => (rgb(RED_400), rgb(RED_400)),
+        Some(PluginDaemonState::Stopped | PluginDaemonState::Off) => (MUTED_FG(), MUTED_FG()),
+        Some(PluginDaemonState::Offline | PluginDaemonState::Unknown) | None => (MUTED_FG(), alpha(MUTED_FG(), 0x80)),
+    };
+    (words, color, dot)
 }
 
 /// The settings a plugin built into this app keeps itself, above those of its manifest: Just Chat's working server.
@@ -842,22 +894,13 @@ fn own_settings(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    #[cfg(feature = "just-chat")]
-    return super::just_chat::settings(info, machines, enabled, &plugins.setting_errors, stops, cx);
-    #[cfg(not(feature = "just-chat"))]
-    {
-        let _ = (info, machines, enabled, plugins, stops, cx);
-        None
-    }
+    super::just_chat::settings(info, machines, enabled, &plugins.setting_errors, stops, cx)
 }
 
 /// Whether the settings screen has a section of `info`'s settings: those of its manifest this app changes, or its own
 /// (gasho-web's `usePluginsWithSettings`).
 pub(super) fn has_settings(info: &PluginInfo) -> bool {
-    #[cfg(feature = "just-chat")]
-    let own = info.id == gasho_gpui_just_chat::JustChat::ID;
-    #[cfg(not(feature = "just-chat"))]
-    let own = false;
+    let own = info.id == gasho_gpui::just_chat::JustChat::ID;
     own || info.server_settings().next().is_some()
 }
 
@@ -1022,7 +1065,7 @@ fn setting_row(
                     div()
                         .text_size(px(11.))
                         .text_color(MUTED_FG())
-                        .child("すべての端末で共通の設定"),
+                        .child(i18n::text("plugins-setting-shared")),
                 )
                 .children(
                     (plugins.setting_errors.get(&(info.id.clone(), key.to_owned())))
@@ -1034,6 +1077,8 @@ fn setting_row(
 
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 // Linux only, as `ui::tests`, whose Root these use.
 #[cfg(all(test, target_os = "linux"))]
@@ -1052,14 +1097,12 @@ mod tests {
 
     fn waiting(root: &mut Root, plugin: &str, request_id: &str, op: Op, cx: &mut Context<Root>) {
         let timeout = cx.spawn(async move |_, _| {});
-        root.plugins.pending.insert(
-            plugin.to_owned(),
-            Pending {
-                request_id: request_id.to_owned(),
-                op,
-                _timeout: timeout,
-            },
-        );
+        let pending = Pending {
+            request_id: request_id.to_owned(),
+            op,
+            _timeout: timeout,
+        };
+        root.change_plugins(cx, |page| page.pending.insert(plugin.to_owned(), pending));
     }
 
     fn installed(root: &mut Root) {
@@ -1083,20 +1126,20 @@ mod tests {
                 waiting(root, "github", "r1", Op::Put, cx);
                 // Another request's answer is not this one's.
                 root.plugins_result("other", &result(json!({"ok": true})), cx);
-                assert!(root.plugins.pending.contains_key("github"));
+                assert!(root.plugins_page(cx).pending.contains_key("github"));
 
                 root.plugins_result("r1", &result(json!({"ok": false, "error": "取れません"})), cx);
-                assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["github"], "取れません");
+                assert!(root.plugins_page(cx).pending.is_empty());
+                assert_eq!(root.plugins_page(cx).errors["github"], "取れません");
 
                 // A failure that says nothing is said as what was asked.
                 waiting(root, "github", "r2", Op::Update, cx);
                 root.plugins_result("r2", &result(json!({"ok": false})), cx);
-                assert_eq!(root.plugins.errors["github"], "更新できませんでした。");
+                assert_eq!(root.plugins_page(cx).errors["github"], "更新できませんでした。");
 
                 waiting(root, "github", "r3", Op::Enable, cx);
                 root.plugins_result("r3", &result(json!({"ok": true})), cx);
-                assert!(root.plugins.pending.is_empty());
+                assert!(root.plugins_page(cx).pending.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1109,10 +1152,10 @@ mod tests {
             root.update(cx, |root, cx| {
                 waiting(root, "a", "r1", Op::Update, cx);
                 waiting(root, "b", "r2", Op::Remove, cx);
-                root.plugins.connection_lost();
-                assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["a"], RESULT_LOST);
-                assert_eq!(root.plugins.errors["b"], RESULT_LOST);
+                root.change_plugins(cx, |page| page.connection_lost());
+                assert!(root.plugins_page(cx).pending.is_empty());
+                assert_eq!(root.plugins_page(cx).errors["a"], &*result_lost());
+                assert_eq!(root.plugins_page(cx).errors["b"], &*result_lost());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1124,8 +1167,8 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.set_plugin_enabled("github", false, cx);
-                assert!(root.plugins.pending.is_empty());
-                assert_eq!(root.plugins.errors["github"], NOT_CONNECTED);
+                assert!(root.plugins_page(cx).pending.is_empty());
+                assert_eq!(root.plugins_page(cx).errors["github"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1139,24 +1182,24 @@ mod tests {
             root.update(cx, |root, cx| {
                 let key = ("github".to_owned(), "limit".to_owned());
                 root.set_plugin_setting("github", "limit", json!(30), cx);
-                assert!(root.plugins.setting_errors[&key].starts_with("変えられませんでした。"));
-                assert!(root.plugins.errors.is_empty());
+                assert!(root.plugins_page(cx).setting_errors[&key].starts_with("変えられませんでした。"));
+                assert!(root.plugins_page(cx).errors.is_empty());
 
                 // gasho-hub's why, as it checks the manifest's `max`.
-                root.plugins.setting_errors.clear();
+                root.change_plugins(cx, |page| page.setting_errors.clear());
                 waiting(root, "github", "r1", Op::Setting, cx);
                 let asked = Asked {
                     key: "limit".to_owned(),
                     typed: None,
                 };
-                root.plugins.setting_sent.insert("github".to_owned(), asked);
+                root.change_plugins(cx, |page| page.setting_sent.insert("github".to_owned(), asked));
                 root.plugins_result(
                     "r1",
                     &result(json!({"ok": false, "error": "10 以下にしてください。"})),
                     cx,
                 );
-                assert_eq!(root.plugins.setting_errors[&key], "10 以下にしてください。");
-                assert!(root.plugins.errors.is_empty());
+                assert_eq!(root.plugins_page(cx).setting_errors[&key], "10 以下にしてください。");
+                assert!(root.plugins_page(cx).errors.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1231,8 +1274,8 @@ mod tests {
                 waiting(root, "github", "r1", Op::Update, cx);
                 root.set_plugin_enabled("github", false, cx);
                 // Not sent, so not failed either: the update is still waited for.
-                assert_eq!(root.plugins.pending["github"].request_id, "r1");
-                assert!(root.plugins.errors.is_empty());
+                assert_eq!(root.plugins_page(cx).pending["github"].request_id, "r1");
+                assert!(root.plugins_page(cx).errors.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1259,12 +1302,12 @@ mod tests {
     }
 
     fn text_of(root: &Root, key: &str, cx: &App) -> String {
-        let field = &root.plugins.fields[&("github".to_owned(), key.to_owned())];
+        let field = &root.plugins_page(cx).fields[&("github".to_owned(), key.to_owned())];
         field.input.read(cx).text().to_owned()
     }
 
     fn type_in(root: &mut Root, key: &str, text: &str, cx: &mut Context<Root>) {
-        let field = &root.plugins.fields[&("github".to_owned(), key.to_owned())];
+        let field = &root.plugins_page(cx).fields[&("github".to_owned(), key.to_owned())];
         field.input.clone().update(cx, |input, cx| input.set_text(text, cx));
     }
 
@@ -1310,7 +1353,7 @@ mod tests {
             assert_eq!(text_of(root, "limit", cx), "6");
             kept(root, "limit", json!(6), cx);
             assert_eq!(text_of(root, "limit", cx), "6");
-            assert!(root.plugins.pending.is_empty() && root.plugins.setting_errors.is_empty());
+            assert!(root.plugins_page(cx).pending.is_empty() && root.plugins_page(cx).setting_errors.is_empty());
 
             // Typed otherwise than gasho-hub tells it, it shows as it is kept.
             type_in(root, "limit", "07", cx);
@@ -1321,11 +1364,11 @@ mod tests {
             kept(root, "limit", json!(7), cx);
             answer(root, &fourth, true, cx);
             assert_eq!(text_of(root, "limit", cx), "7");
-            assert!(root.plugins.pending.is_empty(), "the same is sent once");
+            assert!(root.plugins_page(cx).pending.is_empty(), "the same is sent once");
 
             // Saved now: leaving the field sends nothing, and a change from another device shows in it.
             root.save_plugin_text("github", "limit", true, cx);
-            assert!(root.plugins.pending.is_empty());
+            assert!(root.plugins_page(cx).pending.is_empty());
             kept(root, "limit", json!(4), cx);
             assert_eq!(text_of(root, "limit", cx), "4");
         });
@@ -1344,12 +1387,12 @@ mod tests {
             let limit = sent().expect("the first");
             answer(root, &limit, false, cx);
             let key = ("github".to_owned(), "limit".to_owned());
-            assert_eq!(root.plugins.setting_errors[&key], "10 以下にしてください。");
+            assert_eq!(root.plugins_page(cx).setting_errors[&key], "10 以下にしてください。");
             let notify = sent().expect("the one after it");
             assert_eq!((&notify["key"], &notify["value"]), (&json!("notify"), &json!(true)));
             answer(root, &notify, true, cx);
-            assert_eq!(root.plugins.setting_errors.len(), 1, "only the one refused");
-            assert!(root.plugins.pending.is_empty());
+            assert_eq!(root.plugins_page(cx).setting_errors.len(), 1, "only the one refused");
+            assert!(root.plugins_page(cx).pending.is_empty());
         });
     }
 
@@ -1366,13 +1409,13 @@ mod tests {
             // No connection: it cannot be sent.
             type_in(root, "limit", "9", cx);
             root.save_plugin_text("github", "limit", true, cx);
-            assert!(root.plugins.setting_errors[&key("limit")].starts_with("変えられませんでした。"));
+            assert!(root.plugins_page(cx).setting_errors[&key("limit")].starts_with("変えられませんでした。"));
 
             let sent = connect_to(root, vec!["plugin.setting"], cx);
             root.save_plugin_text("github", "limit", true, cx);
             let again = sent().expect("sent as it can be");
             assert_eq!(again["value"], json!(9));
-            assert!(root.plugins.setting_errors.is_empty(), "no longer said");
+            assert!(root.plugins_page(cx).setting_errors.is_empty(), "no longer said");
 
             // Refused.
             answer(root, &again, false, cx);
@@ -1382,10 +1425,14 @@ mod tests {
             // The connection is lost, with another change waiting for the answer.
             type_in(root, "token", "abc", cx);
             root.save_plugin_text("github", "token", true, cx);
-            root.plugins.connection_lost();
-            assert!(root.plugins.pending.is_empty());
+            root.change_plugins(cx, |page| page.connection_lost());
+            assert!(root.plugins_page(cx).pending.is_empty());
             for lost in ["limit", "token"] {
-                assert_eq!(root.plugins.setting_errors[&key(lost)], RESULT_LOST, "{lost}");
+                assert_eq!(
+                    root.plugins_page(cx).setting_errors[&key(lost)],
+                    &*result_lost(),
+                    "{lost}"
+                );
             }
             // Connected again, only what is changed then is sent.
             let sent = connect_to(root, vec!["plugin.setting"], cx);
@@ -1393,7 +1440,7 @@ mod tests {
             let token = sent().expect("sent again");
             assert_eq!((&token["key"], &token["value"]), (&json!("token"), &json!("abc")));
             answer(root, &token, true, cx);
-            assert!(root.plugins.pending.is_empty(), "the other did not wait on");
+            assert!(root.plugins_page(cx).pending.is_empty(), "the other did not wait on");
         });
     }
 
@@ -1406,24 +1453,26 @@ mod tests {
         let root = app.new(|cx| root_for_test("m1", "s1", cx));
         root.update(app, |root, cx| {
             installed(root);
-            let hidden = |root: &Root| root.plugins.grid.removal.hidden().contains("github");
-            let why = |root: &Root| root.plugins.errors.get("github").map(|e| e.to_string());
+            let hidden = |root: &Root, cx: &App| root.plugins_page(cx).grid.removal.hidden().contains("github");
+            let why = |root: &Root, cx: &App| root.plugins_page(cx).errors.get("github").map(|e| e.to_string());
             // Two settings changed one after the other, then 「外す」, and the screen left.
             let change_and_remove = |root: &mut Root, cx: &mut Context<Root>| {
                 root.set_plugin_setting("github", "limit", json!(9), cx);
                 root.set_plugin_setting("github", "notify", json!(true), cx);
-                root.plugins.grid.removal.waiting = Some(("github".to_owned(), "GitHub".to_owned()));
+                root.change_plugins(cx, |page| {
+                    page.grid.removal.waiting = Some(("github".to_owned(), "GitHub".to_owned()))
+                });
                 root.plugins_leave(cx);
-                assert!(hidden(root), "being removed");
+                assert!(hidden(root, cx), "being removed");
             };
 
             // The connection is lost before the answer: neither the removal nor the other change is sent on the next.
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
             assert_eq!(sent().expect("the change")["key"], "limit");
-            root.plugins.connection_lost();
-            assert!(!hidden(root));
-            assert_eq!(why(root).as_deref(), Some(RESULT_LOST));
+            root.change_plugins(cx, |page| page.connection_lost());
+            assert!(!hidden(root, cx));
+            assert_eq!(why(root, cx).as_deref(), Some(&*result_lost()));
 
             let sent = connect_to(root, KINDS.to_vec(), cx);
             change_and_remove(root, cx);
@@ -1435,17 +1484,17 @@ mod tests {
                 (&removal["type"], &removal["plugin"]),
                 (&json!("plugin.remove"), &json!("github"))
             );
-            assert!(hidden(root));
-            assert_eq!(why(root), None);
+            assert!(hidden(root, cx));
+            assert_eq!(why(root, cx), None);
 
             // Refused: why stays on the card as the change that waited goes on.
             answer(root, &removal, false, cx);
-            assert!(!hidden(root));
+            assert!(!hidden(root, cx));
             let notify = sent().expect("the change that waited");
             assert_eq!(notify["key"], "notify");
-            assert_eq!(why(root).as_deref(), Some("10 以下にしてください。"));
+            assert_eq!(why(root, cx).as_deref(), Some("10 以下にしてください。"));
             answer(root, &notify, true, cx);
-            assert_eq!(why(root).as_deref(), Some("10 以下にしてください。"));
+            assert_eq!(why(root, cx).as_deref(), Some("10 以下にしてください。"));
 
             // Refused the change before it: the removal goes all the same. Removed: nothing more is sent.
             change_and_remove(root, cx);
@@ -1454,10 +1503,10 @@ mod tests {
             assert_eq!(removal["type"], "plugin.remove");
             answer(root, &removal, true, cx);
             assert!(
-                root.plugins.pending.is_empty(),
+                root.plugins_page(cx).pending.is_empty(),
                 "sent once, and the other change let go"
             );
-            assert!(hidden(root), "until gasho-hub tells it is gone");
+            assert!(hidden(root, cx), "until gasho-hub tells it is gone");
         });
     }
 
@@ -1471,51 +1520,55 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("not connected");
                 };
-                assert!(live.dialog.is_none() && trial::settings_shown(root));
-                assert!(root.plugins.open.contains("github"));
-                let mut keys: Vec<&str> = root.plugins.fields.keys().map(|(_, key)| key.as_str()).collect();
+                assert!(live.dialog(cx).is_none() && trial::settings_shown(root));
+                assert!(root.plugins_page(cx).open.contains("github"));
+                let mut keys: Vec<&str> = root
+                    .plugins_page(cx)
+                    .fields
+                    .keys()
+                    .map(|(_, key)| key.as_str())
+                    .collect();
                 keys.sort();
                 assert_eq!(keys, ["limit", "token"]);
-                let limit = &root.plugins.fields[&("github".to_owned(), "limit".to_owned())];
+                let limit = &root.plugins_page(cx).fields[&("github".to_owned(), "limit".to_owned())];
                 assert_eq!(limit.input.read(cx).text(), "8");
 
                 // Changed on another device: shown, but not over what is typed and not saved yet.
-                let field = |root: &Root, key: &str| {
-                    root.plugins.fields[&("github".to_owned(), key.to_owned())]
+                let field = |root: &Root, key: &str, cx: &App| {
+                    root.plugins_page(cx).fields[&("github".to_owned(), key.to_owned())]
                         .input
                         .clone()
                 };
-                field(root, "token").update(cx, |input, cx| input.set_text("typed", cx));
+                field(root, "token", cx).update(cx, |input, cx| input.set_text("typed", cx));
                 if let Screen::Connected(live) = &mut root.screen {
                     live.machines.plugins[0].values =
                         serde_json::from_value(json!({"limit": 9, "token": "remote"})).unwrap();
                 }
                 root.plugin_fields(cx);
-                assert_eq!(field(root, "limit").read(cx).text(), "9");
-                assert_eq!(field(root, "token").read(cx).text(), "typed");
+                assert_eq!(field(root, "limit", cx).read(cx).text(), "9");
+                assert_eq!(field(root, "token", cx).read(cx).text(), "typed");
                 // Saved but refused, it is left as typed while gasho-hub keeps the value it had.
-                field(root, "limit").update(cx, |input, cx| input.set_text("30", cx));
+                field(root, "limit", cx).update(cx, |input, cx| input.set_text("30", cx));
                 root.save_plugin_text("github", "limit", false, cx);
-                root.plugins.pending.clear();
+                root.change_plugins(cx, |page| page.pending.clear());
                 root.plugin_fields(cx);
-                assert_eq!(field(root, "limit").read(cx).text(), "30");
-                let limit = &root.plugins.fields[&("github".to_owned(), "limit".to_owned())];
+                assert_eq!(field(root, "limit", cx).read(cx).text(), "30");
 
                 // Not a number: nothing is sent, and it is said under it.
-                limit.input.clone().update(cx, |input, cx| input.set_text("many", cx));
+                field(root, "limit", cx).update(cx, |input, cx| input.set_text("many", cx));
                 root.save_plugin_text("github", "limit", false, cx);
                 assert_eq!(
-                    root.plugins.setting_errors[&("github".to_owned(), "limit".to_owned())],
+                    root.plugins_page(cx).setting_errors[&("github".to_owned(), "limit".to_owned())],
                     "数を入れてください。"
                 );
-                assert!(root.plugins.pending.is_empty());
+                assert!(root.plugins_page(cx).pending.is_empty());
 
                 // Turned off, it has no section, and its fields go.
                 if let Screen::Connected(live) = &mut root.screen {
                     live.machines.plugins[0].enabled = false;
                 }
                 root.plugin_fields(cx);
-                assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
+                assert!(root.plugins_page(cx).open.is_empty() && root.plugins_page(cx).fields.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1530,7 +1583,7 @@ mod tests {
                 root.open_plugin_settings("github", cx);
                 waiting(root, "github", "r1", Op::Remove, cx);
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
-                assert!(root.plugins.open.is_empty() && root.plugins.fields.is_empty());
+                assert!(root.plugins_page(cx).open.is_empty() && root.plugins_page(cx).fields.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1559,7 +1612,7 @@ mod tests {
         let mut all = UpdateAll::new(targets);
         let first = all.begin_next(|_| true).unwrap();
         all.sent(request_id.to_owned());
-        root.plugins.all = Some(all);
+        root.change_plugins(cx, |page| page.all = Some(all));
         waiting(root, &first.id, request_id, Op::Update, cx);
     }
 
@@ -1571,10 +1624,10 @@ mod tests {
                 let targets = updatable(root);
                 updating_first(root, targets, "r1", cx);
                 root.plugins_result("r1", &result(json!({"ok": false, "error": "取れません"})), cx);
-                let all = root.plugins.all.as_ref().unwrap();
+                let all = root.plugins_page(cx).all.as_ref().unwrap();
                 // The run keeps why, not the card's own error.
                 assert_eq!(all.failures["a"], "1.1.0 に更新できませんでした。取れません");
-                assert!(root.plugins.errors.is_empty());
+                assert!(root.plugins_page(cx).errors.is_empty());
                 // The rest were tried (they cannot be sent here: no connection).
                 assert!(all.failures["b"].starts_with("1.2.0 に更新できませんでした。"));
                 assert!(all.failures["c"].starts_with("1.3.0 に更新できませんでした。"));
@@ -1592,16 +1645,16 @@ mod tests {
                 let targets = updatable(root);
                 updating_first(root, targets, "r1", cx);
                 root.plugins_result("r1", &result(json!({"ok": true})), cx);
-                let all = root.plugins.all.as_ref().unwrap();
+                let all = root.plugins_page(cx).all.as_ref().unwrap();
                 assert!(!all.failures.contains_key("a"));
-                assert!(!root.plugins.errors.contains_key("a"));
+                assert!(!root.plugins_page(cx).errors.contains_key("a"));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
-    fn dialog_open(root: &Root) -> bool {
-        matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
+    fn dialog_open(root: &Root, cx: &App) -> bool {
+        matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some())
     }
 
     #[test]
@@ -1613,9 +1666,9 @@ mod tests {
                 root.go(Route::Plugins, cx);
                 root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
                 root.confirm_plugin_dialog(cx);
-                assert!(!dialog_open(root));
+                assert!(!dialog_open(root, cx));
                 // Started: each one was tried (none can be sent here).
-                assert_eq!(root.plugins.all.as_ref().unwrap().failures.len(), 3);
+                assert_eq!(root.plugins_page(cx).all.as_ref().unwrap().failures.len(), 3);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1636,24 +1689,24 @@ mod tests {
                 let targets = updatable(root);
                 root.go(Route::Plugins, cx);
                 root.open_dialog(Dialog::Plugin(PluginConfirm::new(PluginAsk::UpdateAll(targets))), cx);
-                assert!(dialog_open(root));
+                assert!(dialog_open(root, cx));
                 // 「キャンセル」 (`plugin-confirm-cancel`), as Esc.
                 root.close_modal(cx);
-                assert!(!dialog_open(root));
-                assert!(root.plugins.all.is_none());
-                assert!(root.plugins.pending.is_empty());
-                assert!(!root.plugins.updating_all());
+                assert!(!dialog_open(root, cx));
+                assert!(root.plugins_page(cx).all.is_none());
+                assert!(root.plugins_page(cx).pending.is_empty());
+                assert!(!root.plugins_page(cx).updating_all());
                 // Nothing to confirm once it is closed.
                 root.confirm_plugin_dialog(cx);
-                assert!(root.plugins.all.is_none());
-                assert!(root.plugins.pending.is_empty());
+                assert!(root.plugins_page(cx).all.is_none());
+                assert!(root.plugins_page(cx).pending.is_empty());
 
                 root.update_plugin("b", cx);
                 let sent = next();
                 assert_eq!(sent["plugin"], "b", "nothing was sent before: {sent}");
                 assert_eq!(
                     sent["requestId"].as_str(),
-                    Some(root.plugins.pending["b"].request_id.as_str())
+                    Some(root.plugins_page(cx).pending["b"].request_id.as_str())
                 );
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()
@@ -1692,11 +1745,14 @@ mod tests {
                 answer(root, &update, true, cx);
             }
             assert!(
-                root.plugins.all.as_ref().unwrap().failures.is_empty(),
+                root.plugins_page(cx).all.as_ref().unwrap().failures.is_empty(),
                 "a is not failed"
             );
-            assert!(root.plugins.updating_all(), "a is still to be updated");
-            assert!(update_all_label(&root.plugins, 1).1, "and it is said to be updating");
+            assert!(root.plugins_page(cx).updating_all(), "a is still to be updated");
+            assert!(
+                update_all_label(root.plugins_page(cx), 1).1,
+                "and it is said to be updating"
+            );
 
             answer(root, &enable, true, cx);
             let update = sent().expect("a is updated after it");
@@ -1705,8 +1761,8 @@ mod tests {
                 (&json!("plugin.update"), &json!("a"))
             );
             answer(root, &update, true, cx);
-            assert!(!root.plugins.updating_all());
-            assert!(root.plugins.all.as_ref().unwrap().failures.is_empty());
+            assert!(!root.plugins_page(cx).updating_all());
+            assert!(root.plugins_page(cx).all.as_ref().unwrap().failures.is_empty());
         });
     }
 
@@ -1723,14 +1779,14 @@ mod tests {
                 let update = sent().expect("updated by 「すべて更新」");
                 assert_eq!(update["plugin"], plugin);
                 answer(root, &update, true, cx);
-                assert!(root.plugins.grid.done.is_empty(), "{plugin}");
+                assert!(root.plugins_page(cx).grid.done.is_empty(), "{plugin}");
             }
-            assert!(!root.plugins.updating_all());
+            assert!(!root.plugins_page(cx).updating_all());
 
             root.update_plugin("c", cx);
             let update = sent().expect("updated by itself");
             answer(root, &update, true, cx);
-            let done: Vec<(&str, bool)> = (root.plugins.grid.done.iter())
+            let done: Vec<(&str, bool)> = (root.plugins_page(cx).grid.done.iter())
                 .map(|(id, (installed, _))| (id.as_str(), *installed))
                 .collect();
             assert_eq!(done, [("c", false)]);
@@ -1748,13 +1804,13 @@ mod tests {
             root.set_plugin_enabled("a", false, cx);
             sent().expect("a waits for this");
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
-            assert!(root.plugins.updating_all(), "a waits its turn");
-            assert_eq!(root.plugins.pending.len(), 1);
+            assert!(root.plugins_page(cx).updating_all(), "a waits its turn");
+            assert_eq!(root.plugins_page(cx).pending.len(), 1);
 
-            root.plugins.connection_lost();
-            assert!(root.plugins.pending.is_empty());
-            assert!(!root.plugins.updating_all());
-            assert_eq!(root.plugins.errors["a"], RESULT_LOST);
+            root.change_plugins(cx, |page| page.connection_lost());
+            assert!(root.plugins_page(cx).pending.is_empty());
+            assert!(!root.plugins_page(cx).updating_all());
+            assert_eq!(root.plugins_page(cx).errors["a"], &*result_lost());
 
             let sent = connect_to(root, vec!["plugin.enable", "plugin.update"], cx);
             root.start_plugin_update_all(targets[..1].to_vec(), cx);
@@ -1769,14 +1825,14 @@ mod tests {
             root.update(cx, |root, cx| {
                 let targets = updatable(root);
                 updating_first(root, targets, "r1", cx);
-                root.plugins.connection_lost();
-                let all = root.plugins.all.as_ref().unwrap();
+                root.change_plugins(cx, |page| page.connection_lost());
+                let all = root.plugins_page(cx).all.as_ref().unwrap();
                 assert_eq!(
                     all.failures["a"],
                     "1.1.0 に更新できませんでした。Gasho サーバーとの接続が切れたので、結果が分かりません。"
                 );
                 assert!(all.is_finished() && all.failures.len() == 1);
-                assert!(root.plugins.errors.is_empty());
+                assert!(root.plugins_page(cx).errors.is_empty());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1790,14 +1846,14 @@ mod tests {
                 let targets = updatable(root);
                 updating_first(root, targets, "r1", cx);
                 root.update_plugin("b", cx);
-                assert!(root.plugins.errors.is_empty() && root.plugins.pending.len() == 1);
+                assert!(root.plugins_page(cx).errors.is_empty() && root.plugins_page(cx).pending.len() == 1);
 
                 root.plugins_result("r1", &result(json!({"ok": false})), cx);
-                assert!(root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
+                assert!(root.plugins_page(cx).all.as_ref().unwrap().failures.contains_key("b"));
                 root.update_plugin("b", cx);
-                assert!(!root.plugins.all.as_ref().unwrap().failures.contains_key("b"));
+                assert!(!root.plugins_page(cx).all.as_ref().unwrap().failures.contains_key("b"));
                 // Its own update says on the card why it could not be sent.
-                assert_eq!(root.plugins.errors["b"], NOT_CONNECTED);
+                assert_eq!(root.plugins_page(cx).errors["b"], &*not_connected());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

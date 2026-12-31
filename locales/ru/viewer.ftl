@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+viewer-open = Открыть в окне просмотра
+viewer-close = Закрыть (Esc)
+viewer-open-elsewhere = Открыть в другом приложении
+viewer-open-elsewhere-tip = Сохранить на этом устройстве только для чтения и открыть в приложении ОС по умолчанию
+viewer-opening = Открытие…
+viewer-opened = Файл передан другому приложению. Если он не откроется, откройте сохранённый файл сами: { $file }
+viewer-not-opened = Не удалось открыть файл в другом приложении: { $error }
+viewer-folder-not-made = Не удалось создать папку для сохранения: { $error }
+viewer-save = Сохранить
+viewer-save-tip = Сохранить на этом устройстве
+viewer-save-tip-busy = Сохраняется другой файл. Когда он сохранится, можно будет сохранить этот.
+viewer-saving = Сохранение…
+viewer-kind = Файл { $extension }
+viewer-kind-unknown = Файл
+viewer-loading = Загрузка…
+viewer-empty = Файл пустой.
+viewer-offline = Рабочий сервер не в сети, поэтому файл нельзя прочитать. Откройте его снова, когда сервер подключится.
+viewer-too-large = Файл больше 50 МБ, поэтому его содержимое не показано. Нажмите «Сохранить», чтобы сохранить его на этом устройстве.
+viewer-text-too-large = Файл слишком большой, поэтому его содержимое не показано. Максимум для текста — 1 МБ.
+viewer-not-shown = Содержимое файлов этого формата нельзя показать.
+viewer-not-shown-large = Содержимое файлов этого формата нельзя показать. (Максимум для текстовых файлов — 1 МБ.)
+viewer-not-text = Содержимое нельзя показать: оно не читается как текст в UTF-8. У файла другая кодировка, или это не текст.
+viewer-reader-stopped = Не удалось открыть файл. Процесс, который читает содержимое, прервался.
+viewer-timed-out = Не удалось открыть файл. За 30 секунд содержимое не прочиталось, поэтому чтение остановлено.
+viewer-given-up = Чтение файла остановлено.
+
+viewer-book-broken = Не удалось открыть файл. Он повреждён, или это не файл EPUB.
+viewer-book-drm = Эта электронная книга не открывается: она защищена DRM — технологией, которая не даёт копировать.
+viewer-book-no-chapter = Не удаётся показать текст: файл этой главы не читается.
+viewer-book-empty-chapter = В этой главе нет текста для показа.
+viewer-book-broken-chapter = Файл этой главы повреждён, поэтому показана только та часть, которую удалось прочитать.
+viewer-book-long-chapter = Эта глава длинная, поэтому показана только первая часть.
+viewer-book-many-pictures = Некоторые изображения не показаны: в этой главе их много или они слишком долго рисуются.
+viewer-book-no-picture = Изображение нельзя показать
+viewer-book-no-picture-named = Изображение нельзя показать: { $name }
+viewer-book-chapter = Глава { $number }
+viewer-book-contents = Содержание
+viewer-book-text = Текст
+viewer-book-previous = Предыдущая глава
+viewer-book-next = Следующая глава
+viewer-book-smaller = Уменьшить текст
+viewer-book-larger = Увеличить текст
+
+viewer-json-search = Поиск по именам и значениям
+viewer-json-not-found = Не найдено
+viewer-json-previous = Назад
+viewer-json-next = Далее
+viewer-json-copy-path = Копировать путь
+viewer-json-copy-value = Копировать значение
+viewer-json-copied = Скопировано
+viewer-json-line-broken = Не удаётся прочитать как JSON
+viewer-json-broken = Ошибка синтаксиса JSON в строке { $line }. Файл показан как текст.
+viewer-json-broken-large = Ошибка синтаксиса JSON в строке { $line }. Как текст можно показать только файлы до 1 МБ.
+viewer-json-too-many = В файле больше 600 000 элементов, поэтому его содержимое не показывается.
+viewer-json-too-large = Файл слишком большой, поэтому его содержимое не показывается. JSON может быть не больше 10 МБ.
+viewer-frames-play = Воспроизвести
+viewer-frames-stop = Остановить
+viewer-frame-previous = Предыдущий кадр
+viewer-frame-next = Следующий кадр
+
+viewer-play = Воспроизвести
+viewer-pause = Приостановить
+viewer-sound-not-played = Не удаётся воспроизвести звук. { $why }
+viewer-sound-broken = Этот звук нельзя воспроизвести. Файл повреждён, или его формат не поддерживается.
+viewer-sound-timed-out = За 30 секунд звук не прочитался, поэтому чтение остановлено.
+viewer-sound-reader-stopped = Процесс, который читает звук, прервался.
+viewer-sound-no-device = Устройство вывода звука не найдено.
+viewer-sound-device-busy = Устройство вывода звука занято другим приложением.
+viewer-sound-device-failed = Не удалось использовать устройство вывода звука ({ $error }).
+viewer-sound-no-library = На этом устройстве нет библиотеки для воспроизведения звука (libasound.so.2).
+viewer-archive-facts = Файлов: { $count } · после распаковки { $size }
+viewer-archive-cut = Файлов слишком много, поэтому показаны только строки 1–{ $count }.
+viewer-archive-empty = В этом архиве нет файлов.
+viewer-archive-password = Не открывается: файл защищён паролем.
+viewer-archive-unsupported = Не открывается: файл сжат неподдерживаемым способом.
+viewer-archive-too-much-memory = Не открывается: понадобилось бы слишком много памяти.
+viewer-archive-split = Не открывается: это только часть разделённого архива.
+viewer-archive-broken = Не удалось открыть файл. Он не читается как архив и, возможно, повреждён.
+viewer-archive-broken-file = Не удалось извлечь файл из архива. Возможно, он повреждён.
+viewer-archive-no-file = Не открывается: это ссылка или другой объект без собственного содержимого.
+viewer-mail-facts = Вложений: { $count }
+viewer-mail-no-subject = (Без темы)
+viewer-mail-from = От
+viewer-mail-to = Кому
+viewer-mail-cc = Cc
+viewer-mail-date = Дата
+viewer-mail-unnamed = Вложение { $number }{ $extension }
+viewer-mail-no-body = В этом письме нет текста.
+viewer-mail-only-rtf = Текст письма нельзя показать: его формат (RTF) не поддерживается.
+viewer-mail-sealed = Текст письма нельзя показать: он зашифрован или подписан цифровой подписью (S/MIME или PGP).
+viewer-mail-cut = Текст длинный, поэтому показан только первый 1 МБ.
+viewer-mail-broken = Не удалось открыть файл. Он не читается как письмо и, возможно, повреждён.
+viewer-mail-broken-file = Не удалось извлечь файл из письма. Возможно, он повреждён.
+viewer-mail-no-contents = Содержимого этого файла нет в письме.
+viewer-mail-embedded = Нельзя извлечь: это рисунок или таблица, встроенные в текст.
+viewer-image-broken = Не удалось показать изображение. Возможно, оно повреждено.
+viewer-image-too-large = Изображение слишком большое, поэтому оно не показано.
+viewer-inner-save-timed-out = Сохранение не завершилось за 10 минут, поэтому остановлено.
+viewer-inner-save-stopped = Процесс, который извлекает файл, прервался.
+viewer-pdf-broken = Не удалось открыть файл. Он не читается как PDF и, возможно, повреждён.
+viewer-pdf-locked = Не открывается: файл защищён паролем.
+viewer-pdf-unknown-lock = Этот PDF не открывается: его способ шифрования не поддерживается.
+viewer-page-not-shown = Эту страницу нельзя показать. { $why }
+viewer-page-not-shown-zoomed = Эту страницу нельзя показать в этом масштабе. { $why }
+viewer-page-timed-out = Страница не нарисовалась за 30 секунд, поэтому рисование остановлено.
+viewer-page-stopped = Процесс, который рисует страницу, прервался.
+viewer-page-drawing = Страница рисуется…
+viewer-page-not-shown-short = Не нарисовать
+viewer-page-drawing-short = Рисуется…
+viewer-word-broken = Не удалось открыть файл. Он не читается как файл Word и, возможно, повреждён или имеет другой формат.
+viewer-word-no-text = Не удалось открыть файл. Из него не удаётся прочитать текст. Возможно, он повреждён или содержит только изображения.
+viewer-word-95 = Не удалось открыть файл. Текст файлов, созданных в Word 95 на японском и некоторых других языках, прочитать нельзя.
+viewer-word-doc-note = Файл в старом формате Word, поэтому показаны только текст и таблицы. Оригинал выглядит иначе.
+viewer-zoom = Масштаб
+viewer-zoom-in = Увеличить
+viewer-zoom-out = Уменьшить
+viewer-zoom-width = По ширине
+viewer-zoom-width-tip = Подогнать ширину страниц под рамку
+viewer-excel-locked = Не открывается: файл защищён, например паролем.
+viewer-excel-broken = Не удалось открыть файл. Он повреждён, или это не файл Excel.
+viewer-excel-too-wide = Нельзя показать: ячейки занимают слишком большой диапазон. Нажмите «Открыть в другом приложении», чтобы открыть файл в Excel или похожем приложении.
+viewer-sheet-empty = На этом листе нет ячеек для показа.
+viewer-sheet-not-read = Не удалось прочитать этот лист. Нажмите «Открыть в другом приложении», чтобы посмотреть его.
+viewer-sheet-timed-out = За 30 секунд этот лист не прочитался, поэтому чтение остановлено. Нажмите «Открыть в другом приложении», чтобы посмотреть его.
+viewer-table-cut = Таблица большая, поэтому показаны только строки 1–{ $count }.
+viewer-table-cut-in-row = Таблица большая, поэтому показаны только строки 1–{ $count }, последняя — частично.
+viewer-table-cell = Строка { $row } · { $column }
+
+viewer-database-not-sqlite = Не удалось открыть файл. Он зашифрован или не является базой данных SQLite.
+viewer-database-broken = Не удалось открыть файл. Он повреждён, поэтому его нельзя прочитать.
+viewer-database-no-tables = В этой базе данных нет таблиц.
+viewer-database-table-unread = Не удалось прочитать строки этой таблицы.
+viewer-database-wal = Эта база данных в режиме WAL. Только что записанные строки могут пока не отображаться.
+viewer-database-rows = { $count ->
+    [one] { $count } строка
+    [few] { $count } строки
+    [many] { $count } строк
+   *[other] { $count } строки
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ строка
+    [few] { $count }+ строки
+    [many] { $count }+ строк
+   *[other] { $count }+ строки
+}
+viewer-database-rows-cut = Некоторые строки не показаны, так как содержат большие значения.
+viewer-database-rows-unread = Некоторые строки не удалось прочитать.
+viewer-database-cell-unread = Не читается
+viewer-database-cell-text = Текст, { $size }
+viewer-database-cell-binary = Двоичные данные, { $size }

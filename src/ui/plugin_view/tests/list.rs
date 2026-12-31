@@ -258,9 +258,9 @@ fn a_category_folded_stays_so(app: &mut TestAppContext) {
     let lists = sidebar(&root, cx).plugin_lists;
     assert_eq!(lists.lists["rewind"].folded, ["a"]);
     // As the app starts again: what the file has is what the sidebar has.
-    root.update(cx, |root, _| {
-        root.sidebar.plugin_lists = Default::default();
-        root.sidebar.plugin_lists = lists;
+    root.update(cx, |root, cx| {
+        root.sidebar_view.as_mut(cx).plugin_lists = Default::default();
+        root.sidebar_view.as_mut(cx).plugin_lists = lists;
     });
     assert!(row(&root, "s2", cx).is_none() && row(&root, "s3", cx).is_some());
 }
@@ -281,8 +281,9 @@ fn a_row_dropped_under_another_heading_goes_where_the_part_puts_it(app: &mut Tes
         cx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
         cx.run_until_parked();
     };
-    let shown =
-        |cx: &mut VisualTestContext| root.read_with(cx, |root, _| plugin_list_ids(root, &SortList::Moving).unwrap());
+    let shown = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| plugin_list_ids(root, &SortList::Moving, cx).unwrap())
+    };
     let of = |ids: &[&str]| -> Vec<String> {
         (ids.iter())
             .map(|id| match id.strip_prefix('#') {
@@ -329,8 +330,8 @@ fn a_row_dropped_under_another_heading_goes_where_the_part_puts_it(app: &mut Tes
     assert!(
         shown(cx).iter().position(|id| *id == key("m1", "s2")) < shown(cx).iter().position(|id| *id == of(&["#b"])[0])
     );
-    root.read_with(cx, |root, _| {
-        let (why, _) = root.sidebar.move_error.as_ref().unwrap();
+    root.read_with(cx, |root, cx| {
+        let (why, _) = root.sidebar_view.read(cx).move_error.as_ref().unwrap();
         assert_eq!(why.as_ref(), "「名前 s2」を移せませんでした（動かせません）。");
     });
 }
@@ -426,15 +427,15 @@ fn a_group_in_a_view_says_the_same_and_starts_nothing() {
 fn the_order_put_by_hand_stays_until_it_is_let_go(app: &mut TestAppContext) {
     let (root, cx, _) = listing(app, &[("a", &["s3", "s2", "s1"])]);
     let shown = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            plugin_list_ids(root, &SortList::Rows("a".into())).unwrap()
+        root.read_with(cx, |root, cx| {
+            plugin_list_ids(root, &SortList::Rows("a".into()), cx).unwrap()
         })
     };
     let of = |ids: [&str; 3]| ids.map(|id| key("m1", id));
     assert_eq!(shown(cx), of(["s3", "s2", "s1"]));
     assert!(drawn_at(&root, "order-reset".into(), cx).is_none());
     root.update(cx, |root, cx| {
-        root.sidebar.focused = Some((SortList::Rows("a".into()), key("m1", "s1")));
+        root.sidebar_view.as_mut(cx).focused = Some((SortList::Rows("a".into()), key("m1", "s1")));
         assert!(root.step_sorted(-1, cx));
     });
     assert_eq!(shown(cx), of(["s3", "s1", "s2"]));
@@ -511,9 +512,9 @@ fn the_worktrees_do_not_show_before_the_list_shown_last(app: &mut TestAppContext
         plugin: "rewind".into(),
         hide_tabs: true,
     };
-    root.update(cx, |root, _| {
-        root.sidebar.plugin_lists.shown = Some(last.clone());
-        root.keep_sidebar();
+    root.update(cx, |root, cx| {
+        root.sidebar_view.as_mut(cx).plugin_lists.shown = Some(last.clone());
+        root.keep_sidebar(cx);
     });
     // The part starts, and then runs.
     let mut starting = rewind();
@@ -574,8 +575,8 @@ fn gives_way(root: &Entity<Root>, written: &Written, why: &str, cx: &mut VisualT
 fn a_hub_part_that_failed_gives_way_to_the_worktrees() {
     let (written, mut app) = written();
     let (root, cx, sent) = waiting(&mut app);
-    root.update(cx, |root, _| {
-        root.sidebar.plugin_lists.shown = Some(ShownList {
+    root.update(cx, |root, cx| {
+        root.sidebar_view.as_mut(cx).plugin_lists.shown = Some(ShownList {
             plugin: "rewind".into(),
             hide_tabs: true,
         });
@@ -603,9 +604,9 @@ fn a_hub_part_that_does_not_start_gives_way_to_the_worktrees() {
         plugin: "rewind".into(),
         hide_tabs: true,
     };
-    root.update(cx, |root, _| {
-        root.sidebar.plugin_lists.shown = Some(last.clone());
-        root.keep_sidebar();
+    root.update(cx, |root, cx| {
+        root.sidebar_view.as_mut(cx).plugin_lists.shown = Some(last.clone());
+        root.keep_sidebar(cx);
     });
     has_sessions(&root, "idle", cx);
     let mut stopped = rewind();

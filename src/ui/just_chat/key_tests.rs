@@ -53,7 +53,7 @@ fn window<'a>(
             }))
             .unwrap()
         });
-        live.chat = ChatPage {
+        root.just_chat.as_mut(cx).page = ChatPage {
             snapshot: true,
             requested: HashSet::from(["m1".to_owned()]),
             lists: HashMap::from([("m1".to_owned(), Ok(chats.collect()))]),
@@ -74,13 +74,13 @@ fn key(id: &str) -> Key {
 }
 
 fn selected(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Key> {
-    root.update(cx, |root, _| root.chat_live().unwrap().chat.selected().cloned())
+    root.update(cx, |root, cx| root.chat_page_kept(cx).selected().cloned())
 }
 
 /// Whether the chat open is being renamed, and whether it is asked to be removed.
 fn asked(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
-    root.update(cx, |root, _| {
-        let chat = &root.chat_live().unwrap().chat;
+    root.update(cx, |root, cx| {
+        let chat = root.chat_page_kept(cx);
         (chat.editing, chat.confirm_remove)
     })
 }
@@ -140,8 +140,8 @@ fn enter_opens_the_chat_tab_comes_to(app: &mut TestAppContext) {
 
     tab_to(&root, cx, "chat:chat-new");
     press_and_let_go(&root, cx, "enter");
-    root.update(cx, |root, _| {
-        assert!(root.chat_live().unwrap().chat.page == Page::New);
+    root.update(cx, |root, cx| {
+        assert!(root.chat_page_kept(cx).page == Page::New);
     });
 }
 
@@ -178,7 +178,7 @@ fn a_chat_is_renamed_by_the_keys(app: &mut TestAppContext) {
     press_and_let_go(&root, cx, "enter");
     settle(&root, cx);
     assert_eq!(asked(&root, cx), (true, false));
-    assert_eq!(at(&root, cx), format!("input {RENAME}"), "its field has the keys");
+    assert_eq!(at(&root, cx), "a chat's name", "its field has the keys");
     tab(&root, cx, false);
     assert_eq!(at(&root, cx), "chat:chat-save-name");
     tab(&root, cx, false);
@@ -191,7 +191,10 @@ fn a_chat_is_renamed_by_the_keys(app: &mut TestAppContext) {
     tab_to(&root, cx, "chat:chat-rename");
     press_and_let_go(&root, cx, "enter");
     settle(&root, cx);
-    root.update(cx, |root, cx| root.set_value(RENAME, "名前", cx));
+    root.update(cx, |root, cx| {
+        let name = root.just_chat.read(cx).name.clone();
+        name.update(cx, |input, cx| input.set_text("名前", cx));
+    });
     tab_to(&root, cx, "chat:chat-save-name");
     press_and_let_go(&root, cx, "enter");
     let sent = next();
@@ -209,7 +212,7 @@ fn the_new_name_of_a_chat_takes_no_keys_under_the_viewer(app: &mut TestAppContex
     tab_to(&root, cx, "chat:chat-rename");
     press_and_let_go(&root, cx, "enter");
     settle(&root, cx);
-    assert_eq!(at(&root, cx), format!("input {RENAME}"));
+    assert_eq!(at(&root, cx), "a chat's name");
     cx.simulate_click(point(px(900.), px(450.)), Modifiers::none());
     root.update(cx, |root, cx| {
         // Too large to be read, which no gasho-hub is asked for.
@@ -259,12 +262,13 @@ fn tab_comes_to_what_starts_or_opens_a_chat_again(app: &mut TestAppContext) {
     let (root, cx, next) = window(app, &["c1", "c2"], Page::Chat(key("c2")));
     tab_to(&root, cx, "chat:chat-launch");
     root.update(cx, |root, cx| {
-        let live = root.chat_live().unwrap();
-        live.chat.opened(&key("c2")).conversation.phase = Phase::OpenFailed("見つかりません。".into());
-        let Ok(chats) = live.chat.lists.get_mut("m1").unwrap() else {
-            unreachable!("the chats are read")
-        };
-        chats[1].session_id = Some("gone".into());
+        root.change_chat(cx, |_, page| {
+            page.opened(&key("c2")).conversation.phase = Phase::OpenFailed(Some("見つかりません。".into()));
+            let Ok(chats) = page.lists.get_mut("m1").unwrap() else {
+                unreachable!("the chats are read")
+            };
+            chats[1].session_id = Some("gone".into());
+        });
         cx.notify();
     });
     settle(&root, cx);

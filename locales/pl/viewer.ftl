@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+viewer-open = Otwórz w przeglądarce plików
+viewer-close = Zamknij (Esc)
+viewer-open-elsewhere = Otwórz w innej aplikacji
+viewer-open-elsewhere-tip = Zapisz na tym urządzeniu tylko do odczytu i otwórz w domyślnej aplikacji systemu
+viewer-opening = Otwieranie…
+viewer-opened = Plik przekazano innej aplikacji. Jeśli się nie otworzy, otwórz zapisany plik samodzielnie: { $file }
+viewer-not-opened = Nie udało się otworzyć pliku w innej aplikacji: { $error }
+viewer-folder-not-made = Nie udało się utworzyć folderu do zapisu: { $error }
+viewer-save = Zapisz
+viewer-save-tip = Zapisz na tym urządzeniu
+viewer-save-tip-busy = Trwa zapisywanie innego pliku. Ten będzie można zapisać po zakończeniu.
+viewer-saving = Zapisywanie…
+viewer-kind = Plik { $extension }
+viewer-kind-unknown = Plik
+viewer-loading = Wczytywanie…
+viewer-empty = Ten plik jest pusty.
+viewer-offline = Serwer roboczy jest offline, więc nie można odczytać pliku. Otwórz go ponownie, gdy serwer się połączy.
+viewer-too-large = Ten plik ma ponad 50 MB, więc jego zawartość nie jest wyświetlana. Naciśnij „Zapisz”, aby zapisać go na tym urządzeniu.
+viewer-text-too-large = Ten plik jest za duży, więc jego zawartość nie jest wyświetlana. Tekst może mieć do 1 MB.
+viewer-not-shown = Nie można wyświetlić zawartości plików w tym formacie.
+viewer-not-shown-large = Nie można wyświetlić zawartości plików w tym formacie. (Pliki tekstowe mogą mieć do 1 MB.)
+viewer-not-text = Nie można wyświetlić zawartości, bo nie da się jej odczytać jako tekstu UTF-8. Plik ma inne kodowanie albo nie jest tekstem.
+viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zawartość zatrzymał się w trakcie.
+viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
+viewer-given-up = Odczyt pliku przerwano.
+
+viewer-book-broken = Nie udało się otworzyć pliku. Jest uszkodzony albo nie jest plikiem EPUB.
+viewer-book-drm = Nie można otworzyć tego e-booka, bo jest chroniony przez DRM, który uniemożliwia kopiowanie.
+viewer-book-no-chapter = Nie można wyświetlić tekstu, bo pliku tego rozdziału nie da się odczytać.
+viewer-book-empty-chapter = W tym rozdziale nie ma tekstu do wyświetlenia.
+viewer-book-broken-chapter = Plik tego rozdziału jest uszkodzony, więc widać tylko część, którą udało się odczytać.
+viewer-book-long-chapter = Ten rozdział jest długi, więc widać tylko jego pierwszą część.
+viewer-book-many-pictures = Niektórych obrazów nie widać, bo w tym rozdziale jest ich dużo lub ich rysowanie trwa zbyt długo.
+viewer-book-no-picture = Nie można wyświetlić obrazu
+viewer-book-no-picture-named = Nie można wyświetlić obrazu: { $name }
+viewer-book-chapter = Rozdział { $number }
+viewer-book-contents = Spis treści
+viewer-book-text = Tekst
+viewer-book-previous = Poprzedni rozdział
+viewer-book-next = Następny rozdział
+viewer-book-smaller = Zmniejsz tekst
+viewer-book-larger = Powiększ tekst
+
+viewer-json-search = Szukaj w nazwach i wartościach
+viewer-json-not-found = Nie znaleziono
+viewer-json-previous = Poprzedni
+viewer-json-next = Następny
+viewer-json-copy-path = Kopiuj ścieżkę
+viewer-json-copy-value = Kopiuj wartość
+viewer-json-copied = Skopiowano
+viewer-json-line-broken = Nie można odczytać jako JSON
+viewer-json-broken = Błędna składnia JSON w wierszu { $line }. Plik jest wyświetlany jako tekst.
+viewer-json-broken-large = Błędna składnia JSON w wierszu { $line }. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-json-too-many = Plik ma ponad 600 000 elementów, więc jego zawartość nie jest wyświetlana.
+viewer-json-too-large = Plik jest zbyt duży, więc jego zawartość nie jest wyświetlana. JSON może mieć do 10 MB.
+viewer-frames-play = Odtwórz
+viewer-frames-stop = Zatrzymaj
+viewer-frame-previous = Poprzednia klatka
+viewer-frame-next = Następna klatka
+
+viewer-play = Odtwórz
+viewer-pause = Wstrzymaj
+viewer-sound-not-played = Nie można odtworzyć dźwięku. { $why }
+viewer-sound-broken = Nie można odtworzyć tego dźwięku. Plik jest uszkodzony lub jego format nie jest obsługiwany.
+viewer-sound-timed-out = Dźwięku nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
+viewer-sound-reader-stopped = Proces odczytujący dźwięk zatrzymał się w trakcie.
+viewer-sound-no-device = Nie znaleziono urządzenia wyjściowego audio.
+viewer-sound-device-busy = Inna aplikacja używa urządzenia wyjściowego audio.
+viewer-sound-device-failed = Nie udało się użyć urządzenia wyjściowego audio ({ $error }).
+viewer-sound-no-library = Na tym urządzeniu brakuje biblioteki do odtwarzania dźwięku (libasound.so.2).
+viewer-archive-facts = Pliki: { $count } · po rozpakowaniu { $size }
+viewer-archive-cut = Plików jest zbyt dużo, więc widać tylko wiersze 1–{ $count }.
+viewer-archive-empty = W tym archiwum nie ma plików.
+viewer-archive-password = Nie można otworzyć, bo plik jest chroniony hasłem.
+viewer-archive-unsupported = Nie można otworzyć, bo plik skompresowano nieobsługiwaną metodą.
+viewer-archive-too-much-memory = Nie można otworzyć, bo wymagałoby to zbyt dużo pamięci.
+viewer-archive-split = Nie można otworzyć, bo to tylko część podzielonego archiwum.
+viewer-archive-broken = Nie udało się otworzyć pliku. Nie da się go odczytać jako archiwum i może być uszkodzony.
+viewer-archive-broken-file = Nie udało się wypakować pliku z archiwum. Może być uszkodzony.
+viewer-archive-no-file = Nie można otworzyć, bo to link lub inny element bez własnej zawartości.
+viewer-mail-facts = Załączniki: { $count }
+viewer-mail-no-subject = (Bez tematu)
+viewer-mail-from = Od
+viewer-mail-to = Do
+viewer-mail-cc = Cc
+viewer-mail-date = Data
+viewer-mail-unnamed = Załącznik { $number }{ $extension }
+viewer-mail-no-body = W tej wiadomości e-mail nie ma tekstu.
+viewer-mail-only-rtf = Nie można wyświetlić tekstu, bo jest w nieobsługiwanym formacie (RTF).
+viewer-mail-sealed = Nie można wyświetlić tekstu, bo jest zaszyfrowany lub podpisany cyfrowo (S/MIME lub PGP).
+viewer-mail-cut = Tekst jest długi, więc widać tylko pierwszy 1 MB.
+viewer-mail-broken = Nie udało się otworzyć pliku. Nie da się go odczytać jako e-maila i może być uszkodzony.
+viewer-mail-broken-file = Nie udało się wyodrębnić pliku z e-maila. Może być uszkodzony.
+viewer-mail-no-contents = W e-mailu nie ma zawartości tego pliku.
+viewer-mail-embedded = Nie można wyodrębnić, bo to rysunek lub tabela osadzona w tekście.
+viewer-image-broken = Nie udało się wyświetlić obrazu. Może być uszkodzony.
+viewer-image-too-large = Obraz jest zbyt duży, więc nie jest wyświetlany.
+viewer-inner-save-timed-out = Zapisywanie nie skończyło się w ciągu 10 minut, więc je przerwano.
+viewer-inner-save-stopped = Proces wypakowujący plik zatrzymał się w trakcie.
+viewer-pdf-broken = Nie udało się otworzyć pliku. Nie da się go odczytać jako PDF i może być uszkodzony.
+viewer-pdf-locked = Nie można otworzyć, bo plik jest chroniony hasłem.
+viewer-pdf-unknown-lock = Nie można otworzyć tego pliku PDF, bo jego sposób szyfrowania nie jest obsługiwany.
+viewer-page-not-shown = Nie można wyświetlić tej strony. { $why }
+viewer-page-not-shown-zoomed = Nie można wyświetlić tej strony przy tym powiększeniu. { $why }
+viewer-page-timed-out = Strony nie narysowano w ciągu 30 sekund, więc rysowanie przerwano.
+viewer-page-stopped = Proces rysujący stronę zatrzymał się w trakcie.
+viewer-page-drawing = Rysowanie strony…
+viewer-page-not-shown-short = Nie można narysować
+viewer-page-drawing-short = Rysowanie…
+viewer-word-broken = Nie udało się otworzyć pliku. Nie da się go odczytać jako pliku Worda i może być uszkodzony lub w innym formacie.
+viewer-word-no-text = Nie udało się otworzyć pliku. Nie da się odczytać z niego tekstu. Może być uszkodzony lub zawierać tylko obrazy.
+viewer-word-95 = Nie udało się otworzyć pliku. Nie da się odczytać tekstu z plików utworzonych w Wordzie 95 po japońsku i w niektórych innych językach.
+viewer-word-doc-note = Plik ma stary format Worda, więc widać tylko tekst i tabele. Oryginał wygląda inaczej.
+viewer-zoom = Powiększenie
+viewer-zoom-in = Powiększ
+viewer-zoom-out = Pomniejsz
+viewer-zoom-width = Dopasuj do szerokości
+viewer-zoom-width-tip = Dopasuj szerokość stron do ramki
+viewer-excel-locked = Nie można otworzyć, bo plik jest chroniony, na przykład hasłem.
+viewer-excel-broken = Nie udało się otworzyć pliku. Jest uszkodzony albo nie jest plikiem Excela.
+viewer-excel-too-wide = Nie można wyświetlić, bo komórki zajmują zbyt duży zakres. Naciśnij „Otwórz w innej aplikacji”, aby otworzyć plik w Excelu lub podobnej aplikacji.
+viewer-sheet-empty = W tym arkuszu nie ma komórek do wyświetlenia.
+viewer-sheet-not-read = Nie udało się odczytać tego arkusza. Naciśnij „Otwórz w innej aplikacji”, aby go zobaczyć.
+viewer-sheet-timed-out = Tego arkusza nie odczytano w ciągu 30 sekund, więc odczyt przerwano. Naciśnij „Otwórz w innej aplikacji”, aby go zobaczyć.
+viewer-table-cut = Tabela jest duża, więc widać tylko wiersze 1–{ $count }.
+viewer-table-cut-in-row = Tabela jest duża, więc widać tylko wiersze 1–{ $count }, ostatni częściowo.
+viewer-table-cell = Wiersz { $row } · { $column }
+
+viewer-database-not-sqlite = Nie udało się otworzyć pliku. Jest zaszyfrowany albo nie jest bazą danych SQLite.
+viewer-database-broken = Nie udało się otworzyć pliku. Jest uszkodzony, więc nie można go odczytać.
+viewer-database-no-tables = Ta baza danych nie ma tabel.
+viewer-database-table-unread = Nie udało się odczytać wierszy tej tabeli.
+viewer-database-wal = Ta baza danych jest w trybie WAL. Dopiero co zapisane wiersze mogą jeszcze nie być widoczne.
+viewer-database-rows = { $count ->
+    [one] { $count } wiersz
+    [few] { $count } wiersze
+    [many] { $count } wierszy
+   *[other] { $count } wiersza
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ wiersz
+    [few] { $count }+ wiersze
+    [many] { $count }+ wierszy
+   *[other] { $count }+ wiersza
+}
+viewer-database-rows-cut = Niektóre wiersze nie są wyświetlane, bo zawierają duże wartości.
+viewer-database-rows-unread = Niektórych wierszy nie udało się odczytać.
+viewer-database-cell-unread = Nie można odczytać
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Dane binarne, { $size }

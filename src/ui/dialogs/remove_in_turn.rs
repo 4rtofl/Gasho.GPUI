@@ -11,11 +11,12 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
-use gasho_gpui::state::{CommandResult, NOT_CONNECTED, WorktreeChanges};
+use gasho_gpui::i18n;
+use gasho_gpui::state::{CommandResult, WorktreeChanges, not_connected};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
-use super::{Dialog, LOST, LaunchPlacement, Root, Route, Screen, changes_error, shows_removed_worktree};
+use super::{Dialog, Root, Route, Screen, changes_error, lost, not_removed, shows_removed_worktree};
 
 /// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
 /// the folder (gasho-web's `REMOVE_WAIT_MS`).
@@ -153,7 +154,7 @@ impl RemoveInTurn {
     pub fn not_sent(&mut self, machine: &str, error: String) -> Option<String> {
         let q = self.turns.get_mut(machine)?.waiting.pop_front()?;
         self.forget_idle(machine);
-        self.over(q.press, q.index, Done::Failed(failed_text(&q.what.title, &error)))
+        self.over(q.press, q.index, Done::Failed(not_removed(&q.what.title, &error)))
     }
 
     /// The answer to `request_id`, if it is a removal's.
@@ -177,8 +178,8 @@ impl RemoveInTurn {
         } else if let Some(changes) = result.changes {
             (Done::Changes(what.key, changes), None)
         } else {
-            let error = result.error.as_deref().unwrap_or("削除できませんでした。");
-            (Done::Failed(failed_text(&what.title, error)), None)
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
+            (Done::Failed(not_removed(&what.title, &error)), None)
         };
         let notice = self.over(press, index, done);
         Some(Answer { removed, notice })
@@ -189,11 +190,11 @@ impl RemoveInTurn {
         let notices: Vec<String> = std::mem::take(&mut self.turns)
             .into_values()
             .flat_map(|turn| {
-                let sent = turn.sent.map(|(q, ..)| (q, LOST));
-                let waiting = turn.waiting.into_iter().map(|q| (q, NOT_CONNECTED));
+                let sent = turn.sent.map(|(q, ..)| (q, lost()));
+                let waiting = turn.waiting.into_iter().map(|q| (q, not_connected().into()));
                 sent.into_iter().chain(waiting)
             })
-            .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(failed_text(&q.what.title, error))))
+            .filter_map(|(q, error)| self.over(q.press, q.index, Done::Failed(not_removed(&q.what.title, &error))))
             .collect();
         (!notices.is_empty()).then(|| notices.join(" "))
     }
@@ -244,11 +245,6 @@ impl RemoveInTurn {
     }
 }
 
-/// What the top of the window tells of a worktree that removing in the background did not remove.
-fn failed_text(title: &str, error: &str) -> String {
-    format!("「{title}」：{error}")
-}
-
 impl Root {
     /// Whether the dialogs removing worktrees close once pressed and remove in the background.
     pub(super) fn removes_in_background(&self) -> bool {
@@ -295,7 +291,7 @@ impl Root {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(REMOVE_WAIT).await;
                         let none = CommandResult {
-                            error: Some("応答がありませんでした。".into()),
+                            error: Some(i18n::text("common-no-reply").into()),
                             ..CommandResult::default()
                         };
                         this.update(cx, |this, cx| this.remove_in_turn_result(&request_id, &none, cx))
@@ -331,7 +327,7 @@ impl Root {
             if let Some(warning) = removed.warning {
                 self.notice = Some(warning.into());
             }
-            self.forget_worktree(&removed.key);
+            self.forget_worktree(&removed.key, cx);
             if shows {
                 self.replacing(cx, |this, cx| this.go(Route::Home, cx));
             }
@@ -356,7 +352,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some() {
+        if live.dialog(cx).is_some() || live.launch_open.dialog {
             return;
         }
         let Some(again) = live.remove_in_turn.next_ask() else {
@@ -365,18 +361,16 @@ impl Root {
         match again.left.as_slice() {
             [(key, changes)] => {
                 self.open_worktree_remove(key, cx);
-                if let Some(Dialog::WorktreeRemove(d)) = self.live_mut().and_then(|live| live.dialog.as_mut()) {
+                if let Some(Dialog::WorktreeRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
                     d.delete_branch = again.delete_branch;
-                    d.error = Some(changes_error(changes).into());
+                    d.left = Some(changes_error(changes).into());
                     d.changes = Some(*changes);
                 }
             }
             left => {
                 let keys: Vec<String> = left.iter().map(|(key, _)| key.clone()).collect();
                 self.open_bulk_remove(&keys, cx);
-                if let Some(d) = self.bulk_remove_mut() {
-                    d.ask_again(&again);
-                }
+                self.change_bulk_remove(cx, |d| d.ask_again(&again));
             }
         }
     }
@@ -532,7 +526,7 @@ pub(super) mod tests {
 
         turns.ask(vec![to_remove("m1", "/a"), to_remove("m1", "/b")], true);
         turns.next().unwrap();
-        assert_eq!(turns.not_sent("m1", NOT_CONNECTED.into()), None);
+        assert_eq!(turns.not_sent("m1", not_connected().into()), None);
         assert!(!turns.removing(&worktree::key("m1", "/a")));
         send(&mut turns, "r3");
         assert_eq!(
@@ -569,7 +563,7 @@ pub(super) mod tests {
         use super::CHANGES;
         use gasho_gpui::state::MachineInfo;
         use gasho_gpui::worktree;
-        use gpui::AppContext;
+        use gpui::{App, AppContext};
         use serde_json::{Value, json};
         use std::time::Duration;
 
@@ -660,8 +654,8 @@ pub(super) mod tests {
             );
         }
 
-        fn dialog(root: &mut Root) -> Option<&mut Dialog> {
-            root.live_mut().unwrap().dialog.as_mut()
+        fn dialog<'a>(root: &Root, cx: &'a App) -> Option<&'a Dialog> {
+            root.overlay.read(cx).dialog.as_ref()
         }
 
         // The trial feature worktree-remove-background (4rtofl/Gasho.Epic#804, Gasho Canary's): 「削除する」 closes the
@@ -685,7 +679,7 @@ pub(super) mod tests {
                     root.open_worktree_remove(&first, cx);
                     root.toggle_delete_branch(cx);
                     root.remove_worktree(cx);
-                    assert!(dialog(root).is_none(), "closed at once");
+                    assert!(dialog(root, cx).is_none(), "closed at once");
                     let sent = next_removal(&wire);
                     assert_eq!(sent["type"], "worktree.remove");
                     assert_eq!(sent["path"], "/first");
@@ -693,7 +687,7 @@ pub(super) mod tests {
 
                     let live = root.live_mut().unwrap();
                     assert!(live.remove_in_turn.removing(&first));
-                    assert!(!live.modal_busy());
+                    assert!(!live.modal_busy(cx));
                     assert_eq!(
                         menu_actions(live, &Menu::Worktree(first.clone())),
                         [Some(MenuAction::RenameWorktree(first.clone())), None],
@@ -713,7 +707,7 @@ pub(super) mod tests {
                     );
                     root.open_worktree_remove(&worktree::key("m1", "/second"), cx);
                     assert!(
-                        matches!(dialog(root), Some(Dialog::WorktreeRemove(d)) if d.path == "/second"),
+                        matches!(dialog(root, cx), Some(Dialog::WorktreeRemove(d)) if d.path == "/second"),
                         "another dialog opens meanwhile"
                     );
                     root.close_modal(cx);
@@ -726,12 +720,12 @@ pub(super) mod tests {
                     );
                     assert!(!root.live_mut().unwrap().remove_in_turn.removing(&first));
                     root.ask_worktree_again(cx);
-                    let Some(Dialog::WorktreeRemove(d)) = dialog(root) else {
+                    let Some(Dialog::WorktreeRemove(d)) = dialog(root, cx) else {
                         panic!("asked again");
                     };
                     assert_eq!((d.path.as_str(), d.changes), ("/first", Some(CHANGES)));
                     assert_eq!(
-                        d.error.as_deref(),
+                        d.left.as_deref(),
                         Some("未コミットの変更 2 件があるため、削除していません。削除すると、これらは失われます。")
                     );
                     assert!(!d.delete_branch, "as it was pressed");
@@ -739,7 +733,7 @@ pub(super) mod tests {
 
                     // 「変更を捨てて削除」, in the background too.
                     root.remove_worktree(cx);
-                    assert!(dialog(root).is_none());
+                    assert!(dialog(root, cx).is_none());
                     let again = next_removal(&wire);
                     assert_eq!(again["path"], "/first");
                     assert_eq!(again["force"], true);
@@ -747,7 +741,7 @@ pub(super) mod tests {
                     answer(root, &again, json!({"ok": false, "error": "通信できませんでした"}), cx);
                     assert_eq!(root.notice.as_deref(), Some("「first」：通信できませんでした"));
                     root.ask_worktree_again(cx);
-                    assert!(dialog(root).is_none(), "nothing to ask again");
+                    assert!(dialog(root, cx).is_none(), "nothing to ask again");
 
                     // Removed: its warning is told.
                     root.open_worktree_remove(&first, cx);
@@ -827,14 +821,17 @@ pub(super) mod tests {
                     root.open_worktree_remove(&first, cx);
                     root.remove_worktree(cx);
                     let sent = next_removal(&wire);
-                    let Some(Dialog::WorktreeRemove(d)) = dialog(root) else {
+                    let Some(Dialog::WorktreeRemove(d)) = dialog(root, cx) else {
                         panic!("the dialog stays open");
                     };
-                    assert_eq!(d.busy.as_deref(), sent["requestId"].as_str());
+                    assert_eq!(
+                        d.busy.as_ref().map(|asked| asked.request_id.as_str()),
+                        sent["requestId"].as_str()
+                    );
                     assert!(!root.live_mut().unwrap().remove_in_turn.removing(&first));
 
                     answer(root, &sent, json!({"ok": true}), cx);
-                    assert!(dialog(root).is_none(), "closed once removed");
+                    assert!(dialog(root, cx).is_none(), "closed once removed");
                     let (client, _) = root.live_mut().unwrap().ws.take().unwrap();
                     client.join();
                 });

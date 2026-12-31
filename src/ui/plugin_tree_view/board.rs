@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_drafts::{Columns, column_width};
 use gasho_gpui::plugin_tree::{BoardColumn, NodeId, Part, Tree, drawn};
 use gpui::{
@@ -21,6 +22,7 @@ use gpui::{
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::markdown_view::sideways_only;
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::tooltip;
@@ -109,7 +111,7 @@ pub(in crate::ui) enum Way {
 impl Way {
     /// That of the arrow `key`.
     fn of(key: &str) -> Option<Self> {
-        Some(match key {
+        Some(match reading::along(key) {
             "left" => Self::Left,
             "right" => Self::Right,
             "up" => Self::Up,
@@ -182,7 +184,7 @@ impl Drawing {
                     div()
                         .tw_text_xs()
                         .text_color(MUTED_FG())
-                        .child("矢印キーで動かし、Enter で置きます。Esc で戻します。"),
+                        .child(i18n::text("plugins-view-board-keys")),
                 )
             })
             .into_any_element()
@@ -399,7 +401,7 @@ impl Drawing {
             })
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let m = event.keystroke.modifiers;
-                let towards = match event.keystroke.key.as_str() {
+                let towards = match reading::along(&event.keystroke.key) {
                     "left" => -STEP,
                     "right" => STEP,
                     _ => return,

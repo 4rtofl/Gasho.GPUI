@@ -7,9 +7,10 @@
 //! Ctrl+Tab and Ctrl+Shift+Tab go over the open worktree's tabs, ⌘1–⌘8 to one of them and ⌘9 to the last, ⌘N opens the
 //! launch form and ⌘, the settings (Ctrl on Windows and Linux).
 
-use gpui::{Context, KeyDownEvent, Keystroke, Window};
+use gpui::{Action, Context, Entity, InteractiveElement, KeyBinding, Window};
 
-use super::{LaunchPlacement, Root, Route, Screen, secondary_modifier};
+use super::key_bindings::{KeyBindings, Stage};
+use super::{APPLE, LaunchPlacement, Root, Route, Screen, key_actions};
 
 /// Which of the open worktree's tabs a key goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,76 +49,96 @@ impl TabKey {
 }
 
 /// What a key of the feature does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = gasho, no_json)]
 pub(super) enum Shortcut {
     Tab(TabKey),
     NewSession,
     Settings,
 }
 
-impl Shortcut {
-    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
-        let m = keystroke.modifiers;
-        if keystroke.key == "tab" {
-            // Ctrl on macOS too, as its browsers': ⌘Tab is the system's.
-            return (m.control && !m.alt && !m.platform && !m.function)
-                .then_some(Self::Tab(TabKey::Step { back: m.shift }));
-        }
-        if !secondary_modifier(m) || m.number_of_modifiers() != 1 {
-            return None;
-        }
-        match keystroke.key.as_str() {
-            "n" => Some(Self::NewSession),
-            "," => Some(Self::Settings),
-            "9" => Some(Self::Tab(TabKey::Last)),
-            key => match key.parse::<usize>() {
-                Ok(n @ 1..=8) => Some(Self::Tab(TabKey::At(n - 1))),
-                _ => None,
-            },
-        }
+/// The keys of the feature.
+pub(super) fn key_bindings() -> Vec<KeyBinding> {
+    // Ctrl on macOS too, as its browsers': ⌘Tab is the system's.
+    let step = |key, back| KeyBinding::new(key, Shortcut::Tab(TabKey::Step { back }), Some("Tabs"));
+    let mut bindings = vec![step("ctrl-tab", false), step("ctrl-shift-tab", true)];
+    for (ctrl, cmd, shortcut) in [
+        ("ctrl-1", "cmd-1", Shortcut::Tab(TabKey::At(0))),
+        ("ctrl-2", "cmd-2", Shortcut::Tab(TabKey::At(1))),
+        ("ctrl-3", "cmd-3", Shortcut::Tab(TabKey::At(2))),
+        ("ctrl-4", "cmd-4", Shortcut::Tab(TabKey::At(3))),
+        ("ctrl-5", "cmd-5", Shortcut::Tab(TabKey::At(4))),
+        ("ctrl-6", "cmd-6", Shortcut::Tab(TabKey::At(5))),
+        ("ctrl-7", "cmd-7", Shortcut::Tab(TabKey::At(6))),
+        ("ctrl-8", "cmd-8", Shortcut::Tab(TabKey::At(7))),
+        ("ctrl-9", "cmd-9", Shortcut::Tab(TabKey::Last)),
+        ("ctrl-n", "cmd-n", Shortcut::NewSession),
+        ("ctrl-,", "cmd-,", Shortcut::Settings),
+    ] {
+        bindings.push(KeyBinding::new(ctrl, shortcut, Some("Tabs && !apple")));
+        bindings.push(KeyBinding::new(cmd, shortcut, Some("Tabs && apple")));
     }
+    bindings
+}
+
+/// `shell`, around the whole window, takes the keys of the feature before the field with the focus, whose Ctrl+Tab would
+/// move the focus; but not those without ⌘ in the terminal, which are the shell's.
+pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    let to = root.clone();
+    shell
+        .on_action(window.listener_for(root, Root::take_shortcut))
+        .capture_key_down(move |event, window, cx| {
+            let Some(shortcut) = KeyBindings::of(cx).action(Stage::Tabs, &event.keystroke, APPLE, false) else {
+                return;
+            };
+            if event.keystroke.modifiers.platform || !to.read(cx).terminal_focused(window, cx) {
+                key_actions::dispatch(&to, &*shortcut, window, cx);
+            }
+        })
 }
 
 impl Root {
-    /// The keys of the feature, taken before the field with the focus, whose Ctrl+Tab would move the
-    /// focus: not while what is open over the screen holds the keys, as [`Self::key_down`] leaves them to it, nor those
-    /// without ⌘ in the terminal, which are the shell's.
-    pub(super) fn shortcut_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
-            return;
-        };
-        if !matches!(self.screen, Screen::Connected(_)) {
-            return;
-        }
-        if self.keys_owned()
-            || self.detail_ref().is_some_and(|d| d.viewing())
-            || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)
-            || self.composing_in_focus(window, cx)
-        {
-            return;
-        }
-        match shortcut {
-            Shortcut::Tab(key) => {
-                if !self.open_tab(key, cx) {
-                    return;
+    /// Not while what is open over the screen holds the keys, as the window's other keys leave them to it, nor while the
+    /// IME converts.
+    fn take_shortcut(&mut self, shortcut: &Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = matches!(self.screen, Screen::Connected(_))
+            && !self.keys_owned(cx)
+            && !self.viewing()
+            && !self.composing_in_focus(window, cx)
+            && match *shortcut {
+                Shortcut::Tab(key) => self.open_tab(key, cx),
+                Shortcut::NewSession => {
+                    self.new_session(LaunchPlacement::Modal, cx);
+                    true
                 }
-            }
-            Shortcut::NewSession => self.new_session(LaunchPlacement::Modal, cx),
-            Shortcut::Settings => self.go(Route::Settings, cx),
+                Shortcut::Settings => {
+                    self.go(Route::Settings, cx);
+                    true
+                }
+            };
+        if taken {
+            cx.notify();
+        } else {
+            cx.propagate();
         }
-        cx.notify();
-        cx.stop_propagation();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::Keystroke;
+
     use super::*;
 
     #[test]
     fn the_keys_of_a_browser_go_over_the_tabs_and_open_the_launch_form_and_the_settings() {
         // `Keystroke::parse` takes a `&'static str`, and some of these keys are made with `format!`.
-        let key = |key: &str| Shortcut::of_key(&Keystroke::parse(key.to_owned().leak()).unwrap());
+        let keys = KeyBindings::default();
+        let key = |key: &str| {
+            let keystroke = Keystroke::parse(key.to_owned().leak()).unwrap();
+            let action = keys.action(Stage::Tabs, &keystroke, APPLE, false)?;
+            action.as_any().downcast_ref::<Shortcut>().copied()
+        };
         let held = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         assert_eq!(key("ctrl-tab"), Some(Shortcut::Tab(TabKey::Step { back: false })));
         assert_eq!(key("ctrl-shift-tab"), Some(Shortcut::Tab(TabKey::Step { back: true })));
@@ -225,7 +246,7 @@ mod tests {
         }
 
         fn launching(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-            root.update(cx, |root, _| live(root).launcher_at(LaunchPlacement::Modal).is_some())
+            root.update(cx, |root, cx| live(root).launcher_at(LaunchPlacement::Modal, cx))
         }
 
         #[test]
@@ -261,7 +282,7 @@ mod tests {
             assert_eq!(route(&root, cx), on("s1"));
 
             root.update(cx, |root, cx| {
-                live(root).launcher = None;
+                root.close_launcher(cx);
                 cx.notify();
             });
             in_message_box(&root, cx, "ctrl-,");
@@ -326,14 +347,14 @@ mod tests {
             let (root, cx) = window(&mut app);
             for key in KEYS {
                 in_message_box(&root, cx, "ctrl-k");
-                assert!(root.update(cx, |root, _| root.palette.is_some()));
+                assert!(root.update(cx, |root, cx| root.palette_open(cx)));
                 cx.simulate_keystrokes(key);
                 assert_eq!(route(&root, cx), on("s1"), "{key} over the palette");
                 assert!(!launching(&root, cx), "{key} over the palette");
                 root.update(cx, |root, cx| root.close_palette(cx));
             }
             root.update(cx, |root, cx| {
-                live(root).dialog = Some(Dialog::Repos(Repos::default()));
+                live(root).show_dialog(Dialog::Repos(Repos::default()), cx);
                 cx.notify();
             });
             for key in KEYS {

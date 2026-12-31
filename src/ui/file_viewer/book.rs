@@ -42,7 +42,7 @@ use super::super::{Detail, Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
 use super::formats::{Contents, Format};
 use super::reader;
-use super::text::scroll_by;
+use super::text::scroll_by_keystroke;
 use super::{FileViewer, NOT_SHOWN, Stage, WIDE};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use column::MADE;
@@ -904,7 +904,7 @@ impl Root {
         } else {
             pane.at = chapter;
             pane.picks.clear();
-            let (command, bytes) = (reader::command(pane.format, chapter), pane.bytes.clone());
+            let (command, bytes) = (reader::command(pane.format, chapter)(), pane.bytes.clone());
             let read = move |stop: &AtomicBool| match reader::read(command, bytes, reader::WITHIN, stop) {
                 Ok(Contents::Book(book)) => Ok(book.chapter),
                 Ok(Contents::Refused(why)) => Err(i18n::text(&why).into_owned()),
@@ -979,9 +979,9 @@ impl Root {
             asked.set(true);
             true
         } else if narrow && pane.toc_open {
-            scroll_by(&pane.toc_scroll, keystroke, on_button)
+            scroll_by_keystroke(&pane.toc_scroll, keystroke, on_button)
         } else if let Shown::Read(chapter) = &pane.chapter {
-            let taken = scroll_by(&chapter.scroll, keystroke, on_button);
+            let taken = scroll_by_keystroke(&chapter.scroll, keystroke, on_button);
             if taken {
                 chapter.heights.borrow_mut().go_to_end(keystroke.key == "end");
             }
