@@ -468,10 +468,12 @@ impl Root {
         let at = self.lit_list_row(cx).unwrap_or(0).min(n - 1);
         let within = pickers.models[0].id == BACK;
         let to = match reading::along(key) {
-            "down" => (at + 1) % n,
-            "up" => (at + n - 1) % n,
-            "home" => 0,
-            "end" => n - 1,
+            dir @ ("down" | "up" | "home" | "end") => {
+                match gasho_gpui::selectable_list::step_row(Some(at), n, dir, gasho_gpui::selectable_list::Ends::Wrap) {
+                    Some(to) => to,
+                    None => return false,
+                }
+            }
             "right" if pickers.models[at].id == MORE => {
                 self.pick_in_list(Pick::More(true), window, cx);
                 return true;
@@ -532,10 +534,12 @@ impl Root {
         }
         let active = self.lit_list_row(cx).filter(|&a| a < n);
         let to = match key {
-            "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
-            "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
-            "home" => 0,
-            "end" => n - 1,
+            "down" | "up" | "home" | "end" => {
+                match gasho_gpui::selectable_list::step_row(active, n, key, gasho_gpui::selectable_list::Ends::Stop) {
+                    Some(to) => to,
+                    None => return false,
+                }
+            }
             "enter" | "space" => {
                 match active {
                     Some(a) if a < levels => {
@@ -596,10 +600,12 @@ impl Root {
         }
         let active = self.lit_list_row(cx).filter(|&a| a < n);
         let to = match key {
-            "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
-            "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
-            "home" => 0,
-            "end" => n - 1,
+            "down" | "up" | "home" | "end" => {
+                match gasho_gpui::selectable_list::step_row(active, n, key, gasho_gpui::selectable_list::Ends::Stop) {
+                    Some(to) => to,
+                    None => return false,
+                }
+            }
             "enter" | "space" => {
                 if let Some(&(tool, switch)) = active.and_then(|a| rows.get(a)) {
                     self.toggle_prompt_tool(tool, switch.current, cx);
