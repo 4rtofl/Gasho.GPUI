@@ -560,6 +560,14 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         pushed: Option<Vec<String>>,
     },
+    /// Asks which of the worktrees `paths` (1 to 100 absolute paths) have no folder any more
+    /// ([`MachineInfo::can_check_worktrees`]): answered with [`CommandResult::gone`].
+    #[serde(rename = "worktree.check", rename_all = "camelCase")]
+    WorktreeCheck {
+        request_id: String,
+        machine: String,
+        paths: Vec<String>,
+    },
     /// Ends the Claude Codes started outside Gasho that have these sessions open (`can_end`).
     #[serde(rename = "session.end", rename_all = "camelCase")]
     SessionEnd {
@@ -938,6 +946,9 @@ pub enum HubToClient {
     },
     #[serde(rename = "machine.removed")]
     MachineRemoved { id: String },
+    /// A working server removed a worktree, whoever asked for it. It does not say which: `worktree.check` tells.
+    #[serde(rename = "worktree.removed")]
+    WorktreeRemoved { machine: String },
     /// A working server's memory; absent once it is no longer known.
     #[serde(rename = "machine.memory")]
     MachineMemory {
@@ -1183,6 +1194,9 @@ pub struct MachineInfo {
     pub can_terminal: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
+    /// Whether it answers `worktree.check`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_check_worktrees: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_list_skills: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2854,6 +2868,9 @@ pub struct CommandResult {
     /// `github.refs`: why GitHub could not be read (with `error`, and without `github_refs`).
     #[serde(default)]
     pub github_error: Option<GitHubRefsError>,
+    /// `worktree.check`: those of the paths asked about, as they were sent, whose folder is gone.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub gone: Vec<String>,
 }
 
 /// An issue or a pull request of a GitHub repository, by its number (`github.refs`).

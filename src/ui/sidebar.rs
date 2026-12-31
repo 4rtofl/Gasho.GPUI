@@ -1686,7 +1686,7 @@ pub(super) mod tests {
     use super::super::dialogs::{Asked, Dialog, Menu, OpenMenu, plan_names};
     use super::super::key_actions::StepWorktree;
     use super::super::key_bindings::{KeyBindings, Stage};
-    use super::super::tests::root_for_test;
+    use super::super::tests::{connect_for_test, root_for_test};
     use super::super::{NAMES_SEARCH, Screen, SidePanel};
     use super::*;
     use crate::ui::resize_edge::Pane;
@@ -4154,6 +4154,107 @@ pub(super) mod tests {
                 );
                 assert_eq!(listed(root), ["/loose"]);
                 assert_eq!(saved(&path).kept.worktrees.len(), 1);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1082: what gasho-daemon removed without this app, while it was closed or open, leaves the list and
+    // the settings; a worktree whose folder is there stays.
+    #[test]
+    fn a_worktree_removed_outside_the_app_leaves_the_list_and_the_settings() {
+        let (url, next) = super::super::test_hub::ws_hub(&["worktree.check"]);
+        gpui_platform::headless().run(move |cx| {
+            let mut settings = paired();
+            let kept = ["/there", "/closed", "/open"]
+                .map(|path| serde_json::json!({"machine": "m1", "path": path, "label": path, "git": true}));
+            settings["sidebar"] = serde_json::json!({"kept": {"worktrees": kept}});
+            let root = cx.new(|cx| saving_root(&settings, cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let hears = |root: &mut Root, message: serde_json::Value, cx: &mut Context<Root>| {
+                    root.ws_event(ws::Event::Message(serde_json::from_value(message).unwrap()), cx);
+                };
+                let gone = |asked: &serde_json::Value, path: &str| {
+                    serde_json::json!({
+                        "type": "command.result", "requestId": asked["requestId"], "machine": asked["machine"],
+                        "result": {"ok": true, "gone": [path]}
+                    })
+                };
+                let rows = |root: &Root| -> Vec<String> {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    live.machines.list.worktrees().iter().map(|e| e.path.clone()).collect()
+                };
+                root.restore_sidebar(saved(&path), cx);
+                connect_for_test(root, &url, cx);
+                let snapshot = serde_json::json!({"type": "snapshot", "machines": [
+                    {"id": "m1", "name": "box", "connected": true, "canCheckWorktrees": true, "sessions": []}
+                ]});
+                hears(root, snapshot, cx);
+                for (removed, left) in [("/closed", vec!["/there", "/open"]), ("/open", vec!["/there"])] {
+                    let asked = next();
+                    assert_eq!(asked["machine"], "m1");
+                    assert_eq!(asked["paths"].as_array().unwrap().len(), left.len() + 1);
+                    hears(root, gone(&asked, removed), cx);
+                    assert_eq!(rows(root), left);
+                    let kept = saved(&path).kept.worktrees;
+                    assert_eq!(kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), left);
+                    // The next one is removed while the app is open.
+                    hears(
+                        root,
+                        serde_json::json!({"type": "worktree.removed", "machine": "m1"}),
+                        cx,
+                    );
+                }
+                let asked = next();
+                assert_eq!(asked["paths"], serde_json::json!(["/there"]));
+                // The connection was lost before the answer came.
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                hears(root, gone(&asked, "/there"), cx);
+                assert_eq!(rows(root), ["/there"]);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1082: another window of the same settings may have written since this one did.
+    #[test]
+    fn a_worktree_forgotten_is_alone_taken_off_the_settings_as_they_are_now() {
+        gpui_platform::headless().run(|cx| {
+            let row = |path: &str| serde_json::json!({"machine": "m1", "path": path, "label": path, "git": true});
+            let mut settings = paired();
+            settings["sidebar"] = serde_json::json!({"kept": {"worktrees": [row("/gone"), row("/there")]}});
+            let root = cx.new(|cx| saving_root(&settings, cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.restore_sidebar(saved(&path), cx);
+                settings["sidebar"] = serde_json::json!({
+                    "folded": ["m1:/there"],
+                    "kept": {"worktrees": [row("/another"), row("/gone"), row("/there")]}
+                });
+                std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+                // Kept here alone: writing it failed.
+                let unwritten = serde_json::from_value(row("/unwritten")).unwrap();
+                root.sidebar_view.as_mut(cx).kept.worktrees.insert(0, unwritten);
+
+                root.forget_worktrees(&[worktree::key("m1", "/gone")], cx);
+                let now = saved(&path);
+                assert_eq!(
+                    now.kept.worktrees.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/another", "/there"]
+                );
+                assert_eq!(now.folded, ["m1:/there"]);
+                let kept = &root.sidebar_view.read(cx).kept.worktrees;
+                assert_eq!(
+                    kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/unwritten", "/there"]
+                );
+                root.write_sidebar(cx).unwrap();
+                assert!(saved(&path).kept.worktrees.iter().any(|r| r.path == "/unwritten"));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
