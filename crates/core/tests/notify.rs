@@ -21,8 +21,6 @@ use ashpd::zbus::zvariant::{LE, Value};
 use gasho_gpui_core::i18n::{ENGLISH, JAPANESE, use_language};
 use gasho_gpui_core::notify::{Desktop, Notice, Press};
 
-/// The most threads that wait for a click.
-const CAP: usize = 8;
 /// The most notifications GNOME Shell 48 keeps of an app (`MAX_NOTIFICATIONS_PER_SOURCE` in its js/ui/messageTray.js).
 const GNOME_KEEPS: usize = 10;
 
@@ -283,12 +281,12 @@ fn titles(of: std::ops::Range<usize>) -> Vec<String> {
     of.map(|i| format!("n{i}")).collect()
 }
 
-/// How many connections are open: each notification waited on has its own.
+/// How many connections are open: one, for all the notifications.
 fn connections(service: &Shared) -> usize {
     service.lock().unwrap().connections.len()
 }
 
-/// How many threads wait for a click.
+/// How many threads listen for the clicks.
 fn waiting() -> usize {
     std::fs::read_dir("/proc/self/task")
         .unwrap()
@@ -340,7 +338,7 @@ impl App {
             .recv_timeout(Duration::from_secs(10))
             .expect("told of it")
             .expect("shown");
-        // The thread that waits asks for the signals once it is told: a moment for it to listen.
+        // A moment for what the service tells as it shows it.
         std::thread::sleep(Duration::from_millis(100));
         service.lock().unwrap().shown.last().unwrap().clone()
     }
@@ -367,47 +365,28 @@ impl App {
 }
 
 #[test]
-fn no_more_than_eight_threads_wait_and_those_over_are_shown_all_the_same() {
+fn one_connection_and_one_thread_do_for_all_the_sessions() {
     let (_turn, service) = service();
     let app = App::start();
     let shown: Vec<Shown> = (0..12)
         .map(|i| app.show(&service, &format!("s{i}"), &format!("n{i}")))
         .collect();
+    assert_eq!(on_screen(&service), titles(0..12));
+    assert_eq!((connections(&service), waiting()), (1, 1));
+    assert!(shown.iter().all(Shown::clickable));
 
-    let titles: Vec<&str> = shown.iter().map(|n| n.title.as_str()).collect();
-    assert_eq!(titles, (0..12).map(|i| format!("n{i}")).collect::<Vec<_>>());
-    assert_eq!(service.lock().unwrap().on_screen.len(), 12);
-    until("those over to be let go of", || connections(&service) <= CAP);
-    assert_eq!((connections(&service), waiting()), (CAP, CAP));
-    // Those over do not offer what nobody would hear.
-    let clickable: Vec<bool> = shown.iter().map(|n| n.clickable()).collect();
-    assert_eq!(clickable, (0..12).map(|i| i < CAP).collect::<Vec<_>>());
+    for i in [3, 11] {
+        click(&service, shown[i].id);
+        app.assert_opens(&format!("n{i}"));
+    }
+    close(&service, shown[5].id);
+    app.assert_opens_nothing();
+    // Closed, and gone: the next one is a new one.
+    assert_ne!(app.show(&service, "s5", "next").id, shown[5].id);
 
-    click(&service, shown[3].id);
-    app.assert_opens("n3");
-}
-
-#[test]
-fn a_notification_clicked_or_closed_gives_its_place_to_the_next_one() {
-    let (_turn, service) = service();
-    let app = App::start();
-    let shown: Vec<Shown> = (0..CAP)
-        .map(|i| app.show(&service, &format!("s{i}"), &format!("n{i}")))
-        .collect();
-    assert!(!app.show(&service, "over", "over").clickable());
-
-    close(&service, shown[0].id);
-    click(&service, shown[1].id);
-    app.assert_opens("n1");
-    until("two places", || waiting() == CAP - 2);
-
-    let next = app.show(&service, "next", "next");
-    let last = app.show(&service, "last", "last");
-    assert!(next.clickable() && last.clickable());
-    assert_eq!(waiting(), CAP);
-    assert!(!app.show(&service, "over again", "over again").clickable());
-    click(&service, last.id);
-    app.assert_opens("last");
+    // The app lets go of both as it ends.
+    drop(app);
+    until("both to end", || (connections(&service), waiting()) == (0, 0));
 }
 
 #[test]
@@ -431,7 +410,6 @@ fn a_session_s_notifications_take_one_place_and_the_click_opens_the_latest() {
     click(&service, first.id);
     app.assert_opens("n12");
     app.assert_opens_nothing();
-    until("its thread to end", || waiting() == 0);
 
     // Clicked, and gone: the next one is a new one.
     let next = app.show(&service, "s1", "next");

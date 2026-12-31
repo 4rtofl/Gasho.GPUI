@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
 
 use crate::config::Notify;
@@ -20,6 +20,8 @@ mod windows;
 pub use self::windows::{Desktop, register};
 #[cfg(all(unix, not(target_os = "macos")))]
 mod xdg;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use self::xdg::Desktop;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -167,18 +169,18 @@ pub type Clicked = Box<dyn FnOnce(Press) + Send>;
 /// notification service. The click of each is waited for on another thread, of which there are `slots::MAX` at most:
 /// a notification over them is shown all the same, and its click opens nothing.
 ///
-/// On Linux, a session's takes the place of its last one while that is still waited on. notify-rust 4.19.0 has no way to
-/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself): there they pile up.
-#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+/// A session's next one does not take the place of its last, which notify-rust 4.19.0 has no way to do
+/// (`NSUserNotificationCenter`, by ids it makes itself): they pile up.
+#[cfg(target_os = "macos")]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
 /// The name of the threads that wait for a click.
-#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+#[cfg(target_os = "macos")]
 const CLICK_THREAD: &str = "notice-click";
 
-#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+#[cfg(target_os = "macos")]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
@@ -186,23 +188,8 @@ impl Desktop {
         let (queue, notices) = mpsc::channel::<(Notice, Clicked)>();
         std::thread::spawn(move || {
             let mut slots = slots::Slots::default();
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let mut on_screen = replacing::OnScreen::default();
             for (notice, clicked) in notices {
-                // By the connection that showed the last one, as dunst and GNOME Shell tell of the click and the
-                // closing to that alone, and in the same slot.
-                #[cfg(all(unix, not(target_os = "macos")))]
-                if let Some((mut handle, slot)) = on_screen.take(&notice.tag)
-                    && zbus::block_on(handle.replace(&notice)).is_ok()
-                {
-                    told(Ok(()));
-                    on_screen.wait(notice.tag, handle, slot, clicked);
-                    continue;
-                }
                 let slot = slots.take();
-                #[cfg(all(unix, not(target_os = "macos")))]
-                let shown = zbus::block_on(xdg::show(&notice, slot.is_some()));
-                #[cfg(target_os = "macos")]
                 let shown = notify_rust::Notification::new()
                     .appname(crate::edition::NAME)
                     .summary(&notice.title)
@@ -221,27 +208,22 @@ impl Desktop {
                     drop(handle);
                     continue;
                 };
-                #[cfg(all(unix, not(target_os = "macos")))]
-                on_screen.wait(notice.tag, handle, slot, clicked);
-                #[cfg(target_os = "macos")]
-                {
-                    let told = told.clone();
-                    let waiting = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn(move || {
-                        let _slot = slot;
-                        let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
-                            if response.is_default_action() {
-                                clicked(Press::default());
-                            }
-                        });
-                        // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
-                        // main run loop, which gpui runs: that it could not be sent is known here too.
-                        if let Err(e) = waited {
-                            told(Err(e.to_string()));
+                let told = told.clone();
+                let waiting = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn(move || {
+                    let _slot = slot;
+                    let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                        if response.is_default_action() {
+                            clicked(Press::default());
                         }
                     });
-                    // Without a thread it is as one over the slots, which the closure gave back.
-                    drop(waiting);
-                }
+                    // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
+                    // main run loop, which gpui runs: that it could not be sent is known here too.
+                    if let Err(e) = waited {
+                        told(Err(e.to_string()));
+                    }
+                });
+                // Without a thread it is as one over the slots, which the closure gave back.
+                drop(waiting);
             }
         });
         Self { queue }
@@ -278,8 +260,8 @@ impl Desktop {
     }
 }
 
-/// How many threads may wait for a click at once.
-#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
+/// How many threads may wait for a click at once: macOS's, and tested on all.
+#[cfg(any(target_os = "macos", test))]
 mod slots {
     use std::sync::Arc;
 
@@ -321,85 +303,6 @@ mod slots {
                 taken.push(slots.take().unwrap());
                 assert!(slots.take().is_none());
             }
-        }
-    }
-}
-
-/// The notifications whose click is waited for, which the next one of their session takes the place of.
-#[cfg(all(unix, not(target_os = "macos")))]
-mod replacing {
-    use std::collections::HashMap;
-    use std::pin::pin;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::task::{Context, Poll, Wake};
-    use std::thread::{JoinHandle, Thread};
-
-    use super::slots::Slot;
-    use super::xdg::Shown;
-    use super::{CLICK_THREAD, Clicked};
-
-    /// The one of each tag.
-    #[derive(Default)]
-    pub struct OnScreen(HashMap<String, Waiting>);
-
-    struct Waiting {
-        /// Gives back what it waited with if it was stopped, and nothing once the notification was clicked or closed.
-        thread: JoinHandle<Option<(Shown, Slot)>>,
-        stopped: Arc<AtomicBool>,
-    }
-
-    impl OnScreen {
-        /// Waits for the click of the notification of `handle`, on a thread of its own.
-        pub fn wait(&mut self, tag: String, mut handle: Shown, slot: Slot, clicked: Clicked) {
-            let stopped = Arc::new(AtomicBool::new(false));
-            let thread = std::thread::Builder::new().name(CLICK_THREAD.into()).spawn({
-                let stopped = stopped.clone();
-                move || {
-                    let Some(pressed) = run_until_stopped(handle.pressed(), &stopped) else {
-                        return Some((handle, slot));
-                    };
-                    if let Some(press) = pressed {
-                        clicked(press);
-                    }
-                    None
-                }
-            });
-            // Without a thread it is as one over the slots, which the closure gave back.
-            if let Ok(thread) = thread {
-                self.0.insert(tag, Waiting { thread, stopped });
-            }
-        }
-
-        /// Stops waiting for the click of `tag`'s, for the next one to take its place. None once it was clicked or
-        /// closed: the service may give its id to another app's.
-        pub fn take(&mut self, tag: &str) -> Option<(Shown, Slot)> {
-            self.0.retain(|_, waiting| !waiting.thread.is_finished());
-            let Waiting { thread, stopped } = self.0.remove(tag)?;
-            stopped.store(true, Ordering::Release);
-            thread.thread().unpark();
-            thread.join().ok().flatten()
-        }
-    }
-
-    /// Runs `future` on this thread until it is done, or None once `stopped` is set and the thread is unparked.
-    fn run_until_stopped<F: Future>(future: F, stopped: &AtomicBool) -> Option<F::Output> {
-        struct Unpark(Thread);
-        impl Wake for Unpark {
-            fn wake(self: Arc<Self>) {
-                self.0.unpark();
-            }
-        }
-        let waker = Arc::new(Unpark(std::thread::current())).into();
-        let mut future = pin!(future);
-        loop {
-            if let Poll::Ready(output) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
-                return Some(output);
-            }
-            if stopped.load(Ordering::Acquire) {
-                return None;
-            }
-            std::thread::park();
         }
     }
 }
