@@ -978,3 +978,28 @@ fn a_mark_that_is_not_seen_is_no_square() {
         assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
     }
 }
+
+// Conditions 1, 4 and 5 of 4rtofl/Gasho.GPUI#728, by the app and in the memory it gives itself.
+#[test]
+fn answers_a_chapter_of_a_book_at_a_time_and_why_one_does_not_open() {
+    let answer = |bytes: &[u8], chapter: &str| {
+        let read = read(&["epub", GIB, chapter], bytes);
+        assert!(read.status.success(), "{read:?}");
+        String::from_utf8(read.stdout).unwrap()
+    };
+    let book = include_bytes!("fixtures/epub/three-chapters.epub");
+    let [first, second] = ["0", "1"].map(|chapter| answer(book, chapter));
+    for chapter in [&first, &second] {
+        assert!(
+            chapter.contains("三つの章の本") && chapter.contains("第三章　夜"),
+            "{chapter}"
+        );
+    }
+    assert!(first.contains("朝（あさ）の光が") && !first.contains("窓の外を見た。"));
+    assert!(second.contains("窓の外を見た。") && !second.contains("朝（あさ）の光が"));
+
+    let locked = answer(include_bytes!("fixtures/epub/drm.epub"), "0");
+    assert_eq!(locked, r#"{"refused":"viewer-book-drm"}"#);
+    let broken = answer(&book[..book.len() / 2], "0");
+    assert_eq!(broken, r#"{"refused":"viewer-book-broken"}"#);
+}
