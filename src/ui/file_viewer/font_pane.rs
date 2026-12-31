@@ -44,6 +44,7 @@ pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
     cx.new(|cx| {
         TextInput::new(false, "", i18n::text("viewer-font-field"), cx)
             .field()
+            .wrapped()
             .max_chars(MAX_TYPED)
             .pass_tab()
     })
