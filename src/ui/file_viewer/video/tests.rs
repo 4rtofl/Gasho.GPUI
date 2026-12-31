@@ -1419,8 +1419,9 @@ mod window {
     use std::process::Command;
     use std::time::Duration;
 
-    use gasho_gpui::state::TranscriptEntry;
+    use gasho_gpui::state::{HubToClient, TranscriptEntry};
     use gasho_gpui::store::conversation::Page;
+    use gasho_gpui::ws;
     use gpui::{
         Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
         ScrollHandle, Task, TestAppContext, VisualTestContext, point, px, size,
@@ -2020,15 +2021,15 @@ mod window {
         })
     }
 
-    /// The working server is away, or `connected` again: its videos are but files meanwhile.
+    /// gasho-hub tells that the working server is away, or `connected` again: its videos are but files meanwhile.
     fn connect(root: &mut Root, cx: &mut Context<Root>, connected: bool) {
-        let Screen::Connected(live) = &mut root.screen else {
+        let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        live.machines.list[0].connected = connected;
-        if connected {
-            root.read_failed_media_again(cx);
-        }
+        let mut machine = live.machines.list[0].clone();
+        machine.connected = connected;
+        let machine = Box::new(machine);
+        root.ws_event(ws::Event::Message(HubToClient::Machine { machine }), cx);
     }
 
     /// The same, drawn.
