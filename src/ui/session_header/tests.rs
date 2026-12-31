@@ -5,10 +5,14 @@
 //! The header over a session in Gasho Canary (4rtofl/Gasho.GPUI#1070): one row of 44px. The buttons of the plugins'
 //! panels in it are tested in `plugin_view/tests/header.rs`.
 
+use std::sync::Arc;
+
+use gasho_gpui::i18n;
 use gasho_gpui::state::{HubToClient, MachineHookEvent};
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
+use super::super::detail::layer_tests::Written;
 use super::super::parts::window_for_test;
 use super::super::tests::root_for_test;
 use super::super::tooltip::said_over;
@@ -216,4 +220,23 @@ fn a_narrow_header_leaves_out_its_use_first_and_keeps_the_buttons() {
     }
     seen.dedup();
     assert_eq!(seen, [(true, true), (false, true), (false, false)]);
+}
+
+#[test]
+fn the_cost_in_the_header_and_its_tooltip_follow_the_language() {
+    for (lang, shown, tip) in [
+        (&i18n::GERMAN, "1,84\u{00A0}$", "Kosten: 1,84\u{00A0}$"),
+        (&i18n::FRENCH, "1,84\u{00A0}$", "Coût\u{00A0}: 1,84\u{00A0}$"),
+        (&i18n::BRAZILIAN_PORTUGUESE, "US$\u{00A0}1,84", "Custo: US$\u{00A0}1,84"),
+        (&i18n::ENGLISH, "$1.84", "Cost $1.84"),
+    ] {
+        i18n::use_language_on_this_thread(lang);
+        let written = Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (_, cx) = window(&mut app, json!({}), json!({}));
+        assert!(written.drew(shown), "{}: expected {shown}", lang.tag);
+        let (said, _) = said_over(cx, "header-cost").expect("header-cost tooltip");
+        assert_eq!(said, tip, "{}", lang.tag);
+    }
+    i18n::use_language_on_this_thread(&i18n::JAPANESE);
 }

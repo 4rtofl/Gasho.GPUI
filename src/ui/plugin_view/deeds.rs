@@ -65,6 +65,7 @@ impl Root {
                 plan: None,
                 goal: None,
                 orchestration: None,
+                simplify: None,
                 agent_model: None,
                 agent_effort: None,
                 files: None,

@@ -915,6 +915,7 @@ impl Root {
                         plan: None,
                         goal: None,
                         orchestration: None,
+                        simplify: None,
                         agent_model: switches.own.model,
                         agent_effort: switches.own.effort,
                         files: None,

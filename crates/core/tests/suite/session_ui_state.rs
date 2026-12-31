@@ -1027,9 +1027,30 @@ fn the_sessions_it_handed_work_to_are_counted_with_the_work_in_the_background() 
 #[cfg(feature = "canary")]
 #[test]
 fn the_cost_in_the_header_is_written_as_the_language_of_the_screens_writes_it() {
-    i18n::use_language_on_this_thread(&i18n::GERMAN);
     let used = session(json!({"costUSD": 1.234}));
-    assert_eq!(meta(&machine(json!({})), &used).cost.as_deref(), Some("Kosten: 1,23 $"));
+    let on = machine(json!({}));
+    for (lang, bare, labeled) in [
+        (&i18n::GERMAN, "1,23\u{00A0}$", "Kosten: 1,23\u{00A0}$"),
+        (&i18n::FRENCH, "1,23\u{00A0}$", "Coût\u{00A0}: 1,23\u{00A0}$"),
+        (&i18n::BRAZILIAN_PORTUGUESE, "US$\u{00A0}1,23", "Custo: US$\u{00A0}1,23"),
+        (&i18n::ENGLISH, "$1.23", "Cost $1.23"),
+        (
+            &i18n::ARABIC,
+            "\u{200F}\u{2066}$\u{2068}1.23\u{2069}\u{2069}",
+            "التكلفة \u{200F}\u{2066}$\u{2068}1.23\u{2069}\u{2069}",
+        ),
+        (
+            &i18n::HEBREW,
+            "\u{200F}\u{2066}$\u{2068}1.23\u{2069}\u{2069}",
+            "עלות: \u{200F}\u{2066}$\u{2068}1.23\u{2069}\u{2069}",
+        ),
+    ] {
+        i18n::use_language_on_this_thread(lang);
+        assert_eq!(i18n::cost_usd(1.234), bare, "{}", lang.tag);
+        assert_eq!(i18n::cost_label(1.234), labeled, "{}", lang.tag);
+        assert_eq!(meta(&on, &used).cost.as_deref(), Some(labeled), "{}", lang.tag);
+    }
+    i18n::use_language_on_this_thread(&i18n::JAPANESE);
 }
 
 #[test]

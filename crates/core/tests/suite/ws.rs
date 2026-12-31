@@ -623,6 +623,7 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         plan: None,
         goal: None,
         orchestration: None,
+        simplify: None,
         agent_model: None,
         agent_effort: None,
         files: None,
@@ -1343,6 +1344,7 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             plan: None,
             goal: None,
             orchestration: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: Some(vec![InputFile {
