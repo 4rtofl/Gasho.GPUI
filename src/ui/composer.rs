@@ -5276,4 +5276,6 @@ mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
 #[cfg(all(test, target_os = "linux"))]
+mod reply_end_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod view_tests;
