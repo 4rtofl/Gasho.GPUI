@@ -44,6 +44,7 @@ impl Root {
             let unsent = Unsent {
                 waited,
                 text: message.text,
+                goal: None,
                 attachments: AttachmentQueue::default(),
                 thumbs: HashMap::new(),
                 after: message.after,

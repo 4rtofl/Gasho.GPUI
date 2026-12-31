@@ -182,18 +182,18 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
 
     // Asked first: 「キャンセル」 leaves everything as it was.
     click(&root, cx, "app-update");
-    assert!(drawn(cx, "device-update-run"));
-    click(&root, cx, "device-update-cancel");
-    assert!(!drawn(cx, "device-update-run"));
+    assert!(drawn(cx, "confirm-run"));
+    click(&root, cx, "confirm-cancel");
+    assert!(!drawn(cx, "confirm-run"));
     assert_eq!(state(&root, cx), "offered");
     assert!(asked.lock().unwrap().is_empty());
     assert!(!place.work().exists());
 
     // 「更新する」 downloads, and what went wrong is told with this version as it was.
     click(&root, cx, "app-update");
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     downloaded(&root, cx);
-    assert!(!drawn(cx, "device-update-run"));
+    assert!(!drawn(cx, "confirm-run"));
     assert_eq!(state(&root, cx), "failed");
     assert_eq!(*asked.lock().unwrap(), [format!("GET /{NEW}/a.zip HTTP/1.1")]);
     assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
@@ -367,7 +367,7 @@ fn a_version_found_while_another_is_asked_about_is_offered_later() {
     click(&root, cx, "app-update");
     found(&root, cx, next());
     assert_eq!(offered(cx), NEW);
-    click(&root, cx, "device-update-cancel");
+    click(&root, cx, "confirm-cancel");
     found(&root, cx, next());
     assert_eq!(offered(cx), "999.0.1");
 }
@@ -528,7 +528,7 @@ fn the_card_s_button_is_come_to_by_tab_and_pressed_by_enter() {
     tab_to(&root, cx, "devices:app-update");
     cx.simulate_keystrokes("enter");
     settle(&root, cx);
-    assert!(drawn(cx, "device-update-run"));
+    assert!(drawn(cx, "confirm-run"));
 }
 
 // Side by side in a window that leaves them little room, the card's button is under its name, in the card.
@@ -588,7 +588,7 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     });
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     downloaded(&root, cx);
     assert_eq!(state(&root, cx), "waiting");
     assert_eq!(buttons(cx), ["app-leave"]);

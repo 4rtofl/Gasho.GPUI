@@ -4124,6 +4124,29 @@ pub(in crate::ui) mod window {
         }
     }
 
+    // The Viewer covers the window until the image is closed, and what lies under it says nothing of itself.
+    #[test]
+    fn the_buttons_of_the_frames_of_a_gif_in_an_archive_say_what_they_do() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                picture='\054\000\000\000\000\001\000\001\000\000\002\002\104\001\000'
+                case "$1 $0" in
+                  "take 0") printf 'GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377'"$picture$picture"'\073' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":50,"cut":false,"rows":[
+                    {"name":"two.gif","depth":0,"modified":null,"file":{"part":0,"size":50}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry two.gif");
+        assert_eq!(
+            tooltip::said_over(cx, "frame-next").map(|(said, _)| said).as_deref(),
+            Some("次のコマ")
+        );
+    }
+
     // A picture saved from a page often has the extension of another format.
     #[test]
     fn an_image_opens_as_what_it_is_whatever_its_extension() {
@@ -4942,7 +4965,7 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         let place = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
@@ -6627,7 +6650,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });

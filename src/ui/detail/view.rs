@@ -217,6 +217,10 @@ impl Root {
     /// Has the conversation drawn again if what it is drawn from changed, and not [`Root`].
     pub(in crate::ui) fn conversation_changed(&mut self, cx: &mut App) {
         let key = self.conversation_key();
+        if key.is_none() {
+            // No conversation is drawn: its images are not kept for the layer.
+            self.parts.conversation_drawn();
+        }
         if key.as_ref().is_some_and(|key| key.page.is_some()) {
             self.pages_view.update(cx, |view, cx| view.follow(key, cx));
         } else {
@@ -282,7 +286,9 @@ impl Root {
             .on_mouse_down_out(cx.listener(Root::press_out_of_text))
             .child(area);
         // The pages go on under the message box's top corners, which takes the pointer there.
-        let drawn = hit_above(conversation.into_any_element(), under_composer(live));
+        let under = under_composer(live);
+        self.parts.conversation_ends_under(px(under));
+        let drawn = hit_above(conversation.into_any_element(), under);
         let at = clock.changes.get();
         if live.shown_turns().is_some() {
             self.pages_view.update(cx, |view, cx| view.redraw_at(at, cx));

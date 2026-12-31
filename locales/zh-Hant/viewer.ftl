@@ -27,6 +27,12 @@ viewer-not-text = 無法當作 UTF-8 文字讀取，因此不能顯示內容。�
 viewer-reader-stopped = 無法開啟檔案。讀取內容的處理程序中途停止了。
 viewer-timed-out = 無法開啟檔案。過了 30 秒仍未讀完內容，因此已停止讀取。
 viewer-given-up = 已停止讀取檔案。
+
+viewer-frames-play = 播放
+viewer-frames-stop = 停止
+viewer-frame-previous = 上一個影格
+viewer-frame-next = 下一個影格
+
 viewer-play = 播放
 viewer-pause = 暫停
 viewer-sound-not-played = 無法播放聲音。{ $why }

@@ -31,6 +31,8 @@ composer-tools-heading = Funkciók
 composer-tools-both = Ultracode és Fast
 composer-tools-simplify = Válaszok egyszerűsítése
 composer-tools-simplify-on = Válaszok egyszerűsítése (be)
+composer-tools-goal = Cél
+composer-tools-goal-about = A következő üzenet lesz a cél
 
 ## The message box
 
@@ -116,6 +118,7 @@ composer-schedule-change = Módosítás
 composer-schedule-cancel = Visszavonás
 composer-schedule-dismiss = Elvetés
 composer-schedule-no-files = Mellékletet tartalmazó üzenet nem ütemezhető. Távolítsa el a mellékleteket, vagy ne ütemezze.
+composer-schedule-no-goal = Cél nem ütemezhető. Kapcsolja ki a Cél funkciót, vagy ne ütemezze az üzenetet.
 composer-schedule-past = A küldés időpontja már elmúlt. Válasszon másikat.
 composer-schedule-not-kept = Nem sikerült ütemezni.
 composer-schedule-not-canceled = Nem sikerült visszavonni.

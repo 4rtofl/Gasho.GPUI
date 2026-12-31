@@ -27,6 +27,12 @@ viewer-not-text = แสดงเนื้อหาไม่ได้ เพร�
 viewer-reader-stopped = เปิดไฟล์ไม่ได้ โปรเซสที่อ่านเนื้อหาหยุดกลางคัน
 viewer-timed-out = เปิดไฟล์ไม่ได้ ผ่านไป 30 วินาทีแล้วยังอ่านเนื้อหาไม่เสร็จ จึงหยุดอ่าน
 viewer-given-up = หยุดอ่านไฟล์แล้ว
+
+viewer-frames-play = เล่น
+viewer-frames-stop = หยุด
+viewer-frame-previous = เฟรมก่อนหน้า
+viewer-frame-next = เฟรมถัดไป
+
 viewer-play = เล่น
 viewer-pause = หยุดชั่วคราว
 viewer-sound-not-played = เล่นเสียงไม่ได้ { $why }

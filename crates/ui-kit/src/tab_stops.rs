@@ -34,7 +34,7 @@ pub struct Stop {
 }
 
 impl Stop {
-    fn new(cx: &App) -> Self {
+    pub(crate) fn new(cx: &App) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
@@ -260,6 +260,16 @@ pub fn reveal_across(bounds: Bounds<Pixels>, scroll: &ScrollHandle) {
     scroll.set_offset(offset);
 }
 
+/// The stop Tab goes to from the one at `at` (Shift+Tab: back), of those that are `usable` or not now: round the ends and
+/// past those that are not; from none, the first one (Shift+Tab: the last). `None` when none can be used.
+pub fn next_stop(usable: &[bool], at: Option<usize>, back: bool) -> Option<usize> {
+    let len = usable.len();
+    let from = at.unwrap_or(if back { 0 } else { len.checked_sub(1)? });
+    (1..=len)
+        .map(|step| if back { from + len - step } else { from + step } % len)
+        .find(|&i| usable[i])
+}
+
 /// `control`, which the keys come to by `focus`, ringed while they brought it there, doing `act` (none while it is
 /// disabled) when pressed or when one of `keys` is.
 pub fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
@@ -433,5 +443,29 @@ mod presses_tests {
             cx.simulate_click(at, Modifiers::none());
             assert_eq!(times.get(), 2 + by_space, "a click, {keys:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_stop;
+
+    #[test]
+    fn tab_goes_round_the_ends_past_what_cannot_be_used() {
+        let usable = [true, false, true, true, false];
+        assert_eq!(next_stop(&usable, Some(0), false), Some(2));
+        assert_eq!(next_stop(&usable, Some(3), false), Some(0));
+        assert_eq!(next_stop(&usable, Some(0), true), Some(3));
+        assert_eq!(next_stop(&usable, Some(2), true), Some(0));
+        // From one that can no longer be used, on to the next that can.
+        assert_eq!(next_stop(&usable, Some(1), false), Some(2));
+        assert_eq!(next_stop(&usable, Some(4), true), Some(3));
+        // With the focus outside, Tab goes to the first, Shift+Tab to the last.
+        assert_eq!(next_stop(&usable, None, false), Some(0));
+        assert_eq!(next_stop(&usable, None, true), Some(3));
+        // Alone, it stays.
+        assert_eq!(next_stop(&[true], Some(0), false), Some(0));
+        assert_eq!(next_stop(&[false, false], None, false), None);
+        assert_eq!(next_stop(&[], None, true), None);
     }
 }

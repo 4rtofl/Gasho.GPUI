@@ -34,6 +34,9 @@ composer-tools-both = Ultracode と Fast
 # A switch: the agent writes shorter replies, with no cards in them.
 composer-tools-simplify = 回答を簡略化
 composer-tools-simplify-on = 回答を簡略化（オン）
+# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+composer-tools-goal = ゴール
+composer-tools-goal-about = 次のメッセージをゴールにする
 
 ## The message box
 
@@ -131,6 +134,7 @@ composer-schedule-cancel = 取り消し
 composer-schedule-dismiss = 消す
 # The message being written is to be sent at once again.
 composer-schedule-no-files = 添付ファイルつきのメッセージは予約できません。添付を外すか、予約をやめてください。
+composer-schedule-no-goal = ゴールは予約できません。ゴールをオフにするか、予約をやめてください。
 composer-schedule-past = 送る日時を過ぎました。日時を選び直してください。
 composer-schedule-not-kept = 予約できませんでした。
 composer-schedule-not-canceled = 取り消せませんでした。

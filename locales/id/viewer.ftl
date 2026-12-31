@@ -27,6 +27,12 @@ viewer-not-text = Isinya tidak dapat ditampilkan karena tidak dapat dibaca sebag
 viewer-reader-stopped = Gagal membuka file. Proses yang membaca isinya berhenti di tengah jalan.
 viewer-timed-out = Gagal membuka file. Isinya belum selesai dibaca setelah 30 detik, jadi pembacaan dihentikan.
 viewer-given-up = Pembacaan file dihentikan.
+
+viewer-frames-play = Putar
+viewer-frames-stop = Berhenti
+viewer-frame-previous = Bingkai sebelumnya
+viewer-frame-next = Bingkai berikutnya
+
 viewer-play = Putar
 viewer-pause = Jeda
 viewer-sound-not-played = Suara tidak dapat diputar. { $why }

@@ -31,6 +31,8 @@ composer-tools-heading = Alat
 composer-tools-both = Ultracode dan Fast
 composer-tools-simplify = Sederhanakan balasan
 composer-tools-simplify-on = Sederhanakan balasan (aktif)
+composer-tools-goal = Tujuan
+composer-tools-goal-about = Menjadikan pesan berikutnya sebagai tujuan
 
 ## The message box
 
@@ -113,6 +115,7 @@ composer-schedule-change = Ubah
 composer-schedule-cancel = Batalkan
 composer-schedule-dismiss = Hapus
 composer-schedule-no-files = Tidak dapat menjadwalkan pesan yang berisi lampiran. Keluarkan lampirannya, atau jangan jadwalkan pesan.
+composer-schedule-no-goal = Tidak dapat menjadwalkan tujuan. Nonaktifkan Tujuan, atau jangan jadwalkan pesan.
 composer-schedule-past = Waktu pengirimannya sudah lewat. Pilih waktu lain.
 composer-schedule-not-kept = Gagal menjadwalkan.
 composer-schedule-not-canceled = Gagal membatalkan.

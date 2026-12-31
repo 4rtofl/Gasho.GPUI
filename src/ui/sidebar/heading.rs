@@ -492,7 +492,6 @@ impl Root {
             title: title.to_owned(),
             plan,
             busy: None,
-            error: None,
         };
         self.open_dialog(Dialog::RepoUnregister(dialog), cx);
     }
@@ -509,7 +508,7 @@ pub(in crate::ui) mod tests {
     use gasho_gpui::{worktree, ws};
     use serde_json::{Value, json};
 
-    use super::super::super::dialogs::{Dialog, OpenMenu};
+    use super::super::super::dialogs::{Dialog, OpenMenu, told};
     use super::super::super::tests::root_for_test;
     use super::super::super::{FOLDER, Route, Screen};
     use super::*;
@@ -956,10 +955,8 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             root.dialog_result(&request_id, &failed, cx);
-            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
-                panic!("it stays open");
-            };
-            assert_eq!(d.error.as_deref(), Some("外せない理由"));
+            assert!(live(root).dialog(cx).is_some_and(|d| !d.busy()), "it stays open");
+            assert_eq!(told::last().as_deref(), Some("外せない理由"));
 
             root.unregister_from_heading(cx);
             let wire = sent().expect("repo.unregister");

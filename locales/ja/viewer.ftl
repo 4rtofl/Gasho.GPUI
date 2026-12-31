@@ -44,6 +44,14 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = 再生
+viewer-frames-stop = 停止
+viewer-frame-previous = 前のコマ
+viewer-frame-next = 次のコマ
+
 ## A sound
 
 viewer-play = 再生

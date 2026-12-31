@@ -108,10 +108,20 @@ pub enum ClientToHub {
         effort: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         ultracode: Option<bool>,
-        /// Claude Code's Fast (`/fast on|off`), for this session only. Sent only where the working server's
+        /// Claude Code's Fast (`/fast on|off`), or Codex's, for this session only. Sent only where the working server's
         /// [`MachineInfo::features`] has "fast": an older gasho-daemon refuses what it does not know.
         #[serde(skip_serializing_if = "Option::is_none")]
         fast: Option<bool>,
+        /// Whether the agent plans first, from this input on (4rtofl/Gasho.Epic#2100). This and the two after it are sent
+        /// only where the working server's `features` and the agent's [`AgentInfo::operations`] have them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        plan: Option<bool>,
+        /// The text is the goal the agent goes on until it reaches: of this input alone.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        goal: Option<bool>,
+        /// Whether the session is an orchestrator, which hands work to other sessions, from this input on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        orchestration: Option<bool>,
         /// Whether the agent is told, from this input on, to simplify its replies (4rtofl/Gasho.Epic#1460): as it was
         /// when absent. Sent only to an agent whose [`AgentInfo::operations`] has "simplify".
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1159,8 +1169,8 @@ pub struct MachineInfo {
     pub model_catalog: Option<Vec<CatalogModel>>,
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
-    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files",
-    /// "simplify").
+    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files", "plan",
+    /// "goal", "orchestration", "simplify").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1401,7 +1411,7 @@ pub struct AgentInfo {
     #[serde(default)]
     pub can_launch: bool,
     /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
-    /// "shell", "simplify").
+    /// "shell", "plan", "goal", "orchestration", "simplify").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
@@ -1420,6 +1430,9 @@ pub struct AgentModel {
     /// The one it takes when none is given.
     #[serde(default)]
     pub default_effort: Option<String>,
+    /// It has Codex's Fast (`session.input`'s `fast`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub fast: bool,
 }
 
 /// Claude Code's name for the agent of a session that names none.
@@ -2188,9 +2201,15 @@ pub struct SessionInfo {
     pub effort: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub ultracode: bool,
-    /// Claude Code's Fast is on, for this session.
+    /// Claude Code's Fast is on, or Codex's, for this session.
     #[serde(default, deserialize_with = "null_as_default")]
     pub fast: bool,
+    /// The agent plans first (`session.input`'s `plan`): gone once it leaves that by itself, its plan approved.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub plan: bool,
+    /// The session is an orchestrator (`session.input`'s and `session.launch`'s `orchestration`).
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub orchestration: bool,
     /// The agent is told to simplify its replies (`session.input`'s `simplify`). Absent while it is not.
     #[serde(default, deserialize_with = "null_as_default")]
     pub simplify: bool,
@@ -2775,7 +2794,8 @@ pub struct CommandResult {
     /// Done, but something asked for did not happen (e.g. the model could not be switched).
     #[serde(default, deserialize_with = "empty_as_none")]
     pub warning: Option<String>,
-    /// `session.input`: what it was asked to switch and did not ("model", "effort", "ultracode", "fast").
+    /// `session.input`: what it was asked to switch and did not ("model", "effort", "ultracode", "fast", "plan", "goal",
+    /// "orchestration").
     #[serde(default, deserialize_with = "null_as_default")]
     pub unapplied: Vec<String>,
     /// `session.launch`, `session.resume`: the new session.

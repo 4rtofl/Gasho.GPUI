@@ -160,7 +160,6 @@ pub(super) struct Views {
     apps: app::Apps,
     bubble: bubble::Bubble,
     pages: pages::Pages,
-    toasts: screen::Toasts,
     notices: notices::Notices,
     origins: origin::Origins,
     told: told::Told,

@@ -90,3 +90,5 @@ conversation-subtask-done = Completado
 conversation-subtask-stopped = Detenido
 conversation-subtask-unfinished = Sin completar
 conversation-subtask-not-started = No se pudo iniciar: { $error }
+conversation-subtasks-used = Agentes con tareas delegadas
+conversation-subtasks-more = { $count } más

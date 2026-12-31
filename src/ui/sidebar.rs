@@ -1683,7 +1683,7 @@ pub(super) mod tests {
 
     use gasho_gpui::worktree::Renamed;
 
-    use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
+    use super::super::dialogs::{Asked, Dialog, Menu, OpenMenu, plan_names};
     use super::super::key_actions::StepWorktree;
     use super::super::key_bindings::{KeyBindings, Stage};
     use super::super::tests::root_for_test;
@@ -4138,7 +4138,7 @@ pub(super) mod tests {
                 let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
                     panic!("the dialog to remove it opens");
                 };
-                d.busy = Some("r1".into());
+                d.busy = Some(Asked::for_test("r1"));
                 drop(overlay);
                 root.ws_event(
                     ws::Event::Message(

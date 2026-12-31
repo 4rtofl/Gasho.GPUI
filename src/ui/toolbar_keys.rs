@@ -86,8 +86,8 @@ impl Root {
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
-            None => (self.dock.read(cx).files.stops.focused(window))
-                .then(|| self.dock.read(cx).focus.clone())
+            None => (self.panel_image_of_button(window, cx))
+                .or_else(|| (self.dock.read(cx).files.stops.focused(window)).then(|| self.dock.read(cx).focus.clone()))
                 .or_else(|| self.around_actions(window, cx))
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {

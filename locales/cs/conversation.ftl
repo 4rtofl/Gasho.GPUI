@@ -94,3 +94,9 @@ conversation-subtask-done = Hotovo
 conversation-subtask-stopped = Zastaveno
 conversation-subtask-unfinished = Nedokončeno
 conversation-subtask-not-started = Nepodařilo se spustit: { $error }
+conversation-subtasks-used = Agenti se zadanou prací
+conversation-subtasks-more = { $count ->
+    [one] { $count } další
+    [few] { $count } další
+   *[other] { $count } dalších
+}

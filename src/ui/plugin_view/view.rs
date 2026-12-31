@@ -1537,7 +1537,6 @@ impl PluginView {
             label: label.to_owned(),
             danger,
             since: cx.background_executor().now(),
-            early: Rc::default(),
             over: None,
         }));
     }

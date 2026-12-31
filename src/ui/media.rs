@@ -159,10 +159,7 @@ pub(super) fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui:
     };
     let image = image_size::to_decode(format, bytes)
         .ok_or_else(|| gasho_gpui::not_shown!("大きすぎるか、大きさを読めません").to_owned())
-        .and_then(|bytes| {
-            let image = gpui::Image::from_bytes(format, bytes);
-            image.to_image_data(svg_renderer).map_err(|e| e.to_string())
-        });
+        .and_then(|bytes| super::read_image(format, bytes, svg_renderer));
     match image {
         Ok(image) => Outcome::Loaded(image),
         Err(e) => {

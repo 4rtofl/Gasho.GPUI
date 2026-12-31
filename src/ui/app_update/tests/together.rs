@@ -57,7 +57,7 @@ fn this_app_waits_for_the_rest_and_asks_before_it_opens_again_over_something_wri
     assert!(!drawn(cx, "update-all-name-2"));
 
     // 「更新する」 sends the Gasho server its command and downloads this app, neither waiting for the other.
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     assert_eq!(next()["type"], "hub.update");
     downloaded(&root, cx);
     step(&root, cx);
@@ -103,7 +103,7 @@ fn this_app_s_own_update_goes_under_the_panel_and_what_went_wrong_stays_in_its_c
     let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place), None));
     found(&root, cx, offer(None));
     click(&root, cx, "app-update");
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     downloaded(&root, cx);
     step(&root, cx);
     assert_eq!(state(&root, cx), "failed");
@@ -177,7 +177,7 @@ fn a_newer_version_found_while_all_are_asked_about_is_left_for_the_next_look() {
     found(&root, cx, newer());
     assert_eq!(offered(&root, cx).as_deref(), Some(NEW));
 
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     assert_eq!(next()["type"], "hub.update");
     downloaded(&root, cx);
     step(&root, cx);
@@ -201,7 +201,7 @@ fn another_version_than_the_one_asked_about_is_not_downloaded() {
     click(&root, cx, "devices-update-all");
     set(&root, cx, State::Offered(newer()));
 
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     assert_eq!(next()["type"], "hub.update");
     step(&root, cx);
     assert!(asked.lock().unwrap().is_empty(), "nothing is downloaded");

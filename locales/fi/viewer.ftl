@@ -27,6 +27,12 @@ viewer-not-text = Sisältöä ei voi näyttää, koska sitä ei voi lukea UTF-8-
 viewer-reader-stopped = Tiedostoa ei voitu avata. Sisältöä lukeva prosessi pysähtyi kesken.
 viewer-timed-out = Tiedostoa ei voitu avata. Sisältöä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
 viewer-given-up = Tiedoston lukeminen lopetettiin.
+
+viewer-frames-play = Toista
+viewer-frames-stop = Pysäytä
+viewer-frame-previous = Edellinen ruutu
+viewer-frame-next = Seuraava ruutu
+
 viewer-play = Toista
 viewer-pause = Keskeytä
 viewer-sound-not-played = Ääntä ei voi toistaa. { $why }

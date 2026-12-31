@@ -31,11 +31,12 @@ g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1c
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
-# The pictures gpui draws the solids of a card from (src/ui/g2rusl/scene.rs), on the web too, and the pages of a PDF
-# (src/ui/file_viewer/page_pane.rs), how large an image of an archive is once decoded, and the frames of a GIF of it
-# (src/ui/file_viewer/inner.rs): the version and the formats gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's
-# alone, as the cards and the Viewer.
-image = { version = "0.25", default-features = false, optional = true }
+# Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
+# For Gasho Canary, also the pictures gpui draws the solids of a card from (src/ui/g2rusl/scene.rs), on the web too, and,
+# in its Viewer, the pages of a PDF (src/ui/file_viewer/page_pane.rs), and how large an image of an archive is once
+# decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs). The version and the formats gpui 0.3.0 already
+# brings in Cargo.lock.
+image = { version = "0.25", default-features = false, features = ["gif"] }
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
@@ -174,7 +175,6 @@ canary = [
     "dep:libc",
     "dep:symphonia",
     "dep:hayro",
-    "dep:image",
     "dep:mail-parser",
     "dep:sevenz-rust2",
     "dep:docboss-cfb",
