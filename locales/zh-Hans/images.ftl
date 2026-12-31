@@ -14,6 +14,6 @@ images-not-read = 无法读取图片。
 images-old-daemon = 此 working server 上的 gasho-daemon 版本过旧，无法显示这张图片。请更新 gasho-daemon。
 images-page = 第 1 页，共 { $pages } 页
 images-shrunk = 缩小显示（原始尺寸 { $width } × { $height } px）
-images-page-shrunk = 第 1 页，共 { $pages } 页・缩小显示（原始尺寸 { $width } × { $height } px）
+images-page-shrunk = 第 1 页，共 { $pages } 页 · 缩小显示（原始尺寸 { $width } × { $height } px）
 images-sent-tip = { $file }（{ $note }。点击放大）
 images-attached-tip = { $file }（{ $note }。点击查看）

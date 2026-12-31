@@ -1337,7 +1337,7 @@ images-named-why 7ea4d859 7ea4d859
 images-not-read f4590618 64c57218
 images-old-daemon ee1c4b25 642c586c
 images-page 1c7a9e07 edac976a
-images-page-shrunk f9ff6434 50c339f0
+images-page-shrunk f9ff6434 0d67e054
 images-sent-tip deb98ac2 83ddd2d2
 images-shrunk 2d1b5539 042248e8
 images-too-large 3a5cd4e4 064eb0e5
