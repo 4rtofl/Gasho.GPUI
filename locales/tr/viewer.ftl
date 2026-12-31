@@ -103,6 +103,34 @@ viewer-json-broken = { $line }. satırda JSON söz dizimi hatalı. Dosya metin o
 viewer-json-broken-large = { $line }. satırda JSON söz dizimi hatalı. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
 viewer-json-too-many = Bu dosyada 600.000’den fazla öğe var, bu yüzden içeriği gösterilmiyor.
 viewer-json-too-large = Bu dosya çok büyük, bu yüzden içeriği gösterilmiyor. JSON en fazla 10 MB olabilir.
+viewer-notebook-not-one = Bu, geçerli bir Jupyter Notebook değil. Dosya metin olarak gösteriliyor.
+viewer-notebook-not-one-large = Bu, geçerli bir Jupyter Notebook değil. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
+viewer-notebook-old = Bu Jupyter Notebook eski bir biçimde (nbformat 3 veya öncesi) olduğundan hücreler hâlinde gösterilemiyor. Dosya metin olarak gösteriliyor.
+viewer-notebook-old-large = Bu Jupyter Notebook eski bir biçimde (nbformat 3 veya öncesi) olduğundan hücreler hâlinde gösterilemiyor. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
+viewer-notebook-empty = Bu not defterinde hücre yok.
+viewer-notebook-more-cells = { $count ->
+    [one] Not defteri büyük olduğundan { $count } hücre daha gösterilmiyor.
+   *[other] Not defteri büyük olduğundan { $count } hücre daha gösterilmiyor.
+}
+viewer-notebook-large-cell = Bu hücre çok büyük olduğundan gösterilmiyor.
+viewer-notebook-more-results = { $count ->
+    [one] Çok fazla sonuç olduğundan { $count } sonuç daha gösterilmiyor.
+   *[other] Çok fazla sonuç olduğundan { $count } sonuç daha gösterilmiyor.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Metin çok uzun olduğundan { $count } satır daha gösterilmiyor.
+   *[other] Metin çok uzun olduğundan { $count } satır daha gösterilmiyor.
+}
+viewer-notebook-html-cell = Bu hücre HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-cell-pictures = Bu hücre HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-html-attachment = Bu ek HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-attachment-pictures = Bu ek HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-html-result = Bu sonuç HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-result-pictures = Bu sonuç HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-attachment-not-shown = Bu ek ({ $type }) burada gösterilemiyor.
+viewer-notebook-result-not-shown = Bu sonuç ({ $type }) burada gösterilemiyor.
+viewer-notebook-picture-too-large = Görsel, gösterilemeyecek kadar büyük.
+viewer-notebook-picture-not-read = Görsel gösterilemedi.
 viewer-frames-play = Oynat
 viewer-frames-stop = Durdur
 viewer-frame-previous = Önceki kare

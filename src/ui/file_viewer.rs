@@ -12,8 +12,10 @@
 //! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
 //! the Viewer stops both. A video is played while its bytes are read, a part at a time (`video.rs`).
 //!
-//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file panel too (`views.rs`).
+//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file
+//! panel too (`views.rs`).
 
+mod ansi;
 mod archive;
 mod archive_pane;
 mod audio;
@@ -36,6 +38,8 @@ mod mail_pane;
 mod memory;
 mod model;
 mod model_pane;
+mod notebook;
+mod notebook_pane;
 mod office;
 mod output;
 mod page_layout;
@@ -460,7 +464,10 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
             Stage::Book(pane) => pane.is_focused(window),
             Stage::Pages(pane) => pane.is_focused(window),
             Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
-            stage => stage.text(source).is_some_and(|pane| pane.is_focused(window)),
+            stage => {
+                stage.text(source).is_some_and(|pane| pane.is_focused(window))
+                    || stage.view(source).is_some_and(|view| view.text_focused(window))
+            }
         },
         None => {
             !source
@@ -506,6 +513,9 @@ pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
         // Under an image of the mail, it is not seen.
         let seen = viewing.image.is_none().then(|| pane.text()).flatten();
         return seen?.picked(false, true);
+    }
+    if let Some(text) = viewer.stage.view(files.source).and_then(|view| view.picked(cx)) {
+        return Some(text);
     }
     // An empty cell leaves what was copied before.
     Some(viewer.stage.table(files.source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
@@ -702,6 +712,7 @@ impl Root {
             over_tabs: false,
             beside_list: false,
         };
+        let root = cx.weak_entity();
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
@@ -732,6 +743,14 @@ impl Root {
                     within: None,
                 };
                 Stage::Drawn(View::json(document, place, cx), text)
+            }
+            Ok(ReadFile::Whole(Contents::Notebook(notebook), _)) => {
+                let text = notebook.text().map(|text| Box::new(TextPane::new(text, cx)));
+                let place = Place {
+                    stops: keys.stops.clone(),
+                    within: None,
+                };
+                Stage::Drawn(View::notebook(notebook, place, root, cx), text)
             }
             Ok(ReadFile::Whole(Contents::Archive(listing), _)) if listing.rows.is_empty() => {
                 Stage::Said(i18n::text("viewer-archive-empty").into())
@@ -808,18 +827,17 @@ impl Root {
         }
     }
 
-    /// The keys that scroll the text of a file scroll a font too, and what a text is drawn as, while no part of that
-    /// takes them: whether `keystroke` was one of them.
+    /// The keys that scroll the text of a file, and pick all of it, do that to what it is drawn as too, and those that
+    /// scroll it scroll a font, while no part of that takes them: whether `keystroke` was one of them.
     pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
         let on_button = self.presses_in_viewer("space", window);
         let source = self.dock.read(cx).files.source;
         let viewer = (self.detail_ref()).and_then(|detail| detail.file_viewing.open.as_ref());
-        let scroll = match viewer.map(|viewer| &viewer.stage) {
-            Some(Stage::Font(pane, _)) => Some(pane.read(cx).scroll.clone()),
-            Some(stage) => stage.view(source).and_then(View::scroll).cloned(),
-            None => None,
+        let taken = match viewer.map(|viewer| &viewer.stage) {
+            Some(Stage::Font(pane, _)) => scroll_by_keystroke(&pane.read(cx).scroll, keystroke, on_button),
+            Some(stage) => (stage.view(source)).is_some_and(|view| view.key(keystroke, on_button, cx)),
+            None => false,
         };
-        let taken = scroll.is_some_and(|scroll| scroll_by_keystroke(&scroll, keystroke, on_button));
         if taken {
             cx.notify();
         }

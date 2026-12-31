@@ -103,6 +103,40 @@ viewer-json-broken = Ошибка синтаксиса JSON в строке { $l
 viewer-json-broken-large = Ошибка синтаксиса JSON в строке { $line }. Как текст можно показать только файлы до 1 МБ.
 viewer-json-too-many = В файле больше 600 000 элементов, поэтому его содержимое не показывается.
 viewer-json-too-large = Файл слишком большой, поэтому его содержимое не показывается. JSON может быть не больше 10 МБ.
+viewer-notebook-not-one = Это не Jupyter Notebook: структура файла неверна. Файл показан как текст.
+viewer-notebook-not-one-large = Это не Jupyter Notebook: структура файла неверна. Как текст можно показать только файлы до 1 МБ.
+viewer-notebook-old = Этот Jupyter Notebook в старом формате (nbformat 3 или раньше), поэтому его нельзя показать по ячейкам. Файл показан как текст.
+viewer-notebook-old-large = Этот Jupyter Notebook в старом формате (nbformat 3 или раньше), поэтому его нельзя показать по ячейкам. Как текст можно показать только файлы до 1 МБ.
+viewer-notebook-empty = В этом блокноте нет ячеек.
+viewer-notebook-more-cells = { $count ->
+    [one] Блокнот большой, поэтому не показана ещё { $count } ячейка.
+    [few] Блокнот большой, поэтому не показаны ещё { $count } ячейки.
+    [many] Блокнот большой, поэтому не показано ещё { $count } ячеек.
+   *[other] Блокнот большой, поэтому не показано ещё { $count } ячейки.
+}
+viewer-notebook-large-cell = Эта ячейка слишком большая, поэтому не показана.
+viewer-notebook-more-results = { $count ->
+    [one] Результатов слишком много, поэтому не показан ещё { $count } результат.
+    [few] Результатов слишком много, поэтому не показаны ещё { $count } результата.
+    [many] Результатов слишком много, поэтому не показано ещё { $count } результатов.
+   *[other] Результатов слишком много, поэтому не показано ещё { $count } результата.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Текст слишком длинный, поэтому не показана ещё { $count } строка.
+    [few] Текст слишком длинный, поэтому не показаны ещё { $count } строки.
+    [many] Текст слишком длинный, поэтому не показано ещё { $count } строк.
+   *[other] Текст слишком длинный, поэтому не показано ещё { $count } строки.
+}
+viewer-notebook-html-cell = Эта ячейка — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-cell-pictures = Эта ячейка — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-html-attachment = Это вложение — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-attachment-pictures = Это вложение — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-html-result = Этот результат — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-result-pictures = Этот результат — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-attachment-not-shown = Это вложение ({ $type }) нельзя показать здесь.
+viewer-notebook-result-not-shown = Этот результат ({ $type }) нельзя показать здесь.
+viewer-notebook-picture-too-large = Изображение слишком большое, его нельзя показать.
+viewer-notebook-picture-not-read = Не удалось показать изображение.
 viewer-frames-play = Воспроизвести
 viewer-frames-stop = Остановить
 viewer-frame-previous = Предыдущий кадр

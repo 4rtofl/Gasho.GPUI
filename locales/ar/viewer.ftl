@@ -103,6 +103,43 @@ viewer-json-broken = صياغة JSON خاطئة في السطر { $line }. يُ�
 viewer-json-broken-large = صياغة JSON خاطئة في السطر { $line }. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
 viewer-json-too-many = يحتوي هذا الملف على أكثر من 600,000 عنصر، لذا لا يُعرض محتواه.
 viewer-json-too-large = هذا الملف كبير جدًا، لذا لا يُعرض محتواه. يمكن أن يصل حجم JSON إلى 10 ميغابايت.
+viewer-notebook-not-one = هذا ليس Jupyter Notebook صالحًا. يُعرض الملف كنص.
+viewer-notebook-not-one-large = هذا ليس Jupyter Notebook صالحًا. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
+viewer-notebook-old = هذا الـ Jupyter Notebook بتنسيق قديم (nbformat 3 أو أقدم)، ولذلك لا يمكن عرضه كخلايا. يُعرض الملف كنص.
+viewer-notebook-old-large = هذا الـ Jupyter Notebook بتنسيق قديم (nbformat 3 أو أقدم)، ولذلك لا يمكن عرضه كخلايا. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
+viewer-notebook-empty = لا توجد خلايا في هذا الدفتر.
+viewer-notebook-more-cells = { $count ->
+    [one] هذا الدفتر كبير، ولذلك لا تُعرض خلية واحدة متبقية.
+    [two] هذا الدفتر كبير، ولذلك لا تُعرض خليتان متبقيتان.
+    [few] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلايا متبقية.
+    [many] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلية متبقية.
+   *[other] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلية متبقية.
+}
+viewer-notebook-large-cell = هذه الخلية كبيرة جدًا، ولذلك لا تُعرض.
+viewer-notebook-more-results = { $count ->
+    [one] النتائج كثيرة جدًا، ولذلك لا تُعرض نتيجة واحدة متبقية.
+    [two] النتائج كثيرة جدًا، ولذلك لا تُعرض نتيجتان متبقيتان.
+    [few] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتائج متبقية.
+    [many] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتيجة متبقية.
+   *[other] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتيجة متبقية.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] النص طويل جدًا، ولذلك لا يُعرض سطر واحد متبقٍ.
+    [two] النص طويل جدًا، ولذلك لا يُعرض سطران متبقيان.
+    [few] النص طويل جدًا، ولذلك لا تُعرض { $count } أسطر متبقية.
+    [many] النص طويل جدًا، ولذلك لا يُعرض { $count } سطرًا متبقيًا.
+   *[other] النص طويل جدًا، ولذلك لا يُعرض { $count } سطر متبقٍ.
+}
+viewer-notebook-html-cell = محتوى هذه الخلية بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-cell-pictures = محتوى هذه الخلية بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-html-attachment = محتوى هذا المرفق بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-attachment-pictures = محتوى هذا المرفق بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-html-result = محتوى هذه النتيجة بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-result-pictures = محتوى هذه النتيجة بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-attachment-not-shown = لا يمكن عرض محتوى هذا المرفق ({ $type }) هنا.
+viewer-notebook-result-not-shown = لا يمكن عرض محتوى هذه النتيجة ({ $type }) هنا.
+viewer-notebook-picture-too-large = هذه الصورة كبيرة جدًا، ولذلك لا يمكن عرضها.
+viewer-notebook-picture-not-read = تعذّر عرض الصورة.
 viewer-frames-play = تشغيل
 viewer-frames-stop = إيقاف
 viewer-frame-previous = الإطار السابق

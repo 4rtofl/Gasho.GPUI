@@ -103,6 +103,34 @@ viewer-json-broken = Hibás a JSON szintaxisa a(z) { $line }. sorban. A fájl sz
 viewer-json-broken-large = Hibás a JSON szintaxisa a(z) { $line }. sorban. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
 viewer-json-too-many = A fájlban több mint 600 000 elem van, ezért a tartalma nem jelenik meg.
 viewer-json-too-large = A fájl túl nagy, ezért a tartalma nem jelenik meg. A JSON legfeljebb 10 MB lehet.
+viewer-notebook-not-one = Ez nem érvényes Jupyter Notebook. A fájl szövegként jelenik meg.
+viewer-notebook-not-one-large = Ez nem érvényes Jupyter Notebook. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
+viewer-notebook-old = Ez a Jupyter Notebook régi formátumú (nbformat 3 vagy korábbi), ezért nem jeleníthető meg cellákként. A fájl szövegként jelenik meg.
+viewer-notebook-old-large = Ez a Jupyter Notebook régi formátumú (nbformat 3 vagy korábbi), ezért nem jeleníthető meg cellákként. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
+viewer-notebook-empty = Ebben a jegyzetfüzetben nincsenek cellák.
+viewer-notebook-more-cells = { $count ->
+    [one] A jegyzetfüzet nagy, ezért további { $count } cella nem jelenik meg.
+   *[other] A jegyzetfüzet nagy, ezért további { $count } cella nem jelenik meg.
+}
+viewer-notebook-large-cell = Ez a cella túl nagy, ezért nem jelenik meg.
+viewer-notebook-more-results = { $count ->
+    [one] Túl sok az eredmény, ezért további { $count } nem jelenik meg.
+   *[other] Túl sok az eredmény, ezért további { $count } nem jelenik meg.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] A szöveg túl hosszú, ezért további { $count } sor nem jelenik meg.
+   *[other] A szöveg túl hosszú, ezért további { $count } sor nem jelenik meg.
+}
+viewer-notebook-html-cell = Ez a cella HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-cell-pictures = Ez a cella HTML, ezért itt csak a képei láthatók.
+viewer-notebook-html-attachment = Ez a melléklet HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-attachment-pictures = Ez a melléklet HTML, ezért itt csak a képei láthatók.
+viewer-notebook-html-result = Ez az eredmény HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-result-pictures = Ez az eredmény HTML, ezért itt csak a képei láthatók.
+viewer-notebook-attachment-not-shown = Ez a melléklet ({ $type }) itt nem jeleníthető meg.
+viewer-notebook-result-not-shown = Ez az eredmény ({ $type }) itt nem jeleníthető meg.
+viewer-notebook-picture-too-large = A kép túl nagy a megjelenítéshez.
+viewer-notebook-picture-not-read = Nem sikerült megjeleníteni a képet.
 viewer-frames-play = Lejátszás
 viewer-frames-stop = Leállítás
 viewer-frame-previous = Előző képkocka

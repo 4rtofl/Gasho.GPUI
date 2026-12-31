@@ -103,6 +103,34 @@ viewer-json-broken = JSON-syntaxen är fel på rad { $line }. Filen visas som te
 viewer-json-broken-large = JSON-syntaxen är fel på rad { $line }. Endast filer på upp till 1 MB kan visas som text.
 viewer-json-too-many = Filen har fler än 600 000 objekt, så innehållet visas inte.
 viewer-json-too-large = Filen är för stor, så innehållet visas inte. JSON får vara högst 10 MB.
+viewer-notebook-not-one = Det här är inte en giltig Jupyter Notebook. Filen visas som text.
+viewer-notebook-not-one-large = Det här är inte en giltig Jupyter Notebook. Endast filer på upp till 1 MB kan visas som text.
+viewer-notebook-old = Den här Jupyter Notebook-filen är i ett gammalt format (nbformat 3 eller äldre), så den kan inte visas som celler. Filen visas som text.
+viewer-notebook-old-large = Den här Jupyter Notebook-filen är i ett gammalt format (nbformat 3 eller äldre), så den kan inte visas som celler. Endast filer på upp till 1 MB kan visas som text.
+viewer-notebook-empty = Den här anteckningsboken har inga celler.
+viewer-notebook-more-cells = { $count ->
+    [one] Anteckningsboken är stor, så { $count } cell till visas inte.
+   *[other] Anteckningsboken är stor, så { $count } celler till visas inte.
+}
+viewer-notebook-large-cell = Den här cellen är för stor, så den visas inte.
+viewer-notebook-more-results = { $count ->
+    [one] Det finns för många resultat, så { $count } till visas inte.
+   *[other] Det finns för många resultat, så { $count } till visas inte.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Texten är för lång, så { $count } rad till visas inte.
+   *[other] Texten är för lång, så { $count } rader till visas inte.
+}
+viewer-notebook-html-cell = Den här cellen är HTML och kan inte visas här.
+viewer-notebook-html-cell-pictures = Den här cellen är HTML, så bara bilderna visas här.
+viewer-notebook-html-attachment = Den här bilagan är HTML och kan inte visas här.
+viewer-notebook-html-attachment-pictures = Den här bilagan är HTML, så bara bilderna visas här.
+viewer-notebook-html-result = Det här resultatet är HTML och kan inte visas här.
+viewer-notebook-html-result-pictures = Det här resultatet är HTML, så bara bilderna visas här.
+viewer-notebook-attachment-not-shown = Den här bilagan ({ $type }) kan inte visas här.
+viewer-notebook-result-not-shown = Det här resultatet ({ $type }) kan inte visas här.
+viewer-notebook-picture-too-large = Bilden är för stor för att visas.
+viewer-notebook-picture-not-read = Kunde inte visa bilden.
 viewer-frames-play = Spela upp
 viewer-frames-stop = Stoppa
 viewer-frame-previous = Föregående bildruta

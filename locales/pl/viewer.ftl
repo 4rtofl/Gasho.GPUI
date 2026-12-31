@@ -103,6 +103,40 @@ viewer-json-broken = Błędna składnia JSON w wierszu { $line }. Plik jest wyś
 viewer-json-broken-large = Błędna składnia JSON w wierszu { $line }. Jako tekst można wyświetlić tylko pliki do 1 MB.
 viewer-json-too-many = Plik ma ponad 600 000 elementów, więc jego zawartość nie jest wyświetlana.
 viewer-json-too-large = Plik jest zbyt duży, więc jego zawartość nie jest wyświetlana. JSON może mieć do 10 MB.
+viewer-notebook-not-one = To nie jest poprawny Jupyter Notebook. Plik jest wyświetlany jako tekst.
+viewer-notebook-not-one-large = To nie jest poprawny Jupyter Notebook. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-old = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Plik jest wyświetlany jako tekst.
+viewer-notebook-old-large = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-empty = Ten notatnik nie ma komórek.
+viewer-notebook-more-cells = { $count ->
+    [one] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+    [few] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+    [many] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+   *[other] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+}
+viewer-notebook-large-cell = Ta komórka jest za duża, więc nie jest wyświetlana.
+viewer-notebook-more-results = { $count ->
+    [one] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+    [few] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+    [many] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+   *[other] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+    [few] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+    [many] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+   *[other] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+}
+viewer-notebook-html-cell = Ta komórka to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-cell-pictures = Ta komórka to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-attachment = Ten załącznik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-attachment-pictures = Ten załącznik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-result = Ten wynik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-result-pictures = Ten wynik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-attachment-not-shown = Tego załącznika ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-result-not-shown = Tego wyniku ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-picture-too-large = Obraz jest za duży, aby go wyświetlić.
+viewer-notebook-picture-not-read = Nie udało się wyświetlić obrazu.
 viewer-frames-play = Odtwórz
 viewer-frames-stop = Zatrzymaj
 viewer-frame-previous = Poprzednia klatka

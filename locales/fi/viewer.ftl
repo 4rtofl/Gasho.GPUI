@@ -103,6 +103,34 @@ viewer-json-broken = JSON-syntaksi on virheellinen rivillä { $line }. Tiedosto 
 viewer-json-broken-large = JSON-syntaksi on virheellinen rivillä { $line }. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
 viewer-json-too-many = Tiedostossa on yli 600 000 kohdetta, joten sen sisältöä ei näytetä.
 viewer-json-too-large = Tiedosto on liian suuri, joten sen sisältöä ei näytetä. JSON voi olla enintään 10 Mt.
+viewer-notebook-not-one = Tämä ei ole kelvollinen Jupyter Notebook. Tiedosto näytetään tekstinä.
+viewer-notebook-not-one-large = Tämä ei ole kelvollinen Jupyter Notebook. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
+viewer-notebook-old = Tämä Jupyter Notebook on vanhassa muodossa (nbformat 3 tai vanhempi), joten sitä ei voi näyttää soluina. Tiedosto näytetään tekstinä.
+viewer-notebook-old-large = Tämä Jupyter Notebook on vanhassa muodossa (nbformat 3 tai vanhempi), joten sitä ei voi näyttää soluina. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
+viewer-notebook-empty = Tässä muistikirjassa ei ole soluja.
+viewer-notebook-more-cells = { $count ->
+    [one] Muistikirja on suuri, joten vielä { $count } solua ei näytetä.
+   *[other] Muistikirja on suuri, joten vielä { $count } solua ei näytetä.
+}
+viewer-notebook-large-cell = Tämä solu on liian suuri, joten sitä ei näytetä.
+viewer-notebook-more-results = { $count ->
+    [one] Tuloksia on liikaa, joten vielä { $count } tulosta ei näytetä.
+   *[other] Tuloksia on liikaa, joten vielä { $count } tulosta ei näytetä.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Teksti on liian pitkä, joten vielä { $count } riviä ei näytetä.
+   *[other] Teksti on liian pitkä, joten vielä { $count } riviä ei näytetä.
+}
+viewer-notebook-html-cell = Tämä solu on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-cell-pictures = Tämä solu on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-html-attachment = Tämä liite on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-attachment-pictures = Tämä liite on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-html-result = Tämä tulos on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-result-pictures = Tämä tulos on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-attachment-not-shown = Tämä liite ({ $type }) on muodossa, jota ei voi näyttää tässä.
+viewer-notebook-result-not-shown = Tämä tulos ({ $type }) on muodossa, jota ei voi näyttää tässä.
+viewer-notebook-picture-too-large = Kuva on liian suuri näytettäväksi.
+viewer-notebook-picture-not-read = Kuvan näyttäminen ei onnistunut.
 viewer-frames-play = Toista
 viewer-frames-stop = Pysäytä
 viewer-frame-previous = Edellinen ruutu
