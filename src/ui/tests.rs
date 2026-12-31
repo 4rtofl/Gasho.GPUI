@@ -1209,20 +1209,11 @@ fn only_the_answerable_question_sends_a_reply_by_enter_or_space() {
 }
 
 fn check_question_answer_key(key: &'static str) {
-    use serde_json::{Value, json};
-    use std::{net::TcpListener, sync::mpsc, thread};
+    use serde_json::json;
+    use std::sync::mpsc;
 
     gpui_platform::headless().run(move |cx| {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (sent_tx, sent_rx) = mpsc::channel();
-        let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut socket = tungstenite::accept(stream).unwrap();
-            let wire: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-            sent_tx.send(wire).unwrap();
-        });
+        let (url, sent) = test_hub::ws_hub(&["permission.answer"]);
 
         let root = cx.new(|cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
@@ -1260,7 +1251,7 @@ fn check_question_answer_key(key: &'static str) {
             };
             let (connected_tx, connected_rx) = mpsc::channel();
             let client = ws::Client::start(
-                &format!("http://{addr}"),
+                &url,
                 &root.connection.connected_for_test().device,
                 ws::Options::default(),
                 move |event| {
@@ -1296,7 +1287,7 @@ fn check_question_answer_key(key: &'static str) {
             }
             root.question_answer_key("p3", &question_key(key), cx);
 
-            let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let wire = sent();
             assert_eq!(wire["type"], "permission.answer");
             assert_eq!(wire["sessionId"], "s1");
             assert_eq!(wire["permissionId"], "p3");
@@ -1308,7 +1299,6 @@ fn check_question_answer_key(key: &'static str) {
                 client.join();
             }
         });
-        server.join().unwrap();
         cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
     });
 }
