@@ -417,14 +417,14 @@ impl Parts {
         self.composer_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
-    /// Where the tabs go, over the screen under them: [`Shell`] draws them there.
-    pub(super) fn tabs(&self) -> AnyElement {
+    /// Where the tabs go, `height` high, over the screen under them: [`Shell`] draws them there.
+    pub(super) fn tabs(&self, height: f32) -> AnyElement {
         traffic_lights::tabs_laid_out();
         self.tabs_spot
             .hold()
             .flex_none()
             .w_full()
-            .h(px(session_tabs::ROW))
+            .h(px(height))
             .into_any_element()
     }
 

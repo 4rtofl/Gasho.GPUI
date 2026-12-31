@@ -14,11 +14,9 @@
 //! While the trial feature tab-question-bubble is on, a session's tab, pinned or not, shows 「✋質問」 under it for a while
 //! when the session comes to wait for an answer ([`question_bubble`]).
 //!
-//! The sessions a Reaction started ([`SessionInfo::reaction_id`], 4rtofl/Gasho.Epic#955) come after "+", apart behind a
-//! line (none when there are none), as short as the pinned tabs and also without their "×" (the menu's 削除 removes
-//! them). They are dragged among themselves only, in the same order kept as the others. One pinned before (by an
-//! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
-//! sessions a Reaction started.
+//! The sessions a Reaction started ([`SessionInfo::reaction_id`], 4rtofl/Gasho.Epic#955) have one tab for them all after
+//! "+", apart behind a line (none when there are none), whose run is picked in a row under the tabs
+//! ([`reaction_tab`], 4rtofl/Gasho.Epic#2135).
 //!
 //! In Gasho Canary, a subtask open over the whole window has its tab right after its orchestrator's, whichever list that
 //! is in, as short as the pinned tabs: it is in none of the lists ([`subtask_tab`]).
@@ -26,7 +24,7 @@
 use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -78,6 +76,7 @@ use super::tooltip;
 use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen};
 
+pub(super) mod reaction_tab;
 #[cfg(feature = "canary")]
 pub(super) mod subtask_tab;
 pub(super) mod view;
@@ -95,6 +94,9 @@ pub(super) struct TabSort {
     scrolled_to: RefCell<Option<(String, String)>>,
     /// The `session.pin`s not answered yet.
     pinning: Vec<Pinning>,
+    /// The session a Reaction started that was opened last in each worktree, by [`worktree::key`]: its Reaction tab
+    /// opens it.
+    runs_opened: HashMap<String, String>,
     /// The controls of the tabs' row, of a worktree's page and of the page of a session not shown, which Tab comes to.
     pub(super) stops: Stops,
     /// The one of them the keys brought the focus to, as the frame being drawn has it.
@@ -114,6 +116,7 @@ impl TabSort {
             scroll,
             scrolled_to: RefCell::default(),
             pinning: Vec::new(),
+            runs_opened: HashMap::new(),
             stops: Stops::default(),
             keyed: None,
             history_opener: None,
@@ -146,15 +149,12 @@ impl TabSort {
     }
 }
 
-/// Which of a worktree's three lists of tabs, dragged apart, a tab is in, from left to right (gasho-web's `pinnedSort`,
-/// `sort` and `reactionSort`).
+/// Which of a worktree's two lists of tabs, dragged apart, a tab is in, from left to right (gasho-web's `pinnedSort` and
+/// `sort`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TabKind {
     Pinned,
-    /// Those of the sessions a person started.
     Others,
-    /// Those of the sessions a Reaction started, not pinned: after "+".
-    Reaction,
 }
 
 impl TabKind {
@@ -183,20 +183,19 @@ struct Pinning {
     pinned: bool,
 }
 
-/// A worktree's tabs by session id, as three lists (gasho-web's `lists`): the pinned ones, the others, and those of the
-/// sessions a Reaction started.
+/// A worktree's tabs by session id, as two lists (gasho-web's `lists`): the pinned ones, and the others. The sessions a
+/// Reaction started are in neither: they have the Reaction tab.
 #[derive(Debug, Default)]
 struct Tabs {
     pinned: Vec<String>,
     others: Vec<String>,
-    reaction: Vec<String>,
 }
 
 impl Tabs {
-    /// The tabs `sessions`, each in the list `kind_of` gives it.
+    /// The tabs of `sessions`, each in the list `kind_of` gives it.
     fn of(sessions: &[&SessionInfo], kind_of: impl Fn(&SessionInfo) -> TabKind) -> Self {
         let mut tabs = Self::default();
-        for s in sessions {
+        for s in sessions.iter().filter(|s| !reaction_tab::is_run(s)) {
             tabs.list_mut(kind_of(s)).push(s.session_id.clone());
         }
         tabs
@@ -206,7 +205,6 @@ impl Tabs {
         match kind {
             TabKind::Pinned => &self.pinned,
             TabKind::Others => &self.others,
-            TabKind::Reaction => &self.reaction,
         }
     }
 
@@ -214,23 +212,19 @@ impl Tabs {
         match kind {
             TabKind::Pinned => &mut self.pinned,
             TabKind::Others => &mut self.others,
-            TabKind::Reaction => &mut self.reaction,
         }
     }
 
     /// The list the tab of `id` is in.
     fn kind(&self, id: &str) -> Option<TabKind> {
-        [TabKind::Pinned, TabKind::Others, TabKind::Reaction]
+        [TabKind::Pinned, TabKind::Others]
             .into_iter()
             .find(|&kind| self.list(kind).iter().any(|t| t == id))
     }
 
     /// All of them, from left to right.
     fn flat(self) -> Vec<String> {
-        (self.pinned.into_iter())
-            .chain(self.others)
-            .chain(self.reaction)
-            .collect()
+        self.pinned.into_iter().chain(self.others).collect()
     }
 
     /// All of them, from left to right, once the list `kind` was put in the order `ids`.
@@ -240,19 +234,21 @@ impl Tabs {
     }
 }
 
-/// The list the tabs show a session in (gasho-web's `isPinned` and `byReaction`): pinned in Gasho Canary
-/// (session-tab-pin), whoever started it.
+/// The list the tabs show a session a person started in (gasho-web's `isPinned`): pinned in Gasho Canary
+/// (session-tab-pin).
 fn tab_kind() -> impl Fn(&SessionInfo) -> TabKind + use<> {
     let pins = gasho_gpui::trial::SESSION_TAB_PIN;
-    move |s| match (pins && s.pinned, s.reaction_id.is_some()) {
-        (true, _) => TabKind::Pinned,
-        (false, false) => TabKind::Others,
-        (false, true) => TabKind::Reaction,
+    move |s| {
+        if pins && s.pinned {
+            TabKind::Pinned
+        } else {
+            TabKind::Others
+        }
     }
 }
 
-/// The tabs of the worktree `session` is in: its key, and the ids of its tabs in the order they started and in the order
-/// they show while none is dragged.
+/// The tabs of the worktree `session` is in, but the Reaction tab: its key, and the ids of its tabs in the order they
+/// started and in the order they show while none is dragged.
 fn tab_lists(machine: &MachineInfo, session: &SessionInfo, sort: &TabSort) -> (String, Tabs, Tabs) {
     let (folder, started) = worktree_sessions(machine, session);
     let key = worktree::key(&machine.id, folder);
@@ -313,18 +309,25 @@ fn worktree_sessions<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> 
     (folder, tabs)
 }
 
+/// The one of `ids` after `id`, else the one before it: where the page of `id` goes once it is removed from among them.
+fn beside<'a>(ids: &[&'a str], id: &str) -> Option<&'a str> {
+    let at = ids.iter().position(|i| *i == id)?;
+    ids.get(at + 1).or_else(|| ids.get(at.checked_sub(1)?)).copied()
+}
+
 /// Where the page of `session` goes once it is removed, as gasho-web's `tabAfterRemoval`: to the tab after it in the
-/// order they started, else to the one before it, else to its worktree.
+/// order they started, else to the one before it, among those of a person's sessions or the runs of the Reactions as it
+/// is; else to the last of the others, else to its worktree.
 pub(super) fn route_after_removal(machine: &MachineInfo, session: &SessionInfo) -> Route {
     let (folder, tabs) = worktree_sessions(machine, session);
-    let next = tabs
-        .iter()
-        .position(|s| s.session_id == session.session_id)
-        .and_then(|i| tabs.get(i + 1).or_else(|| tabs.get(i.checked_sub(1)?)));
+    let (kin, others): (Vec<&SessionInfo>, Vec<&SessionInfo>) =
+        (tabs.into_iter()).partition(|s| reaction_tab::is_run(s) == reaction_tab::is_run(session));
+    let ids: Vec<&str> = kin.iter().map(|s| s.session_id.as_str()).collect();
+    let next = beside(&ids, &session.session_id).or_else(|| others.last().map(|s| s.session_id.as_str()));
     match next {
         Some(s) => Route::Session {
             machine: machine.id.clone(),
-            session_id: s.session_id.clone(),
+            session_id: s.to_owned(),
         },
         None => Route::Worktree {
             machine: machine.id.clone(),
@@ -423,9 +426,8 @@ impl Root {
     }
 
     /// 「タブを固定」 or 「固定を解除」 of a session's tab's menu (gasho-web's `pin`): asks gasho-daemon to pin it or unpin
-    /// it, for every screen, and puts it after the pinned tabs, or before the others (one a Reaction started, before the
-    /// other sessions a Reaction started). That order is kept as it is, without comparing it with the one they started
-    /// in: until gasho-daemon tells the tab pinned or not, it shows as before.
+    /// it, for every screen, and puts it after the pinned tabs, or before the others. That order is kept as it is, without
+    /// comparing it with the one they started in: until gasho-daemon tells the tab pinned or not, it shows as before.
     pub(super) fn pin_tab(&mut self, machine: &str, session_id: &str, pinned: bool, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -434,16 +436,11 @@ impl Root {
             return;
         };
         let (key, _, shown) = tab_lists(m, s, self.tabs(cx));
-        let before = [&shown.pinned, &shown.others, &shown.reaction];
+        let before = [&shown.pinned, &shown.others];
         let before: Vec<String> = before.into_iter().flatten().cloned().collect();
         let but = |list: Vec<String>| list.into_iter().filter(|id| id != session_id);
         let tab = [session_id.to_owned()];
-        let (pinned_ids, others, reaction) = (but(shown.pinned), but(shown.others), but(shown.reaction));
-        let order: Vec<String> = if !pinned && s.reaction_id.is_some() {
-            pinned_ids.chain(others).chain(tab).chain(reaction).collect()
-        } else {
-            pinned_ids.chain(tab).chain(others).chain(reaction).collect()
-        };
+        let order: Vec<String> = (but(shown.pinned).chain(tab)).chain(but(shown.others)).collect();
         let sent = self.send_command(|request_id| ClientToHub::SessionPin {
             request_id,
             machine: machine.to_owned(),
@@ -487,7 +484,7 @@ impl Root {
         }
         .map(|(m, s)| tab_lists(m, s, self.tabs(cx)));
         if let Some((key, started, mut shown)) = tabs {
-            for kind in [TabKind::Pinned, TabKind::Others, TabKind::Reaction] {
+            for kind in [TabKind::Pinned, TabKind::Others] {
                 let list = shown.list_mut(kind);
                 if list.contains(&pinning.session_id) {
                     *list = worktree::put_back(list, &pinning.session_id, &pinning.before);
@@ -772,12 +769,16 @@ pub fn render_tabs(
 ) -> gpui::Div {
     let open_id = detail.map_or("", |detail| detail.transcript().session_id.as_str());
     let hidden = super::trial::hides_session_tabs(live);
-    let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
+    let (machine, worktree, sessions, reaction) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
         let kind_of = tab_kind();
+        // The sidebar lists the sessions of a plugin's categories instead.
+        let tabs = if hidden { Vec::new() } else { tabs };
+        let run = reaction_tab::run_of_tab(machine, &tabs, live.open_session().map(|(_, s)| s), sort, &key);
+        let (runs, tabs): (Vec<_>, Vec<_>) = tabs.into_iter().partition(|s| reaction_tab::is_run(s));
         let arranged = worktree::arrange_tabs(tabs, sort.saved(&key), |s| &s.session_id);
         // Each list as it shows while one of its tabs is dragged.
-        let tabs: Vec<(TabList, &SessionInfo)> = [TabKind::Pinned, TabKind::Others, TabKind::Reaction]
+        let tabs: Vec<(TabList, &SessionInfo)> = [TabKind::Pinned, TabKind::Others]
             .into_iter()
             .flat_map(|kind| {
                 let list = TabList {
@@ -792,8 +793,6 @@ pub fn render_tabs(
                 tabs.into_iter().map(move |s| (list.clone(), s))
             })
             .collect();
-        // The sidebar lists the sessions of a plugin's categories instead.
-        let tabs = if hidden { Vec::new() } else { tabs };
         // The open session and the one its tab goes right after, in the same item of the row.
         let beside = (live.open_session()).and_then(|(machine, s)| Some((s, tab_before(machine, s)?)));
         let mut hasher = DefaultHasher::new();
@@ -803,10 +802,13 @@ pub fn render_tabs(
         beside.map(|(s, _)| &s.session_id).hash(&mut hasher);
         let generation = hasher.finish();
         let item = beside.map_or(open_id, |(_, before)| before.session_id.as_str());
-        if let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == item) {
-            // After the past conversations' button, and those of a Reaction after "+" and their line too.
-            let before = if list.kind == TabKind::Reaction { 3 } else { 1 };
-            sort.opened((machine.id.clone(), open_id.to_owned()), i + before);
+        // After the past conversations' button, and the Reaction tab after the others, "+" and its line too.
+        let at = match tabs.iter().position(|(_, s)| s.session_id == item) {
+            Some(i) => Some(i + 1),
+            None => run.filter(|run| run.session_id == item).map(|_| tabs.len() + 3),
+        };
+        if let Some(at) = at {
+            sort.opened((machine.id.clone(), open_id.to_owned()), at);
         }
         let draw = |s: &SessionInfo, short: bool| {
             render_tab(
@@ -822,7 +824,12 @@ pub fn render_tabs(
             )
             .children(super::trial::tab_bubble(live, open_id, &machine.id, &s.session_id, cx))
         };
-        let (sessions, reactions): (Vec<_>, Vec<_>) = tabs
+        // The subtask open whose tab goes right after that of the session `id`.
+        let subtask_of = |id: &str| {
+            let subtask = beside.filter(|(_, before)| before.session_id == id);
+            subtask.map(|(subtask, _)| draw(subtask, true))
+        };
+        let sessions = tabs
             .into_iter()
             .map(|(list, s)| {
                 let id = s.session_id.clone();
@@ -834,17 +841,21 @@ pub fn render_tabs(
                         this.press_tab(&pressed, event.position, cx)
                     }),
                 );
-                let subtask = beside.filter(|(_, before)| before.session_id == id);
-                let subtask = subtask.map(|(subtask, _)| draw(subtask, true));
-                let tab = super::trial::with_subtask_tab(tab, subtask, sort.sort.lifted(&list, &id));
-                let kind = list.kind;
-                (kind, sort.sort.item(list, id, generation, tab).into_any_element())
+                let tab = super::trial::with_subtask_tab(tab, subtask_of(&id), sort.sort.lifted(&list, &id));
+                sort.sort.item(list, id, generation, tab).into_any_element()
             })
-            .partition(|(kind, _)| *kind != TabKind::Reaction);
-        let elements = |tabs: Vec<(TabKind, AnyElement)>| tabs.into_iter().map(|(_, tab)| tab).collect();
-        (Some(machine), Some(key), elements(sessions), elements(reactions))
+            .collect();
+        let reaction = run.map(|run| {
+            let active = run.session_id == open_id;
+            let bubbles =
+                (runs.iter()).filter_map(|s| super::trial::tab_bubble(live, open_id, &machine.id, &s.session_id, cx));
+            let tab =
+                reaction_tab::render(machine, &runs, run, active, &unread, sort, layers.tabs, cx).children(bubbles);
+            super::trial::with_subtask_tab(tab, subtask_of(&run.session_id), false)
+        });
+        (Some(machine), Some(key), sessions, reaction)
     } else {
-        (None, None, Vec::new(), Vec::new())
+        (None, None, Vec::new(), None)
     };
     tab_bar(
         live,
@@ -852,7 +863,7 @@ pub fn render_tabs(
         worktree,
         detail.map_or(&live.worktree_history, |detail| &detail.history),
         popover,
-        Tabbed { sessions, reactions },
+        Tabbed { sessions, reaction },
         sort,
         true,
         layers,
@@ -974,11 +985,11 @@ pub(super) fn render_worktree_tabs(
     )
 }
 
-/// The tabs of a worktree's sessions, drawn: those before "+", and those of the sessions a Reaction started, after it.
+/// The tabs of a worktree's sessions, drawn: those before "+", and that of the sessions a Reaction started, after it.
 #[derive(Default)]
 struct Tabbed {
     sessions: Vec<AnyElement>,
-    reactions: Vec<AnyElement>,
+    reaction: Option<AnyElement>,
 }
 
 /// How high the row of the tabs is, with its line.
@@ -1004,12 +1015,8 @@ fn tab_bar(
     cx: &Context<Root>,
 ) -> gpui::Div {
     let hidden = super::trial::hides_session_tabs(live);
-    // The past conversations' button and "+", the tabs, and the line before a Reaction's.
-    let before = 1
-        + usize::from(!hidden)
-        + tabbed.sessions.len()
-        + tabbed.reactions.len()
-        + usize::from(!tabbed.reactions.is_empty());
+    // The past conversations' button and "+", the tabs, and the Reaction tab with the line before it.
+    let before = 1 + usize::from(!hidden) + tabbed.sessions.len() + 2 * usize::from(tabbed.reaction.is_some());
     let plugins = super::trial::plugin_tabs(live, sort, before, cx);
     let scroll = (scrolls || !plugins.is_empty()).then_some(&sort.scroll);
     let stop = |id: &'static str| sort.stop(id, cx);
@@ -1110,7 +1117,7 @@ fn tab_bar(
         .children(tabbed.sessions)
         .children((!hidden).then_some(launch))
         // `before:my-2 before:mr-1 before:w-px before:bg-border`.
-        .when(!tabbed.reactions.is_empty(), |b| {
+        .when(tabbed.reaction.is_some(), |b| {
             b.child(
                 div()
                     .debug_selector(|| "tabs-reactions".into())
@@ -1121,7 +1128,7 @@ fn tab_bar(
                     .bg(border()),
             )
         })
-        .children(tabbed.reactions)
+        .children(tabbed.reaction)
         .children(plugins)
         .when_some(live.tab_launch_error.clone(), |b, error| {
             b.child(

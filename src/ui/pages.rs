@@ -105,7 +105,7 @@ pub(super) fn render_worktree(
                 cx,
             ))
         })
-        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .when(machine.is_some(), |b| b.child(parts.tabs(session_tabs::ROW)))
         .child(under_tabs(
             div()
                 .id("worktree-page")

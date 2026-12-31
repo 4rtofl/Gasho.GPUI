@@ -2942,18 +2942,16 @@ pub enum SessionAction {
 }
 
 /// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), in Gasho Canary
-/// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
-/// session a Reaction started, which is not pinned from it, nor while the sessions have no tabs.
+/// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none for a session a Reaction started, which is
+/// in the Reaction tab, nor while the sessions have no tabs.
 fn pin_action(live: &Live, session: &SessionInfo) -> Option<SessionAction> {
-    if !gasho_gpui::trial::SESSION_TAB_PIN || super::trial::hides_session_tabs(live) {
-        None
-    } else if session.pinned {
-        Some(SessionAction::Unpin)
-    } else if session.reaction_id.is_none() {
-        Some(SessionAction::Pin)
+    let has_tab = session.reaction_id.is_none() && !super::trial::hides_session_tabs(live);
+    let action = if session.pinned {
+        SessionAction::Unpin
     } else {
-        None
-    }
+        SessionAction::Pin
+    };
+    (gasho_gpui::trial::SESSION_TAB_PIN && has_tab).then_some(action)
 }
 
 /// Opening, closing and answering the dialogs and the menus.

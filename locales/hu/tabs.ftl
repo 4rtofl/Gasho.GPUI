@@ -21,6 +21,7 @@ tabs-background = { $count } feladat fut a háttérben
 tabs-order-not-saved = Nem sikerült menteni a lapok sorrendjét. { $error }
 tabs-not-pinned = Nem sikerült rögzíteni a lapot.
 tabs-not-unpinned = Nem sikerült feloldani a lap rögzítését.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

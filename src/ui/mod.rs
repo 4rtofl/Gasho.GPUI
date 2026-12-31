@@ -3813,6 +3813,9 @@ impl Root {
         if let Some(panel) = carried {
             self.panel = panel;
         }
+        if ordinary {
+            self.remember_run(machine, session_id, cx);
+        }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
@@ -5535,7 +5538,8 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
+                let tabs = self.parts.tabs(session_tabs::reaction_tab::height(live));
+                detail::render(live, detail, view, tabs, conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.

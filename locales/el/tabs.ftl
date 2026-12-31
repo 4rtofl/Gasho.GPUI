@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Δεν ήταν δυνατή η αποθήκευση της σειράς των καρτελών. { $error }
 tabs-not-pinned = Δεν ήταν δυνατό το καρφίτσωμα της καρτέλας.
 tabs-not-unpinned = Δεν ήταν δυνατό το ξεκαρφίτσωμα της καρτέλας.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

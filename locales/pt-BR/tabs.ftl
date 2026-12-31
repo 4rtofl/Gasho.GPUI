@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Não foi possível salvar a ordem das abas. { $error }
 tabs-not-pinned = Não foi possível fixar a aba.
 tabs-not-unpinned = Não foi possível desafixar a aba.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

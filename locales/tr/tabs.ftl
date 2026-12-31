@@ -21,6 +21,7 @@ tabs-background = Arka planda { $count } görev çalışıyor
 tabs-order-not-saved = Sekmelerin sırası kaydedilemedi. { $error }
 tabs-not-pinned = Sekme sabitlenemedi.
 tabs-not-unpinned = Sekmenin sabitlemesi kaldırılamadı.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
