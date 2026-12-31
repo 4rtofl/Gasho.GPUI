@@ -21,6 +21,7 @@ tabs-background = ব্যাকগ্রাউন্ডে { $count }টি �
 tabs-order-not-saved = ট্যাবের ক্রম সেভ করা যায়নি। { $error }
 tabs-not-pinned = ট্যাবটি পিন করা যায়নি।
 tabs-not-unpinned = ট্যাবটি আনপিন করা যায়নি।
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

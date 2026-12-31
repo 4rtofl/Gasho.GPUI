@@ -2112,6 +2112,7 @@ tabs-not-unpinned 561d4b01 aeb2ccaf
 tabs-order-not-saved 7753b227 badf45cc
 tabs-outside 34a6a2c8 a39d507c
 tabs-outside-move 8bf81fe9 972c4bfb
+tabs-reaction d8be728b d8be728b
 tabs-repo-on-github 46b613e5 03f69885
 tabs-repo-without-github 766cdea4 72ba9ee6
 tabs-repo-without-github-tip 71aa6a99 88ff573d

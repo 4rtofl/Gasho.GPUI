@@ -120,10 +120,18 @@ fn a_subtask_s_tab_is_after_its_orchestrator_s_pinned_or_started_by_a_reaction()
     assert_beside(cx);
 
     let mut app = TestAppContext::single();
-    let (_, cx) = on_subtask(&mut app, &path, &like_s1(json!({"reactionId": "r1"})));
-    assert_eq!(shown(cx, &ALL), ["s3", "s1", "c1", "s2"]);
-    assert!(plus_between(cx, "s3", "s1"));
-    assert_beside(cx);
+    let (root, cx) = on_subtask(&mut app, &path, &like_s1(json!({"reactionId": "r1"})));
+    // The Reaction tab shows its orchestrator's run, though another started since (4rtofl/Gasho.Epic#2135).
+    assert_eq!(shown(cx, &["s3", "reaction", "c1"]), ["s3", "reaction", "c1"]);
+    assert!(plus_between(cx, "s3", "reaction"));
+    let gap = f32::from(tab(cx, "c1").left() - tab(cx, "reaction").right());
+    assert!((gap - 4.).abs() < 0.5, "{gap}");
+    assert!(!has(cx, "tab-s1".into()) && !has(cx, "tab-s2".into()));
+    assert!(!has(cx, "tab-active-reaction".into()) && !has(cx, "reaction-runs".into()));
+    let to = tab(cx, "reaction").center();
+    cx.simulate_click(to, Modifiers::none());
+    settle(&root, cx);
+    assert_eq!(opened(&root, cx), "s1");
     done(&path);
 }
 

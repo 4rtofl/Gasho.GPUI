@@ -640,6 +640,43 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     });
 }
 
+// 4rtofl/Gasho.Epic#2135: 「セッションを開く」 of a run's post opens that run in the Reaction tab of its worktree, with no tab of
+// its own, though another run started since.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_run_opened_from_its_post_is_the_one_the_reaction_tab_shows(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        for (id, at) in [("r1", T), ("r2", T + HOUR)] {
+            let session = json!({"sessionId": id, "cwd": "/repo", "status": "idle", "managed": true,
+                "reactionId": "a1", "startedAt": at});
+            live.machines.list[0]
+                .sessions
+                .push(serde_json::from_value(session).unwrap());
+        }
+        let detail = live.detail.as_mut().expect("the conversation is open");
+        detail.transcript_mut().turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.reaction_records
+            .told("m1", run("p1", T, Some("CI を直しました。")));
+    });
+    root.update(cx, |root, cx| root.go_page(1, cx));
+    redraw(&root, cx);
+    let button = at(cx, "post-session").expect("「セッションを開く」");
+    cx.simulate_click(button.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("r1"));
+    assert!(at(cx, "tab-active-reaction").is_some() && at(cx, "reaction-runs").is_some());
+    assert!(at(cx, "tab-r1").is_none() && at(cx, "tab-r2").is_none());
+    assert!(at(cx, "tab-s1").is_some(), "the person's");
+
+    // The Reactions screen has its conversation and the post as before.
+    root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c1"));
+    assert!(at(cx, "reaction-chat").is_some() && at(cx, "reaction-switch").is_some());
+}
+
 // gasho-web's `RunPost`: the line of its event under its heading is `text-[15px]` at the conversation's `leading-[1.8]`,
 // 27px high whatever the conversation's text size, then 24px (`mb-6`) to what its session does.
 #[cfg(feature = "canary")]

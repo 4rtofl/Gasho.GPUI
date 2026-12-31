@@ -690,7 +690,7 @@ pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &st
                 cx,
             ))
         })
-        .child(root.parts.tabs())
+        .child(root.parts.tabs(session_tabs::ROW))
         .children(rooms(root, Kind::Tab, cx).map(under_tabs))
         .into_any_element()
 }

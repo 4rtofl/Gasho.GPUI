@@ -49,7 +49,7 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Root, Route, Screen, accounts, attached_image, conversation_pick, dialogs, fonts, palette, plugins_grid,
-    session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
@@ -417,14 +417,14 @@ impl Parts {
         self.composer_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
-    /// Where the tabs go, over the screen under them: [`Shell`] draws them there.
-    pub(super) fn tabs(&self) -> AnyElement {
+    /// Where the tabs go, `height` high, over the screen under them: [`Shell`] draws them there.
+    pub(super) fn tabs(&self, height: f32) -> AnyElement {
         traffic_lights::tabs_laid_out();
         self.tabs_spot
             .hold()
             .flex_none()
             .w_full()
-            .h(px(session_tabs::ROW))
+            .h(px(height))
             .into_any_element()
     }
 

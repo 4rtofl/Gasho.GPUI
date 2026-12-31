@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Välilehtien järjestyksen tallennus ei onnistunut. { $error }
 tabs-not-pinned = Välilehden kiinnitys ei onnistunut.
 tabs-not-unpinned = Kiinnityksen poisto ei onnistunut.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
