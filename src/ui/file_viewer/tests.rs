@@ -1549,8 +1549,8 @@ mod reading {
 mod taking {
     use std::io::Read;
     use std::process::ChildStdout;
-    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
     use gasho_gpui::i18n;
@@ -1558,7 +1558,7 @@ mod taking {
     use super::super::TOO_LARGE;
     use super::super::formats::Format;
     use super::super::inner::InnerFile;
-    use super::super::reader::{Failure, READER, WITHIN, take, take_command};
+    use super::super::reader::{Failure, READER, Untaken, WITHIN, drain_timeout, take_command, take_with_grace};
     use super::reading::sh;
 
     fn inner() -> InnerFile {
@@ -1607,21 +1607,67 @@ mod taking {
     // On a slow disk of the network, a small file is still being written when the process that gave it is long gone.
     #[test]
     fn what_is_slow_to_be_kept_is_waited_for_once_the_process_has_ended() {
-        let slow = |mut file: ChildStdout| {
-            std::thread::sleep(Duration::from_secs(6));
-            let mut text = String::new();
-            file.read_to_string(&mut text)
-                .map(|_| text)
-                .map_err(|error| error.to_string())
-        };
-        let kept = take(
+        let now = Instant::now();
+        let grace = Duration::from_secs(5);
+        assert_eq!(
+            drain_timeout(now + Duration::from_secs(20), now, grace),
+            Duration::from_secs(20)
+        );
+        assert_eq!(drain_timeout(now + Duration::from_secs(1), now, grace), grace);
+        assert_eq!(drain_timeout(now, now + Duration::from_secs(1), grace), grace);
+
+        // Past `grace` once the process exits, still waited for up to `within` (`deadline - now`).
+        let kept_by_within = take_with_grace(
             sh("printf hello"),
             Arc::new(Vec::new()),
-            slow,
-            WITHIN,
+            move |mut file: ChildStdout| {
+                std::thread::sleep(Duration::from_millis(120));
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_millis(40),
             &AtomicBool::new(false),
         );
-        assert_eq!(kept, Ok("hello".to_owned()));
+        assert_eq!(kept_by_within, Ok("hello".to_owned()));
+
+        // Past `within` once the process exits, still waited for up to `grace`.
+        let kept_by_grace = take_with_grace(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            move |mut file: ChildStdout| {
+                std::thread::sleep(Duration::from_millis(600));
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_millis(450),
+            Duration::from_millis(1200),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(kept_by_grace, Ok("hello".to_owned()));
+
+        // Past both `within` and `grace`, it gives up rather than waiting forever.
+        let (block_tx, block_rx) = mpsc::channel::<()>();
+        let timed_out = take_with_grace(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            move |mut file: ChildStdout| {
+                let _ = block_rx.recv();
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_millis(500),
+            Duration::from_millis(100),
+            &AtomicBool::new(false),
+        );
+        drop(block_tx);
+        assert_eq!(timed_out, Err(Untaken::Failed(Failure::Crashed)));
     }
 
     // Condition 6 of #727: the name in the archive has no part in where the file goes. One over 50 MB is saved too.

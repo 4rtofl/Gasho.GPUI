@@ -740,34 +740,46 @@ fn gasho_installer_and_an_update_keep_off_each_other() {
 
 // --- 5. A version that does not start is taken away again ---
 
+fn a_version_that_does_not_start_gives_its_place_back(behavior: &str) {
+    let installed = Installed::program("good");
+    update(ready(&installed, behavior, limits()));
+    // One that opened its window and then ended has said so in the log too.
+    let opened = installed.opened(if behavior == "late" { 2 } else { 1 });
+    installed.settled();
+    let last = opened.last().unwrap();
+    assert!(
+        last.starts_with(&format!("{OLD} back=Some((\"{NEW}\", true))")),
+        "{behavior}: {last}"
+    );
+    assert!(
+        fs::read(installed.place.program()).unwrap() == installed.before,
+        "{behavior}: {}",
+        installed.log()
+    );
+    // And the next update goes.
+    update(ready(&installed, "good", limits()));
+    installed.settled();
+    assert_eq!(
+        installed.says(),
+        identity(APP_ID, NEW),
+        "{behavior}: {}",
+        installed.log()
+    );
+}
+
 #[test]
-fn a_version_that_does_not_start_gives_its_place_back_and_the_one_before_is_opened() {
-    for behavior in ["silent", "crash", "late"] {
-        let installed = Installed::program("good");
-        update(ready(&installed, behavior, limits()));
-        // One that opened its window and then ended has said so in the log too.
-        let opened = installed.opened(if behavior == "late" { 2 } else { 1 });
-        installed.settled();
-        let last = opened.last().unwrap();
-        assert!(
-            last.starts_with(&format!("{OLD} back=Some((\"{NEW}\", true))")),
-            "{behavior}: {last}"
-        );
-        assert!(
-            fs::read(installed.place.program()).unwrap() == installed.before,
-            "{behavior}: {}",
-            installed.log()
-        );
-        // And the next update goes.
-        update(ready(&installed, "good", limits()));
-        installed.settled();
-        assert_eq!(
-            installed.says(),
-            identity(APP_ID, NEW),
-            "{behavior}: {}",
-            installed.log()
-        );
-    }
+fn a_silent_version_gives_its_place_back_and_the_one_before_is_opened() {
+    a_version_that_does_not_start_gives_its_place_back("silent");
+}
+
+#[test]
+fn a_crashing_version_gives_its_place_back_and_the_one_before_is_opened() {
+    a_version_that_does_not_start_gives_its_place_back("crash");
+}
+
+#[test]
+fn a_late_version_gives_its_place_back_and_the_one_before_is_opened() {
+    a_version_that_does_not_start_gives_its_place_back("late");
 }
 
 #[test]
