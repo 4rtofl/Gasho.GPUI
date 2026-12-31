@@ -237,7 +237,20 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     let (before, max) = places(&root, cx);
     let room = view(cx);
     let before = tops(&before, offset(cx));
-    let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": turns(0..10),
+    // Without boxes that scroll sideways: the room of their bars comes a frame after the rows are put back in place.
+    let older: Vec<Value> = (0..10)
+        .flat_map(|n| {
+            [
+                said(format!("u{n}"), "user", format!("お願い {n}")),
+                said(
+                    format!("a{n}"),
+                    "assistant",
+                    format!("{}終わり {n}。", "段落。\n\n".repeat(8)),
+                ),
+            ]
+        })
+        .collect();
+    let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": older,
         "start": 0, "total": 100, "before": 20});
     root.update_in(cx, |root, _, cx| {
         (root.detail_mut().expect("the session is open")).set_awaited(super::super::super::Page::Older);
