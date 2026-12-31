@@ -40,6 +40,12 @@ use super::super::{
     scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
 };
 
+/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
+/// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
+pub(in crate::ui) use super::super::animated_image::{
+    Playback, controls as frame_controls, over_the_images, played, sent as sent_frames,
+};
+
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
 /// settings, the place of the island over the conversation (header-island, as are those that follow).
 pub(in crate::ui) fn session_header(
@@ -138,9 +144,9 @@ pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
-/// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
+/// 4rtofl/Gasho.Epic#1097), and those that play an image (animated-images), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shortcuts::take_keys(shell, root, window)
+    shortcuts::take_keys(shell, root, window).capture_key_down(window.listener_for(root, Root::frame_key_down))
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.

@@ -27,6 +27,12 @@ viewer-not-text = UTF-8 metni olarak okunamadığından içerik gösterilemiyor.
 viewer-reader-stopped = Dosya açılamadı. İçeriği okuyan işlem yarıda durdu.
 viewer-timed-out = Dosya açılamadı. İçerik 30 saniyede okunamadığından okuma durduruldu.
 viewer-given-up = Dosyanın okunması durduruldu.
+
+viewer-frames-play = Oynat
+viewer-frames-stop = Durdur
+viewer-frame-previous = Önceki kare
+viewer-frame-next = Sonraki kare
+
 viewer-play = Oynat
 viewer-pause = Duraklat
 viewer-sound-not-played = Ses oynatılamıyor. { $why }

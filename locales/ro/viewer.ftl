@@ -27,6 +27,12 @@ viewer-not-text = Conținutul nu poate fi afișat, pentru că nu poate fi citit 
 viewer-reader-stopped = Nu s-a putut deschide fișierul. Procesul care citește conținutul s-a oprit pe parcurs.
 viewer-timed-out = Nu s-a putut deschide fișierul. Conținutul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
 viewer-given-up = Citirea fișierului a fost oprită.
+
+viewer-frames-play = Redă
+viewer-frames-stop = Oprește
+viewer-frame-previous = Cadrul anterior
+viewer-frame-next = Cadrul următor
+
 viewer-play = Redă
 viewer-pause = Pune pe pauză
 viewer-sound-not-played = Sunetul nu poate fi redat. { $why }

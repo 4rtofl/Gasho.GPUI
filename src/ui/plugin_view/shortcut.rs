@@ -190,6 +190,21 @@ impl Root {
         }
     }
 
+    /// The key of `event` goes down for something else than a view, and is not to come to [`Root::plugin_key_down`]: a
+    /// button another key is held down for is let go. Whether it was held down since before; Wayland says so itself, and
+    /// an input method there types with keys that are not said to be let go.
+    pub(in crate::ui) fn key_held_on(&self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(views) = self.plugin_views() else {
+            return event.is_held;
+        };
+        let key = key_name(&event.keystroke.key, event.keystroke.key_char.as_deref());
+        let held = views.down.goes_down(&key, event);
+        if let Some(view) = self.plugin_key_held(cx) {
+            view.update(cx, |view, cx| view.let_key_go(cx));
+        }
+        event.is_held || held && cx.compositor_name() != "Wayland"
+    }
+
     pub(in crate::ui) fn plugin_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(views) = self.plugin_views() else { return };
         if !REPEATS_UNSAID {

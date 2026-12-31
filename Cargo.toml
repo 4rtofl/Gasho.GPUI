@@ -31,6 +31,11 @@ g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1c
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
+# Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
+# For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
+# how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs). The
+# version and the formats gpui 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, features = ["gif"] }
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
@@ -70,10 +75,6 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2"
 futures = { version = "0.3", optional = true }
 # The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
 hayro = { version = "0.10.0", optional = true }
-# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), how large an image of an archive is
-# once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the version and the formats gpui 0.3.0
-# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
-image = { version = "0.25", default-features = false, optional = true }
 # An eml in the Viewer (src/ui/file_viewer/mail/eml.rs), in the encodings of Japanese, Chinese and Korean too, and the
 # text of an HTML, of a msg as well. Gasho Canary's alone, as the Viewer.
 mail-parser = { version = "1.0", features = ["full_encoding"], optional = true }
@@ -172,7 +173,6 @@ canary = [
     "dep:libc",
     "dep:symphonia",
     "dep:hayro",
-    "dep:image",
     "dep:mail-parser",
     "dep:sevenz-rust2",
     "dep:docboss-cfb",

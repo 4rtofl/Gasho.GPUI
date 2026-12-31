@@ -27,6 +27,12 @@ viewer-not-text = A tartalom nem jeleníthető meg, mert nem olvasható UTF-8 sz
 viewer-reader-stopped = Nem sikerült megnyitni a fájlt. A tartalmat beolvasó folyamat félúton leállt.
 viewer-timed-out = Nem sikerült megnyitni a fájlt. A beolvasás 30 másodperc alatt sem fejeződött be, ezért leállt.
 viewer-given-up = A fájl beolvasása leállt.
+
+viewer-frames-play = Lejátszás
+viewer-frames-stop = Leállítás
+viewer-frame-previous = Előző képkocka
+viewer-frame-next = Következő képkocka
+
 viewer-play = Lejátszás
 viewer-pause = Szüneteltetés
 viewer-sound-not-played = A hang nem játszható le. { $why }

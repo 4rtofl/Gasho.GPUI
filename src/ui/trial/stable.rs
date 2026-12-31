@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
@@ -17,11 +18,11 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
-use super::super::anim::Hovered;
+use super::super::anim::{Hovered, Slots};
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
@@ -34,7 +35,7 @@ use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
-use super::super::tab_stops::{KeyedExt, act};
+use super::super::tab_stops::{self, KeyedExt, act};
 use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
 
 /// The header over a session, as gasho-web's.
@@ -196,6 +197,48 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// An image of several frames stands at its first (no animated-images).
+#[derive(Default)]
+pub(in crate::ui) struct Playback {}
+
+/// The slot of an image Claude sent shows it itself.
+pub(in crate::ui) fn sent_frames(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _: &Arc<RenderImage>,
+    _cell: bool,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn played(_: &Playback, _: &Arc<RenderImage>, still: Img) -> AnyElement {
+    still.into_any_element()
+}
+
+pub(in crate::ui) fn frame_controls(
+    _: &Playback,
+    _: &Arc<RenderImage>,
+    _color: Rgba,
+    _ring: Rgba,
+    _on_viewer: bool,
+    _stop: impl Fn(&'static str) -> tab_stops::Stop,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// No image is played over the page.
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
+    draw()
 }
 
 /// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…

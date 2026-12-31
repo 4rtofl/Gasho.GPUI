@@ -345,6 +345,11 @@ impl Parts {
         self.working_slot.set(None);
     }
 
+    /// The conversation's last `under` pixels take no pointer ([`Slots::end_under`]).
+    pub(super) fn conversation_ends_under(&self, under: Pixels) {
+        self.conversation_motion.end_under(under);
+    }
+
     /// Forgets what moves in the tabs, as [`Self::screen_drawn`] does in the screen.
     pub(super) fn tabs_drawn(&self) {
         self.tabs_motion.clear();

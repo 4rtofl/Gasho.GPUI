@@ -27,6 +27,12 @@ viewer-not-text = Det går inte att visa innehållet eftersom det inte kan läsa
 viewer-reader-stopped = Kunde inte öppna filen. Processen som läser innehållet stannade i förtid.
 viewer-timed-out = Kunde inte öppna filen. Innehållet var inte läst efter 30 sekunder, så läsningen avbröts.
 viewer-given-up = Läsningen av filen avbröts.
+
+viewer-frames-play = Spela upp
+viewer-frames-stop = Stoppa
+viewer-frame-previous = Föregående bildruta
+viewer-frame-next = Nästa bildruta
+
 viewer-play = Spela upp
 viewer-pause = Pausa
 viewer-sound-not-played = Det går inte att spela upp ljudet. { $why }
