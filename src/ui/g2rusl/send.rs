@@ -17,6 +17,7 @@ use gpui::{AnyElement, App, FontWeight, SharedString, WeakEntity, div, prelude::
 
 use super::card::{Card, Key};
 use super::parts::Ui;
+use super::player;
 use super::pull::{Pull, WIDEST};
 use super::says::Unsent;
 use crate::ui::Root;
@@ -47,6 +48,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
         return;
     }
     card.sending(from);
+    player::leave(card);
     let sender = card.key.sender();
     let sent = root.update(cx, |root, cx| {
         // The conversation the card is in: the open one, or the one in the panel beside it.
@@ -182,10 +184,7 @@ pub(super) fn reset(ui: &Ui, reset: &Reset) -> AnyElement {
     };
     let label = SharedString::from(reset.label.to_string());
     pressed(ui, id, selector, reset.enabled, look, label, move |_, cx| {
-        card.change(cx, |state| {
-            state.reset();
-            Ok(())
-        });
+        card.reset(cx);
     })
 }
 

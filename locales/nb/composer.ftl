@@ -19,6 +19,7 @@ composer-model-api-note = Modellen til API-tilkoblingen (kan ikke byttes)
 
 composer-model-others = Andre modeller
 composer-switches-on-send = Bytter når du sender
+composer-switches-on-send-simplify = Bytter når du sender (Forenkle svar: på)
 composer-switches-on-send-to = Bytter til { $names } når du sender
 composer-effort-low = Prioriterer hastighet
 composer-effort-medium = Normalt nivå
@@ -28,6 +29,8 @@ composer-effort-max = Tenker så grundig som mulig
 composer-effort-and-ultracode = Effort og Ultracode
 composer-tools-heading = Verktøy
 composer-tools-both = Ultracode og Fast
+composer-tools-simplify = Forenkle svar
+composer-tools-simplify-on = Forenkle svar (på)
 composer-tools-goal = Mål
 composer-tools-goal-about = Gjør neste melding til målet
 

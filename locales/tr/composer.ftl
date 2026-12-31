@@ -19,6 +19,7 @@ composer-model-api-note = API bağlantısının modeli (değiştirilemez)
 
 composer-model-others = Diğer modeller
 composer-switches-on-send = Gönderdiğinizde değişir
+composer-switches-on-send-simplify = Gönderdiğinizde değişir (Yanıtları sadeleştir: açık)
 composer-switches-on-send-to = Gönderdiğinizde { $names } kullanılmaya başlar
 composer-effort-low = Hıza öncelik verir
 composer-effort-medium = Standart
@@ -28,6 +29,8 @@ composer-effort-max = Olabildiğince dikkatle düşünür
 composer-effort-and-ultracode = Effort ve Ultracode
 composer-tools-heading = Araçlar
 composer-tools-both = Ultracode ve Fast
+composer-tools-simplify = Yanıtları sadeleştir
+composer-tools-simplify-on = Yanıtları sadeleştir (açık)
 composer-tools-goal = Hedef
 composer-tools-goal-about = Sonraki mesajı hedef yapar
 

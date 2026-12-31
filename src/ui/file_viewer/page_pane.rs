@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The pages of a file in the Viewer, one under another. What is near the box is drawn one part after another
-//! (`pages.rs`), as large as the screen shows it, and drawn again once zoomed: until then, what was drawn is stretched.
+//! The pages of a file in the Viewer, one under another, or its slides, one at a time. What is near the box is drawn one
+//! part after another (`pages.rs`), as large as the screen shows it, and drawn again once zoomed: until then, what was
+//! drawn is stretched.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -52,6 +53,8 @@ const SWIPE: Duration = Duration::from_millis(150);
 enum Zoom {
     /// As wide as the box, and no larger than this.
     Width(f32),
+    /// For a whole slide to be in the box.
+    Whole,
     At(f32),
 }
 
@@ -130,11 +133,16 @@ fn spot(at: Point<Pixels>) -> Spot {
 }
 
 impl PagePane {
-    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>, cx: &App) -> Self {
+    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>, slides: bool, cx: &App) -> Self {
+        let (sheets, zoom) = if slides {
+            (Sheets::slides(sizes), Zoom::Whole)
+        } else {
+            (Sheets::new(sizes), Zoom::Width(1.))
+        };
         Self {
-            sheets: Sheets::new(sizes),
+            sheets,
             view: View {
-                zoom: Zoom::Width(1.),
+                zoom,
                 width: 0.,
                 height: 0.,
                 device: 1.,
@@ -160,6 +168,7 @@ impl PagePane {
     fn layout_in(&self, view: View) -> Option<Layout<'_>> {
         let zoom = match view.zoom {
             Zoom::Width(most) => self.sheets.zoom_to_width(view.width).min(most),
+            Zoom::Whole => self.sheets.zoom_to_whole(view.width, view.height).min(MAX_ZOOM),
             Zoom::At(zoom) => zoom,
         };
         (view.width > 0. && view.height > 0.).then_some(Layout {
@@ -197,17 +206,29 @@ impl PagePane {
         self.view = view;
     }
 
-    /// The middle of the top of the box.
-    fn top(&self) -> Spot {
+    /// What stays where it is in the box as that or the zoom changes: the middle of a slide, and the top of the pages.
+    fn still(&self) -> Spot {
         Spot {
             x: self.view.width / 2.,
-            y: 0.,
+            y: if self.sheets.are_slides() {
+                self.view.height / 2.
+            } else {
+                0.
+            },
         }
     }
 
-    /// Zooms the pages, whose top in the box stays there.
     fn zoom(&mut self, zoom: Zoom) {
-        self.look(View { zoom, ..self.view }, self.scrolled(), self.top());
+        self.look(View { zoom, ..self.view }, self.scrolled(), self.still());
+    }
+
+    /// Shows the slide `by` after the one shown, or before it, from its top: whether that is another.
+    fn step(&mut self, by: isize) -> bool {
+        let steps = self.sheets.step(by);
+        if steps {
+            self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
+        }
+        steps
     }
 
     /// Zooms the pages by `factor` about `at`, in the window.
@@ -216,8 +237,13 @@ impl PagePane {
             return;
         };
         // Pages smaller or larger than that, to be as wide as the box, are not brought there by a turn the other way, and
-        // a turn back makes them as small again.
-        let least = self.sheets.zoom_to_width(self.view.width).min(MIN_ZOOM);
+        // a turn back makes them as small again. So with a slide that is whole in the box.
+        let fits = if self.sheets.are_slides() {
+            self.sheets.zoom_to_whole(self.view.width, self.view.height)
+        } else {
+            self.sheets.zoom_to_width(self.view.width)
+        };
+        let least = fits.min(MIN_ZOOM);
         let next = (zoom * factor).clamp(least.min(zoom), MAX_ZOOM.max(zoom));
         // Pages as wide as the box stay so as it changes.
         if next == zoom {
@@ -231,13 +257,16 @@ impl PagePane {
         self.look(view, self.scrolled(), at);
     }
 
-    /// Scrolls the pages as `key` does a page in a browser: whether it is a key that does.
-    fn scroll_by(&self, key: &str) -> bool {
+    /// Scrolls the pages as `key` does a page in a browser, or goes on through the slides so, or to the one beside: whether
+    /// it is a key that does. What is left of a slide higher than the box is seen before the next.
+    fn scroll_by(&mut self, key: &str) -> bool {
         let Some(layout) = self.layout() else {
             return false;
         };
+        let slides = self.sheets.are_slides();
         let (at, page) = (self.scrolled(), layout.height * PAGE);
         let (x, y) = match key {
+            "left" | "right" if slides => (at.x, at.y),
             "up" => (at.x, at.y - ARROW),
             "down" => (at.x, at.y + ARROW),
             "left" => (at.x - ARROW, at.y),
@@ -249,7 +278,17 @@ impl PagePane {
             _ => return false,
         };
         let to = layout.held(Spot { x, y });
-        self.scroll.set_offset(point(px(-to.x), px(-to.y)));
+        let by = match key {
+            "home" => isize::MIN,
+            "up" | "left" | "pageup" => -1,
+            "end" => isize::MAX,
+            _ => 1,
+        };
+        // Less than that is what the zoom is rounded by.
+        let is_seen = (to.y - at.y).abs() < 1.;
+        if !((is_seen || matches!(key, "left" | "right" | "home" | "end")) && self.step(by)) {
+            self.scroll.set_offset(point(px(-to.x), px(-to.y)));
+        }
         true
     }
 
@@ -377,10 +416,9 @@ impl PagePane {
         }
     }
 
-    /// The page being read, of how many.
-    fn place(&self) -> String {
-        let page = self.layout().map_or(0, |layout| layout.current(self.scrolled().y));
-        format!("{} / {}", page + 1, self.sheets.count())
+    /// The page being read, from 0.
+    fn current(&self) -> usize {
+        self.layout().map_or(0, |layout| layout.current(self.scrolled().y))
     }
 
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -623,9 +661,31 @@ impl PagePane {
         format!("{}%", (zoom * 100.).round().max(1.))
     }
 
-    /// Under the box: the page being read, and how large the pages are shown, by buttons the keys come to as `stops`.
+    /// Under the box: the page being read, between the buttons to the slides beside it, and how large the pages are shown,
+    /// by buttons the keys come to as `stops`.
     pub(super) fn render_options(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
-        let place = self.place();
+        let (current, count) = (self.current(), self.sheets.count());
+        let place = format!("{} / {count}", current + 1);
+        let slides = self.sheets.are_slides();
+        let beside = |id: &'static str, next: bool, enabled: bool, tip: Cow<'static, str>| {
+            let (name, glyph, by) = if next {
+                ("slide-next", "chevron-right", 1)
+            } else {
+                ("slide-previous", "chevron-left", -1)
+            };
+            let button = panel_button(id, enabled)
+                .debug_selector(move || id.into())
+                .px(px(5.))
+                .tooltip(tooltip::text_on_viewer(tip))
+                .child(icon(glyph, 14., dim()));
+            // At the last slide it does nothing more and keeps the keys, as those of the zoom.
+            let press = act(cx, move |this, _, cx| {
+                this.change_viewed_pages(cx, |pane| {
+                    pane.step(by);
+                });
+            });
+            stops.stop(name, cx).button(button, Some(press)).button_outline()
+        };
         let zoom = self.layout().map_or(1., |layout| layout.zoom);
         let step = |id: &'static str, larger: bool, enabled: bool, tip: Cow<'static, str>| {
             let name = if larger { "zoom-in" } else { "zoom-out" };
@@ -642,14 +702,19 @@ impl PagePane {
             });
             stops.stop(name, cx).button(button, Some(press)).button_outline()
         };
-        let as_wide = panel_button("file-viewer-zoom-width", true)
-            .debug_selector(|| "file-viewer-zoom-width".into())
-            .tooltip(tooltip::text_on_viewer(i18n::text("viewer-zoom-width-tip")))
-            .child(icon("move-horizontal", 14., dim()))
-            .child(SharedString::from(i18n::text("viewer-zoom-width")));
-        let widen = act(cx, |this, _, cx| {
-            this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
-        });
+        let fit =
+            |id: &'static str, zoom: Zoom, glyph: &'static str, label: Cow<'static, str>, tip: Cow<'static, str>| {
+                let button = panel_button(id, true)
+                    .debug_selector(move || id.into())
+                    .tooltip(tooltip::text_on_viewer(tip))
+                    .child(icon(glyph, 14., dim()))
+                    .child(SharedString::from(label));
+                let press = act(cx, move |this, _, cx| {
+                    this.change_viewed_pages(cx, |pane| pane.zoom(zoom));
+                });
+                let name = if slides { "zoom-whole" } else { "zoom-width" };
+                stops.stop(name, cx).button(button, Some(press)).button_outline()
+            };
         let shown = self.percent();
         let (page, percent) = (
             format!("file-viewer-place {place}"),
@@ -660,7 +725,39 @@ impl PagePane {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().debug_selector(move || page).child(place))
+            .children(slides.then(|| {
+                beside(
+                    "file-viewer-previous",
+                    false,
+                    current > 0,
+                    i18n::text("viewer-slide-previous"),
+                )
+            }))
+            .child(if slides {
+                // As wide for the first slide as for the last: the buttons stay where they are pressed.
+                div()
+                    .relative()
+                    .child(div().invisible().child(format!("{count} / {count}")))
+                    .child(
+                        div()
+                            .debug_selector(move || page)
+                            .absolute()
+                            .inset_0()
+                            .text_center()
+                            .whitespace_nowrap()
+                            .child(place),
+                    )
+            } else {
+                div().debug_selector(move || page).child(place)
+            })
+            .children(slides.then(|| {
+                beside(
+                    "file-viewer-next",
+                    true,
+                    current + 1 < count,
+                    i18n::text("viewer-slide-next"),
+                )
+            }))
             .child(
                 step(
                     "file-viewer-zoom-out",
@@ -685,11 +782,23 @@ impl PagePane {
                 zoom < MAX_ZOOM,
                 i18n::text("viewer-zoom-in"),
             ))
-            .child(
-                (stops.stop("zoom-width", cx))
-                    .button(as_wide, Some(widen))
-                    .button_outline(),
-            )
+            .child(if slides {
+                fit(
+                    "file-viewer-zoom-whole",
+                    Zoom::Whole,
+                    "maximize",
+                    i18n::text("viewer-zoom-whole"),
+                    i18n::text("viewer-zoom-whole-tip"),
+                )
+            } else {
+                fit(
+                    "file-viewer-zoom-width",
+                    Zoom::Width(MAX_ZOOM),
+                    "move-horizontal",
+                    i18n::text("viewer-zoom-width"),
+                    i18n::text("viewer-zoom-width-tip"),
+                )
+            })
     }
 }
 
@@ -708,8 +817,8 @@ impl Root {
         }
     }
 
-    /// The keys that scroll a page in a browser scroll the pages, whatever of the Viewer has the focus: whether
-    /// `keystroke` was one of them. Space presses the button it is on.
+    /// The keys that scroll a page in a browser scroll the pages, or go through the slides, whatever of the Viewer has the
+    /// focus: whether `keystroke` was one of them. Space presses the button it is on.
     pub(in crate::ui) fn viewed_pages_key(
         &mut self,
         keystroke: &Keystroke,
@@ -759,8 +868,8 @@ impl Root {
         let changed = view != pane.view;
         if changed {
             // As they were laid out, they were scrolled back from past the end of a larger box.
-            let (scrolled, top) = (pane.held(scrolled), pane.top());
-            pane.look(view, scrolled, top);
+            let (scrolled, still) = (pane.held(scrolled), pane.still());
+            pane.look(view, scrolled, still);
         }
         // A scrollbar scrolled them as they were laid out. Past their end, they were put back to where they are drawn.
         let (offset, drawn) = (pane.scroll.offset(), pane.held(scrolled));
@@ -885,6 +994,14 @@ mod tests {
         }
     }
 
+    /// `count` slides in that box, the first of which is shown whole.
+    fn slides(count: usize, width: f32, height: f32) -> PagePane {
+        let mut pane = pane(1, 1., 0.);
+        pane.sheets = Sheets::slides(vec![PageSize { width, height }; count]);
+        pane.view.zoom = Zoom::Whole;
+        pane
+    }
+
     fn image() -> Arc<RenderImage> {
         Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]))
     }
@@ -964,6 +1081,35 @@ mod tests {
         let wanted = pane.near(DRAWN);
         assert!(!pane.keeps_waiting(&wanted));
         assert_eq!(pane.next(&wanted), Some(first));
+    }
+
+    // They are laid out where it is.
+    #[test]
+    fn the_slides_beside_the_one_shown_do_not_keep_it_waiting() {
+        let mut pane = slides(3, 960., 540.);
+        assert!(pane.step(1));
+        let wanted = pane.near(DRAWN);
+        let [second, third, first] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!([first.page, second.page, third.page], [0, 1, 2]);
+        pane.drawing = Some(drawing(third));
+        assert!(pane.keeps_waiting(&wanted));
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(third));
+        // The one gone back to.
+        assert!(pane.step(-1));
+        assert!(pane.keeps_waiting(&pane.near(DRAWN)));
+    }
+
+    #[test]
+    fn the_middle_of_a_slide_stays_in_that_of_the_box_as_it_is_zoomed() {
+        let mut pane = slides(1, 960., 540.);
+        pane.zoom(Zoom::At(2.));
+        // Of 2560 by 1440 pixels, and 12 around it.
+        let at = pane.scrolled();
+        assert_eq!((at.x.round(), at.y.round()), (792., 432.));
     }
 
     #[test]
@@ -1203,6 +1349,13 @@ mod tests {
             height: 4000.,
         }]);
         pane.view.zoom = Zoom::Width(1.);
+        let fits = zoom(&pane);
+        assert!(fits < MIN_ZOOM);
+        pane.zoom_by(1.5, point(px(0.), px(0.)));
+        assert!(zoom(&pane) > fits);
+        assert_eq!(smaller(&mut pane), fits);
+        // A slide as high as it is wide, whole in it.
+        let mut pane = slides(1, 4000., 4000.);
         let fits = zoom(&pane);
         assert!(fits < MIN_ZOOM);
         pane.zoom_by(1.5, point(px(0.), px(0.)));

@@ -14,7 +14,7 @@ use std::io::{Cursor, Read as _, Write as _};
 use docboss_cfb::CompoundFile;
 use docboss_doc::Error;
 use docboss_model::Document;
-use docxide_pdf::{Compression, ConvertOptions};
+use docxide_pdf::{Compression, Conversion, ConvertOptions};
 use zip::result::ZipResult;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -66,7 +66,7 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     })?;
     let language = number(6).filter(|_| before_97);
     let code_page = language.map(|language| code_page(language, &document));
-    let docx = doc::docx(&body_of(&document, code_page)?).map_err(|_| BROKEN)?;
+    let docx = doc::docx(&body_of(&document, code_page)?, &doc::A4).map_err(|_| BROKEN)?;
     converted(&docx, Some(office::own_font(office::OWN)))
 }
 
@@ -115,6 +115,11 @@ pub(super) fn body_of(document: &Document, code_page: Option<u32>) -> Result<Str
 
 /// The PDF of `docx`, laid out in the fonts of this machine, and in `own` before them.
 fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> {
+    laid_out(docx, own).map(|made| made.pdf)
+}
+
+/// The same, with where the bookmarks in it are.
+pub(super) fn laid_out(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Conversion, String> {
     let folders = office::font_folders();
     let last_resort = office::last_resort(&folders, &embedded(docx));
     let fonts = own.into_iter().flatten().chain(last_resort);
@@ -125,10 +130,7 @@ fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> 
         // It would be written in the person's folder of caches.
         .font_cache(false)
         .compression(Compression::Fast);
-    match docxide_pdf::convert(docx, &options) {
-        Ok(made) => Ok(made.pdf),
-        Err(_) => Err(BROKEN.into()),
-    }
+    docxide_pdf::convert(docx, &options).map_err(|_| BROKEN.into())
 }
 
 /// The families of the fonts that are in `docx` itself, as a person can have Word save it.
