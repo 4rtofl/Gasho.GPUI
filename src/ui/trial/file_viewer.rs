@@ -6,12 +6,12 @@
 
 use gasho_gpui::markdown::Block;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString,
+    Size, Window,
 };
 
-use super::super::conversation_pick::Path;
 use super::super::input::TextInput;
-use super::super::markdown_view::{Md, Session};
+use super::super::markdown_view::{Fence, Md, Session};
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -29,37 +29,46 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
-pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
-    viewer::text_focused(root, window)
+/// Whether a mail is what is seen in the Viewer, which Space goes on in.
+pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
+    viewer::is_mail(detail)
 }
 
 /// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
-pub(in crate::ui) fn file_field(root: &Root) -> Option<&Entity<TextInput>> {
-    viewer::field(root)
+pub(in crate::ui) fn file_field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+    viewer::field(root, cx)
 }
 
-/// What the file panel draws the text of a JSON or a Mermaid as, in place of its lines (file-viewer,
-/// 4rtofl/Gasho.Epic#1275 and 4rtofl/Gasho.Epic#1278).
+/// What the file panel draws the text of a CSV, a JSON or a Mermaid as, in place of its lines (file-viewer,
+/// 4rtofl/Gasho.Epic#1265 and 4rtofl/Gasho.Epic#1278).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it, scroll what it is drawn as, or go
-/// from cell to cell of its table:
-/// whether `keystroke` was one.
+/// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
+/// the window then leaves them to it.
+pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    viewer::text_focused(root, window, cx)
+}
+
+/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
+/// scroll what it is drawn as, go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx)
+    root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_text_key(keystroke, window, cx)
         || root.viewed_view_key(keystroke, window, cx)
-        || root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_archive_key(keystroke, cx)
+        || root.viewed_mail_key(keystroke, window, cx)
+        || root.viewed_pages_key(keystroke, window, cx)
+        || root.viewed_sound_key(keystroke, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
-pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
-    viewer::picked_text(root)
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root, cx: &App) -> Option<String> {
+    viewer::picked_text(root, cx)
 }
 
 /// The conversation was just told what came of saving the file at `path`.
@@ -71,19 +80,26 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
-/// A diagram opened from the text of a file open in the Viewer closes, and that is shown again: whether it was one.
-pub(in crate::ui) fn back_to_file(detail: &mut Detail) -> bool {
-    viewer::back(detail)
-}
-
 /// What the Viewer has is shown as its text (`source`), or as what it says.
 pub(in crate::ui) fn show_viewed_source(root: &mut Root, source: bool, cx: &mut Context<Root>) {
     root.set_viewed_source(source, cx);
 }
 
-/// What the keys go back to in that file.
+/// What the keys go back to, once, in a file shown again as a diagram of its text closed.
 pub(in crate::ui) fn back_in_file(detail: &mut Detail) -> Option<FocusHandle> {
     viewer::back_to(detail)
+}
+
+/// Closes a file or an image opened from an archive or a mail in the Viewer, or a diagram opened from the text of a file,
+/// which is then shown again: false when none is open.
+pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
+    viewer::close_inner(detail)
+}
+
+/// The control of the Viewer to give the keys to, once: the one such a file was opened by, as it closes, or the first
+/// of such an image, as it comes.
+pub(in crate::ui) fn file_viewer_focus(detail: &mut Detail) -> Option<SharedString> {
+    viewer::take_focus(detail)
 }
 
 pub(in crate::ui) fn file_viewer(
@@ -113,8 +129,8 @@ pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
 }
 
 /// …or is about to read it again by itself, as the working server is back…
-pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
-    root.panel_file_read_again();
+pub(in crate::ui) fn panel_file_read_again(root: &mut Root, cx: &App) {
+    root.panel_file_read_again(cx);
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
@@ -122,7 +138,7 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
     root.panel_file_read(path, shown, cx);
 }
 
-/// …and opens it again, once closed, from under what the panel says of it.
+/// …and opens it again, once closed, from beside what the panel says or shows of it.
 pub(in crate::ui) fn panel_file_button(
     detail: &Detail,
     path: &str,
@@ -132,17 +148,10 @@ pub(in crate::ui) fn panel_file_button(
     viewer::panel_file_button(detail, path, stop, cx)
 }
 
-/// The block of code `code` of a Markdown, in `lang`, as the diagram it says (file-viewer, 4rtofl/Gasho.Epic#1278).
-pub(in crate::ui) fn diagram(
-    session: Session,
-    key: &str,
-    lang: &str,
-    code: &str,
-    open: Option<bool>,
-    md: &Md,
-    path: &Path,
-) -> Option<AnyElement> {
-    viewer::render_fence(session, key, lang, code, open, md, path)
+/// The block of code `block` of a Markdown as the diagram it says, once the agent `writing` it has written all of it
+/// (file-viewer, 4rtofl/Gasho.Epic#1278).
+pub(in crate::ui) fn diagram(session: Session, block: &Fence, writing: bool, md: &Md) -> Option<AnyElement> {
+    viewer::render_fence(session, block, writing, md)
 }
 
 /// What came of saving a diagram, for a session that ended to say: the message box, which says it otherwise, is not there.

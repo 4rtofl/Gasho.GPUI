@@ -3,13 +3,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
-//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
+//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
+//! row, with what makes a PDF of it ([`Reads::Pages`]).
+
+use std::io::Write;
 
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
+use super::archive::{self, Listing};
+use super::mail::{self, Mail};
+use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, TOO_LARGE, excel, json, mermaid};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, json, mermaid, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -28,24 +34,46 @@ pub(super) enum Contents {
     Json(json::Document),
     /// A Mermaid's text that says a diagram.
     Mermaid(mermaid::Diagram),
+    /// A sound: its frames a second, all of them, and how loud it is all along, of 255 (`audio.rs`).
+    Sound {
+        rate: u32,
+        frames: u64,
+        peaks: Vec<u8>,
+    },
+    /// The part of a sound asked for, to be played: the left and the right of each frame.
+    Samples(Vec<i16>),
+    /// The files an archive holds.
+    Archive(Listing),
+    Mail(Mail),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
         table: Table,
     },
-    /// Why the file cannot be read: it has a password, or is broken.
-    Refused(Why),
+    /// The rows of a CSV, the first of them their heading.
+    Table(Table),
+    /// The tables of a database, and whether it is in WAL mode: what was written to it last may then be in another file,
+    /// beside it.
+    Tables {
+        tables: Vec<DatabaseTable>,
+        wal: bool,
+    },
+    /// The rows asked for of a table of a database, without a heading.
+    Rows(Table),
+    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
+    /// process that reads it does not know the language of the window.
+    Refused(String),
+    /// A JSON that breaks its grammar, too large to be shown as a text.
+    Broken(Why),
     /// The bytes are not of the format.
     Unknown,
 }
 
-/// Why a file is not shown as its format has it. The window puts it in words: the process that reads the file does not
-/// know the language picked in the settings.
+/// Why a JSON is not shown as a tree, or a Mermaid as a diagram. The window puts it in words: the process that reads the
+/// file does not know the language picked in the settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Why {
-    /// The id of what is said ([`i18n::text`]), of a file that has a password or is broken.
-    Id(String),
     /// It breaks the grammar of JSON at this line, and is shown as a text.
     BrokenJson {
         line: usize,
@@ -54,8 +82,6 @@ pub(super) enum Why {
     BrokenLargeJson {
         line: usize,
     },
-    /// More values than a tree is drawn of.
-    TooManyValues,
     /// A Mermaid that does not say what kind of diagram it is.
     NoDiagramKind,
     /// A Mermaid of a kind that is not drawn, as it names it.
@@ -73,20 +99,12 @@ pub(super) enum Why {
     DiagramFailed,
 }
 
-impl From<&str> for Why {
-    fn from(id: &str) -> Self {
-        Why::Id(id.to_owned())
-    }
-}
-
 impl Why {
     pub(super) fn said(&self) -> String {
         let at = |id: &str, line: usize| i18n::text_with(id, [("line", i18n::plain(line))]);
         match self {
-            Why::Id(id) => i18n::text(id).into_owned(),
             Why::BrokenJson { line } => at("viewer-json-broken", *line),
             Why::BrokenLargeJson { line } => at("viewer-json-broken-large", *line),
-            Why::TooManyValues => i18n::text("viewer-json-too-many").into_owned(),
             Why::NoDiagramKind => i18n::text("viewer-mermaid-no-kind").into_owned(),
             Why::OtherDiagram { kind } => {
                 i18n::text_with("viewer-mermaid-other-kind", [("kind", kind.as_str().into())])
@@ -101,6 +119,17 @@ impl Why {
     }
 }
 
+/// How the bytes of a file are read.
+#[derive(Clone, Copy)]
+pub(super) enum Reads {
+    /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
+    /// this number, from 0.
+    Whole(fn(Vec<u8>, usize) -> Contents),
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
+    /// process that reads it does not know the language of the screens.
+    Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+}
+
 pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
@@ -109,8 +138,7 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes: of a file shown a part at a time, as the sheets of a workbook, the part of this number, from 0.
-    pub(super) read: fn(Vec<u8>, usize) -> Contents,
+    pub(super) reads: Reads,
 }
 
 /// The largest JSON: what it is read into is within the answer taken from the process that reads it (`reader.rs`).
@@ -125,37 +153,113 @@ static FORMATS: &[Format] = &[
         takes: |name| has_extension(name, &["json"]),
         max_bytes: MAX_JSON,
         too_large: JSON_TOO_LARGE,
-        read: |bytes, _| json::read(bytes),
+        reads: Reads::Whole(|bytes, _| json::read(bytes)),
     },
     Format {
         id: "jsonl",
         takes: |name| has_extension(name, &["jsonl", "ndjson"]),
         max_bytes: MAX_JSON,
         too_large: JSON_TOO_LARGE,
-        read: |bytes, _| json::read_lines(bytes),
+        reads: Reads::Whole(|bytes, _| json::read_lines(bytes)),
+    },
+    Format {
+        id: "archive",
+        takes: |name| {
+            has_extension(name, &["zip", "7z", "tgz"])
+                || has_extension(name, &["gz"]) && has_extension(&name[..name.len() - 3], &["tar"])
+        },
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(archive::read),
+    },
+    Format {
+        id: "pdf",
+        takes: |name| has_extension(name, &["pdf"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(Ok),
+    },
+    Format {
+        id: "docx",
+        takes: |name| has_extension(name, &["docx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_docx),
+    },
+    Format {
+        id: "doc",
+        takes: |name| has_extension(name, &["doc"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(word::pdf_of_doc),
+    },
+    Format {
+        id: "audio",
+        takes: |name| has_extension(name, &["mp3", "wav", "m4a", "flac"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(audio::read),
     },
     Format {
         id: "excel",
         takes: |name| has_extension(name, &["xlsx", "xls"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
-        read: excel::read,
+        reads: Reads::Whole(excel::read),
+    },
+    Format {
+        id: "csv",
+        takes: |name| has_extension(name, &["csv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read),
+    },
+    Format {
+        id: "tsv",
+        takes: |name| has_extension(name, &["tsv"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(csv::read_tabs),
+    },
+    Format {
+        id: "sqlite",
+        takes: |name| has_extension(name, &["db", "sqlite", "sqlite3"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(sqlite::read),
+    },
+    Format {
+        id: "mail",
+        takes: |name| has_extension(name, &["eml", "msg"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(mail::read),
     },
     Format {
         id: mermaid::FORMAT,
         takes: |name| has_extension(name, &["mmd", "mermaid"]),
         max_bytes: MAX_TEXT as u64,
         too_large: "viewer-mermaid-too-large",
-        read: |bytes, _| mermaid::read(bytes),
+        reads: Reads::Whole(|bytes, _| mermaid::read(bytes)),
     },
     Format {
         id: "text",
         takes: |_| true,
         max_bytes: MAX_TEXT as u64,
         too_large: "viewer-not-shown-large",
-        read: |bytes, _| text(bytes),
+        reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
+
+/// Writes to `to` the file that a file of `format` holds under the number `part`, or gives the id of why it cannot
+/// be. A format whose files hold others has its line here.
+pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
+    match format.id {
+        "archive" => archive::take(bytes, part, to),
+        "mail" => mail::take(bytes, part, to),
+        _ => Err(NOT_SHOWN),
+    }
+}
 
 /// The id of what is said of a text larger than one is read.
 pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
@@ -178,8 +282,24 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
+    /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    pub(super) fn opens_over_text(name: &str) -> bool {
+        has_extension(name, &["eml"])
+    }
+
+    /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
+    pub(super) fn is_in(&self, text: &str) -> bool {
+        self.id == "pdf" && text.contains("%PDF")
+    }
+
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// The id of what is said under the pages of a file that do not look as in the app that made it.
+    pub(super) fn note(&self) -> Option<&'static str> {
+        (self.id == "doc").then_some("viewer-word-doc-note")
     }
 }
 

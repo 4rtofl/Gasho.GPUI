@@ -132,12 +132,14 @@ test("the same series with no change in the sources releases nothing", async () 
 
 for (const [name, file] of [
   ["build.rs", "build.rs"],
+  ["a crate of crates/", "crates/core/src/lib.rs"],
   ["how the app is signed", "scripts/sign.ts"],
   ["the entitlements the app is signed with", "scripts/gasho-gpui.entitlements"],
   ["how the app is put together", "scripts/app.ts"],
 ]) {
   test(`a change of ${name} alone (${file}) releases z + 1`, async () => {
     const { root, git } = repo(["gpui-v1.8.0"]);
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), "changed\n");
     git("add", file);
     git("commit", "-q", "-m", `change ${file}`);
@@ -150,7 +152,7 @@ for (const [name, file] of [
 
 test("a change of the tests and the documents alone releases nothing", async () => {
   const { root, git } = repo(["gpui-v1.8.0"]);
-  for (const file of ["README.md", "docs/canary.md", "tests/hub.rs", "examples/performance.rs", "wasm-probe/src/lib.rs", "scripts/sign.test.ts", "scripts/release.test.ts"]) {
+  for (const file of ["README.md", "docs/canary.md", "tests/self_update.rs", "crates/core/tests/suite/hub.rs", "crates/primitives/tests/text_edit.rs", "crates/test-support/src/lib.rs", "plugins/gpui-terminal-test/web.js", "examples/performance.rs", "wasm-probe/src/lib.rs", "scripts/sign.test.ts", "scripts/release.test.ts"]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), "changed\n");
   }

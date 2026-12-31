@@ -98,6 +98,110 @@ viewer-mermaid-broken-at = Mermaid の文法が間違っています（{ $line }
 # In place of what is in the file.
 viewer-mermaid-too-large = 大きすぎるので、中身は表示しません。Mermaid の図を表示できるのは、1MB までです。
 
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = 再生
+viewer-frames-stop = 停止
+viewer-frame-previous = 前のコマ
+viewer-frame-next = 次のコマ
+
+## A sound
+
+viewer-play = 再生
+viewer-pause = 一時停止
+# { $why }: one of the texts below.
+viewer-sound-not-played = 再生できません。{ $why }
+viewer-sound-broken = この音声は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-sound-timed-out = 30 秒たっても音を読み終わらないので、止めました。
+viewer-sound-reader-stopped = 音を読み取る処理が、途中で止まりました。
+viewer-sound-no-device = 音を出す機器が見つかりません。
+viewer-sound-device-busy = 音を出す機器を、ほかのアプリが使っています。
+# { $error }: as the OS says it.
+viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $error }）。
+# On Linux.
+viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
+
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = ファイル { $count } 件 · 展開すると { $size }
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = ファイルが多いので、{ $count } 行めまで表示しています。
+viewer-archive-empty = ファイルが 1 つも入っていません。
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = パスワードが付いているので、開けません。
+viewer-archive-unsupported = 対応していない方式で圧縮されているので、開けません。
+viewer-archive-too-much-memory = 開くのに使うメモリーが多すぎるので、開けません。
+viewer-archive-split = 分割された圧縮ファイルの一部なので、開けません。
+viewer-archive-broken = ファイルを開けませんでした。圧縮ファイルとして読めません。壊れている可能性があります。
+viewer-archive-broken-file = 圧縮ファイルから取り出せませんでした。壊れている可能性があります。
+viewer-archive-no-file = リンクなど、中身を持たないものなので、開けません。
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = 添付 { $count } 件
+viewer-mail-no-subject = （件名なし）
+# Before what they are of, in a narrow column.
+viewer-mail-from = 差出人
+viewer-mail-to = 宛先
+viewer-mail-cc = Cc
+viewer-mail-date = 日時
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = 添付 { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = 本文に文字はありません。
+viewer-mail-only-rtf = 本文は、対応していない形式（RTF）なので表示できません。
+viewer-mail-sealed = 本文は、暗号化か電子署名の形式（S/MIME・PGP）なので表示できません。
+# Under the text.
+viewer-mail-cut = 本文が長いので、1MB までを表示しています。
+viewer-mail-broken = ファイルを開けませんでした。メールとして読めません。壊れている可能性があります。
+# Of an attachment, as those below.
+viewer-mail-broken-file = メールから取り出せませんでした。壊れている可能性があります。
+viewer-mail-no-contents = 中身がメールに入っていません。
+viewer-mail-embedded = 本文に埋め込まれた図や表なので、取り出せません。
+
+## Of a file held by another, as by an archive or a mail
+
+viewer-image-broken = 画像を表示できませんでした。壊れている可能性があります。
+viewer-image-too-large = 画像が大きすぎるので、表示しません。
+# Why it was not saved.
+viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
+viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。
+viewer-pdf-locked = パスワードが付いているので、開けません。
+viewer-pdf-unknown-lock = この PDF の暗号化の方式には対応していないので、開けません。
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = このページは表示できません。{ $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = このページは、この倍率では表示できません。{ $why }
+viewer-page-timed-out = 30 秒たっても描き終わらないので、止めました。
+viewer-page-stopped = 描く処理が、途中で止まりました。
+viewer-page-drawing = 描いています…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = 描けません
+viewer-page-drawing-short = 描画中…
+
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-word-no-text = ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。
+viewer-word-95 = ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。
+# Under the pages of a .doc.
+viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = 倍率
+viewer-zoom-in = 拡大
+viewer-zoom-out = 縮小
+viewer-zoom-width = 幅に合わせる
+viewer-zoom-width-tip = ページの幅を、枠の幅に合わせる
+
 ## Of an Excel file, and the table of a sheet of it
 
 viewer-excel-locked = パスワードなどで保護されているので、開けません。
@@ -108,3 +212,30 @@ viewer-sheet-not-read = このシートは読めませんでした。「別の�
 viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
 # Under a table too large to show whole. { $count }: the rows shown, from the first.
 viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = 大きいので、{ $count } 行めの途中まで表示しています。
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = { $row } 行め · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。
+viewer-database-broken = ファイルを開けませんでした。壊れているので、読み取れません。
+viewer-database-no-tables = 表がありません。
+viewer-database-table-unread = この表の行は、読み取れませんでした。
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count } 行
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count } 行以上
+# Under the rows of a table.
+viewer-database-rows-cut = 大きい値があるので、表示していない行があります。
+viewer-database-rows-unread = 読み取れなかった行があります。
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = 読み取れません
+viewer-database-cell-text = テキスト { $size }
+viewer-database-cell-binary = バイナリ { $size }

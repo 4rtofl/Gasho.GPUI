@@ -25,17 +25,17 @@ use gpui::{
 
 use super::super::anim::Hovered;
 use super::super::conversation_pick::{Copied, Kind, Mark, Path};
-use super::super::detail::{AnchorElement, Glide, VisualTurn};
+use super::super::detail::{AnchorElement, Glide};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::view_toggle;
 use super::super::focus_ring::{Ringed, watch_pointer};
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
-use super::super::markdown_view::{Md, Session, expand_tabs, line, quiet};
+use super::super::markdown_view::{Fence as CodeBlock, Md, Session, expand_tabs, line, quiet};
 use super::super::tab_stops::act;
 use super::super::theme::{FOREGROUND, HIGHLIGHT, RADIUS_XL, TwText, rgb};
 use super::super::tooltip;
-use super::super::{Detail, Root, SidePanel};
+use super::super::{Detail, Root, SidePanel, trial};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
 use super::formats::Why;
 use super::mermaid::GROUND;
@@ -410,22 +410,18 @@ impl RenderOnce for Picture {
     }
 }
 
-/// The block of code `code` in `lang` as the diagram it says; none where it is drawn as any other.
-pub(in crate::ui) fn render(
-    session: Session,
-    key: &str,
-    lang: &str,
-    code: &str,
-    open: Option<bool>,
-    md: &Md,
-    path: &Path,
-) -> Option<AnyElement> {
+/// The block of code `block` as the diagram it says; none where it is drawn as any other. `writing`: the agent still
+/// writes the text it is in.
+pub(in crate::ui) fn render(session: Session, block: &CodeBlock, writing: bool, md: &Md) -> Option<AnyElement> {
+    let &CodeBlock {
+        key,
+        lang,
+        code,
+        open,
+        path,
+    } = block;
     // While the agent writes, one whose fence is not closed is not all there.
-    let being_written = open == Some(true)
-        && md
-            .reply
-            .as_ref()
-            .is_some_and(|reply| reply.visual_turn == VisualTurn::Streaming);
+    let being_written = open == Some(true) && writing;
     if !is_mermaid(lang) || being_written || code.trim().is_empty() {
         return None;
     }
@@ -736,11 +732,13 @@ fn unseen(key: &str, code: &str, md: &Md, path: &Path) -> Div {
 
 /// Has the diagram `code` says read, once it is drawn.
 fn ask(code: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let root = cx.entity().downgrade();
+    let root = cx.weak_entity();
+    let at = trial::Conversation::now();
     canvas(
         move |_, _, cx| {
             cx.defer(move |cx| {
-                root.update(cx, |root, cx| root.read_fence(code, cx)).ok();
+                root.update(cx, |root, cx| at.on(root, |root| root.read_fence(code, cx)))
+                    .ok();
             });
         },
         |_, (), _, _| {},
@@ -798,6 +796,8 @@ fn tools(
         "viewer-diagram-save",
         can_save,
     );
+    // The Viewer is over the open conversation, which a subtask's is beside.
+    let opens = !trial::Conversation::now().in_panel();
     let (opened, saved, of) = (drawing.clone(), drawing.clone(), fence.clone());
     // The panel over the conversation keeps the mouse from the window's own.
     watch_pointer(div())
@@ -809,14 +809,14 @@ fn tools(
         .tw_text_xs()
         .text_color(quiet())
         .child(toggle)
-        .child(
+        .children(opens.then(|| {
             pressed(large, format!("diagram-large-{key}"), md, cx, move |root, cx| {
                 if can_open {
                     root.open_diagram(opened.clone(), i18n::text(NAME).into(), cx);
                 }
             })
-            .button_outline(),
-        )
+            .button_outline()
+        }))
         .child(
             pressed(save, format!("diagram-save-{key}"), md, cx, move |root, cx| {
                 if can_save {
@@ -852,7 +852,10 @@ impl Root {
             return;
         }
         let of = code.clone();
-        let reading = read_apart(code.clone(), cx, move |root, read, cx| root.fence_read(of, read, cx));
+        let at = trial::Conversation::now();
+        let reading = read_apart(code.clone(), cx, move |root: &mut Root, read, cx| {
+            at.on(root, |root| root.fence_read(of, read, cx));
+        });
         fences.reading.push((code, reading));
     }
 
@@ -876,7 +879,7 @@ impl Root {
 
     /// The conversation is drawn again by itself only as what `parts.rs` keeps of it changes.
     fn fences_changed(&self, cx: &mut Context<Self>) {
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
         cx.notify();
     }
 
@@ -889,15 +892,24 @@ impl Root {
         detail.file_viewing.fences.saving = true;
         let session = detail.id;
         let in_panel = fence.is_in_panel();
-        self.saving_diagram(in_panel, cx);
+        let at = trial::Conversation::now();
+        if !at.in_panel() {
+            self.saving_diagram(in_panel, cx);
+        }
         self.fences_changed(cx);
         let saving = diagram::save(drawing, &i18n::text(NAME), cx);
         cx.spawn(async move |this, cx| {
+            // The conversation of a subtask has nowhere to say it: the open one, which is not at hand until now, does.
+            if at.in_panel() {
+                this.update(cx, |this, cx| this.saving_diagram(in_panel, cx)).ok();
+            }
             let saved = saving.await;
             this.update(cx, |this, cx| {
-                if let Some(detail) = this.detail_mut().filter(|detail| detail.id == session) {
-                    detail.file_viewing.fences.saving = false;
-                }
+                at.on(this, |this| {
+                    if let Some(detail) = this.detail_mut().filter(|detail| detail.id == session) {
+                        detail.file_viewing.fences.saving = false;
+                    }
+                });
                 if let Some(saved) = saved {
                     this.saved_diagram(in_panel, saved, cx);
                 }
@@ -911,7 +923,10 @@ impl Root {
     /// A diagram of the file panel (`in_panel`), or of elsewhere, is about to be saved: what came of saving the one
     /// before is said no more.
     pub(super) fn saving_diagram(&mut self, in_panel: bool, cx: &mut Context<Self>) {
-        self.files.view.saved = None;
+        self.dock.update(cx, |dock, cx| {
+            dock.files.view.saved = None;
+            cx.notify();
+        });
         if let Some(detail) = self.detail_mut() {
             if let Some(viewer) = &mut detail.file_viewing.open {
                 viewer.saved = None;
@@ -941,7 +956,10 @@ impl Root {
         };
         let viewer = detail.file_viewing.open.as_mut();
         if let Some(path) = panel.filter(|_| viewer.is_none()) {
-            self.files.view.saved = Some((path, saved));
+            self.dock.update(cx, |dock, cx| {
+                dock.files.view.saved = Some((path, saved));
+                cx.notify();
+            });
         } else {
             if let Some(viewer) = viewer {
                 viewer.saved = Some(saved.clone());

@@ -10,7 +10,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gasho_gpui::state::{MachineInfo, RESULT_LOST, SessionInfo, SessionStatus};
+use gasho_gpui::i18n;
+#[cfg(all(test, feature = "canary", target_os = "linux"))]
+pub(in crate::ui) use gasho_gpui::session_ui_state::UNSENT;
+use gasho_gpui::session_ui_state::{self, Outcome};
+pub(in crate::ui) use gasho_gpui::session_ui_state::{Source, State};
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*, px, rgba,
 };
@@ -29,70 +34,14 @@ const GAP: f32 = 10.;
 /// How far from the bubble's left its arrow points.
 const ARROW_AT: f32 = 26.;
 
-/// What an input the connection was lost in is said to be.
-pub(in crate::ui) const UNSENT: &str = "接続が切れ、最後の指示が届いたか分かりません。";
-
-/// What the bubble tells of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum Source {
-    /// The last input, stop or file was not taken.
-    Failed,
-    /// Inputs that may not have been sent.
-    Unsent,
-    /// What the last input comes with, though it was taken.
-    Notice,
-    /// What the session's state is.
-    State(State),
-}
-
-/// The states of a session told in the bubble.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum State {
-    /// What it waits for did not reach Gasho.
-    Unanswerable,
-    /// Inputs wait to be sent.
-    Waiting,
-}
-
-impl State {
-    /// The state of `session` to tell of, if any. `paged`: the pages list the inputs that wait.
-    pub(in crate::ui) fn of(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<Self> {
-        // The box of a session Gasho did not start says why it takes nothing; that the working server is offline is said
-        // over all that is over the box ([`super::super::detail::offline_over_box`]).
-        if !session.managed || !machine.connected {
-            return None;
-        }
-        // Coming back, or why it could not, is said above the box.
-        if session.hibernation.as_deref().is_some_and(|h| !h.is_empty()) {
-            return None;
-        }
-        if session.pending_inputs > 0 && !(paged && session.queued_inputs.is_some()) {
-            return Some(Self::Waiting);
-        }
-        (session.status == SessionStatus::Waiting && session.permission_requests.is_empty())
-            .then_some(Self::Unanswerable)
-    }
-
-    fn text(self, session: &SessionInfo) -> SharedString {
-        match self {
-            Self::Unanswerable => {
-                "この確認は Gasho から答えられません。ターミナルか公式アプリで答えてください。".into()
-            }
-            Self::Waiting => format!("送信待ち {} 件。作業が終わったら順に送ります。", session.pending_inputs).into(),
-        }
-    }
-}
-
-impl Source {
-    /// Its mark, the mark's selector and its color.
-    fn mark(self) -> (&'static str, &'static str, Rgba) {
-        match self {
-            Self::Failed => ("circle-alert", "bubble-failed", RED_400.on_dark()),
-            Self::Unsent => ("circle-alert", "bubble-unsent", AMBER_400.on_dark()),
-            Self::State(State::Unanswerable) => ("circle-alert", "bubble-state", AMBER_400.on_dark()),
-            Self::Notice => ("info", "bubble-notice", MUTED_ON_DARK()),
-            Self::State(_) => ("info", "bubble-state", MUTED_ON_DARK()),
-        }
+/// The mark of what the bubble tells of, the mark's selector and its color.
+fn mark_of(source: Source) -> (&'static str, &'static str, Rgba) {
+    match source {
+        Source::Failed => ("circle-alert", "bubble-failed", RED_400.on_dark()),
+        Source::Unsent => ("circle-alert", "bubble-unsent", AMBER_400.on_dark()),
+        Source::State(State::Unanswerable) => ("circle-alert", "bubble-state", AMBER_400.on_dark()),
+        Source::Notice => ("info", "bubble-notice", MUTED_ON_DARK()),
+        Source::State(_) => ("info", "bubble-state", MUTED_ON_DARK()),
     }
 }
 
@@ -105,25 +54,12 @@ pub(in crate::ui) struct Said {
     pub(in crate::ui) put_back: Option<(SharedString, bool)>,
 }
 
-impl Said {
-    pub(in crate::ui) fn plain(source: Source, text: impl Into<SharedString>) -> Self {
+impl From<session_ui_state::Said<'_>> for Said {
+    fn from(said: session_ui_state::Said<'_>) -> Self {
         Self {
-            source,
-            text: text.into(),
-            put_back: None,
-        }
-    }
-
-    /// That inputs may not have been sent, the first of which the button puts back.
-    pub(in crate::ui) fn unsent(unsent: UnsentView) -> Self {
-        let label = if unsent.count > 1 {
-            format!("入力欄に戻す（残り {} 件）", unsent.count).into()
-        } else {
-            "入力欄に戻す".into()
-        };
-        Self {
-            put_back: Some((label, unsent.can_put_back)),
-            ..Self::plain(Source::Unsent, UNSENT)
+            source: said.source,
+            text: said.text.into_owned().into(),
+            put_back: said.put_back.map(|(label, enabled)| (label.into(), enabled)),
         }
     }
 }
@@ -137,8 +73,7 @@ pub(in crate::ui) enum Press {
     Close(Source),
 }
 
-/// The first of what there is to say over the box of `session`: what was not sent, what may not have been (`unsent`),
-/// what cannot be answered from Gasho, what the last input comes with, then the session's state.
+/// What there is to say over the box of `session` ([`session_ui_state::said`]), whose screen is `detail`.
 pub(in crate::ui) fn said(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -146,34 +81,20 @@ pub(in crate::ui) fn said(
     unsent: Option<UnsentView>,
     paged: bool,
 ) -> Option<Said> {
-    // What else waited as the connection was lost was not refused: it hides no input that may not have been sent, which
-    // can be put back.
-    let sent_unknown = unsent.is_some() || detail.sent_unknown;
-    let error = (detail.error.as_ref()).filter(|error| !(sent_unknown && error.as_str() == RESULT_LOST));
-    if let Some(error) = detail.attach_error.as_ref().or(error) {
-        return Some(Said::plain(Source::Failed, error.clone()));
-    }
-    if let Some(unsent) = unsent {
-        return Some(Said::unsent(unsent));
-    }
-    // A chat's is not kept to be put back.
-    if detail.sent_unknown {
-        return Some(Said::plain(Source::Unsent, UNSENT));
-    }
-    let state = State::of(machine, session, paged)
-        .filter(|state| detail.closed_state != Some(*state))
-        .map(|state| Said::plain(Source::State(state), state.text(session)));
-    let notice = (detail.notice.clone()).map(|notice| Said::plain(Source::Notice, notice));
-    if (state.as_ref()).is_some_and(|said| said.source == Source::State(State::Unanswerable)) {
-        state
-    } else {
-        notice.or(state)
-    }
+    let outcome = Outcome {
+        attach_error: detail.attach_error.as_deref(),
+        error: detail.error.as_deref(),
+        unsent,
+        sent_unknown: detail.sent_unknown,
+        notice: detail.notice.as_deref(),
+        closed_state: detail.closed_state,
+    };
+    session_ui_state::said(machine, session, &outcome, paged).map(Said::from)
 }
 
 /// The bubble that says `said`, over the left of the message box; with nothing to say, what it said last as it goes.
 pub(super) fn render(said: Option<Said>, detail: &Detail, cx: &Context<Root>) -> Moving {
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let key = format!("composer-bubble-{}-{}", transcript.machine, transcript.session_id).into();
     over_box(key, said, &detail.last_said, |press, button, enabled| match press {
         Press::PutBack => (detail.over.stop("bubble-put-back", cx))
@@ -241,7 +162,7 @@ fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<
             drawn.into_any_element()
         }
     };
-    let (mark, selector, color) = source.mark();
+    let (mark, selector, color) = mark_of(source);
     let put_back = put_back.map(|(label, enabled)| {
         let drawn = div()
             .id("bubble-put-back")
@@ -266,7 +187,7 @@ fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<
     let close = div()
         .id("bubble-close")
         .debug_selector(|| "bubble-close".into())
-        .tooltip(tooltip::text("閉じる"))
+        .tooltip(tooltip::text(i18n::text("common-close")))
         .flex_none()
         .size(px(24.))
         .flex()

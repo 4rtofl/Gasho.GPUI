@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::state::{AgentDefaultField, CLAUDE, CatalogModel, agent_name};
 use gpui::{
@@ -37,7 +38,7 @@ const WIDTH: f32 = 360.;
 const HEIGHT: f32 = 400.;
 
 /// The list while it is open.
-pub(super) struct Picker {
+pub(in crate::ui::settings) struct Picker {
     agent: &'static str,
     /// The model the keys and the pointer are on, by what is saved as it is picked: its place changes as the working
     /// servers' lists come.
@@ -86,8 +87,8 @@ impl Offers {
         }
         let Some(catalog) = default_catalog(machines) else {
             let fable = offers_fable(machines);
-            let aliases = (model::MODELS.into_iter()).filter(|&(id, ..)| id != "default" && (id != "fable" || fable));
-            return all(aliases.map(|(id, name, _)| Offer::new(id, name, id)).collect());
+            let aliases = (model::MODELS.into_iter()).filter(|m| m.id != "default" && (m.id != "fable" || fable));
+            return all(aliases.map(|m| Offer::new(m.id, &m.name(), m.id)).collect());
         };
         let offer = |m: &CatalogModel| {
             let name = Some(&m.display_name).filter(|name| !name.is_empty());
@@ -141,52 +142,53 @@ fn stop_of(agent: &str) -> String {
 }
 
 impl Root {
-    fn model_picker(&mut self) -> Option<&mut Picker> {
-        self.settings.modal.open.as_mut()?.picker.as_mut()
-    }
-
     fn open_model_picker(&mut self, agent: &'static str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if !self.settings_modal_open() {
+            return;
+        }
         let offers = Offers::of(agent, live);
         let at = offers.place(saved(agent, live)).unwrap_or(0);
         let highlight = offers.models.get(at).map(|m| m.value.clone());
-        let Some(open) = &mut self.settings.modal.open else {
-            return;
-        };
         let scroll = ScrollHandle::new();
         scroll.scroll_to_item(at);
-        open.picker = Some(Picker {
-            agent,
-            highlight,
-            scroll,
+        self.update_settings(cx, |settings| {
+            settings.picker = Some(Picker {
+                agent,
+                highlight,
+                scroll,
+            });
         });
-        cx.notify();
     }
 
     /// Closes the list, the keys going back to its button: whether it was open.
     pub(super) fn close_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(picker) = (self.settings.modal.open.as_mut()).and_then(|open| open.picker.take()) else {
+        let Some(picker) = self.update_settings(cx, |settings| settings.picker.take()) else {
             return false;
         };
-        let button = self.settings.stops.get(stop_of(picker.agent), cx);
+        let button = self.settings_page(cx).stops.get(stop_of(picker.agent), cx);
         focus_ring::focus_by_last_input(&button, window, cx);
-        cx.notify();
         true
     }
 
     fn light_model(&mut self, value: &str, cx: &mut Context<Self>) {
-        if let Some(picker) = (self.model_picker()).filter(|picker| picker.highlight.as_deref() != Some(value)) {
-            picker.highlight = Some(value.to_owned());
-            cx.notify();
+        let lit = |picker: &Picker| picker.highlight.as_deref() == Some(value);
+        if self.settings_page(cx).picker.as_ref().is_none_or(lit) {
+            return;
         }
+        self.update_settings(cx, |settings| {
+            if let Some(picker) = &mut settings.picker {
+                picker.highlight = Some(value.to_owned());
+            }
+        });
     }
 
     /// Saves the model `value` of the list open as its agent's default, unless it is; the list closes. One the working
     /// servers no longer list is not picked, and the list stays.
     fn pick_model(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(agent) = self.model_picker().map(|picker| picker.agent) else {
+        let Some(agent) = self.settings_page(cx).picker.as_ref().map(|picker| picker.agent) else {
             return;
         };
         let Screen::Connected(live) = &self.screen else {
@@ -210,10 +212,8 @@ impl Root {
     /// The keys of the list open: ↑ ↓ Home End move what is lit, and Enter and Space pick it. Whether one is, which takes
     /// `key`.
     pub(in crate::ui) fn model_picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((agent, lit)) = self
-            .model_picker()
-            .map(|picker| (picker.agent, picker.highlight.clone()))
-        else {
+        let picker = self.settings_page(cx).picker.as_ref();
+        let Some((agent, lit)) = picker.map(|picker| (picker.agent, picker.highlight.clone())) else {
             return false;
         };
         if matches!(key, "enter" | "space") {
@@ -227,12 +227,13 @@ impl Root {
         };
         let offers = Offers::of(agent, live);
         let usable = vec![true; offers.models.len()];
-        if let Some(to) = menu_step(&usable, offers.place(lit.as_deref()), key)
-            && let Some(picker) = self.model_picker()
-        {
-            picker.highlight = Some(offers.models[to].value.clone());
-            picker.scroll.scroll_to_item(to);
-            cx.notify();
+        if let Some(to) = menu_step(&usable, offers.place(lit.as_deref()), key) {
+            self.update_settings(cx, |settings| {
+                if let Some(picker) = &mut settings.picker {
+                    picker.highlight = Some(offers.models[to].value.clone());
+                    picker.scroll.scroll_to_item(to);
+                }
+            });
         }
         true
     }
@@ -243,12 +244,10 @@ impl Root {
 pub(super) fn button(agent: &'static str, offers: &Offers, pending: bool, page: &Page, cx: &Context<Root>) -> Div {
     let current = saved(agent, page.live);
     let label = current.map_or_else(
-        || "モデルを選ぶ".to_owned(),
+        || i18n::text("settings-defaults-pick-model").into(),
         |value| name(agent, value, offers, page.live),
     );
-    let open = (page.settings.modal.open.as_ref())
-        .and_then(|open| open.picker.as_ref())
-        .filter(|picker| picker.agent == agent);
+    let open = page.settings.picker.as_ref().filter(|picker| picker.agent == agent);
     let stop = page.settings.stops.stop_in(stop_of(agent), &page.settings.scroll, cx);
     let selector = format!("{agent}-model:{label}");
     let enabled = !offers.is_empty();
@@ -342,7 +341,7 @@ fn under_the_button(rows: AnyElement, cx: &Context<Root>) -> AnyElement {
 }
 
 fn from_the_bottom(agent: &'static str, rows: AnyElement, cx: &Context<Root>) -> AnyElement {
-    let title = format!("{} のモデル", agent_name(agent));
+    let title = i18n::text_with("settings-defaults-models", [("agent", agent_name(agent).into())]);
     sheet(
         "model-list",
         div()
@@ -417,7 +416,7 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                             .pb_1()
                             .tw_text_xs()
                             .text_color(MUTED_FG())
-                            .child("その他のモデル"),
+                            .child(i18n::text("settings-more-models")),
                     )
                 })
                 .child(row)

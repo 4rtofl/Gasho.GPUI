@@ -15,7 +15,7 @@ use gpui::{App, Context, RenderImage, SharedString, Task};
 use resvg::tiny_skia::{Color, Pixmap, Transform};
 use resvg::usvg;
 
-use super::super::{Root, default_download_dir};
+use super::super::default_download_dir;
 use super::formats::{Contents, Format, Why};
 use super::local::local_name;
 use super::mermaid::{self, Diagram, GROUND, STACK};
@@ -145,10 +145,10 @@ impl Drop for Reading {
 }
 
 /// Reads `text`, a Mermaid's, by a process of its own, and gives `then` its diagram, or why it is shown as a text alone.
-pub(super) fn read_apart(
+pub(super) fn read_apart<T: 'static>(
     text: SharedString,
-    cx: &Context<Root>,
-    then: impl FnOnce(&mut Root, Result<Arc<Drawing>, Why>, &mut Context<Root>) + 'static,
+    cx: &Context<T>,
+    then: impl FnOnce(&mut T, Result<Arc<Drawing>, Why>, &mut Context<T>) + 'static,
 ) -> Reading {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
