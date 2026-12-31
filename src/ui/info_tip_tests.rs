@@ -5,9 +5,7 @@
 //! What the screens explain (4rtofl/Gasho.Epic#1754): what helps only where one hesitates is in the bubble of the 「i」
 //! beside a title, what one must know before a press stays shown, and what only says a title again is gone.
 
-use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, prelude::*, px, size,
-};
+use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use gasho_gpui::launch::Launch;
@@ -17,13 +15,14 @@ use gasho_gpui::worktree;
 
 use super::accounts::unified::Provider;
 use super::anim::set_motion_reduced;
-use super::devices::DeviceDialog;
+use super::devices::{DeviceDialog, DeviceRevoke};
 use super::dialogs::{Dialog, Repos};
 use super::parts::window_for_test;
 use super::settings::Category;
 use super::tab_stops::reveal;
 use super::tests::root_for_test;
-use super::{API_URL, LaunchFlow, LaunchPlacement, Root, Route, Screen};
+use super::{LaunchFlow, LaunchPlacement, Root, Route, Screen};
+use gasho_gpui::hub::DeviceInfo;
 
 const HOUR: f64 = 3_600_000.;
 
@@ -129,13 +128,15 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 #[track_caller]
 fn press_in_settings(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
     let mark = at(cx, &format!("info-tip-{id}"));
-    root.update(cx, |root, _| reveal(mark, [&root.settings.scroll]));
+    root.update(cx, |root, cx| reveal(mark, [&root.settings_page(cx).scroll]));
     draw(root, cx);
     press(root, cx, id);
 }
 
 fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
-    root.update(cx, |root, _| root.settings.nav.show(category));
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.nav.show(category))
+    });
     draw(root, cx);
 }
 
@@ -148,7 +149,7 @@ fn leave_the_settings(root: &Entity<Root>, cx: &mut VisualTestContext) {
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.read_with(
         cx,
-        |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some()),
+        |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some()),
     )
 }
 
@@ -160,14 +161,14 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, dialog: Dialog) {
     });
 }
 
-fn device() -> DeviceDialog {
-    DeviceDialog {
+fn device() -> DeviceInfo {
+    DeviceInfo {
         id: "d1".into(),
-        name: "build".into(),
         kind: "machine".into(),
+        name: "build".into(),
+        created_at: 1.,
+        last_seen_at: None,
         current: false,
-        busy: false,
-        error: None,
     }
 }
 
@@ -198,7 +199,7 @@ fn enter_and_space_open_and_close_the_bubble() {
     let (root, cx) = window(&mut app);
     show(&root, cx, Category::Notify);
     act(&root, cx, |root, window, cx| {
-        let mark = root.settings.stops.get("info-tip-settings-8", cx);
+        let mark = root.settings_page(cx).stops.get("info-tip-settings-8", cx);
         window.focus(&mark, cx);
     });
     for key in ["enter", "space"] {
@@ -368,7 +369,8 @@ fn the_dialog_renaming_a_session_says_where_else_the_name_changes_in_its_bubble(
 fn what_only_said_a_title_again_is_gone() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    open(&root, cx, Dialog::DeviceRename(device()));
+    let name = root.read_with(cx, |root, cx| root.devices.read(cx).name.clone());
+    open(&root, cx, Dialog::DeviceRename(DeviceDialog::new(&device()), name));
     let (title, field) = (at(cx, "device-rename-title"), at(cx, "device-rename-field"));
     assert_eq!(field.top() - title.bottom(), px(16.), "the device's name");
 
@@ -391,10 +393,12 @@ fn an_api_connection_s_url_is_told_in_its_field_and_where_its_key_is_kept_under_
     let (root, cx) = window(&mut app);
     leave_the_settings(&root, cx);
     act(&root, cx, |root, window, cx| {
-        root.inputs[API_URL] = cx.new(super::dialogs::account_add::api_url_field);
         root.open_account_add("m1", Provider::Api, window, cx);
     });
-    let placeholder = root.read_with(cx, |root, cx| root.inputs[API_URL].read(cx).placeholder().to_owned());
+    let placeholder = root.read_with(cx, |root, cx| {
+        let add = &root.accounts.read(cx).add;
+        add[super::dialogs::AddField::Url].read(cx).placeholder().to_owned()
+    });
     assert_eq!(placeholder, "Anthropic 互換の API の URL");
     at(cx, "account-add-key-says");
     assert_eq!(find(cx, "info-tip-mark"), None);
@@ -423,16 +427,18 @@ fn what_is_asked_to_confirm_is_said_in_the_dialog() {
         root.open_repo_unregister("m1", "/repo", "repo", cx);
     });
     said(cx, "a repository taken off");
-    open(&root, cx, Dialog::DeviceRevoke(device()));
+    open(&root, cx, Dialog::DeviceRevoke(DeviceRevoke::new(&device())));
     said(cx, "a device revoked");
     act(&root, cx, |root, _, cx| {
         root.close_modal(cx);
         root.go(Route::Home, cx);
         root.new_session(LaunchPlacement::Modal, cx);
-        root.launcher_mut().expect("the form is open").flow = LaunchFlow::NeedsTrust {
-            launch: Launch::at("m1", "/repo"),
-            warnings: vec![],
-        };
+        root.change_launcher(cx, |launcher| {
+            launcher.flow = LaunchFlow::NeedsTrust {
+                launch: Launch::at("m1", "/repo"),
+                warnings: vec![],
+            }
+        });
     });
     assert!(at(cx, "confirm-says").size.height >= px(20.), "a folder trusted");
 }
@@ -453,8 +459,8 @@ fn the_registering_dialog_and_the_launch_form_have_their_marks() {
     press(&root, cx, "launch-folder");
     assert!(bubble(cx, "launch-folder").is_some());
     // Only Claude Code trusts folders.
-    act(&root, cx, |root, _, _| {
-        root.launcher_mut().expect("the form is open").agent = Some(CODEX)
+    act(&root, cx, |root, _, cx| {
+        root.change_launcher(cx, |launcher| launcher.agent = Some(CODEX));
     });
     assert_eq!(find(cx, "info-tip-launch-folder"), None);
 }
@@ -473,7 +479,7 @@ fn a_new_reaction_says_what_is_decided_later() {
         root.close_modal(cx);
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx);
     });
-    at(cx, "reaction-dialog");
+    at(cx, "modal-panel");
     assert_eq!(find(cx, "reaction-dialog-says"), None);
 }
 
@@ -500,7 +506,6 @@ fn the_home_s_tiles_of_tokens_have_their_marks() {
 }
 
 // 11
-#[cfg(feature = "just-chat")]
 #[test]
 fn just_chat_s_working_server_has_its_mark() {
     let mut app = TestAppContext::single();

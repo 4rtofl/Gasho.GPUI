@@ -68,7 +68,7 @@ fn opens(target: &Value) -> Value {
 fn in_detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.update(
         cx,
-        |root, _| matches!(&root.live_mut().unwrap().dialog, Some(Dialog::PluginDetail(id)) if id == "kit"),
+        |root, cx| matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginDetail(id)) if id == "kit"),
     )
 }
 

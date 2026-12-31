@@ -11,22 +11,34 @@ use gasho_gpui::plugin_views::PagePlace;
 use gpui::WindowVisibility;
 
 use super::super::super::SidePanel;
+use super::super::super::session_header::{self, HeaderButton};
 use super::*;
 
+/// The buttons over the open session.
+pub(super) fn header_buttons(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<HeaderButton> {
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            panic!("expected connected screen")
+        };
+        let (machine, session) = live.open_session().expect("the session is open");
+        session_header::buttons(live, machine, session, &root.panel)
+    })
+}
+
 /// The plugin `id` for plugin API 2.2, whose daemon part, running on m1, has `contributes`.
-fn kit(id: &str, contributes: Value) -> Value {
+pub(super) fn kit(id: &str, contributes: Value) -> Value {
     let mut plugin = a_plugin(id, on_m1());
     plugin["manifest"]["wasm"]["api"] = json!("2.2");
     plugin["manifest"]["wasm"]["contributes"] = contributes;
     plugin
 }
 
-fn header_kit() -> Value {
+pub(super) fn header_kit() -> Value {
     kit("kit", json!({"sessionHeader": [{"id": "session-header"}]}))
 }
 
 /// The working server m1, with the sessions s1 in /repo, of which `more`, and s2 in /other.
-fn m1(more: Value) -> Value {
+pub(super) fn m1(more: Value) -> Value {
     let mut s1 = json!({"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true, "startedAt": 1});
     s1.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     json!({"id": "m1", "name": "box", "connected": true, "daemonVersion": "1.0.0", "sessions": [
@@ -34,7 +46,7 @@ fn m1(more: Value) -> Value {
 }
 
 /// [`window`] on the session s1 of [`m1`], with `plugins`.
-fn screen(
+pub(super) fn screen(
     app: &mut TestAppContext,
     more: Value,
     plugins: Value,
@@ -47,7 +59,7 @@ fn screen(
 
 /// gasho-hub tells of the working server `machine`, as before its first snapshot: after it, the app icon's badge follows the
 /// sessions, over a D-Bus connection whose thread the scheduler of the tests does not allow.
-fn tells(root: &Entity<Root>, machine: Value, cx: &mut VisualTestContext) {
+pub(super) fn tells(root: &Entity<Root>, machine: Value, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.live_mut().unwrap().machines.received = false;
         root.ws_event(hub_event(json!({"type": "machine", "machine": machine})), cx);
@@ -57,7 +69,7 @@ fn tells(root: &Entity<Root>, machine: Value, cx: &mut VisualTestContext) {
 }
 
 /// gasho-hub tells of `plugins`.
-fn has(root: &Entity<Root>, plugins: Value, cx: &mut VisualTestContext) {
+pub(super) fn has(root: &Entity<Root>, plugins: Value, cx: &mut VisualTestContext) {
     says(root, json!({"type": "plugins", "plugins": plugins}), cx);
     redraw(root, cx);
 }
@@ -71,7 +83,7 @@ fn refresh(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 /// The place asked for next, which is `place`.
-fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
+pub(super) fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
     let wire = sent().expect("a place is asked for");
     assert_eq!(
         (&wire["type"], &wire["place"]),
@@ -82,17 +94,17 @@ fn read(sent: &impl Fn() -> Option<Value>, place: &str) -> Value {
 }
 
 /// Answers what `wire` asked for with `tree`.
-fn gives(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
+pub(super) fn gives(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
     says(root, message, cx);
     redraw(root, cx);
 }
 
-fn bounds(selector: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+pub(super) fn bounds(selector: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
 
-fn click(root: &Entity<Root>, selector: &str, cx: &mut VisualTestContext) {
+pub(super) fn click(root: &Entity<Root>, selector: &str, cx: &mut VisualTestContext) {
     let at = bounds(selector, cx).unwrap_or_else(|| panic!("{selector} is drawn"));
     cx.simulate_click(at.center(), Modifiers::none());
     redraw(root, cx);
@@ -107,7 +119,7 @@ fn added(root: &Entity<Root>, slot: &str, cx: &mut VisualTestContext) -> Entity<
     })
 }
 
-fn one(button: Value) -> Value {
+pub(super) fn one(button: Value) -> Value {
     json!({"nodes": [button]})
 }
 
@@ -395,7 +407,7 @@ fn panels_kit() -> Value {
 }
 
 /// The buttons and the items over the session that are drawn, of `ids`, from left to right.
-fn over(ids: &[&str], cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn over(ids: &[&str], cx: &mut VisualTestContext) -> Vec<String> {
     let mut there: Vec<_> = (ids.iter())
         .filter_map(|id| Some((bounds(id, cx)?, (*id).to_owned())))
         .collect();
@@ -463,13 +475,12 @@ fn the_button_of_a_panel_that_opens_another_is_lit_while_that_is_open(app: &mut 
         params: Default::default(),
     };
     let lit = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| {
-            let Screen::Connected(live) = &root.screen else {
-                panic!()
-            };
-            let (machine, session) = live.open_session().unwrap();
-            super::super::panels::lit(live, machine, session, &root.panel)
-        })
+        let buttons = header_buttons(&root, cx).into_iter();
+        let lit = buttons.filter_map(|button| match button {
+            HeaderButton::Panel(panel) if panel.lit => Some(panel.at.id),
+            _ => None,
+        });
+        lit.collect::<Vec<_>>()
     };
     assert!(lit(cx).is_empty());
     root.update(cx, |root, cx| root.open_panel(SidePanel::Plugin(at("item")), cx));

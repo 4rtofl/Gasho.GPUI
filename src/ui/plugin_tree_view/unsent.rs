@@ -5,6 +5,7 @@
 //! What the message box of a view says of what was sent from it: in the bubble over the session's own box
 //! ([`super::super::composer::bubble`]), which looks, comes and goes here as it does there.
 
+use gasho_gpui::session_ui_state;
 use gpui::{App, IntoElement, div, prelude::*};
 
 use super::super::composer::bubble::{Press, Said, Source, over_box};
@@ -18,10 +19,14 @@ impl Talk {
     pub(in crate::ui) fn bubble(&self) -> Option<Said> {
         let said = |source, failed: bool| {
             let (words, _) = self.said.as_ref().filter(|(_, was)| *was == failed)?;
-            Some(Said::plain(source, words.clone()))
+            Some(Said {
+                source,
+                text: words.clone().into(),
+                put_back: None,
+            })
         };
         said(Source::Failed, true)
-            .or_else(|| self.unsent.map(Said::unsent))
+            .or_else(|| self.unsent.map(|unsent| session_ui_state::Said::unsent(unsent).into()))
             .or_else(|| said(Source::Notice, false))
     }
 }

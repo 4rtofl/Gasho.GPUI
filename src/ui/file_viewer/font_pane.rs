@@ -141,7 +141,7 @@ impl FontPane {
         let (bytes, stop) = (self.bytes.clone(), self.stop.clone());
         let read = cx.background_executor().spawn(async move {
             let bytes = [bytes.as_slice(), text.as_bytes()].concat();
-            reader::read(command, Arc::new(bytes), reader::WITHIN, &stop)
+            reader::read(command(), Arc::new(bytes), reader::WITHIN, &stop)
         });
         self.reading = Some(cx.spawn(async move |this, cx| {
             let read = read.await;

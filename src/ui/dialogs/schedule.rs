@@ -9,20 +9,20 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n::{self, dates};
 use gasho_gpui::schedule::{self, Clock};
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::super::ScrollFocus;
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
-use super::super::select::{OnPick, Select, SelectOption};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Root, Screen, error_text, pressable_button, primary, secondary, title,
+    Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary, title,
 };
-
-const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 
 pub struct SchedulePick {
     pub machine: String,
@@ -88,7 +88,7 @@ impl SchedulePick {
 
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -98,8 +98,8 @@ impl SchedulePick {
         if result.ok {
             return Some(true);
         }
-        let error = result.error.as_deref().unwrap_or("日時を変えられませんでした。");
-        self.error = Some(error.to_owned().into());
+        let error = (result.error.clone()).map_or_else(|| i18n::text("composer-schedule-not-changed"), Into::into);
+        self.error = Some(error.into());
         Some(false)
     }
 }
@@ -141,17 +141,17 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             div()
                 .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .child(format!("{year}年{month}月")),
+                .child(dates::year_month(year, month)),
         )
         .child(nav("schedule-next-month", "chevron-right", 1, true));
-    let weekdays = div().flex().children(WEEKDAYS.iter().map(|w| {
+    let weekdays = div().flex().children(dates::weekdays().into_iter().map(|w| {
         div()
             .flex_1()
             .pb_1()
             .text_center()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child(*w)
+            .child(w)
     }));
     let weeks = schedule::month_weeks(d.month).into_iter().map(|week| {
         div().flex().children(week.into_iter().map(|day| {
@@ -203,39 +203,46 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
     });
-    let time_focus = focus
-        .get(&Control::ScheduleTime)
-        .map_or_else(|| cx.focus_handle(), |f| f.handle.clone());
+    let time_focus =
+        (focus.get(&Control::ScheduleTime).cloned()).unwrap_or_else(|| ScrollFocus::new(cx.focus_handle()));
     let time = div()
         .mt_4()
         .flex()
         .items_center()
         .gap_3()
         .tw_text_sm()
-        .child(div().flex_none().text_color(MUTED_FG()).child("時刻"))
+        .child(
+            div()
+                .flex_none()
+                .text_color(MUTED_FG())
+                .child(i18n::text("composer-schedule-time")),
+        )
         .child(
             div()
                 .flex_1()
-                .child(Select::new("schedule-time", time_focus, options, selected, pick)),
+                .child(select_in_dialog("schedule-time", time_focus, options, selected, pick)),
         );
     let past = d.at < earliest;
     let said = if past {
-        "過ぎた日時は選べません。".to_owned()
+        i18n::text("composer-schedule-pick-later").into()
     } else {
         says(d.at, now_ms() as i64, d.clock)
     };
     let ready = d.ready();
-    let confirm = if busy { "変更しています…" } else { "確定" };
+    let confirm = i18n::text(if busy {
+        "common-changing"
+    } else {
+        "composer-schedule-confirm"
+    });
     div()
-        .debug_selector(|| "schedule-dialog".into())
         .flex()
         .flex_col()
         .child(title(
-            if d.editing.is_some() {
-                "予約の日時を変更"
+            i18n::text(if d.editing.is_some() {
+                "composer-schedule-edit-heading"
             } else {
-                "メッセージを予約"
-            },
+                "composer-schedule-heading"
+            }),
             None,
             busy,
             focus.get(&Control::Close),
@@ -261,7 +268,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("schedule-cancel", "やめる", !busy),
+                    secondary("schedule-cancel", i18n::text("common-stop-doing"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -279,20 +286,15 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
 
 /// When the message goes, which it does with the screen closed too.
 fn says(at: i64, now: i64, clock: Clock) -> String {
-    format!(
-        "{}。画面を閉じていても送られます。",
-        schedule::sending_label(at, now, clock)
-    )
+    let sending = schedule::sending_label(at, now, clock);
+    i18n::text_with("composer-schedule-sends-note", [("sending", sending.into())])
 }
 
 impl Root {
     /// Changes the open dialog picking a time.
     pub(in crate::ui) fn schedule_pick(&mut self, change: impl FnOnce(&mut SchedulePick), cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen
-            && let Some(Dialog::Schedule(d)) = &mut live.dialog
-        {
+        if let Some(Dialog::Schedule(d)) = &mut self.overlay.as_mut(cx).dialog {
             change(d);
-            cx.notify();
         }
     }
 
@@ -302,7 +304,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
+        let Some(Dialog::Schedule(d)) = live.dialog(cx) else {
             return;
         };
         if !d.ready() {
@@ -310,7 +312,7 @@ impl Root {
         }
         let Some(id) = d.editing.clone() else {
             let at = d.at;
-            live.dialog = None;
+            live.drop_dialog(cx);
             if let Some(detail) = &mut live.detail {
                 detail.send_at = Some(at);
             }
@@ -325,15 +327,14 @@ impl Root {
             send_at: d.at,
         };
         let sent = live.send(&edit);
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
-            return;
-        };
-        match sent {
-            Ok(()) => {
-                d.busy = Some(request_id);
-                d.error = None;
+        if let Some(Dialog::Schedule(d)) = &mut live.overlay.as_mut(cx).dialog {
+            match sent {
+                Ok(()) => {
+                    d.busy = Some(request_id);
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e.to_string().into()),
             }
-            Err(e) => d.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -402,13 +403,13 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1200.), px(900.)));
         cx.run_until_parked();
-        let dialog = cx.debug_bounds("schedule-dialog").expect("it is open");
+        let dialog = cx.debug_bounds("modal-panel").expect("it is open");
         let close = cx.debug_bounds("dialog-close").expect("a × in it");
         assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
         cx.simulate_click(close.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        root.read_with(cx, |root, _| {
-            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        root.read_with(cx, |root, cx| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
         });
     }
 

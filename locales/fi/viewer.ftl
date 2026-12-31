@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+viewer-open = Avaa katseluohjelmassa
+viewer-close = Sulje (Esc)
+viewer-open-elsewhere = Avaa toisessa sovelluksessa
+viewer-open-elsewhere-tip = Tallenna tälle laitteelle vain luku -muodossa ja avaa käyttöjärjestelmän oletussovelluksessa
+viewer-opening = Avataan…
+viewer-opened = Tiedosto annettiin toiselle sovellukselle. Jos se ei avaudu, avaa tallennettu tiedosto itse: { $file }
+viewer-not-opened = Tiedostoa ei voitu avata toisessa sovelluksessa: { $error }
+viewer-folder-not-made = Tallennuskansiota ei voitu luoda: { $error }
+viewer-save = Tallenna
+viewer-save-tip = Tallenna tälle laitteelle
+viewer-save-tip-busy = Toista tiedostoa tallennetaan. Voit tallentaa tämän, kun se on valmis.
+viewer-saving = Tallennetaan…
+viewer-kind = { $extension }-tiedosto
+viewer-kind-unknown = Tiedosto
+viewer-loading = Ladataan…
+viewer-empty = Tiedosto on tyhjä.
+viewer-offline = Työpalvelin on offline-tilassa, joten tiedostoa ei voi lukea. Avaa se uudelleen, kun palvelin on yhteydessä.
+viewer-too-large = Tiedosto on yli 50 Mt, joten sen sisältöä ei näytetä. Tallenna se tälle laitteelle valitsemalla ”Tallenna”.
+viewer-text-too-large = Tiedosto on liian suuri, joten sen sisältöä ei näytetä. Teksti voi olla enintään 1 Mt.
+viewer-not-shown = Tämän muotoisten tiedostojen sisältöä ei voi näyttää.
+viewer-not-shown-large = Tämän muotoisten tiedostojen sisältöä ei voi näyttää. (Tekstitiedosto voi olla enintään 1 Mt.)
+viewer-not-text = Sisältöä ei voi näyttää, koska sitä ei voi lukea UTF-8-tekstinä. Tiedostossa on eri merkistökoodaus tai se ei ole tekstiä.
+viewer-reader-stopped = Tiedostoa ei voitu avata. Sisältöä lukeva prosessi pysähtyi kesken.
+viewer-timed-out = Tiedostoa ei voitu avata. Sisältöä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
+viewer-given-up = Tiedoston lukeminen lopetettiin.
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Nimeä ei ilmoitettu
+viewer-font-weight = Paksuus
+viewer-font-weights = { $min }–{ $max } (näytteessä { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Tekijä
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Lisenssi
+viewer-font-not-said = Ei ilmoitettu
+viewer-font-field = Kirjoita näyteteksti
+viewer-font-absent = Fontista puuttuu: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = latinalaiset kirjaimet
+viewer-font-digits = numerot
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ tarkoittaa merkkiä, jota tässä fontissa ei ole.
+viewer-font-colored = Väreillä tai kuvina piirrettyjä merkkejä ei voi näyttää oikein.
+viewer-font-broken = Tiedostoa ei voitu avata. Se on vioittunut tai ei ole fonttitiedosto.
+viewer-font-only-images = Fontteja, joiden merkit ovat kuvia, ei voi näyttää.
+viewer-font-too-detailed = Fonttia ei voi näyttää, koska sen merkit ovat liian yksityiskohtaisia.
+viewer-font-text-too-long = Näin pitkää tekstiä ei voi näyttää, koska fontin merkit ovat yksityiskohtaisia. Kokeile lyhyempää tekstiä.
+
+viewer-json-search = Hae nimistä ja arvoista
+viewer-json-not-found = Ei löytynyt
+viewer-json-previous = Edellinen
+viewer-json-next = Seuraava
+viewer-json-copy-path = Kopioi polku
+viewer-json-copy-value = Kopioi arvo
+viewer-json-copied = Kopioitu
+viewer-json-line-broken = Ei voi lukea JSONina
+viewer-json-broken = JSON-syntaksi on virheellinen rivillä { $line }. Tiedosto näytetään tekstinä.
+viewer-json-broken-large = JSON-syntaksi on virheellinen rivillä { $line }. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
+viewer-json-too-many = Tiedostossa on yli 600 000 kohdetta, joten sen sisältöä ei näytetä.
+viewer-json-too-large = Tiedosto on liian suuri, joten sen sisältöä ei näytetä. JSON voi olla enintään 10 Mt.
+viewer-frames-play = Toista
+viewer-frames-stop = Pysäytä
+viewer-frame-previous = Edellinen ruutu
+viewer-frame-next = Seuraava ruutu
+
+viewer-play = Toista
+viewer-pause = Keskeytä
+viewer-sound-not-played = Ääntä ei voi toistaa. { $why }
+viewer-sound-broken = Tätä ääntä ei voi toistaa. Tiedosto on vioittunut, tai sen muotoa ei tueta.
+viewer-sound-timed-out = Ääntä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
+viewer-sound-reader-stopped = Ääntä lukeva prosessi pysähtyi kesken.
+viewer-sound-no-device = Äänen toistolaitetta ei löytynyt.
+viewer-sound-device-busy = Toinen sovellus käyttää äänen toistolaitetta.
+viewer-sound-device-failed = Äänen toistolaitetta ei voitu käyttää ({ $error }).
+viewer-sound-no-library = Tästä laitteesta puuttuu äänen toistamiseen tarvittava kirjasto (libasound.so.2).
+viewer-archive-facts = Tiedostoja: { $count } · purettuna { $size }
+viewer-archive-cut = Tiedostoja on liikaa, joten vain rivit 1–{ $count } näytetään.
+viewer-archive-empty = Arkistossa ei ole tiedostoja.
+viewer-archive-password = Ei voi avata, koska tiedosto on suojattu salasanalla.
+viewer-archive-unsupported = Ei voi avata, koska pakkausmenetelmää ei tueta.
+viewer-archive-too-much-memory = Ei voi avata, koska se veisi liikaa muistia.
+viewer-archive-split = Ei voi avata, koska tämä on vain yksi osa jaetusta arkistosta.
+viewer-archive-broken = Tiedostoa ei voitu avata. Sitä ei voi lukea arkistona, ja se voi olla vioittunut.
+viewer-archive-broken-file = Tiedostoa ei voitu purkaa arkistosta. Se voi olla vioittunut.
+viewer-archive-no-file = Ei voi avata, koska tämä on linkki tai muu kohde, jolla ei ole omaa sisältöä.
+viewer-mail-facts = Liitteitä: { $count }
+viewer-mail-no-subject = (Ei aihetta)
+viewer-mail-from = Lähettäjä
+viewer-mail-to = Vastaanottaja
+viewer-mail-cc = Cc
+viewer-mail-date = Päiväys
+viewer-mail-unnamed = Liite { $number }{ $extension }
+viewer-mail-no-body = Tässä sähköpostissa ei ole tekstiä.
+viewer-mail-only-rtf = Tekstiä ei voi näyttää, koska sen muotoa (RTF) ei tueta.
+viewer-mail-sealed = Tekstiä ei voi näyttää, koska se on salattu tai digitaalisesti allekirjoitettu (S/MIME tai PGP).
+viewer-mail-cut = Teksti on pitkä, joten vain ensimmäinen 1 Mt näytetään.
+viewer-mail-broken = Tiedostoa ei voitu avata. Sitä ei voi lukea sähköpostina, ja se voi olla vioittunut.
+viewer-mail-broken-file = Tiedostoa ei voitu poimia sähköpostista. Se voi olla vioittunut.
+viewer-mail-no-contents = Tämän tiedoston sisältö ei ole sähköpostissa.
+viewer-mail-embedded = Ei voi poimia, koska tämä on tekstiin upotettu kuva tai taulukko.
+viewer-image-broken = Kuvaa ei voitu näyttää. Se voi olla vioittunut.
+viewer-image-too-large = Kuva on liian suuri, joten sitä ei näytetä.
+viewer-inner-save-timed-out = Tallennus ei valmistunut 10 minuutissa, joten se lopetettiin.
+viewer-inner-save-stopped = Tiedostoa purkava prosessi pysähtyi kesken.
+viewer-pdf-broken = Tiedostoa ei voitu avata. Sitä ei voi lukea PDF-tiedostona, ja se voi olla vioittunut.
+viewer-pdf-locked = Ei voi avata, koska tiedosto on suojattu salasanalla.
+viewer-pdf-unknown-lock = Tätä PDF-tiedostoa ei voi avata, koska sen salaustapaa ei tueta.
+viewer-page-not-shown = Tätä sivua ei voi näyttää. { $why }
+viewer-page-not-shown-zoomed = Tätä sivua ei voi näyttää tällä suurennuksella. { $why }
+viewer-page-timed-out = Sivua ei saatu piirrettyä 30 sekunnissa, joten piirtäminen lopetettiin.
+viewer-page-stopped = Sivua piirtävä prosessi pysähtyi kesken.
+viewer-page-drawing = Piirretään sivua…
+viewer-page-not-shown-short = Ei voi piirtää
+viewer-page-drawing-short = Piirretään…
+viewer-word-broken = Tiedostoa ei voitu avata. Sitä ei voi lukea Word-tiedostona, ja se voi olla vioittunut tai muussa muodossa.
+viewer-word-no-text = Tiedostoa ei voitu avata. Siitä ei voi lukea tekstiä. Se voi olla vioittunut tai sisältää vain kuvia.
+viewer-word-95 = Tiedostoa ei voitu avata. Tekstiä ei voi lukea tiedostoista, jotka on tehty Word 95:llä japaniksi tai joillakin muilla kielillä.
+viewer-word-doc-note = Tiedosto on vanhassa Word-muodossa, joten siitä näytetään vain teksti ja taulukot. Alkuperäinen näyttää erilaiselta.
+viewer-zoom = Suurennus
+viewer-zoom-in = Lähennä
+viewer-zoom-out = Loitonna
+viewer-zoom-width = Sovita leveyteen
+viewer-zoom-width-tip = Sovita sivujen leveys kehyksen leveyteen
+viewer-excel-locked = Ei voi avata, koska tiedosto on suojattu esimerkiksi salasanalla.
+viewer-excel-broken = Tiedostoa ei voitu avata. Se on vioittunut tai ei ole Excel-tiedosto.
+viewer-excel-too-wide = Ei voi näyttää, koska solut kattavat liian suuren alueen. Avaa tiedosto Excelissä tai vastaavassa valitsemalla ”Avaa toisessa sovelluksessa”.
+viewer-sheet-empty = Tässä taulukossa ei ole näytettäviä soluja.
+viewer-sheet-not-read = Tätä taulukkoa ei voitu lukea. Katso se valitsemalla ”Avaa toisessa sovelluksessa”.
+viewer-sheet-timed-out = Tätä taulukkoa ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin. Katso se valitsemalla ”Avaa toisessa sovelluksessa”.
+viewer-table-cut = Taulukko on suuri, joten vain rivit 1–{ $count } näytetään.
+viewer-table-cut-in-row = Taulukko on suuri, joten vain rivit 1–{ $count } näytetään, viimeinen niistä osittain.
+viewer-table-cell = Rivi { $row } · { $column }
+
+viewer-database-not-sqlite = Tiedoston avaaminen ei onnistunut. Se on salattu, tai se ei ole SQLite-tietokanta.
+viewer-database-broken = Tiedoston avaaminen ei onnistunut. Se on vaurioitunut, joten sitä ei voi lukea.
+viewer-database-no-tables = Tässä tietokannassa ei ole tauluja.
+viewer-database-table-unread = Tämän taulun rivejä ei voitu lukea.
+viewer-database-wal = Tämä tietokanta on WAL-tilassa. Juuri kirjoitetut rivit eivät ehkä vielä näy.
+viewer-database-rows = { $count ->
+    [one] { $count } rivi
+   *[other] { $count } riviä
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rivi
+   *[other] { $count }+ riviä
+}
+viewer-database-rows-cut = Joitakin rivejä ei näytetä, koska niissä on suuria arvoja.
+viewer-database-rows-unread = Joitakin rivejä ei voitu lukea.
+viewer-database-cell-unread = Ei voi lukea
+viewer-database-cell-text = Teksti, { $size }
+viewer-database-cell-binary = Binääri, { $size }

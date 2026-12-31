@@ -2,14 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Gasho Canary's own app, started to read one file for the Viewer (`src/ui/file_viewer/reader.rs`), or to draw the
-//! pages of one (`src/ui/file_viewer/pages.rs`): it reads its standard input and answers on its standard output, and
-//! opens no window.
+//! Gasho Canary's own app, started to read one file for the Viewer (`src/ui/file_viewer/reader.rs`), to take one out of
+//! it, or to draw the pages of one (`src/ui/file_viewer/pages.rs`): it reads its standard input and answers on its
+//! standard output, and opens no window.
 
 #![cfg(feature = "canary")]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n::JAPANESE;
 use serde_json::{Value, json};
@@ -17,8 +19,22 @@ use serde_json::{Value, json};
 const GIB: &str = "1073741824";
 
 fn read(args: &[&str], bytes: &[u8]) -> Output {
+    read_in(Path::new("."), args, bytes)
+}
+
+/// [`read`], started in `folder`.
+fn read_in(folder: &Path, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(folder, "--read-file", args, bytes)
+}
+
+fn run(asked: &str, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(Path::new("."), asked, args, bytes)
+}
+
+fn run_in(folder: &Path, asked: &str, args: &[&str], bytes: &[u8]) -> Output {
     let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
-        .arg("--read-file")
+        .current_dir(folder)
+        .arg(asked)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -30,6 +46,150 @@ fn read(args: &[&str], bytes: &[u8]) -> Output {
     app.wait_with_output().unwrap()
 }
 
+macro_rules! fixture {
+    ($name:literal) => {
+        include_bytes!(concat!("fixtures/archive/", $name))
+    };
+}
+
+const MAILS: [&[u8]; 2] = [
+    include_bytes!("fixtures/mail/mail.eml"),
+    include_bytes!("fixtures/mail/mail.msg"),
+];
+
+/// What an archive is read into, and the number of the file `name` in it.
+fn archive(bytes: &[u8], name: &str) -> (Value, String) {
+    let read = read(&["archive", GIB, "0"], bytes);
+    assert!(read.status.success(), "{read:?}");
+    let contents: Value = serde_json::from_slice(&read.stdout).unwrap();
+    let rows = contents["archive"]["rows"].as_array().expect("an archive");
+    let row = rows.iter().find(|row| row["name"] == name).expect("the file is listed");
+    let part = row["file"]["part"].to_string();
+    (contents, part)
+}
+
+// Conditions 1 and 4 of 4rtofl/Gasho.GPUI#727.
+#[test]
+fn lists_an_archive_and_gives_a_file_of_it_as_it_is_or_says_why_not() {
+    for bytes in [
+        &fixture!("folders.zip")[..],
+        &fixture!("folders.tar.gz")[..],
+        &fixture!("folders.7z")[..],
+    ] {
+        let (contents, part) = archive(bytes, "shot.png");
+        assert_eq!(contents["archive"]["files"], 4);
+        assert_eq!(contents["archive"]["size"], 125);
+        let taken = run("--take-file", &["archive", GIB, &part, "30"], bytes);
+        assert_eq!(taken.status.code(), Some(0), "{taken:?}");
+        assert_eq!(taken.stdout, fixture!("shot.png"));
+    }
+
+    let bytes = fixture!("password.zip");
+    let (_, part) = archive(bytes, "aes.txt");
+    let taken = run("--take-file", &["archive", GIB, &part, "30"], bytes);
+    assert_eq!(taken.status.code(), Some(4), "{taken:?}");
+    assert!(taken.stdout.is_empty());
+    assert_eq!(String::from_utf8(taken.stderr).unwrap(), "viewer-archive-password");
+}
+
+// Condition 5 of #727: to be saved, a file is given as it is read, however large it is.
+#[test]
+fn gives_a_file_larger_than_the_memory_it_may_hold() {
+    const SIZE: usize = 60 * 1024 * 1024;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("zeros.bin", deflated).unwrap();
+    std::io::copy(&mut std::io::repeat(0).take(SIZE as u64), &mut zip).unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+
+    let mut header = tar::Header::new_gnu();
+    header.set_size(SIZE as u64);
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gz);
+    tar.append_data(&mut header, "zeros.bin", std::io::repeat(0).take(SIZE as u64))
+        .unwrap();
+    let tar = tar.into_inner().unwrap().finish().unwrap();
+
+    for bytes in [zip, tar] {
+        let (_, part) = archive(&bytes, "zeros.bin");
+        let taken = run("--take-file", &["archive", "16777216", &part, "30"], &bytes);
+        assert_eq!(taken.status.code(), Some(0), "{:?}", String::from_utf8(taken.stderr));
+        assert_eq!(taken.stdout.len(), SIZE);
+    }
+}
+
+// Condition 7 of #727.
+#[test]
+fn a_broken_archive_is_said_to_be_and_its_reading_ends_as_any_other() {
+    for bytes in [
+        &fixture!("folders.zip")[..600],
+        &fixture!("folders.tar.gz")[..300],
+        &fixture!("folders.7z")[..200],
+        b"PK\x03\x04",
+        b"",
+    ] {
+        let read = read(&["archive", GIB, "0"], bytes);
+        assert_eq!(read.status.code(), Some(0), "{read:?}");
+        let contents: Value = serde_json::from_slice(&read.stdout).unwrap();
+        assert!(contents["refused"].is_string(), "{contents}");
+        let taken = run("--take-file", &["archive", GIB, "0", "30"], bytes);
+        assert_eq!(taken.status.code(), Some(4), "{taken:?}");
+    }
+}
+
+fn mail(bytes: &[u8]) -> Value {
+    let read = read(&["mail", GIB, "0"], bytes);
+    assert_eq!(read.status.code(), Some(0), "{read:?}");
+    serde_json::from_slice(&read.stdout).unwrap()
+}
+
+// Conditions 1 to 4 of 4rtofl/Gasho.GPUI#746.
+#[test]
+fn reads_a_mail_and_gives_a_file_attached_to_it_as_it_is() {
+    for bytes in MAILS {
+        let contents = mail(bytes);
+        let mail = &contents["mail"];
+        assert_eq!(mail["subject"], "打ち合わせの日程と、資料の表について（①と②）");
+        assert_eq!(mail["from"], "山田 花子 <hanako@example.jp>");
+        assert_eq!(mail["attachments"][0]["name"], "shot.png");
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
+        assert_eq!(taken.status.code(), Some(0), "{taken:?}");
+        assert_eq!(taken.stdout, fixture!("shot.png"));
+    }
+}
+
+// Condition 6 of #746: nothing its HTML points to is asked for.
+#[test]
+fn a_mail_that_points_elsewhere_is_read_without_asking_anyone() {
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", elsewhere.local_addr().unwrap());
+    let html = format!(
+        "From: a@example.jp\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+         <link rel=\"stylesheet\" href=\"{url}/a.css\"><script src=\"{url}/a.js\"></script>\
+         <p style=\"background: url({url}/a.png)\">本文<img src=\"{url}/b.png\"></p>\
+         <iframe src=\"{url}/c\"></iframe>"
+    );
+    assert_eq!(mail(html.as_bytes())["mail"]["body"], "本文");
+    let asked = elsewhere.accept().map(|(_, from)| from);
+    assert_eq!(asked.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+// Condition 7 of #746.
+#[test]
+fn a_broken_mail_is_said_to_be_and_its_reading_ends_as_any_other() {
+    for bytes in [
+        &MAILS[1][..600],
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        b"PK\x03\x04\x00\x00",
+    ] {
+        let contents = mail(bytes);
+        assert!(contents["refused"].is_string(), "{contents}");
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
+        assert_eq!(taken.status.code(), Some(4), "{taken:?}");
+    }
+}
+
 #[test]
 fn answers_a_text_and_that_another_file_is_none() {
     for (bytes, answer) in [
@@ -38,6 +198,57 @@ fn answers_a_text_and_that_another_file_is_none() {
         (&b""[..], r#"{"text":""}"#),
     ] {
         let read = read(&["text", GIB, "0"], bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+// Conditions 1 and 5 of 4rtofl/Gasho.GPUI#729; what is read is tried in `src/ui/file_viewer/audio/tests.rs`.
+#[test]
+fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
+    for tone in [
+        &include_bytes!("fixtures/audio/tone.mp3")[..],
+        include_bytes!("fixtures/audio/tone.wav"),
+        include_bytes!("fixtures/audio/tone.m4a"),
+        include_bytes!("fixtures/audio/tone.flac"),
+    ] {
+        for (part, bytes, answer) in [
+            ("0", tone, r#"{"sound":{"rate":"#),
+            ("1", tone, r#"{"samples":["#),
+            ("0", &tone[..40], r#"{"refused":"viewer-sound-broken"}"#),
+        ] {
+            let read = read(&["audio", GIB, part], bytes);
+            assert!(read.status.success(), "{read:?}");
+            let said = String::from_utf8(read.stdout).unwrap();
+            assert!(
+                said.starts_with(answer),
+                "{}",
+                said.chars().take(80).collect::<String>()
+            );
+        }
+    }
+}
+
+#[test]
+fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
+    for (format, text, answer) in [
+        (
+            "json",
+            r#"{"a":[1]}"#,
+            r#"{"json":{"text":"{\"a\":[1]}","values":[[0,0,0,9],[0,1,5,8],[1,0,6,7]],"broken":[],"lines":false}}"#,
+        ),
+        (
+            "jsonl",
+            "[1]\n{\n",
+            r#"{"json":{"text":"[1]\n{\n","values":[[0,0,0,3],[0,0,1,2],[2,0,4,5]],"broken":[2],"lines":true}}"#,
+        ),
+        (
+            "json",
+            "[1",
+            r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
+        ),
+    ] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
@@ -91,6 +302,72 @@ fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
 }
 
 #[test]
+fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
+    for (format, text) in [("csv", "a,b\n1,\"x\ny\"\n"), ("tsv", "a\tb\n1\t\"x\ny\"\n")] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(
+            String::from_utf8(read.stdout).unwrap(),
+            "{\"table\":{\"headed\":true,\"rows\":[\"\u{7f}a\u{7f}b\",\"\u{80}1\u{7f}x\\ny\"],\
+             \"widths\":[65,139],\"merged\":[],\"cut\":false,\"cutInRow\":false}}",
+            "{format}"
+        );
+    }
+}
+
+// 完了の条件 6 of 4rtofl/Gasho.GPUI#748, on a database an app left in WAL mode, beside which SQLite makes files of its
+// own once it opens it by its path.
+#[test]
+fn answers_the_tables_of_a_database_and_leaves_it_and_its_folder_as_they_were() {
+    let folder = std::env::temp_dir().join(format!("gasho-database-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("app.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('hello');")
+        .unwrap();
+    db.close().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+    for (part, answer) in [
+        (
+            "0",
+            r#"{"tables":{"tables":[{"name":"t","rows":1,"broken":false,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
+        ),
+        (
+            "1",
+            "{\"rows\":{\"headed\":false,\"rows\":[\"\u{7f}hello\"],\"widths\":[229],\"merged\":[],\"cut\":false,\
+             \"cutInRow\":false}}",
+        ),
+    ] {
+        let read = read_in(&folder, &["sqlite", GIB, part], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+
+    let files: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["app.db"], "no -wal, -shm nor -journal");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// 完了の条件 7 and 8 of 4rtofl/Gasho.GPUI#748.
+#[test]
+fn answers_why_a_database_is_refused() {
+    let header = b"SQLite format 3\0";
+    let mut broken = vec![0xff; 8192];
+    broken[..header.len()].copy_from_slice(header);
+    for bytes in [vec![0xa5; 8192], header.to_vec(), broken] {
+        let read = read(&["sqlite", GIB, "0"], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
+    }
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304", "0"], &text);
@@ -108,10 +385,39 @@ fn a_format_it_does_not_have_is_an_error_and_opens_no_window() {
         &["text", GIB, "first"],
         &[],
     ] {
-        let read = read(args, b"a");
-        assert_eq!(read.status.code(), Some(1), "{args:?}");
-        assert!(read.stdout.is_empty(), "{args:?}");
+        for asked in ["--read-file", "--take-file"] {
+            let read = run(asked, args, b"a");
+            assert_eq!(read.status.code(), Some(1), "{asked} {args:?}");
+            assert!(read.stdout.is_empty(), "{asked} {args:?}");
+        }
     }
+    // How long it has to take a file out is told as well.
+    for args in [&["archive", GIB, "0"][..], &["archive", GIB, "0", "long"]] {
+        let taken = run("--take-file", args, fixture!("folders.zip"));
+        assert_eq!(taken.status.code(), Some(1), "{args:?}");
+        assert!(taken.stdout.is_empty(), "{args:?}");
+    }
+}
+
+// The app, which ends it once its time is over, may be gone by then.
+#[test]
+fn it_ends_by_itself_soon_after_the_time_it_has_to_take_a_file_out() {
+    let started = Instant::now();
+    let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+        .args(["--take-file", "archive", GIB, "0", "1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Its archive never comes to its end.
+    let input = app.stdin.take();
+    assert_eq!(app.wait().unwrap().code(), Some(1));
+    drop(input);
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_secs(25),
+        "{took:?}"
+    );
 }
 
 /// A PDF of pages of these sizes (in points) and contents, with the font `F1`, which is not in it, as the objects `font`
@@ -166,7 +472,7 @@ fn pdf_that_says(entry: &str, width: u32, height: u32, contents: &str) -> Vec<u8
     file.replace(resources, &entry).into_bytes()
 }
 
-/// The app, with a PDF open to have its pages drawn.
+/// The app, with a file open to have its pages drawn.
 struct Drawer {
     app: Child,
     input: Option<ChildStdin>,
@@ -176,8 +482,12 @@ struct Drawer {
 impl Drawer {
     /// The app given the PDF `file`, and what it answers of it.
     fn open(file: &[u8]) -> (Self, Value) {
+        Self::open_as("pdf", file)
+    }
+
+    fn open_as(format: &str, file: &[u8]) -> (Self, Value) {
         let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
-            .args(["--read-file", "pdf", GIB])
+            .args(["--read-file", format, GIB])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -433,6 +743,243 @@ fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
         drawn_without_font("Japan1", "UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
         "whatever its encoding"
     );
+}
+
+// Condition 1 of 4rtofl/Gasho.GPUI#726.
+#[test]
+fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
+    let (mut drawer, opened) = Drawer::open_as("docx", include_bytes!("fixtures/word/report.docx"));
+    let letter = json!({"width": 612., "height": 792.});
+    assert_eq!(opened, json!({"Made": [letter, letter]}));
+    let made = drawer.answer();
+    let first = drawer.pixels(0, 2., [0, 0, 1224, 1584]);
+    // Each is in a color of its own, given by its blue, green and red: the rows from the first it is on to the last.
+    let rows = |what: &str, color: [u8; 3]| {
+        let on = |row: &Vec<[u8; 4]>| {
+            row.iter()
+                .any(|pixel| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40))
+        };
+        let from = first.iter().position(on).unwrap_or_else(|| panic!("no {what}"));
+        (what.to_owned(), from, first.iter().rposition(on).unwrap())
+    };
+    let drawn = [
+        rows("heading", [0, 0, 255]),
+        rows("list", [255, 0, 0]),
+        rows("table", [0, 192, 0]),
+        rows("picture", [255, 0, 255]),
+    ];
+    assert!(
+        drawn.is_sorted_by(|above, below| above.2 < below.1),
+        "one under the other: {drawn:?}"
+    );
+    let second = drawer.draw(1, 1., [0, 0, 612, 792]);
+    assert!(second.concat().iter().any(|dark| *dark > 128), "the second page");
+    drawer.close();
+    // Another process is given what the first made of it.
+    let (mut drawer, opened) = Drawer::open_as("docx", &made);
+    assert_eq!(opened, json!({"Ok": [letter, letter]}));
+    assert!(drawer.draw(1, 1., [0, 0, 612, 792]) == second, "the same page");
+    drawer.close();
+}
+
+// As Word on the web can save one.
+#[test]
+fn a_docx_with_numbers_in_the_names_of_its_parts_is_the_same() {
+    let file = include_bytes!("fixtures/word/report.docx");
+    let with_numbers = |parts: &[&str]| {
+        let mut file = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+        let mut numbered = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for at in 0..file.len() {
+            let part = file.by_index_raw(at).unwrap();
+            let mut name = part.name().unwrap().into_owned();
+            for own in parts {
+                name = name.replace(own, &own.replace('.', "2."));
+            }
+            numbered.raw_copy_file_rename(part, name).unwrap();
+        }
+        // One that is there under both names.
+        for name in ["word/comments.xml", "word/comments2.xml"] {
+            numbered
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            let none = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
+            numbered.write_all(none.as_bytes()).unwrap();
+        }
+        numbered.finish().unwrap().into_inner()
+    };
+    let numbered = with_numbers(&["document.xml", "styles.xml", "numbering.xml", "settings.xml"]);
+    let some = with_numbers(&["styles.xml", "numbering.xml"]);
+    let [page, same, too] = [&file[..], &numbered, &some].map(|file| {
+        let (mut drawer, opened) = Drawer::open_as("docx", file);
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(2), "{opened}");
+        drawer.answer();
+        let page = drawer.pixels(0, 1., [0, 0, 612, 792]);
+        drawer.close();
+        page
+    });
+    assert!(page == same);
+    assert!(page == too);
+}
+
+// Conditions 2 and 6. On a machine that has no Japanese font, as Linux in CI, a docx is drawn in the app's own.
+#[test]
+fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
+    for (format, file) in [
+        ("docx", &include_bytes!("fixtures/word/plain.docx")[..]),
+        ("doc", &include_bytes!("fixtures/word/plain.doc")[..]),
+    ] {
+        let (mut drawer, opened) = Drawer::open_as(format, file);
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{format}: {opened}");
+        drawer.answer();
+        let page = drawer.draw(0, 2., [0, 0, 1190, 1584]);
+        drawer.close();
+        // 日, 本 and 中, each on a line of its own, then the table.
+        let lines: Vec<&[Vec<u8>]> = page
+            .split(|row| row.iter().all(|dark| *dark <= 64))
+            .filter(|line| !line.is_empty())
+            .collect();
+        let [sun, book, middle, table, ..] = &lines[..] else {
+            panic!("{format}: {} lines", lines.len());
+        };
+        // How dark each column of a line is. A box in place of each character would be as dark, column by column.
+        let columns = |line: &[Vec<u8>]| -> Vec<u32> {
+            (0..1190)
+                .map(|x| line.iter().map(|row| u32::from(row[x])).sum())
+                .collect()
+        };
+        let differ = |one: &[Vec<u8>], other: &[Vec<u8>]| {
+            let (one, other) = (columns(one), columns(other));
+            let apart: u32 = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b)).sum();
+            apart * 5 > one.iter().sum::<u32>().max(other.iter().sum())
+        };
+        assert!(
+            differ(sun, book) && differ(book, middle) && differ(middle, sun),
+            "{format}: the same in place of each"
+        );
+        // The lines over, between and under the two rows of the table, 432 points wide.
+        let across: Vec<bool> = table
+            .iter()
+            .map(|row| row.iter().filter(|dark| **dark > 64).count() > 800)
+            .collect();
+        let lines = across.chunk_by(|a, b| a == b).filter(|rows| rows[0]).count();
+        assert_eq!(lines, 3, "{format}");
+    }
+}
+
+// Linux has none of Word's fonts of symbols, and Windows not all of them without Office: a letter would be drawn for
+// each. macOS has a Symbol of its own, in which docxide-pdf finds few of Word's.
+#[test]
+fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
+    let drawn = |[font, bullet]: [&str; 2], paragraph: &str| {
+        let namespace = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let body = format!("<w:document {namespace}><w:body><w:p>{paragraph}</w:p></w:body></w:document>");
+        let list = format!(
+            r#"<w:numbering {namespace}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
+            <w:numFmt w:val="bullet"/><w:lvlText w:val="&#x{bullet};"/><w:rPr><w:rFonts w:ascii="{font}"
+            w:hAnsi="{font}"/><w:sz w:val="80"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId
+            w:val="0"/></w:num></w:numbering>"#
+        );
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in [("word/document.xml", body), ("word/numbering.xml", list)] {
+            file.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        let (mut drawer, opened) = Drawer::open_as("docx", &file.finish().unwrap().into_inner());
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{opened}");
+        drawer.answer();
+        let page = drawer.draw(0, 2., [0, 0, 1000, 1000]).concat();
+        drawer.close();
+        page
+    };
+    let run = |fonts: &str, said: &str| {
+        drawn(
+            ["Symbol", "F0B7"],
+            &format!(r#"<w:r><w:rPr>{fonts}<w:sz w:val="80"/></w:rPr>{said}</w:r>"#),
+        )
+    };
+    let symbol = |font: &str, place: &str| run("", &format!(r#"<w:sym w:font="{font}" w:char="{place}"/>"#));
+    let letter = |letter: &str| {
+        let none = r#"<w:rFonts w:ascii="No Such Font" w:hAnsi="No Such Font"/>"#;
+        run(none, &format!("<w:t>{letter}</w:t>"))
+    };
+    // ●, ☑, ✓, α and →. The app's font has a square for what is at the place after each: a bell, a pair of scissors and a
+    // part of a tall bracket.
+    for (font, place, square, its_letter) in [
+        ("Wingdings", "F06C", "F025", "l"),
+        ("Wingdings 2", "F052", "F025", "R"),
+        ("Wingdings", "F0FC", "F025", "ü"),
+        ("Symbol", "F061", "F0E9", "a"),
+        ("Symbol", "F0AE", "F0E9", "®"),
+    ] {
+        let drawn = symbol(font, place);
+        assert!(dark(&drawn) > 200, "{} dark pixels for {place} of {font}", dark(&drawn));
+        assert!(drawn != letter(its_letter), "{its_letter} for {place} of {font}");
+        assert!(drawn != symbol(font, square), "a square for {place} of {font}");
+    }
+    let listed = |bullet: [&str; 2]| {
+        drawn(
+            bullet,
+            r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>.</w:t></w:r>"#,
+        )
+    };
+    // ● and •. An l has less than 500, 40 points large.
+    for (font, place, square, least) in [("Wingdings", "F06C", "F025", 1200), ("Symbol", "F0B7", "F0E9", 200)] {
+        let bullet = listed([font, place]);
+        assert!(
+            dark(&bullet) > least,
+            "{} dark pixels for {place} of {font}",
+            dark(&bullet)
+        );
+        assert!(bullet != listed([font, square]), "a square for {place} of {font}");
+    }
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_word_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+    let empty = "空のファイルです。";
+    let locked = "パスワードが付いているので、開けません。";
+    let word_95 = "ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。";
+    let docx = include_bytes!("fixtures/word/plain.docx");
+    let doc = include_bytes!("fixtures/word/plain.doc");
+    let locked_docx = include_bytes!("fixtures/word/locked.docx");
+    let at = |part: &[u8]| doc.windows(part.len()).position(|bytes| bytes == part).unwrap();
+    // What tells how the text is written is under a name Word does not look for.
+    let mut without_table = doc.to_vec();
+    without_table[at(b"1\0T\0a\0b\0l\0e\0")] = b'2';
+    // The version of the format, after what tells that it is of Word.
+    let mut of_word_95 = doc.to_vec();
+    of_word_95[at(b"\xEC\xA5\x01\x01") + 2..][..2].copy_from_slice(&[0x68, 0]);
+    // Of Word 2, with what tells that it has a password.
+    let mut locked_of_word_2 = vec![b' '; 512];
+    locked_of_word_2[..12].copy_from_slice(b"\xDB\xA5\x2D\0\0\0\x09\x04\0\0\0\x01");
+    let files: [(&str, &[u8], &str); 16] = [
+        ("docx", locked_docx, locked),
+        ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
+        ("docx", b"", empty),
+        ("docx", b"PK\x03\x04\x00\x00", broken),
+        ("docx", &docx[..docx.len() / 2], broken),
+        // The one named as the other.
+        ("docx", doc, broken),
+        ("doc", docx, broken),
+        ("doc", b"", empty),
+        ("doc", &doc[..1024], broken),
+        ("doc", locked_docx, locked),
+        // It ends after its text, and before what tells how that is written: a character would come out as two others.
+        ("doc", &doc[..15_000], broken),
+        ("doc", &doc[..18_000], broken),
+        ("doc", &without_table, broken),
+        ("doc", &of_word_95, word_95),
+        ("doc", &of_word_95[..18_000], broken),
+        ("doc", &locked_of_word_2, locked),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
+        drawer.close();
+    }
 }
 
 // Rather than another character in place of each, as if the text had it.
