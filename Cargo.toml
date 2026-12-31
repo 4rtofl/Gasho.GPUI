@@ -31,7 +31,7 @@ g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1c
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
-# Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
+# Reads the frames of a GIF (src/ui/media.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
 # For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
 # how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs), and the
 # pictures in a PowerPoint file (src/ui/file_viewer/powerpoint/pictures.rs), and the pictures of a book, made no larger
