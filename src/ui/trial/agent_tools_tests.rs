@@ -598,7 +598,7 @@ mod canary {
             press(&root, cx, "goal-row");
             root.update(cx, |root, cx| {
                 root.message_box(cx)
-                    .update(cx, |input, cx| input.set_text("a".repeat(text), cx));
+                    .update(cx, |input, cx| input.set_text(&"a".repeat(text), cx));
             });
             cx.simulate_resize(size(px(width), px(700.)));
             cx.run_until_parked();
