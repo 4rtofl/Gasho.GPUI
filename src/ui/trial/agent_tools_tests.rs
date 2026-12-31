@@ -677,6 +677,123 @@ mod canary {
         }
     }
 
+    /// `machine`, whose `agent` takes 「回答を簡略化」 too (4rtofl/Gasho.GPUI#786).
+    fn that_simplifies(mut machine: Value, agent: &str) -> Value {
+        let operations = machine["agents"][agent]["operations"].as_array_mut();
+        operations.expect("the operations").push(json!("simplify"));
+        machine
+    }
+
+    // 4rtofl/Gasho.GPUI#786's 1: under the goal, the last over the line of the orchestration, which is the only one.
+    #[test]
+    fn simplify_is_under_the_goal_and_over_the_line_of_the_orchestration() {
+        let every = [
+            ("ultracode-row", "Ultracode"),
+            ("fast-row", "Fast"),
+            ("plan-row", "Plan"),
+            ("goal-row", "ゴール"),
+            ("simplify-row", "回答を簡略化"),
+            ("orchestration-row", "オーケストレーション"),
+        ];
+        for (agent, has) in [
+            ("claude", &every[..]),
+            ("codex", &every[1..]),
+            ("antigravity", &every[2..]),
+            ("qwen", &every[2..5]),
+        ] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, that_simplifies(all(agent, json!({})), agent));
+            let said: Vec<_> = has.iter().map(|(_, name)| *name).collect();
+            assert_eq!(names(&root, cx), said, "{agent}");
+            assert_eq!(title(&root, cx), said.join("・"), "{agent}");
+            click(&root, cx, "pick-tools");
+            assert!(
+                bounds(&root, cx, "tools-picker").is_some(),
+                "the menu of {agent} is open"
+            );
+            let rows: Vec<_> = (has.iter())
+                .map(|(row, _)| cx.debug_bounds(row).unwrap_or_else(|| panic!("{agent}: {row}")))
+                .collect();
+            let line = cx.debug_bounds("tools-line");
+            assert_eq!(line.is_some(), agent != "qwen", "{agent}");
+            for (at, pair) in rows.windows(2).enumerate() {
+                let between = pair[1].top() - pair[0].bottom();
+                if has[at + 1].0 == "orchestration-row" {
+                    let line = line.unwrap_or_else(|| panic!("the line of {agent}"));
+                    assert!(
+                        pair[0].bottom() < line.top() && line.bottom() < pair[1].top(),
+                        "{agent}: {line:?} between {pair:?}"
+                    );
+                } else {
+                    // No room for a line.
+                    assert!(between.abs() < px(6.), "{agent}: {pair:?}");
+                }
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#786's 1 and 3: with every tool on, in a window as narrow as a phone.
+    #[test]
+    fn every_tool_with_simplify_fits_a_narrow_window() {
+        const WIDTH: f32 = 402.;
+        let on = json!({"ultracode": true, "fast": true, "plan": true, "simplify": true, "orchestration": true});
+        for agent in ["claude", "codex"] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, that_simplifies(all(agent, on.clone()), agent));
+            press(&root, cx, "goal-row");
+            cx.simulate_resize(size(px(WIDTH), px(700.)));
+            cx.run_until_parked();
+            assert!(tools(&root, cx).iter().all(|(_, on)| *on), "{agent}");
+            let drawn = ROW.map(|name| bounds(&root, cx, name).unwrap_or_else(|| panic!("{agent}: {name}")));
+            for pair in drawn.windows(2) {
+                assert!(pair[0].right() <= pair[1].left(), "{agent}: {drawn:?}");
+            }
+            assert!(
+                cx.debug_bounds("pick-tools-plan").is_some(),
+                "{agent}: Plan is always seen"
+            );
+            assert!(
+                cx.debug_bounds("pick-tools-simplify").is_none(),
+                "{agent}: one icon alone"
+            );
+            click(&root, cx, "pick-tools");
+            let menu = bounds(&root, cx, "tools-picker").unwrap_or_else(|| panic!("the menu of {agent} is open"));
+            assert!(menu.left() >= px(0.) && menu.right() <= px(WIDTH), "{agent}: {menu:?}");
+            assert!(menu.top() >= px(0.), "{agent}: {menu:?}");
+            for row in ["simplify-row", "orchestration-row"] {
+                let row = cx.debug_bounds(row).unwrap_or_else(|| panic!("{agent}: {row}"));
+                assert!(
+                    row.left() >= menu.left() && row.right() <= menu.right() && row.bottom() <= menu.bottom(),
+                    "{agent}: {row:?} in {menu:?}"
+                );
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#786's 3: its icon takes the room of another also where the agent has none of the tools of every
+    // agent.
+    #[test]
+    fn the_button_stays_clear_of_the_one_that_sends_with_simplify_and_none_of_the_others() {
+        let mut app = TestAppContext::single();
+        let on = json!({"fast": true, "simplify": true});
+        let mut machine = machine(
+            FEATURES,
+            "codex",
+            &["model", "effort", "fast", "files", "simplify"],
+            &on,
+        );
+        machine["agents"]["codex"]["models"][0]["name"] = json!("Quick, whose name is a long one");
+        let (root, cx) = window(&mut app, machine);
+        assert_eq!(names(&root, cx), ["Fast", "回答を簡略化"]);
+        cx.simulate_resize(size(px(402.), px(700.)));
+        cx.run_until_parked();
+        let drawn = ROW.map(|name| bounds(&root, cx, name).unwrap_or_else(|| panic!("{name}")));
+        for pair in drawn.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{drawn:?}");
+        }
+        assert!(cx.debug_bounds("pick-tools-simplify").is_some());
+    }
+
     // 完了の条件 10
     #[test]
     fn a_working_server_or_an_agent_without_them_leaves_the_box_as_it_was() {
