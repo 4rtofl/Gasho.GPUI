@@ -707,6 +707,7 @@ composer-session-starting 5e1066af db15d956
 composer-shell 40be3fe1 a7332854
 composer-shell-tip 0afe9646 516116ef
 composer-switches-on-send 649b905e 7f0277c3
+composer-switches-on-send-simplify 9a3ec7ff 163464c2
 composer-switches-on-send-to 35a5b859 a9aa13b2
 composer-terminal-attach 33825b5c 33484c91
 composer-terminal-badge 23f9b292 c6f281ba
@@ -721,6 +722,8 @@ composer-tools-both 83eaa657 c54df18e
 composer-tools-goal 3ee7099e 4e322303
 composer-tools-goal-about 81801bb7 91cb1bbd
 composer-tools-heading 76389aaa 5d2c4dde
+composer-tools-simplify b6f12444 d236ea0b
+composer-tools-simplify-on 75b42075 a1ca4d95
 composer-unsent a063c2a6 6ca83d53
 composer-unsent-put-back c8b2b428 fe1908fc
 composer-unsent-put-back-of 62442ea7 89176c3f
@@ -1158,6 +1161,7 @@ g2rusl-refused-shell 25000847 5dbfe4a2
 g2rusl-send-text bbf2e757 bab3bd01
 g2rusl-sent e0fe904a fc25e70a
 g2rusl-show-words 30b4881f 19dea0a3
+g2rusl-sound-no-answer 07f7c5c4 0509047d
 g2rusl-stop-bounds 05a1bfb0 aeadeaae
 g2rusl-stop-calls 6a43f4d1 cd46f7b3
 g2rusl-stop-nesting eec3cd93 799353c6
@@ -1173,6 +1177,7 @@ g2rusl-stop-steps 4b159c26 c84d7856
 g2rusl-stop-text 11fed3a0 a8a1bdaa
 g2rusl-stop-unit ab278558 56477bbb
 g2rusl-stopped 6030d61e 556e3db8
+g2rusl-unheard e0ddd9b0 b12547f2
 g2rusl-yes 8f90d85e cde9e58a
 graph-ahead f4555827 b0efc46a
 graph-behind 8af66d44 d04783b9
@@ -2299,10 +2304,6 @@ usage-db-not-written a1861c92 ea3b07c3
 usage-five-hour-limit 10f84201 32d4a3d5
 usage-five-hour-limit-of fdbc7290 09903681
 usage-five-hours a4da8efc f5bcd3aa
-usage-from-agy 14250f42 c705b397
-usage-from-claude 07b223dd 2acddfd4
-usage-from-codex 7515fcf5 8dfeaaf2
-usage-from-codex-plan e6777cb1 cae4f2b9
 usage-from-reply 699716e7 a93bb9f9
 usage-limit 8e7ddbee f5d3c1da
 usage-machine-memory feb3c62c 52492fbb
@@ -2362,6 +2363,19 @@ viewer-book-no-picture-named ba6f8f2b 740273db
 viewer-book-previous eb02be23 82370811
 viewer-book-smaller f9b470f4 495a1b80
 viewer-book-text 2617ab4a 5d07abcd
+viewer-chart-axis-title 0ce49c35 63b24462
+viewer-chart-billions 29abbce5 4c1e85e3
+viewer-chart-hundred-millions 156c544b f47e40b4
+viewer-chart-hundred-thousands d4609710 beb87b40
+viewer-chart-hundreds 089d8c4c 83d333d4
+viewer-chart-millions 9d229561 c4a4788c
+viewer-chart-not-shown c79c802d 2dd19cd0
+viewer-chart-series 96db2878 93dbf6cd
+viewer-chart-ten-millions 1a7f74b6 4858c5f8
+viewer-chart-ten-thousands fc227df4 c48955d2
+viewer-chart-thousands 23d862de 4bb398fe
+viewer-chart-title ab0c362d 8a6f373f
+viewer-chart-trillions 28009e67 a7173459
 viewer-close 5f25625b 2caad6ed
 viewer-database-broken b74b838a bd26f869
 viewer-database-cell-binary 74a4966a 11ef4bbd
@@ -2461,6 +2475,9 @@ viewer-pdf-broken 0ab6c004 2889caa3
 viewer-pdf-locked bb6bac9a bfe64dfc
 viewer-pdf-unknown-lock 8f1bb351 852328c8
 viewer-play d25e1490 8c1679c3
+viewer-powerpoint-broken 78f0c816 5dad0b7c
+viewer-powerpoint-empty d4ebf210 b850fccd
+viewer-powerpoint-ppt-note a12e2b94 b0dbd154
 viewer-reader-stopped 5c372ce3 ccefbed7
 viewer-save a3030bf8 c79c47a3
 viewer-save-tip 673bea61 649b0580
@@ -2469,6 +2486,8 @@ viewer-saving ff509c9b a1740467
 viewer-sheet-empty 904519ab fce52d25
 viewer-sheet-not-read 60e25e79 15436276
 viewer-sheet-timed-out f7041407 daad6425
+viewer-slide-next 3830a3e3 3eb866ac
+viewer-slide-previous fad938e0 bb12d254
 viewer-sound-broken 4ee16b82 c255d744
 viewer-sound-device-busy d256a9ce 2aa01d16
 viewer-sound-device-failed 1e55c61a b33ff57c
@@ -2490,6 +2509,8 @@ viewer-word-no-text 1948646f 2d6016a8
 viewer-zoom 205f1483 53e235ea
 viewer-zoom-in da39c794 9b818d63
 viewer-zoom-out 092a4a0b 58a3a638
+viewer-zoom-whole 454f55f7 a46915af
+viewer-zoom-whole-tip d4e49d9d 54814b1c
 viewer-zoom-width fe40b7fe 752854e3
 viewer-zoom-width-tip dc954021 41aedd70
 visuals-amount ddf1cb68 111bfaea

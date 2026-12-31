@@ -19,6 +19,7 @@ composer-model-api-note = Az API-kapcsolat modellje (nem váltható)
 
 composer-model-others = További modellek
 composer-switches-on-send = Küldéskor vált
+composer-switches-on-send-simplify = Küldéskor vált (Válaszok egyszerűsítése: be)
 composer-switches-on-send-to = Küldéskor erre vált: { $names }
 composer-effort-low = A sebességet helyezi előtérbe
 composer-effort-medium = Normál
@@ -28,6 +29,8 @@ composer-effort-max = A lehető legalaposabban gondolkodik
 composer-effort-and-ultracode = Effort és Ultracode
 composer-tools-heading = Funkciók
 composer-tools-both = Ultracode és Fast
+composer-tools-simplify = Válaszok egyszerűsítése
+composer-tools-simplify-on = Válaszok egyszerűsítése (be)
 composer-tools-goal = Cél
 composer-tools-goal-about = A következő üzenet lesz a cél
 

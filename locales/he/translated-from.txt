@@ -707,6 +707,7 @@ composer-session-starting 5e1066af 9c5b3486
 composer-shell 40be3fe1 c121a796
 composer-shell-tip 0afe9646 ed5f05f5
 composer-switches-on-send 649b905e 693efd04
+composer-switches-on-send-simplify 9a3ec7ff 3afcd40a
 composer-switches-on-send-to 35a5b859 2de0c06f
 composer-terminal-attach 33825b5c d739a33a
 composer-terminal-badge 23f9b292 336c3278
@@ -721,6 +722,8 @@ composer-tools-both 83eaa657 a8855855
 composer-tools-goal 3ee7099e 381d8e1a
 composer-tools-goal-about 81801bb7 f2b9e982
 composer-tools-heading 76389aaa 19fe8442
+composer-tools-simplify b6f12444 489d0fe1
+composer-tools-simplify-on 75b42075 76ac84af
 composer-unsent a063c2a6 2b357574
 composer-unsent-put-back c8b2b428 ce12d2af
 composer-unsent-put-back-of 62442ea7 6d220bfe
@@ -1158,6 +1161,7 @@ g2rusl-refused-shell 25000847 c6544dd3
 g2rusl-send-text bbf2e757 a33f5db3
 g2rusl-sent e0fe904a 17d01c9c
 g2rusl-show-words 30b4881f 1c28875d
+g2rusl-sound-no-answer 07f7c5c4 8fb84194
 g2rusl-stop-bounds 05a1bfb0 f75f4856
 g2rusl-stop-calls 6a43f4d1 559243a3
 g2rusl-stop-nesting eec3cd93 02548944
@@ -1173,6 +1177,7 @@ g2rusl-stop-steps 4b159c26 723ffaa8
 g2rusl-stop-text 11fed3a0 fa8b5d07
 g2rusl-stop-unit ab278558 901b3059
 g2rusl-stopped 6030d61e 0ac80586
+g2rusl-unheard e0ddd9b0 416b9737
 g2rusl-yes 8f90d85e 895f26d5
 graph-ahead f4555827 624cc459
 graph-behind 8af66d44 50adab36
@@ -2067,7 +2072,7 @@ tabs-branch-on-github 46b613e5 f0536deb
 tabs-branch-tip 38001b0d fffc7f77
 tabs-branches 4db70aa2 d954398c
 tabs-branches-tip e31e4880 e09abad3
-tabs-cost f3cf6212 a7d8f4e1
+tabs-cost f3cf6212 49766e57
 tabs-delete-asks a270f3c8 1a94f549
 tabs-files 2b39ec3d fb29b7b9
 tabs-files-tip fc51a1af b3aa8597
@@ -2299,10 +2304,6 @@ usage-db-not-written a1861c92 0350dbf6
 usage-five-hour-limit 10f84201 f34571b4
 usage-five-hour-limit-of fdbc7290 a54f0043
 usage-five-hours a4da8efc 66b0c561
-usage-from-agy 14250f42 ec270524
-usage-from-claude 07b223dd 0450d217
-usage-from-codex 7515fcf5 f8a0cab2
-usage-from-codex-plan e6777cb1 4d6d2978
 usage-from-reply 699716e7 724266f2
 usage-limit 8e7ddbee 9d390692
 usage-machine-memory feb3c62c bc12e9cc
@@ -2362,6 +2363,19 @@ viewer-book-no-picture-named ba6f8f2b 6123fbc9
 viewer-book-previous eb02be23 716da129
 viewer-book-smaller f9b470f4 db376bc5
 viewer-book-text 2617ab4a 8007dd4a
+viewer-chart-axis-title 0ce49c35 d00a2d43
+viewer-chart-billions 29abbce5 5d659a46
+viewer-chart-hundred-millions 156c544b 98c8e368
+viewer-chart-hundred-thousands d4609710 c1096bf8
+viewer-chart-hundreds 089d8c4c 55054758
+viewer-chart-millions 9d229561 52149aa6
+viewer-chart-not-shown c79c802d 8a20000c
+viewer-chart-series 96db2878 4f197bb5
+viewer-chart-ten-millions 1a7f74b6 8b638c0d
+viewer-chart-ten-thousands fc227df4 3cb3a5f1
+viewer-chart-thousands 23d862de 8cd6bc11
+viewer-chart-title ab0c362d fda06f22
+viewer-chart-trillions 28009e67 67cc832b
 viewer-close 5f25625b 740d521b
 viewer-database-broken b74b838a 119abd58
 viewer-database-cell-binary 74a4966a 3fd52ab1
@@ -2461,6 +2475,9 @@ viewer-pdf-broken 0ab6c004 4dc10c1d
 viewer-pdf-locked bb6bac9a fe318165
 viewer-pdf-unknown-lock 8f1bb351 c48e7bf3
 viewer-play d25e1490 8a5f5215
+viewer-powerpoint-broken 78f0c816 bc59c546
+viewer-powerpoint-empty d4ebf210 2a5029d0
+viewer-powerpoint-ppt-note a12e2b94 7428a3d9
 viewer-reader-stopped 5c372ce3 49d86699
 viewer-save a3030bf8 6e553553
 viewer-save-tip 673bea61 0e567878
@@ -2469,6 +2486,8 @@ viewer-saving ff509c9b 5e64a536
 viewer-sheet-empty 904519ab 73cd6de0
 viewer-sheet-not-read 60e25e79 7a3cb944
 viewer-sheet-timed-out f7041407 a5f795f8
+viewer-slide-next 3830a3e3 35c86eff
+viewer-slide-previous fad938e0 12fb72e5
 viewer-sound-broken 4ee16b82 b51e6876
 viewer-sound-device-busy d256a9ce 9d10cfdb
 viewer-sound-device-failed 1e55c61a 38920bea
@@ -2490,6 +2509,8 @@ viewer-word-no-text 1948646f 3d05e954
 viewer-zoom 205f1483 4b8742c6
 viewer-zoom-in da39c794 f066cd08
 viewer-zoom-out 092a4a0b de754385
+viewer-zoom-whole 454f55f7 7abf3a54
+viewer-zoom-whole-tip d4e49d9d 8f6dfedd
 viewer-zoom-width fe40b7fe 41b491e3
 viewer-zoom-width-tip dc954021 08c6f2f6
 visuals-amount ddf1cb68 c11aae0c

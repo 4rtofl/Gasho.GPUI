@@ -3,16 +3,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The tools of the message box that Gasho Canary has for the sessions of every agent (4rtofl/Gasho.Epic#2100): Codex's
-//! Fast, Plan, the goal and the orchestration. Claude Code's Ultracode and Fast are [`super::pickers`]' own.
+//! Fast, Plan, the goal, 「回答を簡略化」 ([`super::simplify`]) and the orchestration. Claude Code's Ultracode and Fast are
+//! [`super::pickers`]' own.
 
 use gasho_gpui::model;
 use gasho_gpui::state::{CLAUDE, MachineInfo, SessionInfo};
 
-use super::Picks;
 use super::pickers::{Switch, Tools};
+use super::{Picks, simplify};
 
 /// Those of them that `session` has, with what is picked for its next message: each where both its working server and
-/// its agent take it.
+/// its agent take it, but for 「回答を簡略化」, which goes by the agent alone.
 pub(super) fn offered(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Tools {
     let agent = session.agent();
     let offers = |tool: &str| model::supports(&machine.features, tool) && machine.can_do(agent, tool);
@@ -29,6 +30,7 @@ pub(super) fn offered(machine: &MachineInfo, session: &SessionInfo, picks: &Pick
         plan: offers("plan").then(|| switch(picks.plan, session.plan)),
         // Of one message: the session is never told to be on it.
         goal: offers("goal").then(|| switch(picks.goal, false)),
+        simplify: simplify::switch(machine, session, picks.simplify),
         orchestration: orchestrates.then(|| switch(picks.orchestration, session.orchestration)),
     }
 }

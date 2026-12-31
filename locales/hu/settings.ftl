@@ -101,7 +101,7 @@ settings-defaults-agent-description = A „+” ezt az ügynököt indítja. Azo
 settings-defaults-claude-description = Az új Claude Code-munkamenetek modellje és Effort-szintje, akár a képernyőről, akár bővítményből, akár a gasho-daemon session launch paranccsal indulnak. Ha a modellnek nincs ilyen szintje, a munkamenet a hozzá legközelebbivel indul. Indítás után az üzenetmezőben mindkettőt módosíthatja az adott munkamenetben. Újranyitáskor és elágaztatáskor nem érvényes. Minden eszközön azonos.
 settings-defaults-pick-model = Modell kiválasztása
 settings-defaults-models = { $agent } modelljei
-settings-defaults-price = Be: { $input } $ · Ki: { $output } $
+settings-defaults-price = Be: { $input } $ · Ki: { $output } $
 settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Az új Claude Code-munkamenetek modellje, akár a képernyőről, akár bővítményből, akár a gasho-daemon session launch paranccsal indulnak. Indítás után az üzenetmezőben válthat modellt az adott munkamenetben. Újranyitáskor és elágaztatáskor nem érvényes. Minden eszközön azonos.
