@@ -359,7 +359,7 @@ pub const ICONS: &[(&str, &str)] = &[
         r#"<path d="M10.029 4.285A2 2 0 0 0 7 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/><path d="M3 4v16"/>"#,
     ),
     ("arrow-up-right", r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#),
-    // The volume of what the Viewer plays (4rtofl/Gasho.Epic#1269).
+    // The volume of what the Viewer plays (4rtofl/Gasho.Epic#1269), and what plays a card's sound (4rtofl/Gasho.GPUI#787).
     (
         "volume-2",
         r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#,
