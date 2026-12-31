@@ -8,6 +8,7 @@
 
 use gasho_gpui::state::{HubToClient, Transcript};
 use gasho_gpui::store::conversation::{Input, Page, Reading};
+use gpui::{Pixels, px};
 
 use super::{Detail, Live, PAGE, detail};
 
@@ -29,6 +30,62 @@ impl Detail {
         match self.conversation.reading() {
             Reading::Failed { page: failed, error } if *failed == page => Some(error),
             _ => None,
+        }
+    }
+
+    /// Whether `y` is the very end of the conversation, as it was drawn last, or below it. Nearer than
+    /// [`Self::near_end`], for what is to leave the conversation where it is read anywhere above (4rtofl/Gasho.Epic#1807).
+    fn is_end(&self, y: Pixels) -> bool {
+        y <= -self.scroll.max_offset().y + px(1.)
+    }
+
+    /// Whether the conversation is at its end only for want of room, its images but their names while the working server
+    /// is away: it was read above that.
+    fn is_cut_short(&self) -> bool {
+        self.read_above.get().is_some_and(|above| self.is_end(above))
+    }
+
+    /// The working server goes: its images are but their names from the next frame on, and the conversation may be too
+    /// short to stay where it is read above its end.
+    pub(super) fn images_go(&self) {
+        // Gone again before it was drawn with them, it is still where it was cut short.
+        if self.is_cut_short() {
+            return;
+        }
+        let y = self.scroll.offset().y;
+        let above = self.glide.get().is_none() && !self.is_end(y);
+        self.read_above.set(above.then_some(y));
+    }
+
+    /// The conversation is drawn, its working server `online` or not. It is read where it is from then on once it has its
+    /// room again, or was scrolled off the end it was cut short to.
+    pub(super) fn forget_cut_short(&self, online: bool) {
+        let over = if self.is_cut_short() {
+            !self.is_end(self.scroll.offset().y)
+        } else {
+            online
+        };
+        if over {
+            self.read_above.set(None);
+        }
+    }
+
+    /// The working server is back: its images take their room again in the next frame, before any is read. At its end or
+    /// on its way there, the conversation is at its end then; cut short, it was read above, and is left alone.
+    pub(super) fn images_come_back(&mut self) {
+        if self.is_cut_short() {
+            return;
+        }
+        self.read_above.set(None);
+        let to_end = match self.glide.get() {
+            Some(_) => self.jumping.is_none(),
+            None => self.is_end(self.scroll.offset().y),
+        };
+        if to_end {
+            self.glide.set(None);
+            // The message box may grow as it is back: the conversation stays at its end then too.
+            self.composer_online = true;
+            self.scroll_to_bottom();
         }
     }
 }

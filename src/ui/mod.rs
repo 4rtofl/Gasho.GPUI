@@ -1233,6 +1233,8 @@ struct Detail {
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
+    /// Where it was scrolled to as its working server went, above its end ([`Self::images_go`]).
+    read_above: Cell<Option<Pixels>>,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
     scrolled: u64,
@@ -1424,6 +1426,7 @@ impl Detail {
             unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
+            read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
@@ -2998,6 +3001,10 @@ impl Root {
             _ => MediaState::default(),
         };
         let asked = std::mem::take(&mut after.media);
+        let gone = !media_now.online && media_was.online;
+        if gone && let Some(detail) = self.detail_ref() {
+            detail.images_go();
+        }
         if media_now.online && !media_was.online {
             self.read_failed_media_again(cx);
         } else if asked || media_now != media_was {
@@ -8404,7 +8411,10 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        // Told for the first time, as the conversation opened is first shown whole, its working server neither went nor came
+        // back.
+        let first = detail.composer_height == px(0.);
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online && !first;
         if detail.composer_height != height {
             if !turned && detail.near_end() {
                 detail.scroll_to_bottom();
