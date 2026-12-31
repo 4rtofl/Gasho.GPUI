@@ -489,4 +489,160 @@ mod tests {
             assert_eq!(written.cut(title), cut, "{title}");
         }
     }
+
+    // 4rtofl/Gasho.GPUI#1166 conditions 1, 2: Canary sends github.refs.resolve for bare `#123` in replies and user
+    // messages and updates cached overrides when the answer arrives.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn context_resolution_requests_haiku_and_updates_links_in_reply_and_user_messages() {
+        use super::super::parts::window_for_test;
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::{connect_for_test, root_for_test};
+        use super::super::{Screen, detail};
+
+        let (url, next) = ws_hub(&["github.refs.resolve"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        let machine = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.170.0",
+            "canReadGitHubRefs": true, "canResolveGitHubRefs": true,
+            "repos": [{"path": "/gpui", "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"}}],
+            "sessions": [{
+                "sessionId": "s1", "cwd": "/epic", "managed": true, "status": "idle", "startedAt": 1,
+                "github": {"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"}
+            }]
+        });
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("connected");
+            };
+            live.machines.list = vec![serde_json::from_value(machine).expect("machine")].into();
+            live.follow_open_session();
+            let entries = vec![
+                serde_json::from_value(json!({
+                    "uuid": "u1", "role": "user",
+                    "blocks": [{"type": "text", "text": "Gasho.GPUI の #123 を見て"}]
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({
+                    "uuid": "a1", "role": "assistant",
+                    "blocks": [{"type": "text", "text": "#123 と手順 #1 を確認しました"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", entries, 0, 2, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.resolve_github_refs(cx);
+        });
+
+        let req1 = next();
+        let req2 = next();
+        let mut by_key = std::collections::HashMap::new();
+        for req in [req1, req2] {
+            assert_eq!(req["type"], "github.refs.resolve");
+            assert_eq!(req["sessionId"], "s1");
+            by_key.insert(req["messageKey"].as_str().unwrap().to_owned(), req);
+        }
+        assert_eq!(by_key["u1"]["numbers"], json!([123]));
+        assert_eq!(by_key["a1"]["numbers"], json!([123, 1]));
+
+        let a1_req_id = by_key["a1"]["requestId"].as_str().unwrap().to_owned();
+        let answer: CommandResult = serde_json::from_value(json!({
+            "ok": true,
+            "resolvedGitHubRefs": [
+                {"number": 123, "repo": {"owner": "4rtofl", "repo": "Gasho.GPUI"}},
+                {"number": 1, "repo": null},
+            ],
+        }))
+        .unwrap();
+        root.update(cx, |root, cx| {
+            root.github_refs_resolve_result(&a1_req_id, &answer, cx);
+            let detail = root.detail_ref().unwrap();
+            let overrides = detail.ref_overrides("a1").expect("resolved overrides for a1");
+            assert_eq!(
+                overrides.get(&123),
+                Some(&Some(gasho_gpui::github_refs::Home {
+                    owner: "4rtofl".into(),
+                    name: "Gasho.GPUI".into(),
+                }))
+            );
+            assert_eq!(overrides.get(&1), Some(&None));
+            let _ = detail::Files::of(match &root.screen {
+                Screen::Connected(live) => live,
+                _ => unreachable!(),
+            });
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1166 conditions 3, 5, 6: explicit refs only, disabled setting, or unsupported daemon never
+    // sends github.refs.resolve.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn explicit_refs_and_disabled_or_unsupported_never_send_resolve() {
+        use super::super::parts::window_for_test;
+        use super::super::tests::root_for_test;
+        use super::super::Screen;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        let set_machine = |root: &mut Root, can_resolve: bool| {
+            let machine = json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.170.0",
+                "canReadGitHubRefs": true, "canResolveGitHubRefs": can_resolve,
+                "sessions": [{
+                    "sessionId": "s1", "cwd": "/epic", "managed": true, "status": "idle", "startedAt": 1,
+                    "github": {"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"}
+                }]
+            });
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("connected");
+            };
+            live.machines.list = vec![serde_json::from_value(machine).expect("machine")].into();
+            live.follow_open_session();
+        };
+
+        root.update(cx, |root, cx| {
+            set_machine(root, true);
+            // Condition 3: explicit refs and GitHub URLs only -> nothing queued in ResolveCache.
+            let entries = vec![
+                serde_json::from_value(json!({
+                    "uuid": "e1", "role": "user",
+                    "blocks": [{"type": "text", "text": "4rtofl/Gasho.GPUI#123 と https://github.com/4rtofl/Gasho.Epic/issues/2117"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", entries, 0, 1, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e1").is_none());
+
+            // Condition 5: setting OFF -> bare `#123` is not requested and overrides stay None.
+            let bare = vec![
+                serde_json::from_value(json!({
+                    "uuid": "e2", "role": "assistant",
+                    "blocks": [{"type": "text", "text": "#123 を直す"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", bare, 0, 1, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.set_github_ref_context(false, cx);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e2").is_none());
+            assert!(root.detail_ref().unwrap().ref_overrides("e2").is_none());
+
+            // Condition 6: unsupported working server -> not requested even when setting is ON.
+            root.set_github_ref_context(true, cx);
+            set_machine(root, false);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e2").is_none());
+        });
+    }
 }

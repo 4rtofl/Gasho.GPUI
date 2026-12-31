@@ -751,6 +751,45 @@ mod window_tests {
         });
     }
 
+    // 4rtofl/Gasho.GPUI#1166 conditions 1, 2, 4: shown_with_overrides applies Haiku overrides to bare `#number`,
+    // drops null overrides to plain text, and resolves user messages when reading is provided.
+    #[test]
+    fn user_message_numbers_become_links_when_github_refs_is_on() {
+        let mut reading = Reading::default();
+        reading.home = Some(Home {
+            owner: "4rtofl".into(),
+            name: "Gasho.Epic".into(),
+        });
+        let blocks = gasho_gpui::markdown::parse("#123 と #1 と 4rtofl/Gasho.Hub#73", gasho_gpui::markdown::Html::Text);
+        let mut overrides = gasho_gpui::github_refs::Overrides::new();
+        overrides.insert(
+            123,
+            Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.GPUI".into(),
+            }),
+        );
+        overrides.insert(1, None);
+        let shown = super::shown_with_overrides(&blocks, Some(&reading), Some(&overrides), None);
+        let super::Block::Paragraph(inlines) = &shown[0] else {
+            panic!("expected paragraph");
+        };
+        let peeks: Vec<_> = inlines
+            .iter()
+            .filter_map(|inline| match inline {
+                super::Inline::Link { to: Some(to), .. } => to.peek.as_ref().map(|p| (&p.owner, &p.repo, p.number)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            peeks,
+            vec![
+                (&"4rtofl".to_string(), &"Gasho.GPUI".to_string(), 123),
+                (&"4rtofl".to_string(), &"Gasho.Hub".to_string(), 73),
+            ]
+        );
+    }
+
     #[test]
     fn a_conversation_of_every_kind_of_block_is_drawn_and_its_code_copied_from_its_button() {
         let mut app = TestAppContext::single();

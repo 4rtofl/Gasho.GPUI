@@ -6,10 +6,15 @@
 //! and what their cards say (4rtofl/Gasho.Epic#1156).
 
 use gasho_gpui_core::github_refs::{
-    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Paragraph, Reading, RefCache, blocks, card, cards_for, day,
-    find, of_url, url_of,
+    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Overrides, Paragraph, Reading, RefCache, ResolveCache,
+    ResolvedState, bare_numbers, blocks, card, cards_for, context_before, day, entry_key, find, of_url, resolves_for,
+    url_of,
 };
-use gasho_gpui_core::state::{ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefsError, Machines};
+use gasho_gpui_core::markdown::{self, Html};
+use gasho_gpui_core::state::{
+    ClientToHub, CommandResult, GitHubRefContextRole, GitHubRefContextTurn, GitHubRefItem, GitHubRefKey,
+    GitHubRefRepo, GitHubRefsError, Machines, TranscriptBlock, TranscriptEntry, TranscriptRole,
+};
 use serde_json::{Value, json};
 
 /// Japan's offset from UTC, in which the cards' times are tested.
@@ -761,4 +766,213 @@ fn a_time_is_said_as_its_month_day_and_time_of_day() {
     assert_eq!(day("2026-12-31T15:05:00Z", JST).as_deref(), Some("1月1日 0:05"));
     assert_eq!(day("2026-12-20T08:22:25Z", 0).as_deref(), Some("12月20日 8:22"));
     assert_eq!(day("not a time", JST), None);
+}
+
+// 4rtofl/Gasho.GPUI#1166 condition 1: bare `#123` uses context override when resolved, and context_before extracts
+// preceding user/assistant turns in chronological order.
+#[test]
+fn context_overrides_resolve_bare_numbers_and_context_extracts_preceding_turns() {
+    let reading = Reading {
+        home: Some(home()),
+        repos: vec![Home {
+            owner: "4rtofl".into(),
+            name: "Gasho.GPUI".into(),
+        }],
+    };
+    let mut overrides = Overrides::new();
+    overrides.insert(
+        123,
+        Some(Home {
+            owner: "4rtofl".into(),
+            name: "Gasho.GPUI".into(),
+        }),
+    );
+    let mut p = Paragraph::with_overrides(&reading, Some(&overrides));
+    let found = p.text("#123 と 4rtofl/Gasho.Hub#456 を確認");
+    assert_eq!(
+        found
+            .iter()
+            .map(|f| format!("{}/{}#{}", f.key.owner, f.key.repo, f.key.number))
+            .collect::<Vec<_>>(),
+        vec!["4rtofl/Gasho.GPUI#123", "4rtofl/Gasho.Hub#456"]
+    );
+
+    let entry = |uuid: &str, role: TranscriptRole, text: &str| TranscriptEntry {
+        uuid: uuid.into(),
+        role,
+        blocks: vec![TranscriptBlock::Text {
+            text: text.into(),
+            cards: None,
+        }],
+        ts: None,
+        interrupted: false,
+        is_sidechain: false,
+        compaction: None,
+        queued: false,
+        stop_blocked: false,
+        unreadable: false,
+    };
+    let entries = vec![
+        entry("e0", TranscriptRole::User, "Gasho.GPUI の画面を直して"),
+        entry("e1", TranscriptRole::System, "system note"),
+        entry("e2", TranscriptRole::Assistant, "Gasho.GPUI を見ます。"),
+        entry("e3", TranscriptRole::User, "#123 を確認して"),
+    ];
+    let ctx = context_before(&entries, 3);
+    assert_eq!(
+        ctx,
+        vec![
+            GitHubRefContextTurn {
+                role: GitHubRefContextRole::User,
+                text: "Gasho.GPUI の画面を直して".into(),
+            },
+            GitHubRefContextTurn {
+                role: GitHubRefContextRole::Assistant,
+                text: "Gasho.GPUI を見ます。".into(),
+            },
+        ]
+    );
+    assert_eq!(entry_key(0, 3, &entries[3]), "e3");
+    let no_uuid = entry("", TranscriptRole::User, "#123");
+    assert_eq!(entry_key(10, 3, &no_uuid), "entry-13");
+}
+
+// 4rtofl/Gasho.GPUI#1166 condition 3: explicit `owner/repo#123`, `Gasho.X#123`, GitHub URLs, and code spans do not
+// produce bare `#number` candidates for Haiku resolution.
+#[test]
+fn explicit_refs_and_urls_have_no_bare_numbers() {
+    let explicit = markdown::parse(
+        "4rtofl/Gasho.GPUI#123 と Gasho.Hub#456 と https://github.com/4rtofl/Gasho.Epic/issues/2117 と `#999`\n\n```\n#888\n```",
+        Html::Text,
+    );
+    assert!(bare_numbers(&explicit).is_empty(), "{explicit:?}");
+
+    let mixed = markdown::parse(
+        "4rtofl/Gasho.GPUI#123 のあとに #42 と #1 と #42 が出た",
+        Html::Text,
+    );
+    assert_eq!(bare_numbers(&mixed), vec![42, 1]);
+
+    // Protocol serialization of github.refs.resolve.
+    let ask = ClientToHub::GitHubRefsResolve {
+        request_id: "r1".into(),
+        machine: "m1".into(),
+        session_id: "s1".into(),
+        message_key: "e3".into(),
+        text: "#42 と #1".into(),
+        numbers: vec![42, 1],
+        context: vec![GitHubRefContextTurn {
+            role: GitHubRefContextRole::User,
+            text: "Gasho.GPUI の話".into(),
+        }],
+        default_repo: Some(GitHubRefRepo {
+            owner: "4rtofl".into(),
+            repo: "Gasho.Epic".into(),
+        }),
+        repos: vec![GitHubRefRepo {
+            owner: "4rtofl".into(),
+            repo: "Gasho.GPUI".into(),
+        }],
+    };
+    let wire = serde_json::to_value(&ask).unwrap();
+    assert_eq!(wire["type"], "github.refs.resolve");
+    assert_eq!(wire["sessionId"], "s1");
+    assert_eq!(wire["messageKey"], "e3");
+    assert_eq!(wire["numbers"], json!([42, 1]));
+}
+
+// 4rtofl/Gasho.GPUI#1166 condition 4: null override keeps `#1` as plain text (no link).
+#[test]
+fn null_override_leaves_bare_number_as_plain_text() {
+    let reading = Reading {
+        home: Some(home()),
+        repos: vec![],
+    };
+    let mut overrides = Overrides::new();
+    overrides.insert(1, None);
+    overrides.insert(
+        123,
+        Some(Home {
+            owner: "4rtofl".into(),
+            name: "Gasho.GPUI".into(),
+        }),
+    );
+    let mut p = Paragraph::with_overrides(&reading, Some(&overrides));
+    let found = p.text("手順 #1 で #123 を直す");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].key, key("4rtofl", "Gasho.GPUI", 123));
+}
+
+// 4rtofl/Gasho.GPUI#1166 condition 6: pending or failed resolutions fall back to simple rules (overrides = None), and
+// disconnecting clears Asked so they can be retried after reconnecting.
+#[test]
+fn resolve_cache_falls_back_while_pending_or_failed_and_clears_asked_on_disconnect() {
+    let mut cache = ResolveCache::default();
+    assert!(cache.needs_ask("m1"));
+    assert!(cache.overrides("m1").is_none());
+
+    cache.asked("m1".into(), "r1".into());
+    assert!(!cache.needs_ask("m1"));
+    assert!(cache.overrides("m1").is_none());
+
+    let ok: CommandResult = serde_json::from_value(json!({
+        "ok": true,
+        "resolvedGitHubRefs": [
+            {"number": 123, "repo": {"owner": "4rtofl", "repo": "Gasho.GPUI"}},
+            {"number": 1, "repo": null},
+        ],
+    }))
+    .unwrap();
+    assert!(!cache.answered("other", &ok));
+    assert!(cache.answered("r1", &ok));
+    let got = cache.overrides("m1").expect("resolved overrides");
+    assert_eq!(
+        got.get(&123),
+        Some(&Some(Home {
+            owner: "4rtofl".into(),
+            name: "Gasho.GPUI".into(),
+        }))
+    );
+    assert_eq!(got.get(&1), Some(&None));
+
+    // Failed resolution falls back to None and does not loop.
+    cache.asked("m2".into(), "r2".into());
+    let err: CommandResult = serde_json::from_value(json!({"ok": false, "error": "no claude"})).unwrap();
+    assert!(cache.answered("r2", &err));
+    assert!(cache.overrides("m2").is_none());
+    assert!(!cache.needs_ask("m2"));
+    assert_eq!(cache.state("m2"), Some(&ResolvedState::Failed));
+
+    // Disconnecting drops Asked so reconnect retries, while keeping Resolved.
+    cache.asked("m3".into(), "r3".into());
+    cache.connection_lost();
+    assert!(cache.needs_ask("m3"));
+    assert!(cache.overrides("m1").is_some());
+}
+
+// 4rtofl/Gasho.GPUI#1166 conditions 5, 6, 7: resolves_for requires Canary, enabled setting, canReadGitHubRefs, and
+// canResolveGitHubRefs.
+#[test]
+fn resolves_for_is_false_on_stable_and_when_disabled_or_unsupported() {
+    let make = |read: bool, resolve: bool| {
+        let mut machines = Machines::default();
+        machines.apply(
+            serde_json::from_value(json!({
+                "type": "snapshot",
+                "machines": [{
+                    "id": "m1", "name": "desk", "connected": true, "lastSeen": 1700000000000.0_f64,
+                    "canReadGitHubRefs": read,
+                    "canResolveGitHubRefs": resolve,
+                    "sessions": session(json!({"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"})),
+                }],
+            }))
+            .unwrap(),
+        );
+        machines
+    };
+    let supported = make(true, true);
+    assert_eq!(resolves_for(&supported, "m1", "s1", true), cfg!(feature = "canary"));
+    assert!(!resolves_for(&supported, "m1", "s1", false));
+    assert!(!resolves_for(&make(true, false), "m1", "s1", true));
+    assert!(!resolves_for(&make(false, true), "m1", "s1", true));
 }

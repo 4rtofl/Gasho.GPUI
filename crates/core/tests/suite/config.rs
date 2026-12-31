@@ -270,6 +270,30 @@ fn saves_the_island_header_and_reads_old_configs() {
     assert_eq!(config::load(&path).unwrap(), Some(on));
 }
 
+// 4rtofl/Gasho.GPUI#1166 condition 5: context resolution defaults to ON (omitted from old configs), persists OFF
+// across restarts, and restores ON.
+#[test]
+fn saves_github_ref_context_and_defaults_to_on() {
+    let dir = common::temp_dir("github-ref-context");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("githubRefContext").is_none());
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert!(loaded.github_ref_context_enabled());
+
+    let off = Config {
+        github_ref_context: Some(false),
+        ..paired()
+    };
+    config::save(&path, &off).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["githubRefContext"], false);
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert!(!loaded.github_ref_context_enabled());
+    assert_eq!(loaded, off);
+}
+
 // 「言語」 of 設定 › 表示 (4rtofl/Gasho.Epic#1286): a file without it follows the OS's, with the rest as it was; one picked
 // is read again on the next run.
 #[test]
