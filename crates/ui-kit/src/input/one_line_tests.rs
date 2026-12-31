@@ -91,6 +91,48 @@ fn selected(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> Range<usiz
     field.read_with(cx, |field, _| field.selected_range())
 }
 
+/// Where the IME is told, in the window, that `range` of the text shows, in UTF-16.
+fn told(field: &Entity<TextInput>, cx: &mut VisualTestContext, range: Range<usize>) -> Bounds<Pixels> {
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            let map = field.last_paint.as_ref().expect("the field is drawn").flow.map;
+            let bounds = field.bounds_for_range(range, Bounds::default(), window, cx);
+            map.bounds_in(HorizontalMap::default(), bounds.expect("it is told"))
+        })
+    })
+}
+
+/// Composes `text` in place of what is composed, or at the cursor, the cursor at its end. It is not drawn yet.
+fn compose(field: &Entity<TextInput>, cx: &mut VisualTestContext, text: &str) {
+    let end = text.encode_utf16().count();
+    cx.update(|_, cx| {
+        field.update(cx, |field, cx| {
+            field.apply_replace_and_mark_text(None, text, Some(end..end), cx)
+        })
+    });
+}
+
+/// The cursor, at the text's end, shows, and the text leaves no more room free than it has to.
+#[track_caller]
+fn ends_in_view(field: &Entity<TextInput>, cx: &mut VisualTestContext, of: &str) {
+    let end = field.read_with(cx, |field, _| field.buffer.text().len());
+    assert_eq!(selected(field, cx), end..end, "{of}");
+    is_shown(field, cx, end, of);
+    let room = room(field, cx).size.width;
+    let (across, width) = field.read_with(cx, |field, _| {
+        let lines = &field.layout.as_ref().expect("the field is drawn").lines;
+        (
+            field.last_paint.as_ref().unwrap().across,
+            lines.iter().map(LayoutLine::width).max().unwrap_or_default(),
+        )
+    });
+    let furthest = (width + CURSOR - room).max(px(0.));
+    assert!(
+        across >= px(0.) && across <= furthest + px(0.1),
+        "{of}: {across:?} of {width:?} in {room:?}"
+    );
+}
+
 fn long(text: &str) -> String {
     text.repeat(40).trim_end().to_owned()
 }
@@ -193,28 +235,126 @@ fn the_ime_finds_what_it_converts_in_a_text_that_went_sideways() {
         let (field, cx) = field(&mut app, 390., false, &text, from_right);
         put(&field, cx, &text, text.len());
         let start = text.encode_utf16().count();
-        let told = |range: Range<usize>, cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                field.update(cx, |field, cx| {
-                    let map = field.last_paint.as_ref().unwrap().flow.map;
-                    let bounds = field.bounds_for_range(range, Bounds::default(), window, cx);
-                    map.bounds_in(HorizontalMap::default(), bounds.expect("it is told"))
-                })
-            })
-        };
-        let before = told(start..start, cx);
+        let before = told(&field, cx, start..start);
         assert!((before.left() - shown_at(&field, cx, text.len()).x).abs() < px(2.1));
-        cx.update(|_, cx| {
-            field.update(cx, |field, cx| {
-                field.apply_replace_and_mark_text(None, "にほんご", Some(4..4), cx);
-            });
-        });
+        compose(&field, cx, "にほんご");
         redraw(&field, cx);
-        let converted = told(start..start + 4, cx);
+        let converted = told(&field, cx, start..start + 4);
         let room = room(&field, cx);
         assert!(converted.left() >= room.left() - px(2.1), "{converted:?} in {room:?}");
         assert!(converted.right() <= room.right() + px(2.1), "{converted:?} in {room:?}");
         is_shown(&field, cx, text.len() + "にほんご".len(), &format!("{text:.20}"));
+    }
+}
+
+// Whatever the platform asks of what is composed, the start (Wayland), the cursor (X11, Windows) or a range of it
+// (macOS), it is told a place in the field, for the candidates to show by it: as soon as it is composed, where it is
+// then drawn, and where it is longer than the field.
+#[test]
+fn the_ime_is_told_a_place_in_the_field_before_it_is_drawn_and_for_a_long_composition() {
+    let mut app = app();
+    for (text, from_right) in TEXTS {
+        for before in [String::new(), long(text)] {
+            let (field, cx) = field(&mut app, 390., false, &before, from_right);
+            put(&field, cx, &before, before.len());
+            let start = before.encode_utf16().count();
+            for composed in ["に", "にほんご", &"にほんご".repeat(30), "に"] {
+                compose(&field, cx, composed);
+                let end = start + composed.encode_utf16().count();
+                let asked = [start..start, end..end, start..end, start..start + 1];
+                let undrawn = asked.clone().map(|range| told(&field, cx, range));
+                redraw(&field, cx);
+                let room = room(&field, cx);
+                for (range, undrawn) in asked.into_iter().zip(undrawn) {
+                    let of = format!("{from_right}, {text:.20}, {start}, {}, {range:?}", composed.len());
+                    let drawn = told(&field, cx, range);
+                    for told in [undrawn, drawn] {
+                        assert!(
+                            told.left() >= room.left() - px(0.1) && told.right() <= room.right() + px(0.1),
+                            "{of}: {told:?} in {room:?}"
+                        );
+                    }
+                    assert!(
+                        (undrawn.left() - drawn.left()).abs() < px(0.1),
+                        "{of}: {undrawn:?}, {drawn:?}"
+                    );
+                    assert!(
+                        (undrawn.right() - drawn.right()).abs() < px(0.1),
+                        "{of}: {undrawn:?}, {drawn:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// The cursor at a long text's end stays in view, with no room left free past it, as the field gets narrower or wider
+// and as the text is deleted.
+#[test]
+fn the_end_of_a_long_text_stays_in_view_as_the_field_or_the_text_gets_shorter() {
+    let mut app = app();
+    for (text, from_right) in TEXTS {
+        let text = long(text);
+        let (field, cx) = field(&mut app, 600., false, &text, from_right);
+        cx.simulate_keystrokes("end");
+        redraw(&field, cx);
+        for width in [600., 390., 200., 900.] {
+            cx.simulate_resize(size(px(width), px(600.)));
+            redraw(&field, cx);
+            ends_in_view(&field, cx, &format!("{width}, {from_right}, {text:.20}"));
+        }
+        let mut deleted = 0;
+        while !field.read_with(cx, |field, _| field.buffer.text().is_empty()) {
+            cx.simulate_keystrokes("ctrl-backspace");
+            redraw(&field, cx);
+            deleted += 1;
+            assert!(deleted < 200, "{text:.20} is deleted");
+            ends_in_view(&field, cx, &format!("{deleted} deleted, {from_right}, {text:.20}"));
+        }
+        // All at once, to what fits.
+        put(&field, cx, &text, text.len());
+        put(&field, cx, "a", 1);
+        ends_in_view(&field, cx, &format!("{from_right}, {text:.20}"));
+    }
+}
+
+// The dots of a password go sideways with its cursor, and are cut at the ends of the field.
+#[test]
+fn the_dots_of_a_long_password_follow_the_cursor() {
+    let mut app = app();
+    let text = "secret".repeat(40);
+    let (field, cx) = field(&mut app, 390., false, &text, false);
+    field.update(cx, |field, cx| field.set_masked(true, cx));
+    for (key, at) in [("end", text.len()), ("home", 0)] {
+        cx.simulate_keystrokes(key);
+        redraw(&field, cx);
+        is_shown(&field, cx, at, key);
+        let cursor = shown_at(&field, cx, at).x;
+        let room = room(&field, cx);
+        let scale = cx.update(|window, _| window.scale_factor());
+        let dots: Vec<_> = cx.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            quads
+                .filter(|quad| {
+                    let size = quad.bounds.size;
+                    size.width.0 < 20. * scale && (size.width.0 - size.height.0).abs() < 1.
+                })
+                .collect()
+        });
+        assert!(dots.len() > 4 && dots.len() < text.len(), "{key}: {}", dots.len());
+        let cut = room.scale(scale);
+        for dot in &dots {
+            let mask = dot.content_mask.bounds;
+            assert!(
+                mask.left().0 >= cut.left().0 - 1. && mask.right().0 <= cut.right().0 + 1.,
+                "{key}: {mask:?} in {cut:?}"
+            );
+        }
+        // One is by the cursor.
+        let near = dots
+            .iter()
+            .any(|dot| (dot.bounds.center().x.0 / scale - f32::from(cursor)).abs() < 16.);
+        assert!(near, "{key}: {cursor:?}");
     }
 }
 
