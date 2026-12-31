@@ -66,7 +66,7 @@ fn the_card_is_in_display_and_found_by_its_name(app: &mut TestAppContext) {
         };
         categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
     });
-    for word in ["文脈", "Issue"] {
+    for word in ["文脈", "リポジトリ"] {
         let found = search(&rows, word);
         assert!(found.iter().any(|row| row.id == Category::Display), "{word}");
     }

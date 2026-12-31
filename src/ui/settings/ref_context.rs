@@ -41,11 +41,7 @@ pub(in crate::ui) fn chosen(saved: Option<&Config>) -> bool {
 
 /// What 「設定を探す」 finds the card by, besides the words of 「表示」.
 pub(in crate::ui) fn words() -> String {
-    format!(
-        "{} {}",
-        i18n::text("settings-github-ref-context"),
-        i18n::text("settings-github-ref-context-description")
-    )
+    i18n::text("settings-github-ref-context").into()
 }
 
 pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {

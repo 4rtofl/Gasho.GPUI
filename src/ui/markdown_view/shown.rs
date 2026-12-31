@@ -788,11 +788,13 @@ mod window_tests {
     #[test]
     fn user_message_numbers_become_links_when_github_refs_is_on() {
         use gasho_gpui::github_refs::{Home, Reading};
-        let mut reading = Reading::default();
-        reading.home = Some(Home {
-            owner: "4rtofl".into(),
-            name: "Gasho.Epic".into(),
-        });
+        let reading = Reading {
+            home: Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.Epic".into(),
+            }),
+            ..Reading::default()
+        };
         let blocks = gasho_gpui::markdown::parse("#123 と #1 と 4rtofl/Gasho.Hub#73", gasho_gpui::markdown::Html::Text);
         let mut overrides = gasho_gpui::github_refs::Overrides::new();
         overrides.insert(
