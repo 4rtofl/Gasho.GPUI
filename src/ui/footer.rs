@@ -904,7 +904,7 @@ mod footer_tests {
     use std::time::Duration;
 
     use gasho_gpui::state::MachineMemory;
-    use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, size};
+    use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
@@ -992,6 +992,13 @@ mod footer_tests {
         cx.debug_bounds(selector)
     }
 
+    /// Clicks the center of `selector` and waits for the window to settle.
+    fn click(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext) {
+        let at = bounds(root, selector, cx).unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
     // gasho-web's container queries on the footer: the context's tokens from 896px (`@4xl`), the memory's amount from
     // 1024px (`@5xl`), when the limits start again from 1152px (`@6xl`). The footer is the window less the sidebar.
     #[test]
@@ -1076,7 +1083,7 @@ mod footer_tests {
     }
 
     // gasho-web's phone footer (below `DESKTOP`, 768px): h-9, the memory's share in place of the connection and the
-    // memory, opening the details, which show them over the footer's middle.
+    // memory, opening the connection and memory details over the footer's middle.
     #[test]
     fn a_phone_s_footer_opens_the_details_with_the_memory() {
         let mut app = TestAppContext::single();
@@ -1085,11 +1092,12 @@ mod footer_tests {
         assert_eq!(footer.size.height, px(36.), "h-9");
         assert!(cx.debug_bounds("footer-connection").is_none());
         assert!(cx.debug_bounds("footer-memory").is_some());
-        root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
+        click(&root, "footer-memory", cx);
         let details = bounds(&root, "usage-details", cx).expect("the details open");
         assert_eq!(details.size.width, px(320.));
         assert_eq!(details.left() - footer.left(), footer.right() - details.right());
         assert_eq!(details.bottom(), footer.top() - px(6.));
+        assert!(cx.debug_bounds("usage-connection").is_some());
         assert!(cx.debug_bounds("usage-memory").is_some());
     }
 
@@ -1277,5 +1285,158 @@ mod footer_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1200., json!({}), json!({}));
         root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (1): Antigravity, Claude.ai and Codex usage limit details show no source/age line.
+    #[test]
+    fn usage_details_omit_source_lines_for_all_agents() {
+        // The panel has p_3() (12px) and border_1() (1px), so the last limit sits 13px above its bottom when no
+        // source/age line follows it.
+        let assert_no_trailing_line = |root: &Entity<Root>, last_limit: &'static str, cx: &mut VisualTestContext| {
+            let details = bounds(root, "usage-details", cx).expect("the details open");
+            let last = cx
+                .debug_bounds(last_limit)
+                .unwrap_or_else(|| panic!("{last_limit} is drawn"));
+            let pad = details.bottom() - last.bottom();
+            assert!(
+                (pad - px(13.)).abs() <= px(1.),
+                "{last_limit}: expected 13px bottom padding without source line, got {pad:?}"
+            );
+        };
+
+        // Antigravity
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, agy_usage());
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Gemini Models）", cx);
+
+        // Claude.ai (read from Claude.ai)
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Haiku）", cx);
+
+        // Claude.ai (newer status-line limit followed by older model limits read from Claude.ai)
+        let mut app = TestAppContext::single();
+        let status_line = json!({"limits": {"at": 2_000, "fiveHour": {"percent": 20, "resetsAt": FAR}}});
+        let older_usage = json!({"usage": {
+            "at": 1_000, "available": true,
+            "fiveHour": {"percent": 10, "resetsAt": FAR},
+            "models": [{"name": "Opus", "percent": 9, "resetsAt": FAR}],
+        }});
+        let (root, cx) = window(&mut app, 1200., status_line, older_usage);
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Opus）", cx);
+        let latest = cx.debug_bounds("usage-limit-5時間の上限").expect("latest limit");
+        let older = cx.debug_bounds("usage-limit-週の上限（Opus）").expect("older limit");
+        let gap = older.top() - latest.bottom();
+        assert!(
+            (gap - px(8.)).abs() <= px(1.),
+            "expected gap_2 (8px) without source line between latest and older limits, got {gap:?}"
+        );
+
+        // Codex (both with and without a plan name)
+        for plan in [json!("plus"), Value::Null] {
+            let mut app = TestAppContext::single();
+            let session = json!({
+                "agent": "codex",
+                "codexLimits": {
+                    "at": 0,
+                    "plan": plan,
+                    "primary": {"percent": 20, "minutes": 300, "resetsAt": FAR},
+                    "secondary": {"percent": 40, "minutes": 10080, "resetsAt": FAR},
+                },
+            });
+            let (root, cx) = window(&mut app, 1200., session, json!({}));
+            click(&root, "footer-limits", cx);
+            assert_no_trailing_line(&root, "usage-limit-週の上限", cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (2): clicking the footer's limits opens only the limits details.
+    #[test]
+    fn clicking_footer_limits_shows_only_limits_details() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (3): clicking the footer's context opens only the context details, keeping its timestamp.
+    #[test]
+    fn clicking_footer_context_shows_only_context_details() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-context-source").is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (4): clicking another footer item switches details, and clicking the same item closes it.
+    #[test]
+    fn footer_details_switch_between_items_and_toggle_off_on_second_click() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (5): on a phone, clicking MEM opens only connection and memory details.
+    #[test]
+    fn clicking_phone_footer_memory_shows_only_connection_and_memory() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 600., json!({}), usage());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-connection").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-connection").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
     }
 }
