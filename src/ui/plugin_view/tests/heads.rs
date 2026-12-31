@@ -8,9 +8,10 @@
 
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_tree::Target;
-use gasho_gpui::plugin_views::PagePanel;
+use gasho_gpui::plugin_views::{PagePanel, PagePlace};
 
 use super::super::super::trail::Way;
+use super::super::super::window_controls::{self, told};
 use super::super::super::{SidePanel, sidebar};
 use super::pages::{go, page, render, view_of, with};
 use super::panels::on_session;
@@ -503,6 +504,80 @@ fn the_title_of_a_header_goes_on_in_the_next_lines_but_in_a_bar_and_a_panel(app:
     assert_eq!(words.size.height, line, "over a panel");
 }
 
+/// Heads the view asked for last with `title` over `subtitle`: how high `part` is drawn. The view is asked for again.
+fn high_with(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    part: &str,
+    (title, subtitle): (&str, &str),
+    cx: &mut VisualTestContext,
+) -> Pixels {
+    let wire = render_last(sent);
+    let header = json!({"title": title, "subtitle": subtitle, "actions": []});
+    draws(root, &wire, header, json!([action("足す", "add")]), cx);
+    let high = there(part, cx).size.height;
+    let view = view_of(root, &wire, cx);
+    invalidate(root, &view, cx);
+    high
+}
+
+/// 4rtofl/Gasho.GPUI#1139 (1): a title of many lines, as a meeting's whole agenda, is in one line in the bar over a page
+/// as wide as the screen, with a space for its line breaks: the bar is as high as with a title of one line.
+#[test]
+fn a_title_of_many_lines_is_one_line_in_the_bar_over_a_page() {
+    let (written, mut app) = written();
+    let pages = json!({"page": [{"id": "wide", "label": "広い", "layout": "full"}]});
+    let (root, cx, sent) = with(&mut app, json!([kit(pages)]));
+    go(&root, page("kit", "wide", &[]), cx);
+    let mut bar = |title: &str| high_with(&root, &sent, "plugin-page-bar", (title, "きょう"), cx);
+    let line = bar("来期の計画");
+    assert_eq!(bar("# 来期の計画\n\n- 予算\r\n- 人\n"), line);
+    assert!(written.drew("# 来期の計画 - 予算 - 人"));
+    let agenda = format!("# 来期の計画\n\n{}", "- 予算を決める\n".repeat(40));
+    assert_eq!(bar(&agenda), line, "of more than goes in the line");
+}
+
+/// 4rtofl/Gasho.GPUI#1139 (2): what is said under a title is one line too, line breaks or not, wherever a header is cut
+/// in its line. Over a page, where it goes on in the next lines, its line breaks stay.
+#[gpui::test]
+fn line_breaks_make_a_header_no_higher_where_it_is_cut_in_its_line(app: &mut TestAppContext) {
+    let places = kit(json!({
+        "page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}],
+        "sessionPanel": [{"id": "list", "label": "PR"}],
+    }));
+    let (root, cx, sent) = with(app, json!([places]));
+    // With no line break, with some in the title, and with some under it.
+    let heads = |cx: &mut VisualTestContext| {
+        [
+            ("計画", "きょう"),
+            ("計画\n予算", "きょう"),
+            ("計画", "きょう\r\n\nあす"),
+        ]
+        .map(|said| high_with(&root, &sent, WORDS, said, cx))
+    };
+
+    go(&root, page("kit", "plain", &[]), cx);
+    let [line, title, subtitle] = heads(cx);
+    assert!(title > line && subtitle > line, "{line:?} {title:?} {subtitle:?}");
+
+    go(&root, page("kit", "wide", &[]), cx);
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "over a page as wide as the screen");
+
+    root.update(cx, |root, cx| root.go(on_session("m1", "s1"), cx));
+    redraw(&root, cx);
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "over a panel");
+
+    cx.simulate_resize(size(px(390.), px(800.)));
+    redraw(&root, cx);
+    assert!(bounds("top-bar-panel", cx).is_some());
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "in the top bar of a narrow window");
+}
+
 /// 4rtofl/Gasho.GPUI#852 (7): a header takes the place of a page's label; that of a page as wide as the screen reaches
 /// from side to side over it. One with nothing under it is no failure.
 #[test]
@@ -558,4 +633,197 @@ fn the_header_of_a_worktree_s_screen_is_over_the_view(app: &mut TestAppContext) 
     let back = bounds(BACK, cx).unwrap();
     click(&root, back, cx);
     root.update(cx, |root, _| assert!(root.live_mut().unwrap().route == Route::Home));
+}
+
+/// The window `width` wide, drawn as on Windows or not, on the page `id` of a plugin, headed by a header with a button for
+/// each of `buttons`: its view, and what is sent to gasho-hub.
+fn headed_page<'a>(
+    app: &'a mut TestAppContext,
+    windows: bool,
+    width: f32,
+    id: &str,
+    buttons: &[String],
+) -> (
+    Entity<Root>,
+    &'a mut VisualTestContext,
+    Entity<PluginView>,
+    impl Fn() -> Option<Value> + use<>,
+) {
+    window_controls::show_for_test(windows);
+    let pages = json!({
+        "page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}],
+        "pagePanel": [{"id": "card", "label": "カード"}],
+    });
+    let (root, cx, sent) = with(app, json!([kit(pages)]));
+    cx.simulate_resize(size(px(width), px(900.)));
+    go(&root, page("kit", id, &[]), cx);
+    let wire = render(&sent);
+    let actions: Vec<usize> = (0..buttons.len()).collect();
+    let nodes: Vec<Value> = buttons.iter().map(|key| action("表示するリポジトリ", key)).collect();
+    let header = json!({"title": "カンバン", "actions": actions});
+    draws(&root, &wire, header, json!(nodes), cx);
+    let view = view_of(&root, &wire, cx);
+    (root, cx, view, sent)
+}
+
+fn keys(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("b{i}")).collect()
+}
+
+/// Opens the panel beside the page `id`.
+fn open_card(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) {
+    let card = PagePlace {
+        plugin: "kit".into(),
+        page: id.into(),
+        params: [].into(),
+        panel: Some(PagePanel {
+            id: "card".into(),
+            params: [].into(),
+        }),
+    };
+    go(root, Route::Plugin(card), cx);
+    redraw(root, cx);
+}
+
+fn there(selector: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    bounds(selector, cx).unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// Whether the panel beside the page lies over it.
+fn lies_over(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.read_with(cx, |root, _| root.dock_in(root.room()).overlay)
+}
+
+/// 4rtofl/Gasho.GPUI#1047 (10): the buttons of the bar over a page as wide as the window lay under the window's own. They
+/// end before those, and go on in the next line where there are too many.
+#[test]
+fn on_windows_the_buttons_of_a_page_s_bar_end_before_the_window_s_buttons() {
+    for (n, lines) in [(2, 1), (12, 2)] {
+        let mut app = TestAppContext::single();
+        let (_root, cx, view, _) = headed_page(&mut app, true, 1400., "wide", &keys(n));
+        let (bar, controls) = (there("plugin-page-bar", cx), there("window-controls", cx));
+        assert_eq!((bar.top(), bar.right()), (px(0.), px(1400.)));
+        let mut tops: Vec<Pixels> = Vec::new();
+        for key in keys(n) {
+            let button = control(&view, "button", &key, cx);
+            assert!(button.right() <= controls.left(), "{key}: {button:?}");
+            assert!(bar.contains(&button.center()), "{key}: {button:?} in {bar:?}");
+            if !tops.contains(&button.top()) {
+                tops.push(button.top());
+            }
+        }
+        assert!(tops.len() >= lines, "{n} buttons in {tops:?}");
+        // What the page holds starts under it.
+        assert_eq!(there("plugin-page", cx).top(), bar.bottom());
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1047 (11): the panel beside such a page is under its bar, which goes on over it.
+#[test]
+fn on_windows_the_panel_beside_a_page_is_under_the_page_s_bar() {
+    let mut app = TestAppContext::single();
+    let (root, cx, view, sent) = headed_page(&mut app, true, 1400., "wide", &keys(2));
+    let (bar, head) = (there("plugin-page-bar", cx), there(HEAD, cx));
+    let button = control(&view, "button", "b1", cx);
+    open_card(&root, "wide", cx);
+    assert!(!lies_over(&root, cx));
+    assert_eq!(there("plugin-page-bar", cx), bar, "as with no panel");
+    assert_eq!(there(HEAD, cx), head, "as with no panel");
+    assert_eq!(control(&view, "button", "b1", cx), button, "as with no panel");
+    assert_eq!(bar.right(), px(1400.));
+    assert_eq!(head.right(), there("window-controls", cx).left() - px(16.));
+    let (at, panel) = (there("plugin-page", cx), there("plugin-page-panel", cx));
+    assert_eq!((at.top(), panel.top()), (bar.bottom(), bar.bottom()));
+    assert_eq!((at.right(), panel.right()), (panel.left(), px(1400.)));
+    assert_eq!(panel.bottom(), px(900.));
+    let (heading, close) = (there("panel-heading", cx), there("panel-close", cx));
+    assert_eq!(
+        heading.right() - close.right(),
+        px(12.),
+        "no room for the window's buttons"
+    );
+
+    // The window is dragged by what is empty in the bar, over the panel too, and by none of its buttons.
+    let words = there(WORDS, cx);
+    for x in [words.right() - px(20.), at.left() + px(4.)] {
+        assert!(told::at(cx, point(x, px(20.))), "{x:?}");
+    }
+    let above = point(panel.left() + px(4.), px(4.));
+    assert!(told::at(cx, above), "over the panel");
+    assert!(!told::at(cx, button.center()));
+    assert!(!told::at(cx, close.center()));
+    told::sweep(cx, at.left(), px(1400.));
+
+    click(&root, close, cx);
+    assert!(bounds("plugin-page-panel", cx).is_none());
+    assert_eq!(there("plugin-page-bar", cx), bar);
+
+    // A button of the bar over the panel is pressed as before.
+    open_card(&root, "wide", cx);
+    assert!(button.left() > panel.left());
+    click(&root, button, cx);
+    let event = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.event");
+    assert_eq!(event.expect("the press is sent")["event"]["action"], "b1");
+}
+
+/// 4rtofl/Gasho.GPUI#1047 (12): so is the panel where it lies over the page.
+#[test]
+fn on_windows_the_panel_over_a_page_is_under_the_page_s_bar() {
+    let mut app = TestAppContext::single();
+    let (root, cx, ..) = headed_page(&mut app, true, 900., "wide", &keys(2));
+    let bar = there("plugin-page-bar", cx);
+    open_card(&root, "wide", cx);
+    assert!(lies_over(&root, cx));
+    assert_eq!(there("plugin-page-bar", cx), bar);
+    let (at, panel) = (there("plugin-page", cx), there("plugin-page-panel", cx));
+    assert_eq!((at.top(), panel.top()), (bar.bottom(), bar.bottom()));
+    assert_eq!((at.right(), panel.right()), (px(900.), px(900.)));
+    assert_eq!(panel.bottom(), px(900.));
+}
+
+/// 4rtofl/Gasho.GPUI#1047 (13): elsewhere the bar is as wide as the page, and the panel begins beside it, at the window's
+/// top.
+#[test]
+fn without_windows_a_page_s_bar_is_the_page_s_and_the_panel_begins_beside_it() {
+    for (width, over) in [(1400., false), (900., true)] {
+        let mut app = TestAppContext::single();
+        let (root, cx, ..) = headed_page(&mut app, false, width, "wide", &keys(2));
+        let (bar, head) = (there("plugin-page-bar", cx), there(HEAD, cx));
+        assert_eq!(bar.origin, there("plugin-page", cx).origin);
+        assert_eq!((bar.right(), head.right()), (px(width), px(width - 16.)));
+        open_card(&root, "wide", cx);
+        assert_eq!(lies_over(&root, cx), over);
+        let (at, panel) = (there("plugin-page", cx), there("plugin-page-panel", cx));
+        let bar = there("plugin-page-bar", cx);
+        assert_eq!((bar.origin, bar.right()), (at.origin, at.right()));
+        assert_eq!((panel.top(), panel.right()), (px(0.), px(width)));
+        assert_eq!(at.right(), if over { px(width) } else { panel.left() });
+        let (heading, close) = (there("panel-heading", cx), there("panel-close", cx));
+        assert_eq!(heading.right() - close.right(), px(12.));
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1047: a page with no bar over it has its panel at the window's top, whose heading ends before the
+/// window's buttons, as before.
+#[test]
+fn on_windows_the_panel_beside_a_page_with_no_bar_is_laid_out_as_before() {
+    let mut app = TestAppContext::single();
+    let (root, cx, ..) = headed_page(&mut app, true, 1400., "plain", &keys(2));
+    open_card(&root, "plain", cx);
+    assert!(bounds("plugin-page-bar", cx).is_none());
+    assert_eq!(there("plugin-page", cx).top(), px(0.));
+    assert_eq!(there("plugin-page-panel", cx).top(), px(0.));
+    let close = there("panel-close", cx);
+    assert_eq!(close.right(), there("window-controls", cx).left() - px(12.));
+}
+
+/// 4rtofl/Gasho.GPUI#1047: in a narrow window the bar is the page's, under the window's top bar, on Windows too.
+#[test]
+fn on_windows_a_narrow_window_s_page_and_its_bar_are_laid_out_as_elsewhere() {
+    let laid = |windows: bool| {
+        let mut app = TestAppContext::single();
+        let (_root, cx, ..) = headed_page(&mut app, windows, 600., "wide", &keys(2));
+        ["plugin-page", "plugin-page-bar", HEAD].map(|id| there(id, cx))
+    };
+    assert_eq!(laid(true), laid(false));
 }

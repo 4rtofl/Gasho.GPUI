@@ -428,14 +428,10 @@ impl Root {
         if let Some(pane) = self.viewed_model() {
             change(pane);
             self.draw_viewed_model(cx);
-            self.redraw_viewer(cx);
+            // Nothing that is behind it: this is done again and again as the model is turned, and a panel may lay a long
+            // file out anew each time.
+            self.redraw_overlays(cx);
         }
-    }
-
-    /// Has the Viewer drawn again, and nothing that is behind it: this is done again and again as the model is turned, and
-    /// a panel may lay a long file out anew each time.
-    fn redraw_viewer(&self, cx: &mut Context<Self>) {
-        self.parts.overlays.update(cx, |_, cx| cx.notify());
     }
 
     fn viewed_model_laid_out(&mut self, bounds: Bounds<Pixels>, device: f32, cx: &mut Context<Self>) {
@@ -568,7 +564,7 @@ impl Root {
             },
         }
         self.draw_viewed_model(cx);
-        self.redraw_viewer(cx);
+        self.redraw_overlays(cx);
     }
 
     /// The picture being drawn is not done in as long as one is drawn at most.

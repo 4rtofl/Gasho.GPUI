@@ -5,8 +5,10 @@
 //! The note under the header of a worker's session whose work went on with another model as a usage limit was near or
 //! reached (the trial feature orchestration, 4rtofl/Gasho.Epic#1737, Gasho Canary's alone): from which to which, and why.
 
+use gasho_gpui::i18n;
 use gasho_gpui::reply_turns::model_label;
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name};
+use gasho_gpui::trial::orchestration::handoff::LimitText as _;
 use gasho_gpui::trial::orchestration::settings::{self as kept, ModelRef};
 use gpui::{AnyElement, Div, Pixels, SharedString, div, prelude::*, px};
 
@@ -44,8 +46,8 @@ pub(super) fn said(machine: &MachineInfo, session: &SessionInfo) -> Vec<(String,
         .map(|(rerouted, (from, to))| {
             let limit = &rerouted.limit;
             (
-                format!("{from} から {to} に替えました"),
-                limit.reason(account_of(machine, limit)),
+                i18n::text_with("orchestration-rerouted", [("from", from.into()), ("to", to.into())]),
+                limit.reason(account_of(machine, limit).as_deref()),
             )
         })
         .collect()

@@ -5,13 +5,16 @@
 //! The scrollbars of the conversation's boxes, each where gasho-web's has one: `::-webkit-scrollbar` is of every box
 //! that scrolls.
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
+use std::time::Duration;
+
+use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
 use super::super::tests::{bmp, root_for_test};
-use super::super::{MediaEntry, Popover, Root, Screen};
+use super::super::{Popover, Root, Screen};
 use super::*;
+use gasho_gpui::media_controller::Outcome;
 
 /// A window 1200px wide and `tall` high on the session s1, managed, with `session`'s fields, its conversation `entries`.
 fn window(
@@ -33,8 +36,9 @@ fn window(
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -48,7 +52,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -84,13 +88,10 @@ fn has_one_down(id: &str) {
 #[track_caller]
 fn has_one_across(end: &str) {
     let bars = format!("{end}-scrollbars");
-    let id = PAINTED_ON.with_borrow(|on| {
-        (on.keys().find_map(|id| {
-            id.ends_with(&bars)
-                .then(|| id.trim_end_matches("-scrollbars").to_owned())
-        }))
-        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {:?}", on.keys()))
-    });
+    let painted = painted_ids();
+    let id = (painted.iter().find(|id| id.ends_with(&bars)))
+        .map(|id| id.trim_end_matches("-scrollbars").to_owned())
+        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {painted:?}"));
     let thumb = thumb(&id);
     assert!(
         thumb.size.height == px(6.) && thumb.size.width >= px(MIN_THUMB),
@@ -125,7 +126,7 @@ fn a_page_longer_than_the_window_has_a_thumb_at_its_right_and_lies_where_a_short
     ]);
     let (root, cx) = window(&mut app, json!({}), entries, 900.);
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.turns = serde_json::from_value(json!([
             {"index": 0, "uuid": "e0", "prompt": "短く", "endTs": "2026-12-13T03:10:00Z"},
             {"index": 2, "uuid": "e2", "prompt": "長く", "endTs": "2026-12-13T03:40:00Z"}
@@ -238,7 +239,7 @@ fn the_lists_of_what_was_sent_have_a_thumb_where_they_overflow() {
             .map(|i| json!({"index": i, "uuid": format!("e{i}"), "prompt": format!("{i} 番目の指示")}))
             .collect();
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.turns = Some(serde_json::from_value(json!(turns)).expect("turns"));
+        detail.transcript_mut().turns = Some(serde_json::from_value(json!(turns)).expect("turns"));
         detail.paging.list_open = true;
     });
     settle(&root, cx);
@@ -257,7 +258,7 @@ fn an_image_over_the_window_has_thumbs_where_it_does_not_fit() {
     });
     root.update(cx, |root, cx| {
         let media = &mut root.detail_mut().expect("the session is open").media;
-        media.make_mut().insert(SENT.into(), MediaEntry::Loaded(image));
+        media.put(SENT, Outcome::Loaded(image));
         root.open_viewer(vec![SENT.into()], 0, cx);
         root.toggle_viewer_size(cx);
     });

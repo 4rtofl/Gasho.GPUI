@@ -76,6 +76,107 @@ viewer-model-side-tip = View from the right, and fit the whole model in view
 # Of one of these buttons that cannot be pressed.
 viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
 
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = Search names and values
+viewer-json-not-found = Not found
+# To the one found before or after.
+viewer-json-previous = Previous
+viewer-json-next = Next
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = Copy path
+viewer-json-copy-value = Copy value
+viewer-json-copied = Copied
+# In the row of a line of a JSONL.
+viewer-json-line-broken = Can’t be read as JSON
+# Over its text.
+viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is shown as text.
+viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
+viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
+viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = Play
+viewer-frames-stop = Stop
+viewer-frame-previous = Previous frame
+viewer-frame-next = Next frame
+
+## A sound
+
+viewer-play = Play
+viewer-pause = Pause
+# { $why }: one of the texts below.
+viewer-sound-not-played = Can’t play the sound. { $why }
+viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
+viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.
+viewer-sound-reader-stopped = The process that reads the sound stopped partway.
+viewer-sound-no-device = No audio output device was found.
+viewer-sound-device-busy = Another app is using the audio output device.
+# { $error }: as the OS says it.
+viewer-sound-device-failed = Couldn’t use the audio output device ({ $error }).
+# On Linux.
+viewer-sound-no-library = This device doesn’t have the library for playing sound (libasound.so.2).
+
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = { $count ->
+    [one] { $count } file · { $size } unpacked
+   *[other] { $count } files · { $size } unpacked
+}
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = { $count ->
+    [one] There are too many files to list, so only the first { $count } row is shown.
+   *[other] There are too many files to list, so only the first { $count } rows are shown.
+}
+viewer-archive-empty = There are no files in this archive.
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = Can’t open this, because it’s protected by a password.
+viewer-archive-unsupported = Can’t open this, because it’s compressed with an unsupported method.
+viewer-archive-too-much-memory = Can’t open this, because it would take too much memory.
+viewer-archive-split = Can’t open this, because it’s one part of a split archive.
+viewer-archive-broken = Couldn’t open the file. It can’t be read as an archive, and may be damaged.
+viewer-archive-broken-file = Couldn’t extract the file from the archive. It may be damaged.
+viewer-archive-no-file = Can’t open this, because it’s a link or something else with no contents of its own.
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] { $count } attachment
+   *[other] { $count } attachments
+}
+viewer-mail-no-subject = (No subject)
+# Before what they are of, in a narrow column.
+viewer-mail-from = From
+viewer-mail-to = To
+viewer-mail-cc = Cc
+viewer-mail-date = Date
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = Attachment { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = There is no text in this email.
+viewer-mail-only-rtf = Can’t show the text of this email, because it’s in an unsupported format (RTF).
+viewer-mail-sealed = Can’t show the text of this email, because it’s encrypted or digitally signed (S/MIME or PGP).
+# Under the text.
+viewer-mail-cut = The text is long, so only the first 1 MB is shown.
+viewer-mail-broken = Couldn’t open the file. It can’t be read as an email, and may be damaged.
+# Of an attachment, as those below.
+viewer-mail-broken-file = Couldn’t extract the file from the email. It may be damaged.
+viewer-mail-no-contents = The contents of this file aren’t in the email.
+viewer-mail-embedded = Can’t extract this, because it’s a figure or table embedded in the text.
+
+## Of a file held by another, as by an archive or a mail
+
+viewer-image-broken = Couldn’t show the image. It may be damaged.
+viewer-image-too-large = This image is too large, so it isn’t shown.
+# Why it was not saved.
+viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
+viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
@@ -91,6 +192,14 @@ viewer-page-drawing = Drawing the page…
 # On a page too small for the texts above, where a line is 50 pixels wide.
 viewer-page-not-shown-short = Can’t draw
 viewer-page-drawing-short = Wait…
+
+## The pages of a Word file, and why they are not shown
+
+viewer-word-broken = Couldn’t open the file. It can’t be read as a Word file, and may be damaged or in another format.
+viewer-word-no-text = Couldn’t open the file. No text can be read from it. It may be damaged, or contain only images.
+viewer-word-95 = Couldn’t open the file. Text can’t be read from files made in Word 95 in Japanese and some other languages.
+# Under the pages of a .doc.
+viewer-word-doc-note = This file is in an old Word format, so only its body text and tables are shown. It looks different from the original.
 
 ## Under the box, how large the pages are shown
 
@@ -113,3 +222,39 @@ viewer-table-cut = { $count ->
     [one] This table is large, so only the first { $count } row is shown.
    *[other] This table is large, so only the first { $count } rows are shown.
 }
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = { $count ->
+    [one] This table is large, so only part of the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown, the last of them in part.
+}
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = Row { $row } · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = Couldn’t open the file. It’s encrypted, or isn’t a SQLite database.
+viewer-database-broken = Couldn’t open the file. It’s damaged, so it can’t be read.
+viewer-database-no-tables = This database has no tables.
+viewer-database-table-unread = Couldn’t read the rows of this table.
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = This database is in WAL mode. Rows written just now may not appear yet.
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count ->
+    [one] { $count } row
+   *[other] { $count } rows
+}
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ row
+   *[other] { $count }+ rows
+}
+# Under the rows of a table.
+viewer-database-rows-cut = Some rows aren’t shown, because they have large values.
+viewer-database-rows-unread = Some rows couldn’t be read.
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = Can’t be read
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binary, { $size }

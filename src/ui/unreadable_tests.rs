@@ -56,7 +56,7 @@ fn window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTes
 
 fn take(root: &Entity<Root>, cx: &mut VisualTestContext, events: Vec<ws::Event>) {
     root.update(cx, |root, cx| {
-        root.ws_events(events, cx);
+        root.ws_events_for_test(events, cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -164,7 +164,6 @@ fn beside_the_band_of_another_protocol_what_to_update_is_left_to_it() {
     assert!(protocol.bottom() <= list.top());
 }
 
-#[cfg(feature = "just-chat")]
 #[test]
 fn just_chat_does_not_say_that_it_waits_for_a_connection_that_is_there() {
     let mut app = TestAppContext::single();
@@ -214,7 +213,7 @@ fn what_cannot_be_read_is_logged_once_on_each_connection_without_what_it_holds()
         let app = &mut TestAppContext::single();
         let root = app.new(|cx| root_for_test("m1", "s1", cx));
         for _ in 0..2 {
-            root.update(app, |root, cx| root.ws_events(told(&messages), cx));
+            root.update(app, |root, cx| root.ws_events_for_test(told(&messages), cx));
         }
         return;
     }

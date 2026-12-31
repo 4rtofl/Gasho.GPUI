@@ -6,14 +6,15 @@
 
 use std::time::Duration;
 
-use gasho_gpui::state::CommandResult;
+use gasho_gpui::session_ui_state::PendingState;
+use gasho_gpui::state::{CLAUDE, CommandResult};
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
 use super::super::input::InputEvent;
 use super::super::parts::window_for_test;
 use super::super::tests::root_for_test;
-use super::super::{INPUT, Screen, Sending};
+use super::super::{Screen, Sending};
 use super::bubble::{Source, State};
 use super::*;
 
@@ -26,7 +27,7 @@ const UNANSWERABLE: &str = "この確認は Gasho から答えられません。
 fn window_at(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, |cx| {
         let root = root_for_test("m1", "s1", cx);
-        cx.subscribe(&root.inputs[INPUT], |root: &mut Root, _, event: &InputEvent, cx| {
+        cx.subscribe(&root.message_box(cx), |root: &mut Root, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Edited) {
                 root.box_rewritten(cx);
             }
@@ -49,14 +50,14 @@ fn change(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sess
     info.as_object_mut()
         .expect("an object")
         .extend(session.as_object().expect("an object").clone());
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };
         let machine = json!({"id": "m1", "name": "box", "connected": connected, "sessions": [info]});
         live.machines.list = vec![serde_json::from_value(machine).expect("a machine")].into();
         live.follow_open_session();
-        root.sync_pending_for_machines();
+        root.sync_pending_for_machines(cx);
     });
     settle(root, cx);
 }
@@ -76,13 +77,13 @@ fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
 /// What the bubble drawn says, and of what.
 fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<(Source, String)> {
     settle(root, cx);
-    let said = root.read_with(cx, |root, _| {
+    let said = root.read_with(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
         let (machine, session) = live.open_session().expect("s1 is open");
         let detail = root.detail_ref().expect("s1 is open");
-        bubble::said(machine, session, detail, root.unsent_view(detail), false)
+        bubble::said(machine, session, detail, root.unsent_view(detail, cx), false)
             .map(|said| (said.source, said.text.to_string()))
     });
     assert_eq!(cx.debug_bounds("composer-bubble").is_some(), said.is_some(), "{said:?}");
@@ -109,7 +110,10 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str
 fn send(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, result: Value) {
     let result: CommandResult = serde_json::from_value(result).expect("a result");
     root.update(cx, |root, cx| {
-        root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", text));
+        root.composer
+            .as_mut(cx)
+            .sending_inputs
+            .push(Sending::for_test(("m1", "s1"), "r1", text));
         root.handle_input_result("r1", &result, cx);
     });
     settle(root, cx);
@@ -121,11 +125,14 @@ fn refuse(root: &Entity<Root>, cx: &mut VisualTestContext) {
 
 /// The connection is lost before the results of `texts` come.
 fn lose(root: &Entity<Root>, cx: &mut VisualTestContext, texts: &[&str]) {
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         for text in texts {
-            root.sending_inputs.push(Sending::for_test(("m1", "s1"), text, text));
+            root.composer
+                .as_mut(cx)
+                .sending_inputs
+                .push(Sending::for_test(("m1", "s1"), text, text));
         }
-        root.clear_inflight_inputs();
+        root.clear_inflight_inputs(cx);
     });
     settle(root, cx);
 }
@@ -133,13 +140,14 @@ fn lose(root: &Entity<Root>, cx: &mut VisualTestContext, texts: &[&str]) {
 /// The message box is written in by hand.
 fn write(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.edit_text_at(text, text.len(), cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.edit_text_at(text, text.len(), cx));
     });
     settle(root, cx);
 }
 
 fn value(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 /// `text`, sent and not delivered yet.
@@ -159,17 +167,18 @@ fn sent(text: &str) -> Pending {
 
 /// An instruction sent now reaches the session: its conversation shows it.
 fn deliver(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         root.pending_inputs
             .insert(("m1".to_owned(), "s1".to_owned()), vec![sent(text)]);
         let entry = json!({
             "uuid": "u1", "ts": "2100-01-01T00:00:00Z", "role": "user", "blocks": [{"type": "text", "text": text}]
         });
-        let transcript = &mut root.detail_mut().expect("s1 is open").transcript;
+        let mut transcript = root.detail_mut().expect("s1 is open").transcript_mut();
         transcript
             .entries
             .push(serde_json::from_value(entry).expect("an entry"));
-        root.settle_open_pending();
+        drop(transcript);
+        root.settle_open_pending(cx);
         assert!(root.pending_inputs.is_empty(), "it is delivered");
     });
     settle(root, cx);

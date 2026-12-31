@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 #[cfg(feature = "canary")]
-use gasho_gpui::{state::RESULT_LOST, ws};
+use gasho_gpui::{state::result_lost, ws};
 #[cfg(feature = "canary")]
 use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, point};
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
@@ -85,12 +85,13 @@ fn window(app: &mut TestAppContext, session: Value, limits: Value) -> (Entity<Ro
         };
         live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("entries");
         transcript.total = 2;
         transcript.turns =
             serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "直して"}])).expect("turns");
+        drop(transcript);
         root
     });
     cx.update(|window, cx| {
@@ -106,7 +107,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_millis(500));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -487,7 +488,7 @@ mod canary {
         });
         settle(&root, cx);
         assert_eq!(route(&root, cx).as_deref(), Some("s2"));
-        let says = format!("「設計の司令塔」の引き継ぎ：{RESULT_LOST}");
+        let says = format!("「設計の司令塔」の引き継ぎ：{}", result_lost());
         assert_eq!(told(&root, cx), Some(says));
     }
 

@@ -102,7 +102,7 @@ fn a_finger_moved_across_the_sidebar_does_not_scroll_it_down() {
     for touch in [true, false] {
         let mut app = TestAppContext::single();
         let (root, cx) = with_worktrees(&mut app, touch);
-        let list = root.read_with(cx, |root, _| root.sidebar.list_scroll.clone());
+        let list = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.clone());
         assert!(list.max_offset().y > px(400.), "{:?}", list.max_offset());
         let at = list.bounds().center();
         assert_moved_down_alone(cx, touch, at, |_| list.offset().y);
@@ -178,7 +178,7 @@ fn offered(touch: bool, by: Point<Pixels>) -> SharedString {
             unreachable!("the tests' window is connected")
         };
         live.machines.list = serde_json::from_value(machine).expect("a machine");
-        live.dialog = Some(Dialog::Repos(Repos::default()));
+        live.show_dialog(Dialog::Repos(Repos::default()), cx);
         cx.notify();
     });
     settle(&root, cx);
@@ -259,14 +259,16 @@ fn calls(code: &str, what: &str) -> bool {
     (code.match_indices(what)).any(|(at, _)| !code[..at].ends_with(named))
 }
 
-/// The files of the screens that call `what` and do not have `with`.
+/// The files of the screens and their parts that call `what` and do not have `with`.
 pub(super) fn without(what: &str, with: &str) -> Vec<String> {
     let mut found = Vec::new();
-    source(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui"), &mut found);
-    assert!(
-        found.iter().any(|(_, code)| code.contains("fn scroll_down")),
-        "it is read"
-    );
+    // The parts of gasho-gpui-ui-kit are on the screens too (4rtofl/Gasho.Epic#1882).
+    for dir in ["src/ui", "crates/ui-kit/src"] {
+        source(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut found);
+    }
+    for read in ["fn scroll_down", "pub fn swap", "pub fn sideways_only"] {
+        assert!(found.iter().any(|(_, code)| code.contains(read)), "{read} is read");
+    }
     let missing = found
         .into_iter()
         .filter(|(_, code)| calls(code, what) && !code.contains(with));

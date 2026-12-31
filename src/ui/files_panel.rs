@@ -2,11 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::rgb;
-use crate::ui::theme::{HIGHLIGHT, Tint, overlay};
+use crate::ui::theme::{HIGHLIGHT, Tint, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::Range,
     rc::Rc,
@@ -15,23 +14,26 @@ use std::{
 
 use gasho_gpui::{
     config::PanelFlags,
+    file_editor::{Conflict, SaveMode},
+    file_router::{FileKey, FileSource},
     file_text::{
-        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
-        new_file_name_problem, parent_path, path_steps,
+        EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count, parent_path,
+        path_steps,
     },
+    i18n,
     image_view::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
     },
     local_time,
     markdown::{Block, Html, parse},
-    state::{ClientToHub, CommandResult, DirEntry, DirListing, FileContent, FileImage, RESULT_LOST},
+    state::{CommandResult, DirEntry, DirListing, FileContent, FileImage, result_lost},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
-    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
     Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
@@ -43,66 +45,33 @@ use super::{
     anim::{self, Slots},
     conversation_pick::TextPicks,
     detail::markdown_body,
-    dock_panel::{Heading, panel_button},
+    dock_panel::{DockView, Heading, panel_button},
+    file_reads::{FileReads, Reader},
     focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
     pick_text::Pick,
+    reading,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
-        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
-        faint, soft,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, RING, SKY_400, SURFACE, alpha, border, border_hover,
+        edge, faint, soft,
     },
     tooltip, trial,
 };
 
+mod drafts;
+#[cfg(feature = "canary")]
+pub(super) mod encoding;
+
+use drafts::{Drafts, Editing};
+
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 pub(super) const MAX_NUMBERED_LINES: usize = 5000;
-
-/// The title of a folder's panel, as gasho-web's.
-pub(super) const TITLE: &str = "ファイル";
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct FileKey {
-    machine: String,
-    session_id: String,
-    path: String,
-}
-
-struct Draft {
-    input: Entity<TextInput>,
-    _changes: Subscription,
-    original: EditableText,
-    base_hash: Option<String>,
-    conflict: bool,
-    error: Option<String>,
-    /// When it was last saved, while nothing is typed since.
-    saved_at: Option<f64>,
-    /// The lines of the text being edited, by its version.
-    lines: Cell<Option<(u64, usize)>>,
-}
-
-impl Draft {
-    fn dirty(&self, cx: &App) -> bool {
-        self.input.read(cx).text() != self.original.value
-    }
-
-    fn line_count(&self, cx: &App) -> usize {
-        let input = self.input.read(cx);
-        match self.lines.get() {
-            Some((version, lines)) if version == input.version() => lines,
-            _ => {
-                let lines = line_count(input.text());
-                self.lines.set(Some((input.version(), lines)));
-                lines
-            }
-        }
-    }
-}
 
 struct CreateForm {
     input: Entity<TextInput>,
@@ -110,9 +79,10 @@ struct CreateForm {
     error: Option<String>,
 }
 
-enum Write {
-    Create { folder: FileKey, path: String },
-    Save { key: FileKey, value: String },
+/// A new file on its way to be made, from the form of `folder`.
+struct NewFile {
+    folder: FileKey,
+    path: String,
 }
 
 /// What a picture is drawn from: an image as gasho-daemon sends it, or an SVG's own text.
@@ -171,10 +141,6 @@ impl Shown {
     }
 }
 
-/// Chromium's words for `beforeunload`'s question.
-pub(super) const LEAVE_TITLE: &str = "このサイトを離れますか？";
-pub(super) const LEAVE_DETAIL: &str = "行った変更が保存されない可能性があります。";
-
 /// The lines of a text view, and which of them is the widest in the font they were last drawn in.
 pub(super) struct Lines {
     pub(super) lines: Vec<SharedString>,
@@ -226,11 +192,15 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
+    /// What that text is drawn as, beside its Markdown and its picture.
+    pub(super) view: trial::PanelView,
+    pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
-    drafts: HashMap<FileKey, Draft>,
-    writes: HashMap<String, Write>,
+    drafts: Drafts,
+    /// By the ids of what asked for them.
+    new_files: HashMap<String, NewFile>,
     create: Option<CreateForm>,
     pub(super) wrap: bool,
     pub(super) source: bool,
@@ -247,19 +217,35 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// The image's frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
     focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
-    pick: Pick,
+    pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
-    /// The folders over the list or the file, and the rows of the list.
+    #[cfg(feature = "canary")]
+    encodings: encoding::Encodings,
+    /// The folders over the list or the file, the rows of the list, and the parts of what a file is drawn as.
     pub(super) stops: Stops,
+}
+
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`, where it takes the place of
+/// what was there.
+fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
+    let moved: Vec<_> = kept
+        .extract_if(|key, _| key.machine == machine && key.session_id == from)
+        .collect();
+    kept.extend(moved.into_iter().map(|(key, of_file)| {
+        let session_id = to.to_owned();
+        (FileKey { session_id, ..key }, of_file)
+    }));
 }
 
 impl Files {
@@ -291,46 +277,41 @@ impl Files {
             .map(|(key, _)| key)
     }
 
-    fn draft(&self) -> Option<&Draft> {
+    /// Reads the text now shown for what it is drawn as.
+    fn read_view(&mut self, cx: &mut App) {
+        let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
+        let text = self.shown.as_ref().map(|shown| &shown.text);
+        self.view.read(&path, text, &self.stops, &self.scroll, cx);
+    }
+
+    fn draft(&self) -> Option<Editing<'_>> {
         self.drafts.get(self.key(false)?)
     }
 
     fn creating(&self) -> bool {
-        self.key(true).is_some_and(|key| {
-            self.writes
-                .values()
-                .any(|write| matches!(write, Write::Create { folder, .. } if folder == key))
-        })
+        self.key(true)
+            .is_some_and(|key| self.new_files.values().any(|new| new.folder == *key))
     }
 
-    fn saving(&self, key: &FileKey) -> bool {
-        self.writes
-            .values()
-            .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
-    }
-
-    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
-    /// `moveFileDrafts`).
+    /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
+    /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        self.drafts = std::mem::take(&mut self.drafts)
-            .into_iter()
-            .map(|(mut key, draft)| {
-                if key.machine == machine && key.session_id == from {
-                    key.session_id = to.to_owned();
-                }
-                (key, draft)
-            })
-            .collect();
+        self.drafts.move_session(machine, from, to);
+        trial::move_file_encodings(self, machine, from, to);
+    }
+
+    /// The files once the registration ended: what is written in them, and how their text is shown.
+    pub(super) fn signed_out(self) -> Self {
+        Self {
+            wrap: self.wrap,
+            source: self.source,
+            drafts: self.drafts,
+            ..Self::default()
+        }
     }
 
     pub(super) fn forget_drafts(&mut self) {
-        self.drafts.clear();
-    }
-
-    fn prune_draft(&mut self, key: &FileKey, cx: &App) {
-        if self.drafts.get(key).is_some_and(|draft| !draft.dirty(cx)) && !self.saving(key) {
-            self.drafts.remove(key);
-        }
+        self.drafts.forget();
     }
 
     /// The picture shown of the file at `path`: an image's, or an SVG's while its text is not asked for.
@@ -377,8 +358,22 @@ impl Files {
         index.filter(|_| paths.len() > 1).map(|index| (paths, index))
     }
 
-    fn release_image(&mut self, cx: &mut Context<Root>) {
+    /// The connection is lost: whether what was being written was is not known.
+    fn connection_lost(&mut self) {
+        self.loading = false;
+        for (_, new) in std::mem::take(&mut self.new_files) {
+            if self.key(true) == Some(&new.folder)
+                && let Some(form) = &mut self.create
+            {
+                form.error = Some(result_lost().into());
+            }
+        }
+        self.drafts.connection_lost();
+    }
+
+    pub(super) fn release_image(&mut self, cx: &mut Context<DockView>) {
         self.image_task = None;
+        self.playback = Default::default();
         if let Some(PreviewImage::Ready(image)) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -396,7 +391,8 @@ impl Root {
             self.open_folder(path.to_owned(), cx);
         } else {
             // As on gasho-web, ← → then go on to the next image.
-            self.files.focus_image = is_previewed_image(path);
+            let image = is_previewed_image(path);
+            self.dock.update(cx, |dock, _| dock.files.focus_image = image);
             self.open_file(path.to_owned(), cx);
         }
     }
@@ -422,12 +418,346 @@ impl Root {
                 folder,
             ))
         });
+        if self.dock.read(cx).files.active != active {
+            self.file_reads.forget(&Reader::Panel);
+            self.file_reads.forget(&Reader::PanelImages);
+        }
+        self.dock.update(cx, |dock, cx| dock.show_files(active, cx));
+    }
+
+    /// The file open in the panel, read just now.
+    pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let path = file.path.clone();
+        let shown = file.text.is_some() || file.image.is_some();
+        self.dock.update(cx, |dock, cx| dock.panel_file_received(file, cx));
+        trial::panel_file_read(self, &path, shown, cx);
+    }
+
+    /// Asks for the listing of the open image's folder, for the images the arrows go to.
+    pub(super) fn request_panel_images(&mut self) {
+        let SidePanel::File { path } = &self.panel else {
+            return;
+        };
+        let (Some((machine, session_id)), Screen::Connected(live)) = (self.panel_session(), &self.screen) else {
+            return;
+        };
+        if is_previewed_image(path) && matches!(live.link, Link::Online) && live.panel_machine_connected() {
+            let folder = FileSource::Folder(FileKey {
+                machine: machine.to_owned(),
+                session_id: session_id.to_owned(),
+                path: parent_path(path).to_owned(),
+            });
+            // Without it, the image is shown all the same, with no arrows.
+            self.read_source(folder, None, Reader::PanelImages).ok();
+        }
+    }
+
+    /// Whether 「新しいファイル」 of the folder shown has the focus.
+    pub(super) fn new_file_button_focused(&self, window: &Window, cx: &App) -> bool {
+        matches!(self.panel, SidePanel::Folder { .. })
+            && (self.dock.read(cx).files)
+                .new_file_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// Whether the image shown, or a button under it, has the focus.
+    pub(super) fn panel_image_focused(&self, window: &Window, cx: &App) -> bool {
+        matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
+            && (self.dock.read(cx).files)
+                .image_focus
+                .as_ref()
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+    }
+
+    /// The image shown, where one of the buttons under it has the focus: it takes the keys as they go, while the file is
+    /// read again.
+    pub(super) fn panel_image_of_button(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let files = &self.dock.read(cx).files;
+        let button = files.stops.focused_id(window)?;
+        let image = files.image_focus.clone()?;
+        (button.starts_with("frame-") && image.is_rendered(window)).then_some(image)
+    }
+
+    /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
+    /// last, where they go nowhere (gasho-web's `aria-keyshortcuts`, which `SessionPages` leaves the keys to).
+    pub(super) fn panel_image_has_others(&self, cx: &App) -> bool {
+        matches!(&self.panel, SidePanel::File { path } if self.dock.read(cx).files.image_nav(path).is_some())
+    }
+
+    /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
+    pub(super) fn step_panel_image(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let SidePanel::File { path } = &self.panel else {
+            return false;
+        };
+        let Some(to) = (self.dock.read(cx).files)
+            .image_nav(path)
+            .and_then(|(paths, index)| step_image(&paths, index, by).map(str::to_owned))
+        else {
+            return false;
+        };
+        self.dock.update(cx, |dock, _| dock.files.focus_image = true);
+        self.open_file(to, cx);
+        true
+    }
+
+    /// Whether a file is being edited and not saved (gasho-web's `hasUnsavedFiles`).
+    pub(super) fn unsaved_files(&self, cx: &App) -> bool {
+        self.dock.read(cx).files.drafts.unsaved(cx)
+    }
+
+    /// Asks, while a file is being edited and not saved, whether to leave it, as gasho-web's `beforeunload` has
+    /// Chromium ask before the page is closed or left: `leave` once the person says to, or at once when nothing is
+    /// unsaved.
+    pub(super) fn leave_unsaved(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.unsaved_files(cx) {
+            return leave(self, window, cx);
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &i18n::text("files-leave-title"),
+            Some(&i18n::text("files-leave-detail")),
+            &[
+                PromptButton::Ok(i18n::text("files-leave").into()),
+                PromptButton::Cancel(i18n::text("common-cancel").into()),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update_in(cx, |this, window, cx| leave(this, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Edits the file at `path` of the session s1 of m1 into `text`, not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn write_file_for_test(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        self.dock.update(cx, |dock, cx| {
+            dock.edit_new_file(key.clone(), None, cx);
+            let draft = dock.files.drafts.get(&key).expect("the editor");
+            draft.input.update(cx, |input, cx| input.set_text(text, cx));
+        });
+    }
+
+    /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
+        let key = FileKey {
+            machine: "m1".into(),
+            session_id: "s1".into(),
+            path: path.into(),
+        };
+        let draft = self.dock.read(cx).files.drafts.get(&key)?;
+        Some(draft.input.read(cx).text().to_owned())
+    }
+
+    /// Writes how the file panel shows its text into `gpui.json`.
+    fn keep_file_flags(&mut self, cx: &mut Context<Self>) {
+        let files = &self.dock.read(cx).files;
+        let (wrap, source) = (files.wrap, files.source);
+        if let Err(e) = self.save_config(|saved| {
+            saved.panel_flags.files_wrap = wrap;
+            saved.panel_flags.files_source = source;
+        }) {
+            self.notice = Some(i18n::text_with("files-view-not-kept", [("error", e.into())]).into());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
+        // The panel says so by itself, and the images of the replies are asked for again over the next connection.
+        self.file_reads.connection_lost();
+        self.dock.update(cx, |dock, _| dock.files.connection_lost());
+        cx.notify();
+    }
+
+    pub(super) fn panel_file_input<'a>(&self, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+        let files = &self.dock.read(cx).files;
+        (files.create.as_ref().map(|form| &form.input)).or_else(|| files.draft().map(|draft| draft.input))
+    }
+
+    pub(super) fn focus_panel_file_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.dock.update(cx, |dock, _| {
+            let files = &mut dock.files;
+            let image = std::mem::take(&mut files.focus_image).then(|| files.image_focus.clone());
+            let new_file = std::mem::take(&mut files.focus_new_file).then(|| files.new_file_focus.clone());
+            [image, new_file]
+        });
+        for focus in asked.into_iter().flatten().flatten() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
+        let files = &self.dock.read(cx).files;
+        if files.create.is_none() {
+            return false;
+        }
+        if !files.creating() {
+            self.dock.update(cx, |dock, _| {
+                dock.files.create = None;
+                dock.files.focus_new_file = true;
+            });
+            cx.notify();
+        }
+        true
+    }
+
+    fn files_online(&self) -> bool {
+        match &self.screen {
+            Screen::Connected(live) if matches!(live.link, Link::Online) => {
+                live.open_session().is_some_and(|(m, _)| m.connected)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| TextInput::new(false, "", "memo.md", cx));
+        let submitted = cx.subscribe(&input, |this, _, event, cx| match event {
+            InputEvent::Submit => this.create_panel_file(cx),
+            // As gasho-web's, typing again takes the error away, and 作る waits for a name.
+            InputEvent::Edited => {
+                this.say_of_creation(None, cx);
+            }
+            _ => {}
+        });
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.dock.update(cx, |dock, _| {
+            dock.files.create = Some(CreateForm {
+                input,
+                _submitted: submitted,
+                error: None,
+            });
+        });
+        cx.notify();
+    }
+
+    /// Says `error` in the form of a new file, or no longer one.
+    fn say_of_creation(&self, error: Option<String>, cx: &mut App) {
+        self.dock.update(cx, |dock, cx| {
+            if let Some(form) = &mut dock.files.create {
+                form.error = error;
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn panel_file_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
+        let reads = &mut self.file_reads;
+        let answered = (self.dock).update(cx, |dock, cx| dock.file_written(request_id, result, reads, cx));
+        match answered {
+            None => return,
+            Some(Written::Said) => {}
+            Some(Written::Unread) => self.reload_panel(cx),
+            Some(Written::Created(path)) => {
+                self.open_file(path, cx);
+                // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
+                self.dock.update(cx, |dock, cx| {
+                    if let Some(key) = dock.files.key(false).cloned() {
+                        dock.edit_new_file(key, result.written.as_ref(), cx);
+                    }
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| {
+            let files = &mut dock.files;
+            files.wrap = !files.wrap;
+            // The lines are pieces of other sizes now: what was picked of them is let go.
+            files.pick.ends = None;
+            if let Some(draft) = files.draft() {
+                draft
+                    .input
+                    .update(cx, |input, cx| input.set_editor_wrap(files.wrap, cx));
+            }
+            cx.notify();
+        });
+        self.redraw_viewer(cx);
+        self.keep_file_flags(cx);
+    }
+
+    /// A file open over the window is shown as the panel shows one: it is drawn again with it.
+    fn redraw_viewer(&self, cx: &mut App) {
+        if self.detail_ref().is_some_and(|detail| detail.viewing()) {
+            self.parts.redraw_overlays(cx);
+        }
+    }
+
+    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
+        if self.dock.read(cx).files.source == source {
+            return;
+        }
+        self.dock.update(cx, |dock, cx| {
+            dock.files.source = source;
+            dock.files.pick.ends = None;
+            dock.files.picks = TextPicks::default();
+            cx.notify();
+        });
+        self.redraw_viewer(cx);
+        self.keep_file_flags(cx);
+    }
+
+    /// A press in a file's Markdown starts picking its text, as [`Root::press_text`] does the conversation's.
+    fn press_file_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_text(cx);
+        self.dock.update(cx, |dock, cx| {
+            (dock.files.picks).press(event.position, event.modifiers.shift, event.click_count);
+            cx.notify();
+        });
+        if self.terminal_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// A press out of it lets go of what was picked of it.
+    fn press_out_of_file_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.let_go_of_file_text(cx);
+        }
+    }
+
+    pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        if self.dock.read(cx).files.picks.clear() {
+            App::notify(cx, self.dock.entity_id());
+        }
+    }
+}
+
+/// What is left to do once a file is written, or could not be.
+enum Written {
+    /// Nothing: the panel says it.
+    Said,
+    /// The file shown was saved by a gasho-daemon that does not say its version: it is read again.
+    Unread,
+    /// The file at this path was made: it opens.
+    Created(String),
+}
+
+impl DockView {
+    /// Shows the folder (true) or the file at `active`, or none.
+    fn show_files(&mut self, active: Option<(FileKey, bool)>, cx: &mut Context<Self>) {
         if self.files.active == active {
             return;
         }
         let old = self.files.active.take();
         if let Some((old, false)) = &old {
-            self.files.prune_draft(old, cx);
+            self.files.drafts.left(old, cx);
         }
         self.files.release_image(cx);
         // An image opened from its folder's list, or the next image of the same folder, keeps the listing it was in.
@@ -463,7 +793,12 @@ impl Root {
         self.files.active = active;
         self.files.dir = dir;
         self.files.at = at;
+        self.files.scroll = ScrollHandle::new();
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        // The one before may be of the same path in another session.
+        self.files.view = Default::default();
+        self.files.read_view(cx);
+        self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -475,7 +810,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        self.files.scroll = ScrollHandle::new();
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
@@ -487,19 +821,23 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
-        let path = file.path.clone();
-        let shown = file.text.is_some() || file.image.is_some();
         let image = file.image.clone();
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
         }
+        // Read again as it was, an image is not drawn anew: one that moves would start again.
+        let same = image.is_some()
+            && matches!(self.files.image, Some(PreviewImage::Loading | PreviewImage::Ready(_)))
+            && (self.files.file.as_ref()).is_some_and(|old| old.path == file.path && old.image == image);
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
+        self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
-        trial::panel_file_read(self, &path, shown, cx);
+        if !same {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -523,18 +861,24 @@ impl Root {
             let (format, bytes) = match picture {
                 Picture::Image(source) => {
                     let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
-                        return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
+                        return PreviewImage::Failed(i18n::text_with(
+                            "files-image-format",
+                            [("type", source.mime.as_str().into())],
+                        ));
                     };
                     let Some(bytes) = decode_base64(&source.data) else {
-                        return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
+                        return PreviewImage::Failed(i18n::text("files-image-unreadable").into());
                     };
                     (format, bytes)
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match Image::from_bytes(format, bytes).to_image_data(svg) {
+            match super::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
-                Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
+                Err(error) => PreviewImage::Failed(i18n::text_with(
+                    "files-image-not-decoded",
+                    [("error", error.to_string().into())],
+                )),
             }
         });
         self.files.image_task = Some(cx.spawn(async move |this, cx| {
@@ -547,25 +891,6 @@ impl Root {
         }));
     }
 
-    /// Asks for the listing of the open image's folder, for the images the arrows go to.
-    pub(super) fn request_panel_images(&self) {
-        let SidePanel::File { path } = &self.panel else {
-            return;
-        };
-        let (Some((machine, session_id)), Screen::Connected(live)) = (self.panel_session(), &self.screen) else {
-            return;
-        };
-        if is_previewed_image(path) && matches!(live.link, Link::Online) && live.panel_machine_connected() {
-            // Without it, the image is shown all the same, with no arrows.
-            let _ = live.send(&ClientToHub::DirGet {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-                path: parent_path(path).to_owned(),
-            });
-        }
-    }
-
-    /// The listing of the folder `path`, read for the image open in the panel.
     /// The listing of the folder open in the panel, read just now.
     pub(super) fn panel_folder_received(&mut self, dir: DirListing) {
         let at = now_ms();
@@ -576,6 +901,7 @@ impl Root {
         self.files.dir = Some(dir);
     }
 
+    /// The listing of the folder `path`, read for the image open in the panel.
     pub(super) fn panel_images_received(&mut self, path: String, entries: Vec<DirEntry>) {
         if let Some((file, false)) = &self.files.active {
             let folder = FileKey { path, ..file.clone() };
@@ -583,48 +909,6 @@ impl Root {
                 self.files.siblings = Some((folder, entries));
             }
         }
-    }
-
-    /// Whether 「新しいファイル」 of the folder shown has the focus.
-    pub(super) fn new_file_button_focused(&self, window: &Window) -> bool {
-        matches!(self.panel, SidePanel::Folder { .. })
-            && self
-                .files
-                .new_file_focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
-    }
-
-    pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
-        matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
-            && self
-                .files
-                .image_focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
-    }
-
-    /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
-    /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
-    /// last, where they go nowhere (gasho-web's `aria-keyshortcuts`, which `SessionPages` leaves the keys to).
-    pub(super) fn panel_image_has_others(&self) -> bool {
-        matches!(&self.panel, SidePanel::File { path } if self.files.image_nav(path).is_some())
-    }
-
-    pub(super) fn step_panel_image(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
-        let SidePanel::File { path } = &self.panel else {
-            return false;
-        };
-        let Some(to) = self
-            .files
-            .image_nav(path)
-            .and_then(|(paths, index)| step_image(&paths, index, by).map(str::to_owned))
-        else {
-            return false;
-        };
-        self.files.focus_image = true;
-        self.open_file(to, cx);
-        true
     }
 
     fn measure_panel_image(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
@@ -665,6 +949,7 @@ impl Root {
         );
     }
 
+    /// The pointer moved, wherever in the window: the image pressed goes with it.
     pub(super) fn drag_panel_image(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(last) = self.files.image_drag else {
             return;
@@ -692,468 +977,40 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether a file is being edited and not saved (gasho-web's `hasUnsavedFiles`).
-    pub(super) fn unsaved_files(&self, cx: &App) -> bool {
-        self.files.drafts.values().any(|draft| draft.dirty(cx))
-    }
-
-    /// Asks, while a file is being edited and not saved, whether to leave it, as gasho-web's `beforeunload` has
-    /// Chromium ask before the page is closed or left: `leave` once the person says to, or at once when nothing is
-    /// unsaved.
-    pub(super) fn leave_unsaved(
+    /// The answer to the write `request_id`, if it is one of the files': what is left to do of it. `reads` are told of
+    /// the file written.
+    fn file_written(
         &mut self,
-        window: &mut Window,
+        request_id: &str,
+        result: &CommandResult,
+        reads: &mut FileReads,
         cx: &mut Context<Self>,
-        leave: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        if !self.unsaved_files(cx) {
-            return leave(self, window, cx);
-        }
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            LEAVE_TITLE,
-            Some(LEAVE_DETAIL),
-            &[
-                PromptButton::Ok("離れる".into()),
-                PromptButton::Cancel("キャンセル".into()),
-            ],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(0) {
-                this.update_in(cx, |this, window, cx| leave(this, window, cx)).ok();
-            }
-        })
-        .detach();
-    }
-
-    /// The registration ended: what is written in the files stays, until [`Files::forget_drafts`].
-    pub(super) fn panel_file_logout(&mut self, cx: &mut Context<Self>) {
-        self.files.release_image(cx);
-        // The graphs read are the account's; how its branches are shown is this machine's.
-        self.graph = super::graph_panel::GraphPanel::new(self.graph.branches_open());
-        // How the text is shown is this machine's, kept as gasho-web's localStorage keeps it.
-        self.files = Files {
-            wrap: self.files.wrap,
-            source: self.files.source,
-            drafts: std::mem::take(&mut self.files.drafts),
-            ..Files::default()
+    ) -> Option<Written> {
+        let Some(NewFile { folder, path }) = self.files.new_files.remove(request_id) else {
+            return self.draft_answered(request_id, result, reads, cx);
         };
-    }
-
-    /// Edits the file at `path` of the session s1 of m1 into `text`, not saved.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn write_file_for_test(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
-        let key = FileKey {
-            machine: "m1".into(),
-            session_id: "s1".into(),
-            path: path.into(),
-        };
-        self.start_draft(key.clone(), EditableText::new(""), None, cx);
-        self.files.drafts[&key]
-            .input
-            .update(cx, |input, cx| input.set_text(text, cx));
-    }
-
-    /// What the file at `path` of the session s1 of m1 was edited into, while it is not saved.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn file_written_for_test(&self, path: &str, cx: &App) -> Option<String> {
-        (self.files.drafts.iter())
-            .find(|(key, _)| key.machine == "m1" && key.session_id == "s1" && key.path == path)
-            .map(|(_, draft)| draft.input.read(cx).text().to_owned())
-    }
-
-    /// Writes how the file panel shows its text into `gpui.json`.
-    fn keep_file_flags(&mut self) {
-        let (wrap, source) = (self.files.wrap, self.files.source);
-        if let Err(e) = self.save_config(|saved| {
-            saved.panel_flags.files_wrap = wrap;
-            saved.panel_flags.files_source = source;
-        }) {
-            self.notice = Some(format!("ファイルの表示のしかたを保存できませんでした。{e}").into());
+        if result.ok {
+            reads.written(&FileKey {
+                path: path.clone(),
+                ..folder.clone()
+            });
         }
-    }
-
-    pub(super) fn panel_file_connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.files.loading = false;
-        for (_, write) in std::mem::take(&mut self.files.writes) {
-            match write {
-                Write::Create { folder, .. } if self.files.key(true) == Some(&folder) => {
-                    if let Some(form) = &mut self.files.create {
-                        form.error = Some(RESULT_LOST.into());
-                    }
-                }
-                Write::Save { key, .. } => {
-                    if let Some(draft) = self.files.drafts.get_mut(&key) {
-                        draft.error = Some(RESULT_LOST.into());
-                    }
-                }
-                _ => {}
-            }
+        if self.files.key(true) != Some(&folder) {
+            return None;
         }
-        cx.notify();
-    }
-
-    pub(super) fn panel_file_input(&self) -> Option<&Entity<TextInput>> {
-        self.files
-            .create
-            .as_ref()
-            .map(|form| &form.input)
-            .or_else(|| self.files.draft().map(|draft| &draft.input))
-    }
-
-    pub(super) fn focus_panel_file_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.files.focus_image)
-            && let Some(focus) = &self.files.image_focus
-        {
-            window.focus(focus, cx);
+        if result.ok {
+            trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
+            return Some(Written::Created(path));
         }
-        if std::mem::take(&mut self.files.focus_new_file)
-            && let Some(focus) = &self.files.new_file_focus
-        {
-            window.focus(focus, cx);
-        }
-    }
-
-    pub(super) fn cancel_panel_creation(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.files.create.is_none() {
-            return false;
-        }
-        if !self.files.creating() {
-            self.files.create = None;
-            self.files.focus_new_file = true;
-            cx.notify();
-        }
-        true
-    }
-
-    fn files_online(&self) -> bool {
-        match &self.screen {
-            Screen::Connected(live) if matches!(live.link, Link::Online) => {
-                live.open_session().is_some_and(|(m, _)| m.connected)
-            }
-            _ => false,
-        }
-    }
-
-    fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new(false, "", "memo.md", cx));
-        let submitted = cx.subscribe(&input, |this, _, event, cx| match event {
-            InputEvent::Submit => this.create_panel_file(cx),
-            // As gasho-web's, typing again takes the error away, and 作る waits for a name.
-            InputEvent::Edited => {
-                if let Some(form) = &mut this.files.create {
-                    form.error = None;
-                }
-                cx.notify();
-            }
-            _ => {}
-        });
-        window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.files.create = Some(CreateForm {
-            input,
-            _submitted: submitted,
-            error: None,
-        });
-        cx.notify();
-    }
-
-    fn create_panel_file(&mut self, cx: &mut Context<Self>) {
-        if !self.files_online() || self.files.creating() {
-            return;
-        }
-        let Some(folder) = self.files.key(true).cloned() else {
-            return;
-        };
-        let Some(form) = self.files.create.as_mut() else {
-            return;
-        };
-        let input = form.input.read(cx);
-        // As gasho-web's form, whose 作る waits for a name.
-        if input.is_composing() || input.text().trim().is_empty() {
-            return;
-        }
-        if let Some(problem) = new_file_name_problem(input.text()) {
-            form.error = Some(problem.into());
-            cx.notify();
-            return;
-        }
-        let path = join_path(&folder.path, input.text());
-        let request_id = self.request_id();
-        let message = ClientToHub::FileWrite {
-            request_id: request_id.clone(),
-            machine: folder.machine.clone(),
-            session_id: folder.session_id.clone(),
-            path: path.clone(),
-            content: String::new(),
-            base_hash: None,
-            create: Some(true),
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        match live.send(&message) {
-            Ok(()) => {
-                if let Some(form) = &mut self.files.create {
-                    form.error = None;
-                }
-                self.files.writes.insert(request_id, Write::Create { folder, path });
-            }
-            Err(error) => {
-                if let Some(form) = &mut self.files.create {
-                    form.error = Some(error.to_string());
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.files.key(false).cloned() else {
-            return;
-        };
-        if self.files.drafts.contains_key(&key) {
-            return;
-        }
-        let Some(file) = self.files.file.as_ref().filter(|file| file.writable) else {
-            return;
-        };
-        let Some(text) = file.text.as_deref() else {
-            return;
-        };
-        let original = EditableText::new(text);
-        let base_hash = file.hash.clone();
-        self.start_draft(key, original, base_hash, cx);
-    }
-
-    /// Opens the editor of the file at `key` on its text `original`, of the version `base_hash`.
-    fn start_draft(&mut self, key: FileKey, original: EditableText, base_hash: Option<String>, cx: &mut Context<Self>) {
-        let wrap = self.files.wrap;
-        let scroll = self.files.scroll.clone();
-        let input = cx.new(|cx| {
-            let mut input = TextInput::editor(&original.value, wrap, cx);
-            input.set_outer_scroll(scroll);
-            input
-        });
-        let changes = cx.observe(&input, |_, _, cx| cx.notify());
-        self.files.drafts.insert(
-            key,
-            Draft {
-                input,
-                _changes: changes,
-                original,
-                base_hash,
-                conflict: false,
-                error: None,
-                saved_at: None,
-                lines: Cell::new(None),
-            },
-        );
-        // As gasho-web's, the editor opens without taking the focus.
-        cx.notify();
-    }
-
-    pub(super) fn save_panel_file(&mut self, cx: &mut Context<Self>) {
-        self.write_panel_file(false, cx);
-    }
-
-    fn write_panel_file(&mut self, overwrite: bool, cx: &mut Context<Self>) {
-        let Some(key) = self.files.key(false).cloned() else {
-            return;
-        };
-        if !self.files_online()
-            || self.files.saving(&key)
-            || !self.files.file.as_ref().is_some_and(|file| file.writable)
-        {
-            return;
-        }
-        let Some(draft) = self.files.drafts.get(&key) else {
-            return;
-        };
-        let input = draft.input.read(cx);
-        if input.is_composing() || (!overwrite && !draft.dirty(cx)) {
-            return;
-        }
-        let value = input.text().to_owned();
-        let content = draft.original.encode(&value);
-        let base_hash = (!overwrite).then(|| draft.base_hash.clone()).flatten();
-        let request_id = self.request_id();
-        let message = ClientToHub::FileWrite {
-            request_id: request_id.clone(),
-            machine: key.machine.clone(),
-            session_id: key.session_id.clone(),
-            path: key.path.clone(),
-            content,
-            base_hash,
-            create: None,
-        };
-        let Screen::Connected(live) = &self.screen else {
-            return;
-        };
-        let sent = live.send(&message);
-        if let Some(draft) = self.files.drafts.get_mut(&key) {
-            draft.error = sent.as_ref().err().map(ToString::to_string);
-        }
-        if sent.is_ok() {
-            self.files.writes.insert(request_id, Write::Save { key, value });
-        }
-        cx.notify();
-    }
-
-    pub(super) fn panel_file_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        match self.files.writes.remove(request_id) {
-            Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
-                if result.ok {
-                    self.open_file(path, cx);
-                    // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
-                    if let Some(key) = self.files.key(false).cloned() {
-                        let base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
-                        self.start_draft(key, EditableText::new(""), base_hash, cx);
-                    }
-                } else if let Some(form) = &mut self.files.create {
-                    form.error = Some(result.error.clone().unwrap_or_else(|| "作れませんでした。".into()));
-                }
-            }
-            Some(Write::Save { key, value }) => {
-                let active = self.files.key(false) == Some(&key);
-                if let Some(draft) = self.files.drafts.get_mut(&key) {
-                    draft.conflict = result.conflict;
-                    draft.error = (!result.ok && !result.conflict)
-                        .then(|| result.error.clone().unwrap_or_else(|| "保存できませんでした。".into()));
-                    draft.saved_at = result.ok.then(now_ms);
-                    if result.ok {
-                        let text = draft.original.encode(&value);
-                        // Written just now, it is known as it was written (gasho-web's `saveFile`).
-                        let written = |file: &mut FileContent| {
-                            file.text = Some(text.clone());
-                            file.image = None;
-                            file.binary = false;
-                            file.too_large = false;
-                            file.writable = true;
-                            if let Some(stamp) = &result.written {
-                                file.hash = Some(stamp.hash.clone());
-                                file.size = stamp.size;
-                                file.mtime = stamp.mtime;
-                            }
-                        };
-                        if result.written.is_some()
-                            && let Some((file, at)) = self.files.reads.get_mut(&key)
-                        {
-                            written(file);
-                            *at = now_ms();
-                        }
-                        if active && let Some(file) = &mut self.files.file {
-                            self.files.shown = Some(Shown::new(&text));
-                            written(file);
-                            if result.written.is_some() {
-                                self.files.at = Some(now_ms());
-                            }
-                        }
-                        draft.original.value = value;
-                        draft.base_hash = result.written.as_ref().map(|stamp| stamp.hash.clone());
-                    }
-                }
-                if active {
-                    if result.ok && result.written.is_none() {
-                        self.reload_panel(cx);
-                    } else if result.ok && is_svg(&key.path) {
-                        self.draw_panel_picture(None, cx);
-                    }
-                } else {
-                    self.files.prune_draft(&key, cx);
-                }
-            }
-            _ => return,
-        }
-        cx.notify();
-    }
-
-    fn discard_panel_draft(&mut self, reload: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.files.key(false).cloned() else {
-            return;
-        };
-        if self.files.saving(&key) {
-            return;
-        }
-        if self.files.draft().is_some_and(|draft| draft.dirty(cx)) {
-            // gasho-web's `window.confirm`, which asks one thing for leaving the editor and another for reading again.
-            let question = if reload {
-                "編集した内容を捨てて、いまのファイルを読み込み直しますか？"
-            } else {
-                "保存していない変更を捨てて、編集をやめますか？"
-            };
-            let answer = window.prompt(
-                PromptLevel::Warning,
-                question,
-                None,
-                &[PromptButton::Ok("OK".into()), PromptButton::Cancel("キャンセル".into())],
-                cx,
+        if let Some(form) = &mut self.files.create {
+            form.error = Some(
+                result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("files-not-created").into()),
             );
-            cx.spawn(async move |this, cx| {
-                if answer.await == Ok(0) {
-                    this.update(cx, |this, cx| this.finish_discard(&key, reload, cx)).ok();
-                }
-            })
-            .detach();
-        } else {
-            self.finish_discard(&key, reload, cx);
         }
-    }
-
-    fn finish_discard(&mut self, key: &FileKey, reload: bool, cx: &mut Context<Self>) {
-        if self.files.key(false) != Some(key) || self.files.saving(key) {
-            return;
-        }
-        self.files.drafts.remove(key);
-        if reload {
-            self.reload_panel(cx);
-        }
-        cx.notify();
-    }
-
-    fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
-        self.files.wrap = !self.files.wrap;
-        // The lines are pieces of other sizes now: what was picked of them is let go.
-        self.files.pick.ends = None;
-        if let Some(draft) = self.files.draft() {
-            let wrap = self.files.wrap;
-            draft.input.update(cx, |input, cx| input.set_editor_wrap(wrap, cx));
-        }
-        self.keep_file_flags();
-        cx.notify();
-    }
-
-    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
-        if self.files.source != source {
-            self.files.source = source;
-            self.files.pick.ends = None;
-            self.files.picks = TextPicks::default();
-            self.keep_file_flags();
-            cx.notify();
-        }
-    }
-
-    /// A press in a file's Markdown starts picking its text, as [`Root::press_text`] does the conversation's.
-    fn press_file_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.let_go_of_text(cx);
-        (self.files.picks).press(event.position, event.modifiers.shift, event.click_count);
-        if self.terminal_focused(window) {
-            window.focus(&self.focus, cx);
-        }
-        cx.notify();
-    }
-
-    /// A press out of it lets go of what was picked of it.
-    fn press_out_of_file_text(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Left {
-            self.let_go_of_file_text(cx);
-        }
-    }
-
-    pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
-        if self.files.picks.clear() {
-            cx.notify();
-        }
+        Some(Written::Said)
     }
 
     /// The pieces of the text shown, which a pick is made of: its lines, or the whole of it when it is shown wrapped
@@ -1192,18 +1049,21 @@ impl Root {
 }
 
 /// The panel's title, what is said under it (the session's machine and folder), and its buttons.
-pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<Heading> {
+pub(super) fn heading(root: &Root, files: &Files, layer: &Slots, cx: &Context<Root>) -> Option<Heading> {
     let session = match &root.screen {
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let subtitle = session.map(|(machine, session)| format!("{} · {}", machine.name, session.cwd).into());
+    let subtitle = session.map(|(machine, session)| i18n::in_a_row([&machine.name, &session.cwd]).into());
     let online = root.files_online();
     let (title, actions) = match &root.panel {
-        SidePanel::Folder { .. } => (TITLE.into(), folder_actions(root, online, layer, cx)),
+        SidePanel::Folder { .. } => (
+            i18n::text("files-title").into(),
+            folder_actions(files, online, layer, cx),
+        ),
         SidePanel::File { path } => (
             base_name(path).to_owned().into(),
-            file_actions(&root.files, online, layer, cx),
+            file_actions(files, online, layer, cx),
         ),
         _ => return None,
     };
@@ -1218,6 +1078,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
 /// The files: beside the conversation, under their heading; `alone` in its place, whose heading is in the top bar.
 pub(super) fn render(
     root: &Root,
+    files: &Files,
     detail: &Detail,
     alone: bool,
     width: f32,
@@ -1228,25 +1089,27 @@ pub(super) fn render(
         Screen::Connected(live) => live.open_session(),
         _ => None,
     };
-    let name = session.map_or("セッション", |(_, session)| basename(&session.cwd));
+    let unnamed = i18n::text("common-session");
+    let name = session.map_or(&*unnamed, |(_, session)| basename(&session.cwd));
     let shown = Shows {
         online: root.files_online(),
         // As gasho-web, the working server known to be offline says so, by its name.
         offline: session
             .filter(|(machine, _)| !machine.connected)
-            .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
+            .map(|(machine, _)| i18n::text_with("common-is-offline", [("name", machine.name.as_str().into())])),
         now: now_ms(),
-        times: shows_times(width, vertical_bar_room(&root.files.scroll)),
+        times: shows_times(width, vertical_bar_room(&files.scroll)),
+        encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
     let contents = match &root.panel {
-        SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
+        SidePanel::Folder { path } => render_folder(files, path, name, &shown, cx),
         SidePanel::File { path } => {
             let stage = (root.sidebar.window_height * 0.7).max(STAGE_MIN_HEIGHT);
-            render_file(&root.files, detail, path, name, &shown, stage, cx)
+            render_file(files, detail, path, name, &shown, stage, cx)
         }
         _ => return div().into_any_element(),
     };
-    let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
+    let heading = (!alone).then(|| heading(root, files, layer, cx)).flatten();
     div()
         .size_full()
         .min_w_0()
@@ -1262,12 +1125,12 @@ pub(super) fn render(
                 .scroll_down()
                 // A sideways wheel moves the text and the image it is over, never the panel up and down, as Web's.
                 .restrict_scroll_to_axis()
-                .track_scroll(&root.files.scroll)
+                .track_scroll(&files.scroll)
                 .px_4()
                 .py_4()
                 .child(contents)
                 .scrollbars()
-                .handle(&root.files.scroll),
+                .handle(&files.scroll),
         )
         .into_any_element()
 }
@@ -1288,7 +1151,7 @@ fn shows_times(panel_width: f32, bar: f32) -> bool {
 fn entry_facts(entry: &DirEntry, now: f64, times: bool) -> Option<String> {
     let size = entry.size.filter(|_| entry.kind == "file" && !entry.outside)?;
     Some(match entry.mtime.filter(|_| times) {
-        Some(at) => format!("{} · {}", format_bytes(size), relative_time(at, now)),
+        Some(at) => i18n::in_a_row([format_bytes(size), relative_time(at, now)]),
         None => format_bytes(size),
     })
 }
@@ -1300,23 +1163,25 @@ struct Shows {
     now: f64,
     /// A file's row says when it was changed.
     times: bool,
+    /// The working server reads a file in the encoding asked for.
+    encodings: bool,
 }
 
-fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
-    let can_create = online && root.files.create.is_none();
+fn folder_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
+    let can_create = online && files.create.is_none();
     vec![
         panel_button("new-panel-file", can_create)
             .text_color(FOREGROUND())
-            .tooltip(tooltip::text("このフォルダーに新しいファイルを作る"))
+            .tooltip(tooltip::text(i18n::text("files-new-tip")))
             .child(icon("file-plus", 14., FOREGROUND()))
-            .child("新しいファイル")
+            .child(i18n::text("files-new"))
             .when(can_create, |b| {
                 b.on_click(cx.listener(|this, _, window, cx| this.start_panel_creation(window, cx)))
             })
-            .when_some(root.files.new_file_focus.as_ref(), |b, focus| b.track_focus(focus))
-            .focus_ring(root.files.new_file_focus.as_ref())
+            .when_some(files.new_file_focus.as_ref(), |b, focus| b.track_focus(focus))
+            .focus_ring(files.new_file_focus.as_ref())
             .into_any_element(),
-        reload_button(online, root.files.loading, layer, cx).into_any_element(),
+        reload_button(online, files.loading, layer, cx).into_any_element(),
     ]
 }
 
@@ -1326,13 +1191,14 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
         .as_ref()
         .is_some_and(|file| file.writable && file.text.is_some());
     if let Some(draft) = files.draft() {
-        let saving = files.key(false).is_some_and(|key| files.saving(key));
-        let dirty = draft.dirty(cx);
-        let can_save = online && writable && dirty && !draft.input.read(cx).is_composing() && !saving;
+        let saving = draft.state.saving();
+        let (dirty, composing) = draft.draw_buttons(cx);
+        let can_save = online && writable && dirty && !composing && !saving;
         return vec![
             panel_button("cancel-panel-edit", !saving)
+                .debug_selector(|| "cancel-panel-edit".into())
                 .text_color(FOREGROUND())
-                .child(if dirty { "やめる" } else { "閉じる" })
+                .child(i18n::text(if dirty { "files-stop-editing" } else { "common-close" }))
                 .when(!saving, |b| {
                     b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(false, window, cx)))
                 })
@@ -1341,6 +1207,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
             // hover:opacity-90")`, whose border still takes `border-hover` under the pointer; one that cannot be
             // pressed stays at half (`disabled:opacity-50`, which Tailwind puts after `hover:`).
             panel_button("save-panel-file", can_save)
+                .debug_selector(|| "save-panel-file".into())
                 .border_color(gpui::transparent_black())
                 .bg(PRIMARY())
                 .font_weight(FontWeight::MEDIUM)
@@ -1349,25 +1216,27 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                     let b = b.border_color(border_hover());
                     if can_save { b.opacity(0.9) } else { b }
                 })
-                .child(if saving { "保存中…" } else { "保存" })
-                .tooltip(tooltip::text("保存する（Ctrl+S・⌘S）"))
+                .child(i18n::text(if saving { "common-saving" } else { "common-save" }))
+                .tooltip(tooltip::text(i18n::text("files-save-tip")))
                 .when(can_save, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.save_panel_file(cx)))
                 })
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
+    let editable = |file: &&FileContent| file.text.is_some() && !trial::file_view_only(files);
+    let edit = files.file.as_ref().filter(editable).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
+            .debug_selector(|| "edit-panel-file".into())
             .text_color(FOREGROUND())
-            .tooltip(tooltip::text(if file.writable {
-                "このファイルを編集する"
+            .tooltip(tooltip::text(i18n::text(if file.writable {
+                "files-edit-tip"
             } else {
-                "このファイルには書き込めません（読み取り専用）"
-            }))
+                "files-edit-read-only"
+            })))
             .child(icon("pencil", 14., FOREGROUND()))
-            .child("編集")
+            .child(i18n::text("files-edit"))
             .when(can_edit, |b| {
                 b.on_click(cx.listener(|this, _, _, cx| this.edit_panel_file(cx)))
             })
@@ -1383,7 +1252,7 @@ fn reload_button(online: bool, loading: bool, layer: &Slots, cx: &Context<Root>)
     let enabled = online && !loading;
     panel_button("reload-files-panel", enabled)
         .debug_selector(|| "reload-files-panel".into())
-        .tooltip(tooltip::text("再読み込み"))
+        .tooltip(tooltip::text(i18n::text("common-reload")))
         .child(if loading {
             anim::spinner("reload-files-panel-spin", "refresh-cw", 14., anim::dimmed(FOREGROUND()))
                 .over(layer)
@@ -1492,51 +1361,53 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         // As gasho-web's, 作る waits for a name.
         let named = !form.input.read(cx).text().trim().is_empty();
         let can_create = shows.online && !busy && named;
-        body = body.child(
-            div()
-                .mb_3()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .p_3()
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(message("新しいファイルの名前（このフォルダーに作ります）", MUTED_FG()))
-                        .child(form.input.clone()),
-                )
-                .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        // `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, as gasho-web's dialogs.
-                        .child(
-                            super::dialogs::secondary("cancel-file-create", "キャンセル", !busy).when(!busy, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| {
-                                    this.cancel_panel_creation(cx);
-                                }))
-                            }),
-                        )
-                        .child(
-                            super::dialogs::primary(
-                                "submit-file-create",
-                                if busy { "作っています…" } else { "作る" },
-                                can_create,
+        body =
+            body.child(
+                div()
+                    .mb_3()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p_3()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(message(i18n::text("files-new-name"), MUTED_FG()))
+                            .child(form.input.clone()),
+                    )
+                    .when_some(form.error.clone(), |b, error| b.child(notice(error, RED_400)))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            // `BUTTON_SECONDARY` and `BUTTON_PRIMARY`, as gasho-web's dialogs.
+                            .child(
+                                super::dialogs::secondary("cancel-file-create", i18n::text("common-cancel"), !busy)
+                                    .when(!busy, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_panel_creation(cx);
+                                        }))
+                                    }),
                             )
-                            .debug_selector(|| "submit-file-create".into())
-                            .when(can_create, |b| {
-                                b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
-                            }),
-                        ),
-                ),
-        );
+                            .child(
+                                super::dialogs::primary(
+                                    "submit-file-create",
+                                    i18n::text(if busy { "files-creating" } else { "files-create" }),
+                                    can_create,
+                                )
+                                .debug_selector(|| "submit-file-create".into())
+                                .when(can_create, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.create_panel_file(cx)))
+                                }),
+                            ),
+                    ),
+            );
     }
 
     let mut list = div()
@@ -1546,7 +1417,7 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
         .children(read_notice(files, shows, files.dir.is_none()));
     if let Some(dir) = &files.dir {
         if dir.entries.is_empty() {
-            list = list.child(notice("このフォルダーは空です。", MUTED_FG()));
+            list = list.child(notice(i18n::text("files-empty-folder"), MUTED_FG()));
         } else {
             let path = path.to_owned();
             let (now, times) = (shows.now, shows.times);
@@ -1562,30 +1433,37 @@ fn render_folder(files: &Files, path: &str, root: &str, shows: &Shows, cx: &Cont
                         lazy_rows(
                             dir.entries.len(),
                             cx.processor(move |root: &mut Root, rows: Range<usize>, _, cx| {
-                                let Some(dir) = &root.files.dir else {
+                                let files = &root.dock.read(cx).files;
+                                let Some(dir) = &files.dir else {
                                     return Vec::new();
                                 };
                                 let first = rows.start;
                                 dir.entries[rows]
                                     .iter()
                                     .enumerate()
-                                    .map(|(i, entry)| folder_row(&root.files, &path, entry, first + i, now, times, cx))
+                                    .map(|(i, entry)| folder_row(files, &path, entry, first + i, now, times, cx))
                                     .collect()
                             }),
                         )
-                        .focused_from(move |window, cx| view.read(cx).files.focused_entry(&listed, window)),
+                        .focused_from(move |window, cx| {
+                            let dock = &view.read(cx).dock;
+                            dock.read(cx).files.focused_entry(&listed, window)
+                        }),
                     ),
             );
         }
         if dir.truncated {
             list = list.child(message(
-                format!("名前の順に、最初の {} 件を表示しています。", dir.entries.len()),
+                i18n::text_with("files-truncated", [("count", i18n::plain(dir.entries.len()))]),
                 MUTED_FG(),
             ));
         }
     }
     if let Some(at) = files.at.filter(|_| files.dir.is_some()) {
-        list = list.child(message(format!("{} に読み込み", clock(at)), MUTED_FG()));
+        list = list.child(message(
+            i18n::text_with("files-read-at", [("time", clock(at).into())]),
+            MUTED_FG(),
+        ));
     }
     body.child(list).into_any_element()
 }
@@ -1619,16 +1497,16 @@ fn folder_row(
             path: next_path.clone(),
             ..origin.clone()
         };
-        files.drafts.get(&key).is_some_and(|draft| draft.dirty(cx))
+        files.drafts.get(&key).is_some_and(|draft| draft.state.unsaved())
     });
     // What cannot be opened says why.
     let why = if entry.outside {
-        Some("フォルダーの外")
+        Some("files-outside")
     } else if !(folder || file) {
         Some(if entry.link {
-            "リンク切れ"
+            "files-broken-link"
         } else {
-            "開けません"
+            "files-cannot-open"
         })
     } else {
         None
@@ -1669,10 +1547,18 @@ fn folder_row(
                         .child(entry.name.clone()),
                 )
                 .when(dirty, |b| {
-                    b.child(message("未保存", AMBER_400).flex_none().whitespace_nowrap())
+                    b.child(
+                        message(i18n::text("files-unsaved"), AMBER_400)
+                            .debug_selector({
+                                let id = format!("file-unsaved/{next_path}");
+                                move || id
+                            })
+                            .flex_none()
+                            .whitespace_nowrap(),
+                    )
                 })
                 .when_some(why, |b, why| {
-                    b.child(message(why, MUTED_FG()).flex_none().whitespace_nowrap())
+                    b.child(message(i18n::text(why), MUTED_FG()).flex_none().whitespace_nowrap())
                 })
                 .when_some(metadata, |b, metadata| {
                     b.child(
@@ -1688,7 +1574,7 @@ fn folder_row(
                 }),
         )
         .when(entry.outside, |b| {
-            b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
+            b.tooltip(tooltip::text(i18n::text("files-outside-tip")))
         })
         .hover_now(move |b| if open { b.bg(HIGHLIGHT()) } else { b })
         .when(open, |b| {
@@ -1733,7 +1619,7 @@ fn render_file(
 ) -> AnyElement {
     let file = files.file.as_ref();
     let draft = files.draft();
-    let dirty = draft.is_some_and(|draft| draft.dirty(cx));
+    let dirty = draft.is_some_and(|draft| draft.state.unsaved());
     let mut body =
         div()
             .flex()
@@ -1742,7 +1628,7 @@ fn render_file(
 
     if let Some(file) = file {
         let shown = files.shown.as_ref();
-        let crlf = draft.map_or_else(|| shown.is_some_and(|shown| shown.crlf), |draft| draft.original.crlf);
+        let crlf = draft.map_or_else(|| shown.is_some_and(|shown| shown.crlf), |draft| draft.state.crlf());
         let lines = draft.map_or_else(
             || shown.map(|shown| shown.line_count),
             |draft| Some(draft.line_count(cx)),
@@ -1765,31 +1651,50 @@ fn render_file(
                             file.mtime,
                             local_time::offset_seconds((file.mtime / 1000.) as i64),
                         )))
-                        .child(format!("更新 {}", relative_time(file.mtime, shows.now))),
+                        .child(i18n::text_with(
+                            "files-changed",
+                            [("time", relative_time(file.mtime, shows.now).into())],
+                        )),
                 )
                 .when_some(lines, |b, lines| {
-                    b.child(div().tabular_nums().child(format!("{lines} 行")))
+                    b.child(
+                        div()
+                            .tabular_nums()
+                            .child(i18n::text_with("files-lines", [("count", i18n::plain(lines))])),
+                    )
                 })
                 .when(crlf, |b| {
                     b.child(
                         div()
                             .id("panel-file-crlf")
-                            .tooltip(tooltip::text(
-                                "改行が CRLF のファイルです。保存するときも CRLF にします。",
-                            ))
+                            .debug_selector(|| "panel-file-crlf".into())
+                            .tooltip(tooltip::text(i18n::text(if trial::file_view_only(files) {
+                                "files-crlf-view-only"
+                            } else {
+                                "files-crlf"
+                            })))
                             .child("CRLF"),
                     )
                 })
-                .when(!file.writable, |b| {
-                    b.child(div().text_color(rgb(AMBER_400)).child("読み取り専用"))
+                .children(trial::file_encoding_in_line(files, shows.encodings, shows.online, cx))
+                .when(!file.writable && !trial::file_view_only(files), |b| {
+                    b.child(div().text_color(rgb(AMBER_400)).child(i18n::text("files-read-only")))
                 })
                 .when(dirty, |b| {
-                    b.child(div().text_color(rgb(AMBER_400)).child("未保存の変更があります"))
+                    b.child(
+                        div()
+                            .debug_selector(|| "file-unsaved".into())
+                            .text_color(rgb(AMBER_400))
+                            .child(i18n::text("files-unsaved-changes")),
+                    )
                 })
                 .when(lines.is_some(), |b| {
+                    // Over the text itself, it is drawn with that (`file_view`).
                     let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
-                    b.child(view_options(files, has_views(path) && draft.is_none(), cx))
-                        .children(trial::panel_file_button(detail, path, &stop, cx))
+                    let viewer = draft.and_then(|_| trial::panel_file_button(detail, path, &stop, cx));
+                    let drawn = has_views(path) || files.view.is_drawn();
+                    b.child(view_options(files, drawn && draft.is_none(), cx))
+                        .children(viewer)
                 }),
         );
     }
@@ -1801,23 +1706,30 @@ fn render_file(
             .gap_3()
             .children(read_notice(files, shows, file.is_none() && draft.is_none()));
     if let Some(draft) = draft {
-        let stale = file
-            .and_then(|file| file.hash.as_ref())
-            .zip(draft.base_hash.as_ref())
-            .is_some_and(|(current, base)| current != base);
-        if draft.conflict || stale {
-            let saving = files.key(false).is_some_and(|key| files.saving(key));
-            let overwrite = shows.online && !saving && file.is_some_and(|file| file.writable);
-            rest = rest.child(conflict_notice(draft.conflict, overwrite, !saving, cx));
+        let state = draft.state;
+        if let Some(conflict) = state.conflict(file) {
+            let overwrite = shows.online && !state.saving() && file.is_some_and(|file| file.writable);
+            rest = rest.child(conflict_notice(conflict, overwrite, !state.saving(), cx));
         }
         rest = rest
-            .when_some(draft.error.clone(), |b, error| b.child(notice(error, RED_400)))
-            .when_some(draft.saved_at.filter(|_| !dirty && draft.error.is_none()), |b, at| {
-                b.child(message(format!("保存しました（{}）", clock(at)), EMERALD_400))
+            .when_some(state.error(), |b, error| b.child(notice(error.to_owned(), RED_400)))
+            .when_some(state.saved_at(), |b, at| {
+                b.child(message(
+                    i18n::text_with("files-saved", [("time", clock(at).into())]),
+                    EMERALD_400,
+                ))
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.children(files.view.only_text()).child(file_view(
+            files,
+            path,
+            file,
+            detail,
+            shows.encodings,
+            stage,
+            cx,
+        ));
     }
     body.child(rest).into_any_element()
 }
@@ -1833,7 +1745,7 @@ fn read_notice(files: &Files, shows: &Shows, empty: bool) -> Vec<AnyElement> {
         messages.push(notice(error.clone(), RED_400).into_any_element());
     }
     if files.loading && empty {
-        messages.push(notice("読み込み中…", MUTED_FG()).into_any_element());
+        messages.push(notice(i18n::text("common-loading"), MUTED_FG()).into_any_element());
     }
     messages
 }
@@ -1891,8 +1803,8 @@ fn view_options_of(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .children(
-                        [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(source, label, name)| {
+                    .children([(false, "files-view", "eye"), (true, "files-source", "code")].map(
+                        |(source, label, name)| {
                             let on = files.source == source;
                             let group = SharedString::from(format!("file-source-{source}"));
                             let way = div()
@@ -1913,7 +1825,7 @@ fn view_options_of(
                                     icon(name, 14., if on { lit } else { muted })
                                         .group_hover_now(group, move |icon| icon.text_color(lit)),
                                 )
-                                .child(label);
+                                .child(i18n::text(label));
                             let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
                             match viewer {
                                 Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
@@ -1926,19 +1838,19 @@ fn view_options_of(
                                     .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
                                     .into_any_element(),
                             }
-                        }),
-                    ),
+                        },
+                    )),
             )
         })
         .child({
             let ink = if wrap { lit } else { muted };
             let button = panel_button("file-wrap", true)
                 .debug_selector(|| "file-wrap".into())
-                .tooltip(tooltip::said("長い行を折り返す".into(), on_viewer))
+                .tooltip(tooltip::said(i18n::text("files-wrap-tip").into(), on_viewer))
                 .text_color(ink)
                 .when(wrap, |b| b.border_color(border_hover()).bg(ground))
                 .child(icon("wrap-text", 14., ink))
-                .child("折り返す");
+                .child(i18n::text("files-wrap"));
             match viewer {
                 Some(stops) => (stops.stop("wrap", cx))
                     .button(button, Some(act(cx, |root, _, cx| root.toggle_file_wrap(cx))))
@@ -1951,13 +1863,12 @@ fn view_options_of(
         })
 }
 
-/// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
-fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let said = if refused {
-        "保存しませんでした。このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
-    } else {
-        "このファイルは、編集を始めたあとで変更されています（Claude が書き換えたのかもしれません）。上書きして保存すると、その変更は消えます。"
-    };
+/// The file changed since editing started (gasho-web's `ConflictNotice`).
+fn conflict_notice(conflict: Conflict, overwrite: bool, reload: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    let said = i18n::text(match conflict {
+        Conflict::Refused => "files-conflict-refused",
+        Conflict::Changed => "files-conflict",
+    });
     div()
         .flex()
         .flex_col()
@@ -1978,14 +1889,16 @@ fn conflict_notice(refused: bool, overwrite: bool, reload: bool, cx: &Context<Ro
                 .gap_2()
                 .child(
                     panel_button("overwrite-panel-file", overwrite)
-                        .child("上書きして保存")
+                        .debug_selector(|| "overwrite-panel-file".into())
+                        .child(i18n::text("files-overwrite"))
                         .when(overwrite, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(true, cx)))
+                            b.on_click(cx.listener(|this, _, _, cx| this.write_panel_file(SaveMode::Overwrite, cx)))
                         }),
                 )
                 .child(
                     panel_button("reload-conflicting-file", reload)
-                        .child("編集を捨てて読み込み直す")
+                        .debug_selector(|| "reload-conflicting-file".into())
+                        .child(i18n::text("files-discard-and-reload"))
                         .when(reload, |b| {
                             b.on_click(cx.listener(|this, _, window, cx| this.discard_panel_draft(true, window, cx)))
                         }),
@@ -2008,21 +1921,17 @@ fn picture_box() -> gpui::Div {
 }
 
 /// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
-/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%.
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%, the first at its top left. In
+/// one quad, as the panel is drawn again for each frame of an image that moves.
 fn checkerboard() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, (), window, _| {
             const CELL: f32 = 8.;
-            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
-            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
-            for row in 0..rows {
-                for column in (row % 2..columns).step_by(2) {
-                    let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
-                    let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
-                }
-            }
+            let squares = gpui::checkerboard(overlay(0x0d), CELL * window.scale_factor());
+            // gpui leaves the first square out: it is one to the left, which the box cuts.
+            let from = gpui::point(bounds.left() - px(CELL), bounds.top());
+            window.paint_quad(gpui::fill(Bounds::from_corners(from, bounds.bottom_right()), squares));
         },
     )
     .absolute()
@@ -2058,17 +1967,18 @@ fn file_view(
     path: &str,
     file: &FileContent,
     detail: &Detail,
+    encodings: bool,
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
     if is_previewed_image(path) {
         let notice = if file.too_large {
-            Some(format!(
-                "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
-                format_bytes(file.size)
+            Some(i18n::text_with(
+                "files-image-too-large",
+                [("size", format_bytes(file.size).into())],
             ))
         } else if files.image.is_none() {
-            Some("画像として読めなかったので、表示しません。".into())
+            Some(i18n::text("files-image-not-read").into())
         } else {
             None
         };
@@ -2076,10 +1986,7 @@ fn file_view(
     }
     if file.too_large {
         return not_shown(
-            format!(
-                "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
-                format_bytes(file.size)
-            ),
+            i18n::text_with("files-too-large", [("size", format_bytes(file.size).into())]),
             files,
             detail,
             path,
@@ -2088,7 +1995,7 @@ fn file_view(
     }
     if let Some(image) = files.picture(path) {
         return match image {
-            PreviewImage::Loading => notice("画像を読み込み中…", MUTED_FG()).into_any_element(),
+            PreviewImage::Loading => notice(i18n::text("files-image-loading"), MUTED_FG()).into_any_element(),
             PreviewImage::Failed(error) => notice(error.clone(), RED_400).into_any_element(),
             PreviewImage::Ready(image) => picture_box()
                 .child(
@@ -2100,17 +2007,23 @@ fn file_view(
                 .into_any_element(),
         };
     }
+    if let Some(why) = trial::file_unshown(files, encodings) {
+        // A zip or a PDF is no text in any encoding, and is what the Viewer opens.
+        return div()
+            .debug_selector(|| "file-unshown".into())
+            .child(not_shown(why, files, detail, path, cx))
+            .into_any_element();
+    }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
-        return not_shown(
-            "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
-            files,
-            detail,
-            path,
-            cx,
-        );
+        return not_shown(i18n::text("files-not-text"), files, detail, path, cx);
     };
     if shown.text.is_empty() {
-        return notice("空のファイルです。", MUTED_FG()).into_any_element();
+        return notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element();
+    }
+    if !files.source
+        && let Some(view) = files.view.render(stage)
+    {
+        return view;
     }
     if is_markdown(path) && !files.source {
         files.picks.forget_drawn();
@@ -2122,7 +2035,7 @@ fn file_view(
             .border_1()
             .border_color(border())
             .child(if shown.text.trim().is_empty() {
-                notice("空のファイルです。", MUTED_FG()).into_any_element()
+                notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element()
             } else {
                 markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
             })
@@ -2131,7 +2044,7 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    let text = text_view(files, shown, cx);
+    let text = reading::left_to_right(text_view(files, path, shown, cx));
     let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
     match trial::panel_file_button(detail, path, &stop, cx) {
         Some(button) => div()
@@ -2158,7 +2071,7 @@ pub(super) fn gutter_width(lines: usize) -> f32 {
 
 /// The text with its line numbers, which stay in place while long lines scroll sideways (gasho-web's `TextView`); its
 /// text is picked out with the mouse and copied, and its numbers are not copied with it.
-fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
+fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
     let lines = shown.lines();
@@ -2183,21 +2096,32 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                if let Some(focus) = &this.files.text_focus {
-                    window.focus(focus, cx);
+                if let Some(focus) = this.dock.read(cx).files.text_focus.clone() {
+                    window.focus(&focus, cx);
                 }
-                (this.files.pick).press(event.position, event.modifiers.shift, event.click_count);
-                cx.notify();
+                this.dock.update(cx, |dock, cx| {
+                    (dock.files.pick).press(event.position, event.modifiers.shift, event.click_count);
+                    cx.notify();
+                });
             }),
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    let follow = follow_pick(|root| Some((&mut root.files.pick, &root.files.scroll)), cx);
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            this.dock.update(cx, |dock, cx| dock.panel_text_key(event, cx))
+        }));
+    files.colors.draw(path, &shown.text, cx);
+    let follow = follow_pick(
+        |root, cx, with| {
+            root.dock
+                .update(cx, |dock, _| with(&mut dock.files.pick, &dock.files.scroll))
+        },
+        cx,
+    );
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
-                .child(files.pick.piece(0, shown.text.clone()))
+                .child(files.colors.lines_from(0, files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }
@@ -2207,7 +2131,9 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
                 sideways("panel-file-lines").child(
                     lazy_rows(
                         lines.lines.len(),
-                        cx.processor(|root: &mut Root, rows: Range<usize>, _, _| text_rows(root, rows, false)),
+                        cx.processor(|root: &mut Root, rows: Range<usize>, _, cx| {
+                            text_rows(&root.dock.read(cx).files, rows, false)
+                        }),
                     )
                     .width_from(move |window, _| widest.widest(window)),
                 ),
@@ -2222,11 +2148,13 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             .flex()
             .flex_col()
             .children(lines.lines.iter().enumerate().map(|(i, line)| {
-                div()
-                    .flex()
-                    .min_h(px(LINE_HEIGHT))
-                    .child(line_number(i, gutter))
-                    .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
+                div().flex().min_h(px(LINE_HEIGHT)).child(line_number(i, gutter)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_4()
+                        .child(files.colors.lines_from(i, files.pick.piece(i, line.clone()))),
+                )
             }))
             .child(follow)
             .into_any_element();
@@ -2247,7 +2175,9 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             sideways("panel-file-lines").flex_1().child(
                 lazy_rows(
                     lines.lines.len(),
-                    cx.processor(|root: &mut Root, rows: Range<usize>, _, _| text_rows(root, rows, true)),
+                    cx.processor(|root: &mut Root, rows: Range<usize>, _, cx| {
+                        text_rows(&root.dock.read(cx).files, rows, true)
+                    }),
                 )
                 .width_from(move |window, _| widest.widest(window)),
             ),
@@ -2256,11 +2186,15 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
+/// What is done with the pick of a text, and with what scrolls it.
+pub(super) type WithPick<'a> = &'a mut dyn FnMut(&mut Pick, &ScrollHandle) -> bool;
+
 /// Moves the end of a text's pick as the pointer drags it anywhere in the window, until the button is let go, and
 /// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
-/// `picked`: the pick, and what scrolls the text, while it is shown.
+/// `with_pick` does what it is given to the pick, and to what scrolls the text, while it is shown: what that says, or else
+/// false.
 pub(super) fn follow_pick(
-    picked: fn(&mut Root) -> Option<(&mut Pick, &ScrollHandle)>,
+    with_pick: fn(&mut Root, &mut Context<Root>, WithPick<'_>) -> bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let root = cx.weak_entity();
@@ -2268,7 +2202,7 @@ pub(super) fn follow_pick(
     canvas(
         move |_, window, cx| {
             let follow =
-                |root: &mut Root, _: &mut Context<Root>| picked(root).is_some_and(|(pick, scroll)| pick.follow(scroll));
+                |root: &mut Root, cx: &mut Context<Root>| with_pick(root, cx, &mut |pick, scroll| pick.follow(scroll));
             // The text is gone with the window: nothing to follow.
             if root.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
@@ -2280,14 +2214,13 @@ pub(super) fn follow_pick(
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let moved = moving.update(cx, |root, _| {
-                    let Some((pick, scroll)) = picked(root) else {
-                        return false;
-                    };
-                    if event.pressed_button != Some(MouseButton::Left) {
-                        pick.release();
-                    }
-                    pick.drag(event.position) || pick.to_scroll(scroll).is_some()
+                let moved = moving.update(cx, |root, cx| {
+                    with_pick(root, cx, &mut |pick, scroll| {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            pick.release();
+                        }
+                        pick.drag(event.position) || pick.to_scroll(scroll).is_some()
+                    })
                 });
                 if moved.unwrap_or(false) {
                     cx.notify(view);
@@ -2295,10 +2228,11 @@ pub(super) fn follow_pick(
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let release = |root: &mut Root, _: &mut Context<Root>| {
-                        if let Some((pick, _)) = picked(root) {
+                    let release = |root: &mut Root, cx: &mut Context<Root>| {
+                        with_pick(root, cx, &mut |pick, _| {
                             pick.release();
-                        }
+                            true
+                        })
                     };
                     letting_go.update(cx, release).ok();
                 }
@@ -2316,12 +2250,12 @@ pub(super) fn sideways(id: &'static str) -> gpui::Stateful<gpui::Div> {
 }
 
 /// The lines `rows` of the text shown, beside their numbers (`numbered`) or in the box's padding.
-fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElement> {
-    let Some(shown) = &root.files.shown else {
+fn text_rows(files: &Files, rows: Range<usize>, numbered: bool) -> Vec<AnyElement> {
+    let Some(shown) = &files.shown else {
         return Vec::new();
     };
     let lines = shown.lines();
-    let pick = &root.files.pick;
+    let pick = &files.pick;
     rows.filter_map(|i| {
         let line = lines.lines.get(i)?.clone();
         Some(
@@ -2329,7 +2263,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
                 .min_h(px(LINE_HEIGHT))
                 .when(numbered, |b| b.pr_4())
                 .when(!numbered, |b| b.px_3())
-                .child(pick.piece(i, line))
+                .child(files.colors.lines_from(i, pick.piece(i, line)))
                 .into_any_element(),
         )
     })
@@ -2348,6 +2282,8 @@ pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
         .child((i + 1).to_string())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod draft_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -2377,7 +2313,7 @@ mod svg_tests {
     /// The picture of the file at `path` once it is drawn: `None` when the panel shows no picture of it.
     async fn drawn(root: &Entity<Root>, path: &'static str, cx: &mut gpui::AsyncApp) -> Option<bool> {
         loop {
-            let picture = root.read_with(cx, |root, _| match root.files.picture(path) {
+            let picture = root.read_with(cx, |root, cx| match root.dock.read(cx).files.picture(path) {
                 Some(PreviewImage::Loading) => None,
                 Some(PreviewImage::Ready(_)) => Some(Some(true)),
                 Some(PreviewImage::Failed(_)) => Some(Some(false)),
@@ -2404,18 +2340,22 @@ mod svg_tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 // gasho-daemon sends an SVG as text, and it may start with a BOM.
-                root.panel_file_received(read("logo.svg", json!({"text": format!("\u{feff}{SVG}")})), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read("logo.svg", json!({"text": format!("\u{feff}{SVG}")})), cx)
+                });
             });
             cx.spawn(async move |cx| {
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 shows the picture");
-                root.update(cx, |root, _| root.files.source = true);
+                set_source(&root, true, cx);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, None, "テキスト shows the text");
-                root.update(cx, |root, _| root.files.source = false);
+                set_source(&root, false, cx);
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true), "表示 again");
                 // As a save leaves the text written in the file read.
                 root.update(cx, |root, cx| {
-                    root.files.file.as_mut().unwrap().text = Some("<svg".into());
-                    root.draw_panel_picture(None, cx);
+                    root.dock.update(cx, |dock, cx| {
+                        dock.files.file.as_mut().unwrap().text = Some("<svg".into());
+                        dock.draw_panel_picture(None, cx);
+                    });
                 });
                 assert_eq!(
                     drawn(&root, "logo.svg", cx).await,
@@ -2424,12 +2364,16 @@ mod svg_tests {
                 );
 
                 root.update(cx, |root, cx| {
-                    root.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx);
+                    root.dock.update(cx, |dock, cx| {
+                        dock.panel_file_received(read("notes.md", json!({"text": "# 見出し"})), cx)
+                    });
                 });
                 assert_eq!(drawn(&root, "notes.md", cx).await, None, "Markdown has no picture");
 
                 root.update(cx, |root, cx| {
-                    root.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx);
+                    root.dock.update(cx, |dock, cx| {
+                        dock.panel_file_received(read("empty.svg", json!({"text": "\n"})), cx)
+                    });
                 });
                 assert_eq!(
                     drawn(&root, "empty.svg", cx).await,
@@ -2438,11 +2382,13 @@ mod svg_tests {
                 );
 
                 root.update(cx, |root, cx| {
-                    root.files.source = true;
-                    root.panel_file_received(
-                        read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
-                        cx,
-                    );
+                    root.dock.update(cx, |dock, cx| {
+                        dock.files.source = true;
+                        dock.panel_file_received(
+                            read("dot.png", json!({"image": {"mime": "image/png", "data": PNG}})),
+                            cx,
+                        );
+                    });
                 });
                 assert_eq!(
                     drawn(&root, "dot.png", cx).await,
@@ -2468,9 +2414,15 @@ mod svg_tests {
         .unwrap();
     }
 
+    fn set_source(root: &Entity<Root>, source: bool, cx: &mut gpui::AsyncApp) {
+        root.update(cx, |root, cx| {
+            root.dock.update(cx, |dock, _| dock.files.source = source)
+        });
+    }
+
     /// The width of the picture of `path` over its height, once drawn.
-    fn shape(root: &Root, path: &str) -> f32 {
-        match root.files.picture(path) {
+    fn shape(root: &Root, path: &str, cx: &App) -> f32 {
+        match root.dock.read(cx).files.picture(path) {
             Some(PreviewImage::Ready(image)) => {
                 let size = image.size(0);
                 size.width.0 as f32 / size.height.0 as f32
@@ -2496,11 +2448,13 @@ mod svg_tests {
                 online(root);
                 connect_for_test(root, &url, cx);
                 root.open_file("logo.svg".into(), cx);
-                root.panel_file_received(read("logo.svg", json!({"text": SVG, "hash": "h1"})), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read("logo.svg", json!({"text": SVG, "hash": "h1"})), cx)
+                });
             });
             cx.spawn(async move |cx| {
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true));
-                assert_eq!(root.read_with(cx, |root, _| shape(root, "logo.svg")), 1.);
+                assert_eq!(root.read_with(cx, |root, cx| shape(root, "logo.svg", cx)), 1.);
                 let save = |root: &Entity<Root>, cx: &mut gpui::AsyncApp| {
                     root.update(cx, |root, cx| root.save_panel_file(cx));
                     let wire = next();
@@ -2509,8 +2463,15 @@ mod svg_tests {
                 };
                 root.update(cx, |root, cx| {
                     root.edit_panel_file(cx);
-                    let draft = root.files.draft().expect("the editor is open");
-                    draft.input.update(cx, |input, cx| input.set_text(WIDE, cx));
+                    let input = root
+                        .dock
+                        .read(cx)
+                        .files
+                        .draft()
+                        .expect("the editor is open")
+                        .input
+                        .clone();
+                    input.update(cx, |input, cx| input.set_text(WIDE, cx));
                 });
 
                 // Refused: the picture stays as it was drawn.
@@ -2519,8 +2480,11 @@ mod svg_tests {
                     let result: CommandResult =
                         serde_json::from_value(json!({"ok": false, "error": "書けません"})).unwrap();
                     root.panel_file_result(&refused, &result, cx);
-                    assert!(matches!(root.files.picture("logo.svg"), Some(PreviewImage::Ready(_))));
-                    assert_eq!(shape(root, "logo.svg"), 1.);
+                    assert!(matches!(
+                        root.dock.read(cx).files.picture("logo.svg"),
+                        Some(PreviewImage::Ready(_))
+                    ));
+                    assert_eq!(shape(root, "logo.svg", cx), 1.);
                 });
 
                 // Written: drawn again from the text saved.
@@ -2531,10 +2495,13 @@ mod svg_tests {
                     }))
                     .unwrap();
                     root.panel_file_result(&written, &result, cx);
-                    assert!(matches!(root.files.picture("logo.svg"), Some(PreviewImage::Loading)));
+                    assert!(matches!(
+                        root.dock.read(cx).files.picture("logo.svg"),
+                        Some(PreviewImage::Loading)
+                    ));
                 });
                 assert_eq!(drawn(&root, "logo.svg", cx).await, Some(true));
-                assert_eq!(root.read_with(cx, |root, _| shape(root, "logo.svg")), 8. / 6.);
+                assert_eq!(root.read_with(cx, |root, cx| shape(root, "logo.svg", cx)), 8. / 6.);
 
                 root.update(cx, |root, _| {
                     if let Screen::Connected(live) = &mut root.screen
@@ -2546,6 +2513,63 @@ mod svg_tests {
                 cx.update(|cx| cx.quit());
             })
             .detach();
+        });
+    }
+
+    // Condition 7 of 4rtofl/Gasho.GPUI#730: a JSON is edited as its text, and drawn again as it is saved.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_json_saved_is_drawn_again_from_the_text_written() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["file.write"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                online(root);
+                connect_for_test(root, &url, cx);
+                root.open_file("a.json".into(), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read("a.json", json!({"text": "[1]", "hash": "h1"})), cx)
+                });
+                assert!(root.dock.read(cx).files.view.is_drawn());
+                assert!(trial::file_field(root, cx).is_some(), "its search may have the keys");
+
+                root.edit_panel_file(cx);
+                assert!(
+                    trial::file_field(root, cx).is_none(),
+                    "it is not seen while the text is edited"
+                );
+                for (text, drawn) in [("[1, 2", false), ("[1, 2]", true)] {
+                    let input = root
+                        .dock
+                        .read(cx)
+                        .files
+                        .draft()
+                        .expect("the editor is open")
+                        .input
+                        .clone();
+                    input.update(cx, |input, cx| input.set_text(text, cx));
+                    root.save_panel_file(cx);
+                    let wire = next();
+                    assert_eq!((&wire["path"], &wire["content"]), (&json!("a.json"), &json!(text)));
+                    let result: CommandResult = serde_json::from_value(json!({
+                        "ok": true, "written": {"hash": text, "size": text.len(), "mtime": 1}
+                    }))
+                    .unwrap();
+                    root.panel_file_result(wire["requestId"].as_str().unwrap(), &result, cx);
+                    let view = &root.dock.read(cx).files.view;
+                    assert_eq!(view.is_drawn(), drawn, "{text}");
+                    assert_eq!(view.only_text().is_some(), !drawn, "{text}");
+                }
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 
@@ -2567,7 +2591,9 @@ mod svg_tests {
             let text = if path.ends_with(".svg") { SVG } else { "# 見出し" };
             root.update(cx, |root, cx| {
                 root.open_file(path.into(), cx);
-                root.panel_file_received(read(path, json!({"text": text, "hash": "h1"})), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read(path, json!({"text": text, "hash": "h1"})), cx)
+                });
             });
             cx.run_until_parked();
             for view in ["file-source-0", "file-source-1"] {
@@ -2576,7 +2602,7 @@ mod svg_tests {
 
             root.update(cx, |root, cx| root.edit_panel_file(cx));
             cx.run_until_parked();
-            assert!(root.read_with(cx, |root, _| root.files.draft().is_some()));
+            assert!(root.read_with(cx, |root, cx| root.dock.read(cx).files.draft().is_some()));
             for view in ["file-source-0", "file-source-1"] {
                 assert!(cx.debug_bounds(view).is_none(), "{view} of {path} while edited");
             }
@@ -2619,19 +2645,30 @@ fn image_preview(
             .py(px(24.))
             .child(notice(text, MUTED_FG()).text_center())
     };
+    let controls = match (&files.image, &said) {
+        (Some(PreviewImage::Ready(image)), None) => {
+            let stop = |id: &'static str| files.stops.stop_in(id, &files.scroll, cx);
+            let (color, ring) = (rgb(FOREGROUND()), alpha(RING(), 0x80));
+            trial::frame_controls(&files.playback, image, color, ring, false, stop, cx)
+        }
+        _ => None,
+    };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
-        (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, "画像を読み込み中…".into()),
+        (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, i18n::text("files-image-loading").into()),
         (Some(PreviewImage::Failed(error)), _) => saying(stage, error.clone().into()),
         (Some(PreviewImage::Ready(image)), _) => {
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
             stage
+                .debug_selector(|| "panel-picture".into())
                 .child(
                     canvas(
                         move |bounds, _, cx| {
                             cx.defer(move |cx| {
-                                let _ = root.update(cx, |this, cx| this.measure_panel_image(bounds, cx));
+                                let _ = root.update(cx, |this, cx| {
+                                    this.dock.update(cx, |dock, cx| dock.measure_panel_image(bounds, cx))
+                                });
                             });
                         },
                         |_, _, _, _| {},
@@ -2651,7 +2688,9 @@ fn image_preview(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
+                    .child(trial::played(
+                        &files.playback,
+                        image,
                         img(image.clone())
                             .absolute()
                             .left(px(view.x))
@@ -2659,23 +2698,27 @@ fn image_preview(
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 // The wheel zooms the image, and does not scroll the panel.
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                    this.zoom_panel_image(event, cx);
+                    this.dock.update(cx, |dock, cx| dock.zoom_panel_image(event, cx));
                     cx.stop_propagation();
                 }))
                 // A trackpad's pinch zooms it too, as gasho-web's `gesturechange`.
                 .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                    this.move_panel_image(1. + event.delta, event.position, Point::default(), cx);
+                    this.dock.update(cx, |dock, cx| {
+                        dock.move_panel_image(1. + event.delta, event.position, Point::default(), cx)
+                    });
                     cx.stop_propagation();
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.files.image_drag = Some(event.position);
-                        cx.notify();
+                        this.dock.update(cx, |dock, cx| {
+                            dock.files.image_drag = Some(event.position);
+                            cx.notify();
+                        });
                     }),
                 )
         }
@@ -2688,11 +2731,11 @@ fn image_preview(
             let enabled = step_image(&paths, index, by).is_some();
             div()
                 .id(SharedString::from(format!("panel-image-step/{by}")))
-                .tooltip(tooltip::text(if by < 0 {
-                    "前の画像（←）"
+                .tooltip(tooltip::text(i18n::text(if by < 0 {
+                    "files-image-previous"
                 } else {
-                    "次の画像（→）"
-                }))
+                    "files-image-next"
+                })))
                 .absolute()
                 .top(relative(0.5))
                 .mt(px(-18.))
@@ -2725,6 +2768,7 @@ fn image_preview(
         .flex_col()
         .gap_2()
         .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .children(controls)
         .child(
             div()
                 .flex()
@@ -2750,15 +2794,17 @@ fn image_preview(
                             .child(
                                 div()
                                     .id("panel-image-scale")
-                                    .tooltip(tooltip::text("倍率"))
+                                    .tooltip(tooltip::text(i18n::text("files-image-scale")))
                                     .child(message(format!("{}%", (scale * 100.).round()), MUTED_FG()).tabular_nums()),
                             )
                             .child(
                                 panel_button("fit-panel-image", true)
-                                    .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+                                    .tooltip(tooltip::text(i18n::text("files-image-fit-tip")))
                                     .child(icon("maximize", 14., MUTED_FG()))
-                                    .child("全体を表示")
-                                    .on_click(cx.listener(|this, _, _, cx| this.fit_panel_image(cx))),
+                                    .child(i18n::text("files-image-fit"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.dock.update(cx, DockView::fit_panel_image)),
+                                    ),
                             ),
                     )
                 }),
@@ -2822,12 +2868,12 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.open_file("notes.md".into(), cx);
                 root.panel_message(file("notes.md", "\u{feff}# 見出し\r\n\r\n本文\r\n"), cx);
-                let shown = root.files.shown.as_ref().unwrap();
+                let shown = root.dock.read(cx).files.shown.as_ref().unwrap();
                 assert_eq!(shown.text.as_ref(), "# 見出し\n\n本文\n");
                 assert_eq!(shown.line_count, 3);
                 assert!(shown.crlf);
                 // Worked out once, however often the panel is drawn.
-                let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
+                let text = root.dock.read(cx).files.file.as_ref().unwrap().text.clone().unwrap();
                 assert!(std::ptr::eq(shown.markdown(&text), shown.markdown(&text)));
                 assert_eq!(shown.markdown(&text), parse("# 見出し\r\n\r\n本文\r\n", Html::Skip));
                 assert!(Rc::ptr_eq(&shown.lines(), &shown.lines()));
@@ -2835,51 +2881,47 @@ mod tests {
                 assert_eq!(lines.lines, ["# 見出し", "", "本文"]);
 
                 root.edit_panel_file(cx);
-                let draft = root.files.draft().unwrap();
+                let draft = root.dock.read(cx).files.draft().unwrap();
                 assert_eq!(draft.line_count(cx), 3);
-                draft.input.update(cx, |input, cx| input.set_text("1\n2\n3\n4", cx));
+                let input = draft.input.clone();
+                input.update(cx, |input, cx| input.set_text("1\n2\n3\n4", cx));
                 assert_eq!(
-                    root.files.draft().unwrap().line_count(cx),
+                    root.dock.read(cx).files.draft().unwrap().line_count(cx),
                     4,
                     "counted again once edited"
                 );
 
                 // The connection lost while it is saved, whether it was is not known: the text written stays.
-                let key = root.files.key(false).unwrap().clone();
-                root.files.writes.insert(
-                    "lost".into(),
-                    Write::Save {
-                        key: key.clone(),
-                        value: "1\n2\n3\n4".into(),
-                    },
-                );
+                let key = root.dock.read(cx).files.key(false).unwrap().clone();
+                let save = |root: &Root, request_id: &str, cx: &mut Context<Root>| {
+                    root.dock.update(cx, |dock, cx| {
+                        let sent = (dock.files.drafts).save(&key, SaveMode::IfUnchanged, request_id, cx);
+                        assert!(sent.is_some());
+                    });
+                };
+                save(root, "lost", cx);
                 root.panel_file_connection_lost(cx);
-                let draft = root.files.draft().unwrap();
-                assert_eq!(draft.error.as_deref(), Some(RESULT_LOST));
+                let draft = root.dock.read(cx).files.draft().unwrap();
+                assert_eq!(draft.state.error(), Some(&*result_lost()));
                 assert_eq!(draft.input.read(cx).text(), "1\n2\n3\n4");
 
                 // Saved, the text written is shown.
-                root.files.writes.insert(
-                    "save".into(),
-                    Write::Save {
-                        key,
-                        value: "# 見出し\n".into(),
-                    },
-                );
+                input.update(cx, |input, cx| input.set_text("# 見出し\n", cx));
+                save(root, "save", cx);
                 let result: CommandResult = serde_json::from_value(serde_json::json!({
                     "ok": true, "written": {"hash": "h2", "size": 14, "mtime": 1}
                 }))
                 .unwrap();
                 root.panel_file_result("save", &result, cx);
-                let shown = root.files.shown.as_ref().unwrap();
+                let shown = root.dock.read(cx).files.shown.as_ref().unwrap();
                 assert_eq!(shown.text.as_ref(), "# 見出し\n");
                 assert_eq!(shown.line_count, 1);
-                let text = root.files.file.as_ref().unwrap().text.clone().unwrap();
+                let text = root.dock.read(cx).files.file.as_ref().unwrap().text.clone().unwrap();
                 assert_eq!(text, "\u{feff}# 見出し\r\n");
                 assert_eq!(shown.markdown(&text), parse("# 見出し\r\n", Html::Skip));
 
                 root.open_file("other.md".into(), cx);
-                assert!(root.files.shown.is_none());
+                assert!(root.dock.read(cx).files.shown.is_none());
                 // A file that is not text has none.
                 root.panel_message(
                     HubToClient::File {
@@ -2896,10 +2938,49 @@ mod tests {
                     },
                     cx,
                 );
-                assert!(root.files.shown.is_none());
+                assert!(root.dock.read(cx).files.shown.is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
+    }
+
+    // Condition 1 of 4rtofl/Gasho.GPUI#731: the text of a table is edited as any other's.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_csv_is_edited_as_its_text_and_is_then_a_table_of_the_text_saved() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        root.update(cx, |root, cx| {
+            root.open_file("a.csv".into(), cx);
+            root.panel_message(file("a.csv", "a,b\n1,2\n"), cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 2").is_some());
+
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        cx.run_until_parked();
+        root.read_with(cx, |root, cx| {
+            let draft = root.dock.read(cx).files.draft().expect("the editor is open");
+            assert_eq!(draft.input.read(cx).text(), "a,b\n1,2\n");
+        });
+        for part in ["panel-file-view", "file-source-0"] {
+            assert!(cx.debug_bounds(part).is_none(), "{part} while edited");
+        }
+
+        root.update(cx, |root, cx| {
+            let key = root.dock.read(cx).files.key(false).unwrap().clone();
+            root.dock.update(cx, |dock, cx| {
+                let input = dock.files.draft().expect("the editor is open").input.clone();
+                input.update(cx, |input, cx| input.set_text("a,b\n1,3\n", cx));
+                let sent = (dock.files.drafts).save(&key, SaveMode::IfUnchanged, "save", cx);
+                assert!(sent.is_some());
+            });
+            let result = json!({"ok": true, "written": {"hash": "h2", "size": 8, "mtime": 1}});
+            root.panel_file_result("save", &serde_json::from_value(result).unwrap(), cx);
+            root.finish_discard(&key, false, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("file-viewer-cell B2 3").is_some());
     }
 
     #[test]
@@ -2937,6 +3018,8 @@ mod tests {
                     cx,
                 );
                 let names: Vec<_> = root
+                    .dock
+                    .read(cx)
                     .files
                     .dir
                     .as_ref()
@@ -2986,7 +3069,7 @@ mod tests {
                 root.panel_message(listing("pics", &["a.png", "b.png"]), cx);
                 assert!(!root.step_panel_image(1, cx));
                 root.panel_message(listing("solo", &["only.png", "readme.md"]), cx);
-                assert!(root.files.image_nav("solo/only.png").is_none());
+                assert!(root.dock.read(cx).files.image_nav("solo/only.png").is_none());
                 assert!(!root.step_panel_image(1, cx));
                 assert!(!root.step_panel_image(-1, cx));
                 assert_eq!(open_path(root), "solo/only.png");
@@ -3010,7 +3093,7 @@ mod tests {
             }]))
             .unwrap();
             if paged {
-                let transcript = &mut live.detail.as_mut().unwrap().transcript;
+                let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.start = 100;
                 transcript.entries = serde_json::from_value(json!(
@@ -3037,24 +3120,33 @@ mod tests {
             "path": path, "size": 1, "mtime": 0, "writable": true, "image": {"mime": "image/png", "data": "AA=="}
         }))
         .unwrap();
-        root.update(cx, |root, cx| root.panel_file_received(image, cx));
+        root.update(cx, |root, cx| {
+            root.dock.update(cx, |dock, cx| dock.panel_file_received(image, cx))
+        });
         cx.run_until_parked();
     }
 
     fn focus_image(root: &Entity<Root>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
-            let focus = root.read(cx).files.image_focus.clone().expect("the image's focus");
+            let focus = root
+                .read(cx)
+                .dock
+                .read(cx)
+                .files
+                .image_focus
+                .clone()
+                .expect("the image's focus");
             window.focus(&focus, cx);
         });
         cx.run_until_parked();
-        assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window, cx)));
     }
 
     fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
         root.read_with(cx, |root, _| open_path(root).to_owned())
     }
 
-    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
+    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::navigate`) go on to the image before or after, while the
     // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
     #[test]
     fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {
@@ -3086,7 +3178,7 @@ mod tests {
             let focus = root.read(cx).focus.clone();
             window.focus(&focus, cx);
         });
-        assert!(!cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        assert!(!cx.update(|window, cx| root.read(cx).panel_image_focused(window, cx)));
         cx.simulate_keystrokes("right");
         assert_eq!(open(&root, cx), "pics/b.png", "the image does not have the keys");
 
@@ -3179,7 +3271,14 @@ mod tests {
         });
         cx.run_until_parked();
         let editor = root.read_with(cx, |root, cx| {
-            root.files.draft().expect("the editor").input.read(cx).focus_handle(cx)
+            root.dock
+                .read(cx)
+                .files
+                .draft()
+                .expect("the editor")
+                .input
+                .read(cx)
+                .focus_handle(cx)
         });
         cx.update(|window, cx| window.focus(&editor, cx));
         cx.run_until_parked();
@@ -3187,11 +3286,11 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(open(&root, cx), "notes.md", "the panel stays");
         assert!(
-            root.read_with(cx, |root, _| root.files.draft().is_some()),
+            root.read_with(cx, |root, cx| root.dock.read(cx).files.draft().is_some()),
             "and its editor"
         );
 
-        let panel = root.read_with(cx, |root, _| root.panel_focus.clone());
+        let panel = root.read_with(cx, |root, cx| root.dock.read(cx).focus.clone());
         cx.update(|window, cx| window.focus(&panel, cx));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
@@ -3238,7 +3337,9 @@ mod tests {
             root.edit_panel_file(cx);
         });
         cx.run_until_parked();
-        let editor = root.read_with(cx, |root, _| root.files.draft().expect("the editor").input.clone());
+        let editor = root.read_with(cx, |root, cx| {
+            root.dock.read(cx).files.draft().expect("the editor").input.clone()
+        });
         cx.update(|window, cx| {
             let focus = editor.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
@@ -3265,7 +3366,7 @@ mod tests {
         cx.simulate_keystrokes("1 2 3");
         assert!(!answered(&root, cx), "nothing is answered");
         let name = root.read_with(cx, |root, cx| {
-            let form = root.files.create.as_ref().expect("the new file's form");
+            let form = root.dock.read(cx).files.create.as_ref().expect("the new file's form");
             form.input.read(cx).text().to_owned()
         });
         assert_eq!(name, "123");
@@ -3295,7 +3396,15 @@ mod tests {
             root.update(cx, |root, _| root.detail_mut().unwrap().answers.clear());
         }
         let text = root.read_with(cx, |root, cx| {
-            root.files.draft().expect("the editor").input.read(cx).text().to_owned()
+            root.dock
+                .read(cx)
+                .files
+                .draft()
+                .expect("the editor")
+                .input
+                .read(cx)
+                .text()
+                .to_owned()
         });
         assert_eq!(text, "本文", "nothing is written in the file");
     }
@@ -3311,8 +3420,8 @@ mod tests {
                     root.open_file(path.into(), cx);
                     root.panel_message(file(path, "前の文\n"), cx);
                     root.edit_panel_file(cx);
-                    let draft = root.files.draft().expect("the editor");
-                    draft.input.update(cx, |input, cx| input.set_text(text, cx));
+                    let input = root.dock.read(cx).files.draft().expect("the editor").input.clone();
+                    input.update(cx, |input, cx| input.set_text(text, cx));
                 }
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
@@ -3326,17 +3435,20 @@ mod tests {
 
                 root.follow_cleared(cx);
 
-                let key = |path: &str| FileKey {
+                let key_in = |session_id: &str, path: &str| FileKey {
                     machine: "m1".into(),
-                    session_id: "s2".into(),
+                    session_id: session_id.into(),
                     path: path.into(),
                 };
-                let text = |draft: Option<&Draft>| draft.map(|draft| draft.input.read(cx).text().to_owned());
+                let key = |path: &str| key_in("s2", path);
+                let text = |draft: Option<Editing<'_>>| draft.map(|draft| draft.input.read(cx).text().to_owned());
                 assert_eq!(open_path(root), "notes.md");
-                assert!(root.files.key(false) == Some(&key("notes.md")));
-                assert_eq!(text(root.files.draft()).as_deref(), Some("書きかけ"));
-                assert_eq!(text(root.files.drafts.get(&key("other.md"))).as_deref(), Some("別の書きかけ"));
-                assert!(root.files.drafts.keys().all(|key| key.session_id == "s2"));
+                assert!(root.dock.read(cx).files.key(false) == Some(&key("notes.md")));
+                assert_eq!(text(root.dock.read(cx).files.draft()).as_deref(), Some("書きかけ"));
+                assert_eq!(text(root.dock.read(cx).files.drafts.get(&key("other.md"))).as_deref(), Some("別の書きかけ"));
+                for path in ["other.md", "notes.md"] {
+                    assert!(root.dock.read(cx).files.drafts.get(&key_in("s1", path)).is_none());
+                }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -3350,14 +3462,13 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_folder("docs".into(), cx);
-                let folder = root.files.key(true).expect("the folder").clone();
-                root.files.writes.insert(
-                    "make".into(),
-                    Write::Create {
-                        folder,
-                        path: "docs/memo.md".into(),
-                    },
-                );
+                let folder = root.dock.read(cx).files.key(true).expect("the folder").clone();
+                let new = NewFile {
+                    folder,
+                    path: "docs/memo.md".into(),
+                };
+                root.dock
+                    .update(cx, |dock, _| dock.files.new_files.insert("make".into(), new));
                 let result: CommandResult = serde_json::from_value(json!({
                     "ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}
                 }))
@@ -3365,11 +3476,16 @@ mod tests {
                 root.panel_file_result("make", &result, cx);
 
                 assert_eq!(open_path(root), "docs/memo.md");
-                assert!(root.files.file.is_none(), "not read yet");
-                let draft = root.files.draft().expect("in the editor");
+                assert!(root.dock.read(cx).files.file.is_none(), "not read yet");
+                let draft = root.dock.read(cx).files.draft().expect("in the editor");
                 assert_eq!(draft.input.read(cx).text(), "");
-                assert_eq!(draft.base_hash.as_deref(), Some("h0"));
-                assert!(!draft.dirty(cx));
+                let read = |hash: &str| -> FileContent {
+                    let file = json!({"path": "docs/memo.md", "size": 0, "mtime": 1, "writable": true, "hash": hash});
+                    serde_json::from_value(file).unwrap()
+                };
+                assert_eq!(draft.state.conflict(Some(&read("h0"))), None, "the version made");
+                assert_eq!(draft.state.conflict(Some(&read("h1"))), Some(Conflict::Changed));
+                assert!(!draft.state.unsaved());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -3393,10 +3509,18 @@ mod tests {
                 cx.simulate_click(cancel.center(), gpui::Modifiers::none());
             }
             cx.run_until_parked();
-            assert!(root.read_with(cx, |root, _| root.files.create.is_none()), "closed");
+            assert!(
+                root.read_with(cx, |root, cx| root.dock.read(cx).files.create.is_none()),
+                "closed"
+            );
             assert_eq!(open_folder_path(&root, cx), "docs", "the panel stays");
-            let button = root.read_with(cx, |root, _| {
-                root.files.new_file_focus.clone().expect("the button's focus")
+            let button = root.read_with(cx, |root, cx| {
+                root.dock
+                    .read(cx)
+                    .files
+                    .new_file_focus
+                    .clone()
+                    .expect("the button's focus")
             });
             assert!(cx.update(|window, _| button.is_focused(window)), "by key: {by_key}");
         }
@@ -3588,8 +3712,7 @@ mod tests {
             });
             // Drawn once more, as it finds whether it overflows.
             for _ in 0..2 {
-                root.update(cx, |root, cx| {
-                    root.parts.redraw_dock(cx);
+                root.update(cx, |_, cx| {
                     cx.notify();
                 });
                 cx.run_until_parked();
@@ -3607,73 +3730,76 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
-                let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
+                let image = gpui::Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
-                root.files.image = Some(PreviewImage::Ready(image));
-                root.measure_panel_image(Bounds::new(point(px(100.), px(50.)), size(px(40.), px(30.))), cx);
-                let view = |root: &Root| root.files.image_geometry().unwrap().2;
-                let fitted = View {
-                    scale: 0.5,
-                    x: 0.,
-                    y: 0.,
-                };
-                assert_eq!(view(root), fitted);
+                let dock = root.dock.clone();
+                dock.update(cx, |dock, cx| {
+                    dock.files.image = Some(PreviewImage::Ready(image));
+                    dock.measure_panel_image(Bounds::new(point(px(100.), px(50.)), size(px(40.), px(30.))), cx);
+                    let view = |dock: &DockView| dock.files.image_geometry().unwrap().2;
+                    let fitted = View {
+                        scale: 0.5,
+                        x: 0.,
+                        y: 0.,
+                    };
+                    assert_eq!(view(dock), fitted);
 
-                // Turned up hard over the stage's middle, the image is twice as large about that point.
-                root.zoom_panel_image(
-                    &ScrollEvent {
-                        position: point(px(120.), px(65.)),
-                        delta: ScrollDelta::Lines(point(0., 30.)),
-                        ..Default::default()
-                    },
-                    cx,
-                );
-                assert_eq!(
-                    view(root),
-                    View {
-                        scale: 1.,
-                        x: -20.,
-                        y: -15.
-                    }
-                );
+                    // Turned up hard over the stage's middle, the image is twice as large about that point.
+                    dock.zoom_panel_image(
+                        &ScrollEvent {
+                            position: point(px(120.), px(65.)),
+                            delta: ScrollDelta::Lines(point(0., 30.)),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                    assert_eq!(
+                        view(dock),
+                        View {
+                            scale: 1.,
+                            x: -20.,
+                            y: -15.
+                        }
+                    );
 
-                let to = |x: f32, y: f32| MouseMoveEvent {
-                    position: point(px(x), px(y)),
-                    pressed_button: Some(MouseButton::Left),
-                    modifiers: Default::default(),
-                };
-                root.files.image_drag = Some(point(px(120.), px(65.)));
-                root.drag_panel_image(&to(130., 60.), cx);
-                assert_eq!(
-                    view(root),
-                    View {
-                        scale: 1.,
-                        x: -10.,
-                        y: -20.
-                    }
-                );
-                // Dragged past its edge, it stops there.
-                root.drag_panel_image(&to(200., 60.), cx);
-                assert_eq!(view(root).x, 0.);
-                root.stop_panel_image_drag(cx);
-                assert!(root.files.image_drag.is_none());
+                    let to = |x: f32, y: f32| MouseMoveEvent {
+                        position: point(px(x), px(y)),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Default::default(),
+                    };
+                    dock.files.image_drag = Some(point(px(120.), px(65.)));
+                    dock.drag_panel_image(&to(130., 60.), cx);
+                    assert_eq!(
+                        view(dock),
+                        View {
+                            scale: 1.,
+                            x: -10.,
+                            y: -20.
+                        }
+                    );
+                    // Dragged past its edge, it stops there.
+                    dock.drag_panel_image(&to(200., 60.), cx);
+                    assert_eq!(view(dock).x, 0.);
+                    dock.stop_panel_image_drag(cx);
+                    assert!(dock.files.image_drag.is_none());
 
-                root.fit_panel_image(cx);
-                assert_eq!(view(root), fitted);
+                    dock.fit_panel_image(cx);
+                    assert_eq!(view(dock), fitted);
 
-                // The next image is shown whole.
-                root.zoom_panel_image(
-                    &ScrollEvent {
-                        position: point(px(120.), px(65.)),
-                        delta: ScrollDelta::Lines(point(0., 3.)),
-                        ..Default::default()
-                    },
-                    cx,
-                );
-                assert!(root.files.image_view.is_some());
+                    // The next image is shown whole.
+                    dock.zoom_panel_image(
+                        &ScrollEvent {
+                            position: point(px(120.), px(65.)),
+                            delta: ScrollDelta::Lines(point(0., 3.)),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                    assert!(dock.files.image_view.is_some());
+                });
                 root.open_file("pics/b.bmp".into(), cx);
-                assert!(root.files.image_view.is_none());
+                assert!(root.dock.read(cx).files.image_view.is_none());
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
