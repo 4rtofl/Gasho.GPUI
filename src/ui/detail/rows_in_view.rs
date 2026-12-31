@@ -312,14 +312,6 @@ pub(super) struct LeftOut {
     pub(super) makes: Rc<Makes>,
 }
 
-impl IntoElement for LeftOut {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl LeftOut {
     /// The row, and what is known of the heights of the conversation's.
     fn make(&self, cx: &mut App) -> Option<(AnyElement, RowHeights)> {
