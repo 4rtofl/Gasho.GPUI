@@ -2998,7 +2998,8 @@ fn render_compaction(
                         cx,
                     ))
                     .scrollbars()
-                    .handle(&scroll),
+                    .handle(&scroll)
+                    .inside_corners(RADIUS_MD, RADIUS_MD, 1.),
             )
         })
         .into_any_element()

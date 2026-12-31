@@ -1883,7 +1883,8 @@ fn worktree_remove_body(
                                     .child(name.clone()),
                             )
                     }))
-                    .scrollbars(),
+                    .scrollbars()
+                    .inside_corners(RADIUS_LG, RADIUS_LG, 1.),
             )
         })
         .when_some(d.branch.clone(), |b, name| {

@@ -191,7 +191,8 @@ impl AnchoredList {
                     .track_scroll(&self.scroll)
                     .children(self.rows)
                     .scrollbars()
-                    .handle(&self.scroll),
+                    .handle(&self.scroll)
+                    .inside_corners(RADIUS, RADIUS, 1.),
             )
             .into_any_element()
     }

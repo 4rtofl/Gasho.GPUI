@@ -877,7 +877,8 @@ pub(super) fn render(root: &Root, live: &Live, accounts: &Accounts, window: &Win
                         .px_3()
                         .pb_3()
                         .child(panel(live, accounts, &root.parts.overlays_motion, cx))
-                        .scrollbars(),
+                        .scrollbars()
+                        .inside_corners(0., RADIUS_XL, 1.),
                 ),
         )
         .into_any_element()
