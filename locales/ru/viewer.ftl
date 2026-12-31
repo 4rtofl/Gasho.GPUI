@@ -100,3 +100,26 @@ viewer-sheet-timed-out = За 30 секунд этот лист не прочи�
 viewer-table-cut = Таблица большая, поэтому показаны только строки 1–{ $count }.
 viewer-table-cut-in-row = Таблица большая, поэтому показаны только строки 1–{ $count }, последняя — частично.
 viewer-table-cell = Строка { $row } · { $column }
+
+viewer-database-not-sqlite = Не удалось открыть файл. Он зашифрован или не является базой данных SQLite.
+viewer-database-broken = Не удалось открыть файл. Он повреждён, поэтому его нельзя прочитать.
+viewer-database-no-tables = В этой базе данных нет таблиц.
+viewer-database-table-unread = Не удалось прочитать строки этой таблицы.
+viewer-database-wal = Эта база данных в режиме WAL. Только что записанные строки могут пока не отображаться.
+viewer-database-rows = { $count ->
+    [one] { $count } строка
+    [few] { $count } строки
+    [many] { $count } строк
+   *[other] { $count } строки
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ строка
+    [few] { $count }+ строки
+    [many] { $count }+ строк
+   *[other] { $count }+ строки
+}
+viewer-database-rows-cut = Некоторые строки не показаны, так как содержат большие значения.
+viewer-database-rows-unread = Некоторые строки не удалось прочитать.
+viewer-database-cell-unread = Не читается
+viewer-database-cell-text = Текст, { $size }
+viewer-database-cell-binary = Двоичные данные, { $size }

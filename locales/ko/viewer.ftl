@@ -100,3 +100,16 @@ viewer-sheet-timed-out = 30초가 지나도 이 시트를 다 읽지 못해 중�
 viewer-table-cut = 표가 커서 { $count }번째 줄까지만 표시합니다.
 viewer-table-cut-in-row = 표가 커서 { $count }번째 줄의 일부까지만 표시합니다.
 viewer-table-cell = { $row }번째 줄 · { $column }
+
+viewer-database-not-sqlite = 파일을 열 수 없습니다. 암호화되어 있거나 SQLite 데이터베이스가 아닙니다.
+viewer-database-broken = 파일을 열 수 없습니다. 손상되어 읽을 수 없습니다.
+viewer-database-no-tables = 이 데이터베이스에는 테이블이 없습니다.
+viewer-database-table-unread = 이 테이블의 행을 읽을 수 없습니다.
+viewer-database-wal = 이 데이터베이스는 WAL 모드입니다. 방금 기록한 행은 아직 표시되지 않을 수 있습니다.
+viewer-database-rows = { $count }행
+viewer-database-rows-or-more = { $count }행 이상
+viewer-database-rows-cut = 값이 큰 일부 행은 표시되지 않습니다.
+viewer-database-rows-unread = 일부 행을 읽을 수 없습니다.
+viewer-database-cell-unread = 읽을 수 없음
+viewer-database-cell-text = 텍스트, { $size }
+viewer-database-cell-binary = 바이너리, { $size }

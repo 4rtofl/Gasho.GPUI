@@ -100,3 +100,22 @@ viewer-sheet-timed-out = 30 सेकंड में भी यह शीट �
 viewer-table-cut = टेबल बड़ी है, इसलिए सिर्फ़ पंक्ति 1–{ $count } दिखाई जा रही हैं।
 viewer-table-cut-in-row = टेबल बड़ी है, इसलिए सिर्फ़ पंक्ति 1–{ $count } दिखाई जा रही हैं, आखिरी पंक्ति अधूरी है।
 viewer-table-cell = पंक्ति { $row } · { $column }
+
+viewer-database-not-sqlite = फ़ाइल नहीं खोली जा सकी। यह एन्क्रिप्ट की हुई है, या SQLite डेटाबेस नहीं है।
+viewer-database-broken = फ़ाइल नहीं खोली जा सकी। यह खराब है, इसलिए पढ़ी नहीं जा सकती।
+viewer-database-no-tables = इस डेटाबेस में कोई टेबल नहीं है।
+viewer-database-table-unread = इस टेबल की पंक्तियाँ नहीं पढ़ी जा सकीं।
+viewer-database-wal = यह डेटाबेस WAL मोड में है। अभी-अभी लिखी गई पंक्तियाँ शायद अभी न दिखें।
+viewer-database-rows = { $count ->
+    [one] { $count } पंक्ति
+   *[other] { $count } पंक्तियाँ
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ पंक्ति
+   *[other] { $count }+ पंक्तियाँ
+}
+viewer-database-rows-cut = कुछ पंक्तियाँ नहीं दिखाई गईं, क्योंकि उनमें बड़े मान हैं।
+viewer-database-rows-unread = कुछ पंक्तियाँ नहीं पढ़ी जा सकीं।
+viewer-database-cell-unread = पढ़ा नहीं जा सकता
+viewer-database-cell-text = टेक्स्ट, { $size }
+viewer-database-cell-binary = बाइनरी, { $size }

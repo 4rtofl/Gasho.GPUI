@@ -118,3 +118,28 @@ viewer-sheet-timed-out = لم تنتهِ قراءة هذه الورقة خلال
 viewer-table-cut = الجدول كبير، ولذلك تُعرض الصفوف من 1 إلى { $count } فقط.
 viewer-table-cut-in-row = الجدول كبير، ولذلك تُعرض الصفوف من 1 إلى { $count } فقط، والأخير منها جزئيًا.
 viewer-table-cell = الصف { $row } · { $column }
+
+viewer-database-not-sqlite = تعذّر فتح الملف. إنه مشفّر، أو ليس قاعدة بيانات SQLite.
+viewer-database-broken = تعذّر فتح الملف. إنه تالف، ولذلك لا يمكن قراءته.
+viewer-database-no-tables = لا توجد جداول في قاعدة البيانات هذه.
+viewer-database-table-unread = تعذّرت قراءة صفوف هذا الجدول.
+viewer-database-wal = قاعدة البيانات هذه في وضع WAL. قد لا تظهر بعد الصفوف المكتوبة للتو.
+viewer-database-rows = { $count ->
+    [one] صف واحد
+    [two] صفان
+    [few] { $count } صفوف
+    [many] { $count } صفًا
+   *[other] { $count } صف
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ صف
+    [two] { $count }+ صف
+    [few] { $count }+ صفوف
+    [many] { $count }+ صفًا
+   *[other] { $count }+ صف
+}
+viewer-database-rows-cut = بعض الصفوف غير معروضة لأنها تحتوي على قيم كبيرة.
+viewer-database-rows-unread = تعذّرت قراءة بعض الصفوف.
+viewer-database-cell-unread = تتعذّر القراءة
+viewer-database-cell-text = نص، { $size }
+viewer-database-cell-binary = بيانات ثنائية، { $size }

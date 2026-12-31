@@ -96,6 +96,10 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "pcm",
     "wav",
 ], optional = true }
+# The SQLite databases Gasho Canary's Viewer shows (src/ui/file_viewer/sqlite.rs), with SQLite's own code, built in: the
+# one an OS has may lack what is asked of it, and Windows has none. `serialize` opens a database from its bytes, and
+# `collation` one whose app has orders of its own.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "collation", "serialize"], optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -181,6 +185,7 @@ canary = [
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:calamine",
+    "dep:rusqlite",
     "dep:cfb",
     "dep:codepage",
     "dep:flate2",

@@ -100,3 +100,16 @@ viewer-sheet-timed-out = ผ่านไป 30 วินาทีแล้วย
 viewer-table-cut = ตารางมีขนาดใหญ่ จึงแสดงเฉพาะแถวที่ 1–{ $count }
 viewer-table-cut-in-row = ตารางมีขนาดใหญ่ จึงแสดงเฉพาะแถวที่ 1–{ $count } โดยแถวสุดท้ายแสดงเพียงบางส่วน
 viewer-table-cell = แถวที่ { $row } · { $column }
+
+viewer-database-not-sqlite = เปิดไฟล์ไม่ได้ ไฟล์ถูกเข้ารหัสไว้ หรือไม่ใช่ฐานข้อมูล SQLite
+viewer-database-broken = เปิดไฟล์ไม่ได้ ไฟล์เสียหายจึงอ่านไม่ได้
+viewer-database-no-tables = ฐานข้อมูลนี้ไม่มีตาราง
+viewer-database-table-unread = อ่านแถวของตารางนี้ไม่ได้
+viewer-database-wal = ฐานข้อมูลนี้อยู่ในโหมด WAL แถวที่เพิ่งเขียนอาจยังไม่แสดง
+viewer-database-rows = { $count } แถว
+viewer-database-rows-or-more = { $count }+ แถว
+viewer-database-rows-cut = บางแถวไม่แสดงเพราะมีค่าขนาดใหญ่
+viewer-database-rows-unread = อ่านบางแถวไม่ได้
+viewer-database-cell-unread = อ่านไม่ได้
+viewer-database-cell-text = ข้อความ, { $size }
+viewer-database-cell-binary = ไบนารี, { $size }

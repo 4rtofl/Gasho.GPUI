@@ -116,3 +116,24 @@ viewer-sheet-timed-out = קריאת הגיליון הזה לא הסתיימה ת
 viewer-table-cut = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }.
 viewer-table-cut-in-row = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }, והאחרונה מוצגת חלקית.
 viewer-table-cell = שורה { $row } · { $column }
+
+viewer-database-not-sqlite = לא ניתן היה לפתוח את הקובץ. הוא מוצפן, או שאינו מסד נתונים של SQLite.
+viewer-database-broken = לא ניתן היה לפתוח את הקובץ. הוא פגום, ולכן לא ניתן לקרוא אותו.
+viewer-database-no-tables = אין טבלאות במסד הנתונים הזה.
+viewer-database-table-unread = לא ניתן היה לקרוא את השורות של הטבלה הזו.
+viewer-database-wal = מסד הנתונים הזה במצב WAL. ייתכן ששורות שנכתבו זה עתה עדיין לא יופיעו.
+viewer-database-rows = { $count ->
+    [one] שורה אחת
+    [two] שתי שורות
+   *[other] { $count } שורות
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ שורות
+    [two] { $count }+ שורות
+   *[other] { $count }+ שורות
+}
+viewer-database-rows-cut = חלק מהשורות אינן מוצגות, כי יש בהן ערכים גדולים.
+viewer-database-rows-unread = לא ניתן היה לקרוא חלק מהשורות.
+viewer-database-cell-unread = לא ניתן לקריאה
+viewer-database-cell-text = טקסט, { $size }
+viewer-database-cell-binary = בינארי, { $size }

@@ -100,3 +100,16 @@ viewer-sheet-timed-out = Helaian ini belum habis dibaca selepas 30 saat, jadi pe
 viewer-table-cut = Jadual ini besar, jadi hanya baris 1–{ $count } dipaparkan.
 viewer-table-cut-in-row = Jadual ini besar, jadi hanya baris 1–{ $count } dipaparkan, baris terakhir sebahagian sahaja.
 viewer-table-cell = Baris { $row } · { $column }
+
+viewer-database-not-sqlite = Tidak dapat membuka fail. Fail ini disulitkan, atau bukan pangkalan data SQLite.
+viewer-database-broken = Tidak dapat membuka fail. Fail ini rosak dan tidak boleh dibaca.
+viewer-database-no-tables = Pangkalan data ini tidak mempunyai jadual.
+viewer-database-table-unread = Tidak dapat membaca baris jadual ini.
+viewer-database-wal = Pangkalan data ini dalam mod WAL. Baris yang baru ditulis mungkin belum muncul.
+viewer-database-rows = { $count } baris
+viewer-database-rows-or-more = { $count }+ baris
+viewer-database-rows-cut = Sesetengah baris tidak dipaparkan kerana mengandungi nilai yang besar.
+viewer-database-rows-unread = Sesetengah baris tidak dapat dibaca.
+viewer-database-cell-unread = Tidak boleh dibaca
+viewer-database-cell-text = Teks, { $size }
+viewer-database-cell-binary = Binari, { $size }

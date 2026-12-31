@@ -100,3 +100,16 @@ viewer-sheet-timed-out = Sheet ini belum selesai dibaca setelah 30 detik, jadi p
 viewer-table-cut = Tabel ini besar, jadi hanya baris 1–{ $count } yang ditampilkan.
 viewer-table-cut-in-row = Tabel ini besar, jadi hanya baris 1–{ $count } yang ditampilkan, baris terakhir hanya sebagian.
 viewer-table-cell = Baris { $row } · { $column }
+
+viewer-database-not-sqlite = Tidak dapat membuka file. File ini dienkripsi, atau bukan database SQLite.
+viewer-database-broken = Tidak dapat membuka file. File ini rusak sehingga tidak bisa dibaca.
+viewer-database-no-tables = Database ini tidak memiliki tabel.
+viewer-database-table-unread = Tidak dapat membaca baris tabel ini.
+viewer-database-wal = Database ini dalam mode WAL. Baris yang baru ditulis mungkin belum muncul.
+viewer-database-rows = { $count } baris
+viewer-database-rows-or-more = { $count }+ baris
+viewer-database-rows-cut = Beberapa baris tidak ditampilkan karena berisi nilai yang besar.
+viewer-database-rows-unread = Beberapa baris tidak dapat dibaca.
+viewer-database-cell-unread = Tidak bisa dibaca
+viewer-database-cell-text = Teks, { $size }
+viewer-database-cell-binary = Biner, { $size }

@@ -100,3 +100,22 @@ viewer-sheet-timed-out = Dieses Blatt war nach 30 Sekunden noch nicht gelesen, d
 viewer-table-cut = Die Tabelle ist groß, daher werden nur die Zeilen 1–{ $count } angezeigt.
 viewer-table-cut-in-row = Die Tabelle ist groß, daher werden nur die Zeilen 1–{ $count } angezeigt, die letzte davon nur teilweise.
 viewer-table-cell = Zeile { $row } · { $column }
+
+viewer-database-not-sqlite = Die Datei konnte nicht geöffnet werden. Sie ist verschlüsselt oder keine SQLite-Datenbank.
+viewer-database-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt und lässt sich nicht lesen.
+viewer-database-no-tables = Diese Datenbank hat keine Tabellen.
+viewer-database-table-unread = Die Zeilen dieser Tabelle konnten nicht gelesen werden.
+viewer-database-wal = Diese Datenbank ist im WAL-Modus. Gerade geschriebene Zeilen erscheinen möglicherweise noch nicht.
+viewer-database-rows = { $count ->
+    [one] { $count } Zeile
+   *[other] { $count } Zeilen
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ Zeile
+   *[other] { $count }+ Zeilen
+}
+viewer-database-rows-cut = Einige Zeilen werden nicht angezeigt, weil sie große Werte enthalten.
+viewer-database-rows-unread = Einige Zeilen konnten nicht gelesen werden.
+viewer-database-cell-unread = Nicht lesbar
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binärdaten, { $size }

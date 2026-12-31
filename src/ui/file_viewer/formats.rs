@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
 use super::mail::{self, Mail};
+use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -42,6 +43,14 @@ pub(super) enum Contents {
     },
     /// The rows of a CSV, the first of them their heading.
     Table(Table),
+    /// The tables of a database, and whether it is in WAL mode: what was written to it last may then be in another file,
+    /// beside it.
+    Tables {
+        tables: Vec<DatabaseTable>,
+        wal: bool,
+    },
+    /// The rows asked for of a table of a database, without a heading.
+    Rows(Table),
     /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
     /// process that reads it does not know the language of the window.
     Refused(String),
@@ -131,6 +140,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(csv::read_tabs),
+    },
+    Format {
+        id: "sqlite",
+        takes: |name| has_extension(name, &["db", "sqlite", "sqlite3"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(sqlite::read),
     },
     Format {
         id: "mail",

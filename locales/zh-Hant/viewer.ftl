@@ -100,3 +100,16 @@ viewer-sheet-timed-out = 過了 30 秒仍未讀完這個工作表，因此已停
 viewer-table-cut = 表格較大，因此只顯示到第 { $count } 列。
 viewer-table-cut-in-row = 表格較大，因此只顯示到第 { $count } 列的一部分。
 viewer-table-cell = 第 { $row } 列 · { $column }
+
+viewer-database-not-sqlite = 無法開啟檔案。檔案已加密，或不是 SQLite 資料庫。
+viewer-database-broken = 無法開啟檔案。檔案已損毀，無法讀取。
+viewer-database-no-tables = 此資料庫中沒有資料表。
+viewer-database-table-unread = 無法讀取此資料表的資料列。
+viewer-database-wal = 此資料庫處於 WAL 模式。剛寫入的資料列可能尚未顯示。
+viewer-database-rows = { $count } 列
+viewer-database-rows-or-more = { $count }+ 列
+viewer-database-rows-cut = 部分資料列包含較大的值，因此未顯示。
+viewer-database-rows-unread = 部分資料列無法讀取。
+viewer-database-cell-unread = 無法讀取
+viewer-database-cell-text = 文字，{ $size }
+viewer-database-cell-binary = 二進位，{ $size }

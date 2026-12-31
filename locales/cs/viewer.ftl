@@ -100,3 +100,26 @@ viewer-sheet-timed-out = Tento list se nenačetl ani za 30 sekund, takže čten�
 viewer-table-cut = Tabulka je velká, proto se zobrazují jen řádky 1–{ $count }.
 viewer-table-cut-in-row = Tabulka je velká, proto se zobrazují jen řádky 1–{ $count }, poslední z nich jen zčásti.
 viewer-table-cell = Řádek { $row } · { $column }
+
+viewer-database-not-sqlite = Soubor se nepodařilo otevřít. Je zašifrovaný, nebo to není databáze SQLite.
+viewer-database-broken = Soubor se nepodařilo otevřít. Je poškozený, takže ho nelze přečíst.
+viewer-database-no-tables = Tato databáze nemá žádné tabulky.
+viewer-database-table-unread = Řádky této tabulky se nepodařilo přečíst.
+viewer-database-wal = Tato databáze je v režimu WAL. Právě zapsané řádky se ještě nemusí zobrazit.
+viewer-database-rows = { $count ->
+    [one] { $count } řádek
+    [few] { $count } řádky
+    [many] { $count } řádku
+   *[other] { $count } řádků
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ řádek
+    [few] { $count }+ řádky
+    [many] { $count }+ řádku
+   *[other] { $count }+ řádků
+}
+viewer-database-rows-cut = Některé řádky se nezobrazují, protože obsahují velké hodnoty.
+viewer-database-rows-unread = Některé řádky se nepodařilo přečíst.
+viewer-database-cell-unread = Nelze přečíst
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binární data, { $size }

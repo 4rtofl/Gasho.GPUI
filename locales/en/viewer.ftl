@@ -180,3 +180,29 @@ viewer-table-cut-in-row = { $count ->
 
 # Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
 viewer-table-cell = Row { $row } · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = Couldn’t open the file. It’s encrypted, or isn’t a SQLite database.
+viewer-database-broken = Couldn’t open the file. It’s damaged, so it can’t be read.
+viewer-database-no-tables = This database has no tables.
+viewer-database-table-unread = Couldn’t read the rows of this table.
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = This database is in WAL mode. Rows written just now may not appear yet.
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count ->
+    [one] { $count } row
+   *[other] { $count } rows
+}
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ row
+   *[other] { $count }+ rows
+}
+# Under the rows of a table.
+viewer-database-rows-cut = Some rows aren’t shown, because they have large values.
+viewer-database-rows-unread = Some rows couldn’t be read.
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = Can’t be read
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binary, { $size }

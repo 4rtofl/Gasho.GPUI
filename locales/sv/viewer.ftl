@@ -100,3 +100,22 @@ viewer-sheet-timed-out = Bladet var inte läst efter 30 sekunder, så läsningen
 viewer-table-cut = Tabellen är stor, så bara rad 1–{ $count } visas.
 viewer-table-cut-in-row = Tabellen är stor, så bara rad 1–{ $count } visas, den sista bara delvis.
 viewer-table-cell = Rad { $row } · { $column }
+
+viewer-database-not-sqlite = Det gick inte att öppna filen. Den är krypterad eller är inte en SQLite-databas.
+viewer-database-broken = Det gick inte att öppna filen. Den är skadad och kan inte läsas.
+viewer-database-no-tables = Den här databasen har inga tabeller.
+viewer-database-table-unread = Det gick inte att läsa raderna i den här tabellen.
+viewer-database-wal = Den här databasen är i WAL-läge. Nyss skrivna rader kanske inte visas än.
+viewer-database-rows = { $count ->
+    [one] { $count } rad
+   *[other] { $count } rader
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rad
+   *[other] { $count }+ rader
+}
+viewer-database-rows-cut = Vissa rader visas inte eftersom de har stora värden.
+viewer-database-rows-unread = Vissa rader kunde inte läsas.
+viewer-database-cell-unread = Kan inte läsas
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binär, { $size }

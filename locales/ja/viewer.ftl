@@ -165,3 +165,23 @@ viewer-table-cut-in-row = 大きいので、{ $count } 行めの途中まで表�
 
 # Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
 viewer-table-cell = { $row } 行め · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。
+viewer-database-broken = ファイルを開けませんでした。壊れているので、読み取れません。
+viewer-database-no-tables = 表がありません。
+viewer-database-table-unread = この表の行は、読み取れませんでした。
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count } 行
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count } 行以上
+# Under the rows of a table.
+viewer-database-rows-cut = 大きい値があるので、表示していない行があります。
+viewer-database-rows-unread = 読み取れなかった行があります。
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = 読み取れません
+viewer-database-cell-text = テキスト { $size }
+viewer-database-cell-binary = バイナリ { $size }

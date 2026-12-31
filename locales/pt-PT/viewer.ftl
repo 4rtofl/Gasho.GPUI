@@ -100,3 +100,22 @@ viewer-sheet-timed-out = Ao fim de 30 segundos, esta folha ainda não tinha sido
 viewer-table-cut = A tabela é grande, por isso só são mostradas as linhas 1–{ $count }.
 viewer-table-cut-in-row = A tabela é grande, por isso só são mostradas as linhas 1–{ $count }, a última em parte.
 viewer-table-cell = Linha { $row } · { $column }
+
+viewer-database-not-sqlite = Não foi possível abrir o ficheiro. Está encriptado ou não é uma base de dados SQLite.
+viewer-database-broken = Não foi possível abrir o ficheiro. Está danificado e não pode ser lido.
+viewer-database-no-tables = Esta base de dados não tem tabelas.
+viewer-database-table-unread = Não foi possível ler as linhas desta tabela.
+viewer-database-wal = Esta base de dados está no modo WAL. As linhas acabadas de escrever podem ainda não aparecer.
+viewer-database-rows = { $count ->
+    [one] { $count } linha
+   *[other] { $count } linhas
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ linha
+   *[other] { $count }+ linhas
+}
+viewer-database-rows-cut = Algumas linhas não são mostradas porque têm valores grandes.
+viewer-database-rows-unread = Não foi possível ler algumas linhas.
+viewer-database-cell-unread = Não é possível ler
+viewer-database-cell-text = Texto, { $size }
+viewer-database-cell-binary = Binário, { $size }

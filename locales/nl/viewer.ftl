@@ -100,3 +100,22 @@ viewer-sheet-timed-out = Dit werkblad was na 30 seconden nog niet gelezen, dus h
 viewer-table-cut = De tabel is groot, dus alleen rij 1–{ $count } wordt getoond.
 viewer-table-cut-in-row = De tabel is groot, dus alleen rij 1–{ $count } wordt getoond, de laatste gedeeltelijk.
 viewer-table-cell = Rij { $row } · { $column }
+
+viewer-database-not-sqlite = Kan het bestand niet openen. Het is versleuteld of is geen SQLite-database.
+viewer-database-broken = Kan het bestand niet openen. Het is beschadigd en kan niet worden gelezen.
+viewer-database-no-tables = Deze database heeft geen tabellen.
+viewer-database-table-unread = Kan de rijen van deze tabel niet lezen.
+viewer-database-wal = Deze database staat in WAL-modus. Zojuist geschreven rijen verschijnen mogelijk nog niet.
+viewer-database-rows = { $count ->
+    [one] { $count } rij
+   *[other] { $count } rijen
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rij
+   *[other] { $count }+ rijen
+}
+viewer-database-rows-cut = Sommige rijen worden niet getoond omdat ze grote waarden bevatten.
+viewer-database-rows-unread = Sommige rijen konden niet worden gelezen.
+viewer-database-cell-unread = Niet leesbaar
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Binair, { $size }

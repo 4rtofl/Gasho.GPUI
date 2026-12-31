@@ -100,3 +100,22 @@ viewer-sheet-timed-out = Dette arket var ikke lest etter 30 sekunder, så lesing
 viewer-table-cut = Tabellen er stor, så bare rad 1–{ $count } vises.
 viewer-table-cut-in-row = Tabellen er stor, så bare rad 1–{ $count } vises, den siste bare delvis.
 viewer-table-cell = Rad { $row } · { $column }
+
+viewer-database-not-sqlite = Kunne ikke åpne filen. Den er kryptert, eller er ikke en SQLite-database.
+viewer-database-broken = Kunne ikke åpne filen. Den er skadet og kan ikke leses.
+viewer-database-no-tables = Denne databasen har ingen tabeller.
+viewer-database-table-unread = Kunne ikke lese radene i denne tabellen.
+viewer-database-wal = Denne databasen er i WAL-modus. Rader som nettopp er skrevet, vises kanskje ikke ennå.
+viewer-database-rows = { $count ->
+    [one] { $count } rad
+   *[other] { $count } rader
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rad
+   *[other] { $count }+ rader
+}
+viewer-database-rows-cut = Noen rader vises ikke fordi de har store verdier.
+viewer-database-rows-unread = Noen rader kunne ikke leses.
+viewer-database-cell-unread = Kan ikke leses
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Binær, { $size }
