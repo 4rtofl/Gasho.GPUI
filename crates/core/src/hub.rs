@@ -830,6 +830,51 @@ async fn fetch_picture(
     read_media(&mut response, max_bytes, stop).await
 }
 
+/// `length` bytes of the file at `path` on `machine` that `session_id` may show, from its byte `from` on: a video is
+/// played from the parts of it that are asked for. Given up with an error once `stop` is set.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_media_range(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    from: u64,
+    length: usize,
+    stop: &Arc<AtomicBool>,
+) -> Result<Vec<u8>, Error> {
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let url = media_url(server, machine, session_id, path);
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .header("range", format!("bytes={from}-{}", from + length as u64 - 1))
+        .max_bytes(length as u64)
+        .call()
+        .await
+        .map_err(|e| unanswered(e, "app-hub-file-cut"))?;
+    match response.status() {
+        206 => {}
+        401 => return Err(Error::Unauthorized),
+        // The whole file, which may be of any size: the server took no notice of the range.
+        200 => return Err(other(i18n::text("viewer-part-whole"))),
+        status => {
+            let why = read_body(&mut response).await.unwrap_or_default();
+            let why = why.trim();
+            return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
+        }
+    }
+    let bytes = read_media(&mut response, length, stop).await?.bytes;
+    // A file cut short since its size was asked for.
+    if bytes.len() != length {
+        return Err(other(i18n::text("viewer-part-changed")));
+    }
+    Ok(bytes)
+}
+
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
 /// `max_bytes`. The caller checks them against the SHA-256.
 #[cfg(not(target_family = "wasm"))]

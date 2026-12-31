@@ -342,7 +342,9 @@ impl Root {
         }
         let viewing = !self.modal_open(cx) && self.viewing();
         if viewing {
-            self.close_viewed(cx);
+            if !trial::leave_full_screen(self, cx) {
+                self.close_viewed(cx);
+            }
             return true;
         }
         if self.accounts_page(cx).open {

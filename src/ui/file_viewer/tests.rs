@@ -291,6 +291,8 @@ fn what_is_put_beside_a_file_kept_for_another_app_or_in_its_place_stays() {
 #[test]
 fn a_file_over_50_mb_is_read_by_no_format() {
     assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
+    // But for a video, which is played before it is all read (4rtofl/Gasho.GPUI#742).
+    assert!(format_for("a.mp4", 200 * MAX_BYTES).is_ok());
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
@@ -342,13 +344,16 @@ fn a_text_that_tells_of_pdfs_is_a_pdf_by_its_name_alone() {
 }
 
 #[test]
-fn a_sound_is_read_as_one_whatever_the_case_of_its_name() {
+fn a_sound_and_a_video_are_read_as_such_whatever_the_case_of_their_names() {
     for (name, id) in [
         ("a.mp3", "audio"),
         ("a.wav", "audio"),
         ("a.m4a", "audio"),
         ("録音.FLAC", "audio"),
         ("a.mp3.txt", "text"),
+        ("a.mp4", "video"),
+        ("画面.MOV", "video"),
+        ("a.webm", "video"),
         ("mp3", "text"),
     ] {
         assert_eq!(Format::of(name).map(|format| format.id), Some(id), "{name}");
@@ -1818,9 +1823,10 @@ mod reading {
 
     // It ends as the app closes the file or is gone (`tests/file_viewer.rs`), however long that is open.
     #[test]
-    fn a_process_that_draws_pages_does_not_end_by_itself() {
+    fn a_process_that_draws_pages_or_reads_a_video_does_not_end_by_itself() {
         let ends = |id: &str| ends_within(&Format::by_id(id).unwrap().reads);
         assert_eq!(ends("pdf"), None);
+        assert_eq!(ends("video"), None);
         assert!(ends("text").is_some_and(|within| within > WITHIN));
     }
 
@@ -2221,7 +2227,7 @@ pub(in crate::ui) mod window {
         command
     }
 
-    fn no_text() -> Command {
+    pub(in crate::ui::file_viewer) fn no_text() -> Command {
         sh(r#"cat > /dev/null; printf '"unknown"'"#)
     }
 
@@ -2235,7 +2241,7 @@ pub(in crate::ui) mod window {
     }
 
     /// A window on the session s1 in /repo, through `hub`, whose files are read by `reader`.
-    fn window<'a>(
+    pub(in crate::ui::file_viewer) fn window<'a>(
         app: &'a mut TestAppContext,
         hub: &Server,
         reader: fn() -> Command,
@@ -2255,7 +2261,7 @@ pub(in crate::ui) mod window {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui::file_viewer) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
             draw_as_it_is(root, cx);
             hub_answered(root, cx);
@@ -2291,14 +2297,15 @@ pub(in crate::ui) mod window {
         };
         let of_viewer = |viewer: &FileViewer| viewer.opening || matches!(viewer.stage, Stage::Reading);
         viewing.open.iter().chain(&viewing.under).any(of_viewer)
+            || viewing.covers.is_reading()
             || (viewing.panel.as_ref()).is_some_and(|panel| matches!(panel.at, PanelFileAt::Checking { .. }))
     }
 
-    fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    pub(in crate::ui) fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.debug_bounds(selector).is_some()
     }
 
-    fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+    pub(in crate::ui::file_viewer) fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
         let at = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"));
@@ -2314,7 +2321,7 @@ pub(in crate::ui) mod window {
     }
 
     /// The conversation has `entry` alone.
-    fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
+    pub(in crate::ui::file_viewer) fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
             let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![entry];
@@ -2339,7 +2346,7 @@ pub(in crate::ui) mod window {
     }
 
     /// Claude sends the file at `path`.
-    fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+    pub(in crate::ui::file_viewer) fn sent(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
         let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": path, "kind": "file"}]}}
         ]});
@@ -2424,7 +2431,7 @@ pub(in crate::ui) mod window {
         cx.read_from_clipboard().map(|item| item.text().unwrap_or_default())
     }
 
-    fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(in crate::ui::file_viewer) fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
         click(root, cx, "file-viewer-close");
         assert!(!drawn(cx, "file-viewer"));
         assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
@@ -4474,17 +4481,18 @@ pub(in crate::ui) mod window {
 
     thread_local! {
         /// The sound given to the device of a test, and what tells it to stop.
-        static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+        pub(in crate::ui::file_viewer) static PLAYED: RefCell<Option<(Shared, Arc<AtomicBool>)>> =
+            const { RefCell::new(None) };
     }
 
-    fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+    pub(in crate::ui::file_viewer) fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
         PLAYED.set(Some((playback, stop)));
         Ok(())
     }
 
     /// The device, which holds 80ms of the sound, is given `seconds` more of it: how loud they are. The window then has
     /// the time to look at where it is.
-    fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
+    pub(in crate::ui::file_viewer) fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
         let mut out = vec![0.; (seconds * 8000.) as usize * 2];
         PLAYED.with_borrow(|played| {
             let (playback, _) = played.as_ref().expect("the device was given a sound");
@@ -4497,7 +4505,7 @@ pub(in crate::ui) mod window {
         out.iter().fold(0_f32, |loudest, side| loudest.max(side.abs()))
     }
 
-    fn stopped() -> bool {
+    pub(in crate::ui::file_viewer) fn stopped() -> bool {
         PLAYED.with_borrow(|played| {
             let (playback, stop) = played.as_ref().expect("the device was given a sound");
             stop.load(Ordering::Relaxed) && !lock(playback).playing

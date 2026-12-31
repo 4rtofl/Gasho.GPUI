@@ -1233,8 +1233,8 @@ struct Detail {
     sent_highlight: Option<usize>,
     /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
     sent_center: Rc<Cell<bool>>,
-    /// The transcript glides to a message picked from the list of those sent.
-    jumping: bool,
+    /// The row of the message picked from the list of those sent that the transcript glides to.
+    jumping: Option<usize>,
     /// How tall the message box over the end of the conversation is, without what says that the working server is offline
     /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
@@ -1415,7 +1415,7 @@ impl Detail {
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
-            jumping: false,
+            jumping: None,
             composer_height: px(0.),
             composer_online: true,
             offline_room: Rc::default(),
@@ -1505,7 +1505,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
     /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
     fn glide_to_end(&mut self, now: Instant, reduced: bool) {
-        self.jumping = false;
+        self.jumping = None;
         if reduced {
             self.glide.set(None);
             self.scroll_to_bottom();
@@ -1535,7 +1535,7 @@ impl Detail {
             self.scroll.set_offset(gpui::point(offset.x, to));
         } else {
             self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
-            self.jumping = true;
+            self.jumping = Some(row);
         }
     }
 
@@ -1543,7 +1543,7 @@ impl Detail {
     fn near_end(&self) -> bool {
         // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
         // comes would take it back.
-        if self.jumping && self.glide.get().is_some() {
+        if self.jumping.is_some() && self.glide.get().is_some() {
             return false;
         }
         let scroll = &self.scroll;
@@ -1696,8 +1696,9 @@ impl Live {
         self.machines.list.iter().any(|m| m.id == *machine && m.connected)
     }
 
-    /// The images already read that new entries of `message` send again, perhaps changed under the same path.
-    fn resent_images(&self, message: &HubToClient) -> Vec<String> {
+    /// The images and the videos already read that new entries of `message` send again, perhaps changed under the same
+    /// path.
+    fn resent_files(&self, message: &HubToClient) -> Vec<String> {
         let (
             Some(detail),
             HubToClient::TranscriptAppend {
@@ -1714,8 +1715,10 @@ impl Live {
         }
         let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
-            .filter(|path| detail.media.get(path).is_some())
+            .flat_map(move |block| {
+                let images = shown_images(block).filter(move |path| detail.media.get(path).is_some());
+                images.chain(trial::read_videos(detail, block))
+            })
             .map(str::to_owned)
             .collect()
     }
@@ -3233,7 +3236,7 @@ impl Root {
                     }
                     _ => None,
                 };
-                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let resent = message.as_ref().map(|m| live.resent_files(m)).unwrap_or_default();
                 let taken = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
                         Some(request_id.clone())
@@ -3331,6 +3334,7 @@ impl Root {
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
                             detail.media.forget(&path);
+                            trial::forget_cover(detail, &path);
                         }
                     }
                 }
@@ -5296,7 +5300,7 @@ impl Render for Root {
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
-        let room = touch::room(window);
+        let room = self.laid_out_in(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
@@ -5590,8 +5594,17 @@ impl Render for Root {
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu).children(trial::update_lock_panel(self, cx))
+        // Its size is the one the window is laid out in, behind a video over the whole screen too.
+        let beside = div()
+            .flex_none()
+            .w(room.width)
+            .h(room.height)
+            .flex()
+            .child(self.parts.sidebar(self.sidebar.drawn_width))
+            .child(main);
+        page.child(beside)
+            .children(menu)
+            .children(trial::update_lock_panel(self, cx))
     }
 }
 
@@ -6642,6 +6655,17 @@ impl Root {
                 }
             }
             _ => sidebar::TopBar::Logo,
+        }
+    }
+
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
+    fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
         }
     }
 

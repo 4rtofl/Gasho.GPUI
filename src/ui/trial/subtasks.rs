@@ -276,11 +276,12 @@ impl Root {
         let Some(live) = self.live_mut() else {
             return;
         };
-        let resent = live.resent_images(message);
+        let resent = live.resent_files(message);
         live.message_for_open_detail(message.clone());
         if let Some(detail) = &mut live.detail {
             for path in resent {
                 detail.media.forget(&path);
+                super::forget_cover(detail, &path);
             }
         }
         match message {

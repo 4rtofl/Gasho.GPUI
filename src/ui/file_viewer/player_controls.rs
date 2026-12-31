@@ -36,6 +36,8 @@ pub(super) enum Press {
     /// Of 100.
     Volume(u16),
     Speed(f64),
+    /// Over the whole screen, or back from it.
+    FullScreen,
 }
 
 pub(super) type OnPress = Rc<dyn Fn(Press, &mut Window, &mut App)>;
@@ -47,6 +49,10 @@ pub(super) struct Played {
     pub(super) length: f64,
     pub(super) volume: u16,
     pub(super) speed: f64,
+    /// Whether it is over the whole screen; none of what is not shown there.
+    pub(super) full: Option<bool>,
+    /// Its controls are out of sight, under what is played: they say nothing of themselves.
+    pub(super) hidden: bool,
 }
 
 /// 「1:05」, and 「1:02:05」 from an hour on.
@@ -60,17 +66,19 @@ fn clock(seconds: f64) -> String {
     }
 }
 
-/// Where what is played is, and how long it is: one of less than a second in tenths of it, of which it has one at least.
+/// Where what is played is, and how long it is.
 fn time(at: f64, length: f64) -> String {
-    let told = |seconds: f64| {
-        if length < 1. {
-            let least = u64::from(seconds >= length);
-            format!("0:00.{}", ((seconds * 10.) as u64).max(least))
-        } else {
-            clock(seconds)
-        }
-    };
-    format!("{} / {}", told(at), told(length))
+    format!("{} / {}", told(at, length), told(length, length))
+}
+
+/// `seconds` of what is `length` long: of one of less than a second in tenths of it, of which it has one at least.
+pub(super) fn told(seconds: f64, length: f64) -> String {
+    if length < 1. {
+        let least = u64::from(seconds >= length);
+        format!("0:00.{}", ((seconds * 10.) as u64).max(least))
+    } else {
+        clock(seconds)
+    }
 }
 
 /// The row of the controls, each of which the keys come to by `stops`. A press of the mouse on a button leaves the keys
@@ -107,7 +115,7 @@ pub(super) fn controls(
             div()
                 .id("player-play")
                 .debug_selector(|| "player-play".into())
-                .tooltip(tooltip::text_on_viewer(tip))
+                .when(!played.hidden, |b| b.tooltip(tooltip::text_on_viewer(tip)))
                 .size(px(36.))
                 .flex_none()
                 .flex()
@@ -154,6 +162,34 @@ pub(super) fn controls(
                 ),
         )
         .child(speeds(played.speed, stops, press, cx))
+        .children((played.full).map(|full| full_screen(full, played.hidden, stops, press, cx)))
+}
+
+/// The button that has it take the whole screen, or puts it back.
+fn full_screen(full: bool, hidden: bool, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
+    let (name, tip) = if full {
+        ("minimize", i18n::text("viewer-full-screen-leave"))
+    } else {
+        ("maximize", i18n::text("viewer-full-screen"))
+    };
+    let (press, by_key) = (press.clone(), press.clone());
+    div()
+        .id("player-full-screen")
+        .debug_selector(|| "player-full-screen".into())
+        .when(!hidden, |b| b.tooltip(tooltip::text_on_viewer(tip)))
+        .size(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_LG))
+        .cursor_pointer()
+        .hover_now(|b| b.bg(HIGHLIGHT()))
+        .child(icon(name, 16., MUTED_FG()))
+        .on_click(move |_, window, cx| press(Press::FullScreen, window, cx))
+        .keyed(&stops.stop("full-screen", cx), move |window, cx| {
+            by_key(Press::FullScreen, window, cx)
+        })
 }
 
 /// The speeds, side by side.
