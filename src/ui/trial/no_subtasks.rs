@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Context, Div, Empty, IntoElement, Stateful, Window, 
 
 use super::super::anim::{Hovered, Slots};
 use super::super::dock_panel::Heading;
-use super::super::reply_card::{Drawn, Turn};
+use super::super::reply_card::{CardsOf, Drawn, Turn};
 use super::super::session_tabs::{Press, TabSort};
 use super::super::{Detail, Live, Root, session_tabs};
 
@@ -159,6 +159,11 @@ pub(in crate::ui) fn with_delegated(
     _: &Context<Root>,
 ) -> Vec<AnyElement> {
     body
+}
+
+/// …and it lists none.
+pub(in crate::ui) fn lists_delegated(_: &Turn<'_>, _: &CardsOf) -> bool {
+    false
 }
 
 /// No reply lists them under it.

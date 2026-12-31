@@ -790,6 +790,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         wide,
         ends: Default::default(),
         covered: 0.,
+        in_part: None,
+        by_rows: false,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.message_box(cx), &view, transcript, cx).into_any_element()

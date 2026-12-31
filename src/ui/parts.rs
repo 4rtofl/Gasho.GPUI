@@ -493,6 +493,14 @@ impl Parts {
         self.conversation_at()()
     }
 
+    /// The room the message box last laid out for the conversation.
+    pub(super) fn conversation_room(&self) -> gpui::Size<Pixels> {
+        self.conversation_spot
+            .get()
+            .map(|place| place.bounds.size)
+            .unwrap_or_default()
+    }
+
     /// Where the message box last laid out the conversation, while [`Root`] lays the box out.
     fn conversation_at(&self) -> impl Fn() -> Option<Place> + Clone + use<> {
         let (within, spot) = (self.composer_spot.clone(), self.conversation_spot.clone());

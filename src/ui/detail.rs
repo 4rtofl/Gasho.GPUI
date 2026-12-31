@@ -62,11 +62,14 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, hold_under_videos, opens_file, sent_video};
+use rows_in_view::LeftOut;
+
 use super::{
     Detail, Live, OutsideBanner, Pending, Popover, Root, SidePanel, Viewer, composer, footer, reply_card,
     session_pages, session_tabs, trial,
 };
 
+pub(super) mod rows_in_view;
 pub(super) mod view;
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -651,6 +654,10 @@ pub struct TranscriptLook<'a> {
     pub(super) ends: super::trial::ConversationEnds,
     /// How much of its top is under the header, in px: what it holds starts under that.
     pub(super) covered: f32,
+    /// The rows left out of the transcript, while it is drawn in part.
+    pub(super) in_part: Option<rows_in_view::InPart>,
+    /// Whether it is ever drawn so.
+    pub(super) by_rows: bool,
 }
 
 /// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
@@ -961,6 +968,19 @@ fn behind_composer() -> impl IntoElement {
     .bottom_0()
 }
 
+/// How the files in the conversation `detail` are shown where it is drawn as `view`.
+fn files_drawn(live: &Live, detail: &Detail, view: &TranscriptLook<'_>) -> Files {
+    let Transcript {
+        machine, session_id, ..
+    } = detail.transcript();
+    Files {
+        narrow: view.narrow,
+        wide: view.wide,
+        window_height: view.window_height,
+        ..Files::of_session(live, live.machines.session(machine, session_id))
+    }
+}
+
 /// The transcript, or the page of its turns where it has them.
 pub(super) fn render_transcript_area(
     live: &Live,
@@ -969,16 +989,8 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let Transcript {
-        machine, session_id, ..
-    } = detail.transcript();
-    let session = live.machines.session(machine, session_id);
-    let files = Files {
-        narrow: view.narrow,
-        wide: view.wide,
-        window_height: view.window_height,
-        ..Files::of_session(live, session)
-    };
+    detail.text_picks.by_rows(view.by_rows);
+    let files = files_drawn(live, detail, view);
     let scale = chat_scale(view.chat_text_size);
     match live.pages().filter(|_| view.pages) {
         Some(pages) => {
@@ -1208,6 +1220,157 @@ fn anchor_after_prepend(
     })
 }
 
+/// What the rows of the conversation are made with, whichever of them are.
+struct RowLook {
+    rows: Rc<Rows>,
+    files: Files,
+    /// The items from this one on are of the latest turn, whose figures are as `live_turn` says.
+    live_from: usize,
+    live_turn: VisualTurn,
+    cards: Option<reply_card::CardsOf>,
+    layer: Option<Slots>,
+    wide: bool,
+    scale: f32,
+    /// The time the conversation was drawn at, for the rows made after it.
+    clock: Clock,
+}
+
+/// The turn of the card of `items`, which answers the entry `prompt`.
+fn card_turn<'a>(
+    detail: &'a Detail,
+    look: &RowLook,
+    prompt: Option<usize>,
+    items: &'a [Item],
+    latest: bool,
+) -> reply_card::Turn<'a> {
+    let transcript = detail.transcript();
+    let first = prompt.or_else(|| items.first().map(Item::entry)).unwrap_or(0);
+    reply_card::Turn {
+        key: (transcript.start + first as u64).to_string(),
+        of: reply_card::Of::Items(items),
+        entries: &transcript.entries,
+        start: transcript.start,
+        prompt: prompt.map(|p| &transcript.entries[p]),
+        latest,
+        at_work: look.files.at_work,
+        label: None,
+        timestamp: None,
+        title: None,
+        carried: None,
+        waiting: None,
+    }
+}
+
+/// The row `index` of the conversation, in its column. `ends`: what the plugins put at the end of the latest reply's
+/// card, for that.
+fn make_row(
+    detail: &Detail,
+    look: &RowLook,
+    ends: Option<&super::trial::ConversationEnds>,
+    clock: &Clock,
+    index: usize,
+    cx: &Context<Root>,
+) -> gpui::Div {
+    #[cfg(all(test, target_os = "linux"))]
+    rows_in_view::MADE.set(rows_in_view::MADE.get() + 1);
+    let transcript = detail.transcript();
+    let entries = &transcript.entries;
+    let (rows, items) = (&look.rows.rows, &look.rows.items);
+    let (files, scale) = (look.files, look.scale);
+    let item_row = |item: &Item, files: Files| {
+        render_item(
+            item,
+            transcript.start + item.entry() as u64,
+            entries,
+            transcript.start,
+            clock,
+            detail,
+            files,
+            look.layer.as_ref(),
+            scale,
+            cx,
+        )
+    };
+    column(match (&rows[index], &look.cards) {
+        (
+            Row::Card {
+                prompt,
+                items: range,
+                latest,
+            },
+            Some(cards),
+        ) => {
+            let turn_items = &items[range.clone()];
+            let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
+            let start = transcript.start + first as u64;
+            let files = Files {
+                visual_turn: detail
+                    .transcript_cache
+                    .visual_turn(VisualScope::Card(start), *latest && files.at_work),
+                ..files
+            };
+            let mut turn = card_turn(detail, look, *prompt, turn_items, *latest);
+            // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
+            // last of them, as far as they are loaded.
+            if index + 1 == rows.len() && turn.shows_working(cards) {
+                let before: Vec<&Range<usize>> = (rows[..index].iter().rev())
+                    .filter_map(|row| match row {
+                        Row::Card { items, .. } => Some(items),
+                        Row::Item(_) => None,
+                    })
+                    .take(reply_card::CARRIED)
+                    .collect();
+                turn.carried = reply_card::carried(
+                    (before.into_iter().rev()).map(|range| {
+                        (
+                            reply_turns::reply_steps(&items[range.clone()], entries, true),
+                            &entries[..],
+                        )
+                    }),
+                    &[&entries[..]],
+                );
+            }
+            // While the agent works on it, the rows that are not steps, as rows of the conversation
+            // (`WorkingTurn`); in its card, those under its activity (`InCard`).
+            let (body, files) = if turn.shows_working(cards) {
+                (reply_turns::working_body(turn_items, entries), files)
+            } else {
+                (
+                    reply_turns::activity_body(turn_items, entries),
+                    Files { in_card: true, ..files },
+                )
+            };
+            let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
+            let drawn = reply_card::Drawn {
+                cards,
+                state: &detail.reply_cards,
+                wide: look.wide,
+                layer: look.layer.as_ref(),
+                scale,
+                clock,
+                detail,
+                files,
+                pages: None,
+                ends,
+            };
+            reply_card::render(&turn, body, &drawn, cx)
+        }
+        (Row::Item(i), _) => item_row(
+            &items[*i],
+            Files {
+                visual_turn: if *i >= look.live_from {
+                    look.live_turn
+                } else {
+                    VisualTurn::Past
+                },
+                ..files
+            },
+        ),
+        // Not laid out in cards without them.
+        (Row::Card { .. }, None) => div().into_any_element(),
+    })
+}
+
 fn render_transcript(
     detail: &Detail,
     view: &TranscriptLook<'_>,
@@ -1294,27 +1457,28 @@ fn render_transcript(
     };
     let grouped = detail.transcript_cache.rows(transcript, layout);
     let items = &grouped.items;
-    // Where the latest turn starts, after the last instruction sent (gasho-web's `latestTurnFrom`): its replies may
-    // still be being written while the agent works.
-    let live_from = items
-        .iter()
-        .rposition(|item| sent_entry(item, entries))
-        .map_or(0, |i| i + 1);
-    let live_turn = detail.transcript_cache.visual_turn(VisualScope::Rows, files.at_work);
-    let item_row = |item: &Item, files: Files| {
-        render_item(
-            item,
-            transcript.start + item.entry() as u64,
-            entries,
-            transcript.start,
-            clock,
-            detail,
-            files,
-            view.layer,
-            scale,
-            cx,
-        )
+    let look = RowLook {
+        // Where the latest turn starts, after the last instruction sent (gasho-web's `latestTurnFrom`): its replies may
+        // still be being written while the agent works.
+        live_from: items
+            .iter()
+            .rposition(|item| sent_entry(item, entries))
+            .map_or(0, |i| i + 1),
+        live_turn: detail.transcript_cache.visual_turn(VisualScope::Rows, files.at_work),
+        rows: grouped.clone(),
+        files,
+        cards: view.cards.clone(),
+        layer: view.layer.cloned(),
+        wide: view.wide,
+        scale,
+        clock: Clock::new(clock.now),
     };
+    let measured = (detail.row_heights.measures()).then(|| rows_in_view::told_apart(detail, &look));
+    let makes = Rc::new(rows_in_view::Makes {
+        root: cx.weak_entity(),
+        look,
+        text_after: Cell::new(false),
+    });
     let prefetches = detail.can_load_older() && detail.not_read(Page::Older).is_none();
     let rows = div()
         .when(prefetches, |view| {
@@ -1343,94 +1507,17 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt(px(16. + view.covered)).child(top)))
-        .children(grouped.rows.iter().enumerate().map(|(index, row)| {
-            let row = column(match (row, &view.cards) {
-                (
-                    Row::Card {
-                        prompt,
-                        items: range,
-                        latest,
-                    },
-                    Some(cards),
-                ) => {
-                    let turn_items = &items[range.clone()];
-                    let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
-                    let start = transcript.start + first as u64;
-                    let files = Files {
-                        visual_turn: detail
-                            .transcript_cache
-                            .visual_turn(VisualScope::Card(start), *latest && files.at_work),
-                        ..files
-                    };
-                    let mut turn = reply_card::Turn {
-                        key: start.to_string(),
-                        of: reply_card::Of::Items(turn_items),
-                        entries,
-                        start: transcript.start,
-                        prompt: prompt.map(|p| &entries[p]),
-                        latest: *latest,
-                        at_work: files.at_work,
-                        label: None,
-                        timestamp: None,
-                        title: None,
-                        carried: None,
-                        waiting: None,
-                    };
-                    // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
-                    // last of them, as far as they are loaded.
-                    if index + 1 == grouped.rows.len() && turn.shows_working(cards) {
-                        let before: Vec<&Range<usize>> = (grouped.rows[..index].iter().rev())
-                            .filter_map(|row| match row {
-                                Row::Card { items, .. } => Some(items),
-                                Row::Item(_) => None,
-                            })
-                            .take(reply_card::CARRIED)
-                            .collect();
-                        turn.carried = reply_card::carried(
-                            (before.into_iter().rev()).map(|range| {
-                                (
-                                    reply_turns::reply_steps(&items[range.clone()], entries, true),
-                                    &entries[..],
-                                )
-                            }),
-                            &[&entries[..]],
-                        );
-                    }
-                    // While the agent works on it, the rows that are not steps, as rows of the conversation
-                    // (`WorkingTurn`); in its card, those under its activity (`InCard`).
-                    let (body, files) = if turn.shows_working(cards) {
-                        (reply_turns::working_body(turn_items, entries), files)
-                    } else {
-                        (
-                            reply_turns::activity_body(turn_items, entries),
-                            Files { in_card: true, ..files },
-                        )
-                    };
-                    let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
-                    let drawn = reply_card::Drawn {
-                        cards,
-                        state: &detail.reply_cards,
-                        wide: view.wide,
-                        layer: view.layer,
-                        scale,
-                        clock,
-                        detail,
-                        files,
-                        pages: None,
-                        ends: Some(&view.ends),
-                    };
-                    reply_card::render(&turn, body, &drawn, cx)
+        .children((0..grouped.rows.len()).map(|index| {
+            if let Some((height, text)) = view.in_part.as_ref().and_then(|part| part.left_out(index)) {
+                return LeftOut {
+                    row: index,
+                    height,
+                    text,
+                    makes: makes.clone(),
                 }
-                (Row::Item(i), _) => item_row(
-                    &items[*i],
-                    Files {
-                        visual_turn: if *i >= live_from { live_turn } else { VisualTurn::Past },
-                        ..files
-                    },
-                ),
-                // Not laid out in cards without them.
-                (Row::Card { .. }, None) => div().into_any_element(),
-            });
+                .into_any_element();
+            }
+            let row = make_row(detail, &makes.look, Some(&view.ends), clock, index, cx);
             if let Some((anchor_index, _, layout)) = &anchor
                 && index == *anchor_index
             {
@@ -1491,6 +1578,7 @@ fn render_transcript(
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
+        .child((detail.row_heights).placed(detail.scroll.clone(), detail.text_picks.clone(), measured))
         .child(render_sent_prompts(
             grouped.sent.clone(),
             clock,
@@ -3255,6 +3343,11 @@ fn orphan_result(
     )
 }
 
+/// The key of the fold of the tool calls from the block `block` of the entry `first` on.
+fn tools_key(first: u64, block: usize) -> String {
+    format!("tools-{first}-{block}")
+}
+
 /// Tool calls in a row: how many, with the latest while it is closed, opening on a timeline of them.
 #[allow(clippy::too_many_arguments)]
 fn tools_fold(
@@ -3269,7 +3362,7 @@ fn tools_fold(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
-    let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
+    let key = tools_key(first, calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
     let latest = calls.last().map(|c| CallShown::of(c, entries, files.skills));
     let toggle = key.clone();

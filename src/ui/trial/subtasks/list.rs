@@ -15,7 +15,7 @@ use super::super::super::agent_activity::asking_label;
 use super::super::super::anim::{self, Slots};
 use super::super::super::clock::Clock;
 use super::super::super::detail::{chat_px, place};
-use super::super::super::reply_card::{Drawn, Turn, list_heading, row_button};
+use super::super::super::reply_card::{CardsOf, Drawn, Turn, list_heading, row_button};
 use super::super::super::scrollbar::ScrollbarsExt as _;
 use super::super::super::session_tabs::agent_mark_sized;
 use super::super::super::tab_stops::{Stop, act};
@@ -337,6 +337,11 @@ fn open_button(
         Some(act(cx, move |root, _, cx| root.open_subtask(&session, cx))),
     )
     .into_any_element()
+}
+
+/// Whether the reply of `turn` lists the sessions it handed work to ([`with_delegated`]).
+pub(in crate::ui) fn lists_delegated(turn: &Turn<'_>, cards: &CardsOf) -> bool {
+    cards.live.delegated.orchestrator.is_some() && !turn.delegated_answers().is_empty()
 }
 
 /// `body`, the rows of `turn` that are not steps, under the line of the subtasks handed out in it, if any were: folded,

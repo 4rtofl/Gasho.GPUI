@@ -71,6 +71,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
         beside: false,
+        row_bars: None,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -97,6 +98,7 @@ pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListSc
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
         beside: false,
+        row_bars: None,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -168,6 +170,8 @@ pub struct Scrollbars {
     handle: Option<ScrollHandle>,
     /// [`Scrollbars::beside_content`].
     beside: bool,
+    /// [`Scrollbars::in_row`].
+    row_bars: Option<RowBars>,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
     /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
@@ -187,6 +191,15 @@ impl Scrollbars {
     /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
     pub fn beside_content(mut self) -> Self {
         self.beside = true;
+        self
+    }
+
+    /// The scroller is in a row that is left out of the drawing out of view, but while one of its bars is held or on its
+    /// way, which `bars` tells of. Drawn again after it was not for a while, its content gives up the bar's room at once
+    /// where it overflowed when it was drawn last, as the handle given ([`Scrollbars::handle`]) has it: the scroller is as
+    /// high as it was from its first frame on.
+    pub fn in_row(mut self, bars: &RowBars) -> Self {
+        self.row_bars = Some(bars.clone());
         self
     }
 
@@ -244,6 +257,33 @@ struct State {
     glide: Option<Glide>,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
+}
+
+/// The bars drawn in the rows of what leaves out those out of view ([`Scrollbars::in_row`]).
+#[derive(Clone, Default)]
+pub struct RowBars(Rc<RefCell<Vec<RowBar>>>);
+
+struct RowBar {
+    state: Rc<RefCell<State>>,
+    /// How far down the window the middle of its scroller is.
+    at: Pixels,
+}
+
+impl RowBars {
+    /// Forgets those drawn: run as the rows are drawn again.
+    pub(crate) fn forget_drawn(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// How far down the window the scrollers are whose thumb or track is held, or that glide where a press sent them: not
+    /// drawn for a while, they would be let go of.
+    pub(crate) fn held_at(&self) -> Vec<Pixels> {
+        let held = |state: &State| state.grab.is_some() || state.paging.is_some() || state.glide.is_some();
+        (self.0.borrow().iter())
+            .filter(|bar| held(&bar.state.borrow()))
+            .map(|bar| bar.at)
+            .collect()
+    }
 }
 
 /// How large a scroller and its content were as the content fitted with a bar's room given up.
@@ -443,12 +483,13 @@ impl Element for Scrollbars {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let state = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+        let (state, first) = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+            let first = state.is_none();
             let state: Rc<RefCell<State>> = state.unwrap_or_default();
-            (state.clone(), state)
+            ((state.clone(), first), state)
         });
         state.borrow_mut().moved = self.moved.take();
-        let gutter = state.borrow().gutter;
+        let mut gutter = state.borrow().gutter;
         let borders = |style: &StyleRefinement| Edges {
             top: style.border_widths.top.unwrap_or_default(),
             right: style.border_widths.right.unwrap_or_default(),
@@ -464,6 +505,11 @@ impl Element for Scrollbars {
                     style.overflow.y == Some(Overflow::Scroll),
                 );
                 let borders = borders(style);
+                if first && self.row_bars.is_some() {
+                    let max = handle.max_offset();
+                    gutter = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
+                    state.borrow_mut().gutter = gutter;
+                }
                 // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
                 if (gutter.x || gutter.y) && !self.beside {
                     style.scrollbar_width = Some(px(THICKNESS).into());
@@ -525,6 +571,12 @@ impl Element for Scrollbars {
             }
         }
         self.element.as_mut().expect("laid out").prepaint(window, cx);
+        if let Some(RowBars(drawn)) = &self.row_bars {
+            drawn.borrow_mut().push(RowBar {
+                state: state.clone(),
+                at: bounds.center().y,
+            });
+        }
 
         let mut state = state.borrow_mut();
         let max = source.max(bounds.size);

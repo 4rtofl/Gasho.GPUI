@@ -229,6 +229,19 @@ impl Cards {
         self.version
     }
 
+    /// Whether the card `key` is as it is at first: nothing in it was opened or closed, and nothing is sent from it.
+    pub(super) fn untouched(&self, key: &str) -> bool {
+        (self.states.borrow().get(key)).is_none_or(|state| {
+            state.steps_open.is_empty()
+                && state.steps_closed.is_empty()
+                && !state.sending
+                && state.error.is_none()
+                && !state.peek_all
+                && !state.told_open
+                && !state.steps_line_open
+        })
+    }
+
     /// The card `key`'s state, changed by `change`, which the conversation is drawn again for.
     fn change<T>(&mut self, key: &str, change: impl FnOnce(&mut CardState) -> T) -> T {
         self.version += 1;

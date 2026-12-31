@@ -31,8 +31,8 @@ mod used;
 
 pub(in crate::ui) use super::super::session_tabs::subtask_tab::SubtaskTabs;
 pub(in crate::ui) use list::{
-    Delegated, delegated, render_subtasks_over_box, state as subtask_state, subtask_list, subtasks_at_work,
-    subtasks_over_box, with_delegated,
+    Delegated, delegated, lists_delegated, render_subtasks_over_box, state as subtask_state, subtask_list,
+    subtasks_at_work, subtasks_over_box, with_delegated,
 };
 pub(in crate::ui) use panel::{subtask_heading, subtask_panel};
 pub(in crate::ui) use used::used_subtasks;
