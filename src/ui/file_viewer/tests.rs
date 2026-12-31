@@ -307,7 +307,7 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
-    for name in ["notes.txt", "server.LOG", "data.json", "main.rs"] {
+    for name in ["notes.txt", "server.LOG", "data.xml", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
             assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
@@ -1801,8 +1801,8 @@ pub(in crate::ui) mod window {
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
         Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyDownEvent, KeyUpEvent,
-        Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-        TestAppContext, VisualTestContext, point, px, size,
+        Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -3073,7 +3073,7 @@ pub(in crate::ui) mod window {
     const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
 
     /// A process that answers what the app reads `text` into.
-    fn reads(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
+    fn reads_json(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
         let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
         command.arg(serde_json::to_string(&read(text.into())).unwrap());
         command
@@ -3085,17 +3085,6 @@ pub(in crate::ui) mod window {
             r#"{{"list":[{},{{"deep":{{"name":"needle"}}}}],"needles":0}}"#,
             [r#"{"id":1}"#; 200].join(",")
         )
-    }
-
-    /// The panel has read `text`, the text of the file at `path` opened in it.
-    fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
-        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
-        root.update(cx, |root, cx| {
-            root.open_file(path.into(), cx);
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-            cx.notify();
-        });
-        redraw(root, cx);
     }
 
     fn point_at(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
@@ -3126,7 +3115,7 @@ pub(in crate::ui) mod window {
     fn a_json_opens_as_a_tree_whose_rows_open_and_close_as_they_are_pressed() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "json-tree"));
@@ -3145,7 +3134,7 @@ pub(in crate::ui) mod window {
         const LOG: &str = "{\"level\":\"info\",\"at\":{\"line\":3}}\n{\"level\":\"warn\"}\n{\"lev";
         let hub = hub(&[("a.jsonl", LOG)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read_lines, LOG));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read_lines, LOG));
         attached(&root, cx, "a.jsonl");
         click(&root, cx, "attachment-chip");
         for row in ["json-row 1: = {2}", "json-row 2: = {1}", "json-row 3: = {\"lev"] {
@@ -3166,7 +3155,7 @@ pub(in crate::ui) mod window {
     fn what_is_searched_for_is_shown_from_inside_what_is_closed() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, &long()));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &long()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "json-row list = [201]"), "closed at first");
@@ -3208,7 +3197,7 @@ pub(in crate::ui) mod window {
     fn the_row_under_the_pointer_has_what_copies_its_way_and_its_value() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         point_at(&root, cx, "file-viewer-close");
@@ -3233,7 +3222,7 @@ pub(in crate::ui) mod window {
         const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
         let hub = hub(&[("a.json", BROKEN)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, BROKEN));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, BROKEN));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, WHY));
@@ -3255,7 +3244,7 @@ pub(in crate::ui) mod window {
     fn a_json_in_the_file_panel_is_a_tree_or_the_text_as_it_was() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         read_in_panel(&root, cx, "a.json", JSON);
         assert!(drawn(cx, "json-tree"));
         assert!(!drawn(cx, "panel-file-text"));
@@ -3597,7 +3586,7 @@ pub(in crate::ui) mod window {
     #[test]
     fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
         let hub = hub(&[("a.json", JSON)]);
-        READER.set(Some(|| reads(json::read, JSON)));
+        READER.set(Some(|| reads_json(json::read, JSON)));
         let text = format!("見て\n@{ATTACHED}a.json");
         let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
         let mut app = TestAppContext::single();
@@ -3689,7 +3678,7 @@ pub(in crate::ui) mod window {
     fn the_keys_scroll_a_tree_wherever_the_focus_is_in_the_viewer() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, &numbers()));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         let mut press = |key: &str| {
@@ -3718,7 +3707,7 @@ pub(in crate::ui) mod window {
     fn a_row_partly_in_view_stays_where_it_is_as_the_mouse_presses_it() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, &numbers()));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         let row = row_cut_off(&root, cx, "file-viewer-stage");
@@ -3746,7 +3735,7 @@ pub(in crate::ui) mod window {
             root.connection.move_for_test(hub.url.clone());
         });
         cx.simulate_resize(size(px(900.), px(900.)));
-        read_in_panel(&root, cx, "a.json", &numbers());
+        read_in_panel(&root, cx, "a.json", &seven_rows());
         let row = row_cut_off(&root, cx, "panel-file-view");
         let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
         cx.update(|window, cx| window.focus(&message, cx));
@@ -3775,7 +3764,7 @@ pub(in crate::ui) mod window {
     fn what_copies_a_row_is_seen_as_the_palette_closed_by_the_mouse_gives_it_the_keys_back() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
@@ -3801,7 +3790,7 @@ pub(in crate::ui) mod window {
     fn in_light_the_row_under_the_pointer_is_told_from_the_others() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
@@ -3827,7 +3816,7 @@ pub(in crate::ui) mod window {
     fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         // Once it has faded in: nothing of it is painted before.
@@ -3878,7 +3867,7 @@ pub(in crate::ui) mod window {
         root.update(cx, |root, _| {
             root.connection.move_for_test(hub.url.clone());
         });
-        read_in_panel(&root, cx, "a.json", &numbers());
+        read_in_panel(&root, cx, "a.json", &seven_rows());
         let gone = round_from_the_box(&root, cx, false);
         let tree: Vec<&str> = gone.iter().filter_map(|at| at.strip_prefix("files:json-")).collect();
         assert_eq!(tree, ["search", "row", "copy-path", "copy-value"], "{gone:?}");
@@ -3976,7 +3965,7 @@ pub(in crate::ui) mod window {
             root.connection.move_for_test(hub.url.clone());
         });
         cx.simulate_resize(size(px(1400.), px(480.)));
-        read_in_panel(&root, cx, "a.json", &numbers());
+        read_in_panel(&root, cx, "a.json", &seven_rows());
         tab_to(&root, cx, "files:json-row");
         for (key, row) in [("end", "json-row list[89] = 7"), ("home", "json-row list = [90]")] {
             press_and_let_go(&root, cx, key);
@@ -3990,11 +3979,11 @@ pub(in crate::ui) mod window {
     }
 
     /// A JSON all of whose rows are open at first, and are more than there is room for.
-    fn numbers() -> String {
+    fn seven_rows() -> String {
         format!(r#"{{"list":[{}]}}"#, ["7"; 90].join(","))
     }
 
-    /// The row of [`numbers`] that the foot of the box `view` cuts off below its middle, once the wheel has brought one
+    /// The row of [`seven_rows`] that the foot of the box `view` cuts off below its middle, once the wheel has brought one
     /// there.
     fn row_cut_off(root: &Entity<Root>, cx: &mut VisualTestContext, view: &'static str) -> &'static str {
         let view = cx.debug_bounds(view).expect("the box is drawn");
@@ -4036,7 +4025,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         cx.simulate_resize(size(px(1400.), px(480.)));
-        read_in_panel(&root, cx, "a.json", &numbers());
+        read_in_panel(&root, cx, "a.json", &seven_rows());
         let first = "json-row list = [90]";
         let tops = |cx: &mut VisualTestContext| {
             ["panel-file-view", first]
@@ -4071,7 +4060,7 @@ pub(in crate::ui) mod window {
     fn what_steps_through_what_is_found_says_so_wherever_the_tree_is() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
         let said = |cx: &mut VisualTestContext| {
             ["json-previous", "json-next"].map(|button| tooltip::said_over(cx, button).map(|(said, _)| said))
         };
