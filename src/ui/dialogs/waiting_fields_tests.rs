@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::motion::Tween;
 use gpui::{CursorStyle, Entity, Focusable, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use serde_json::{Value, json};
 
@@ -48,7 +49,11 @@ fn window<'a>(
     (root, cx, sent)
 }
 
+/// Drawn, a dialog that opens come in whole: it fades in.
 fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    cx.executor().advance_clock(Tween::ANIMATE_IN.duration);
     for _ in 0..2 {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();

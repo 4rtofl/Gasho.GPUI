@@ -1009,9 +1009,15 @@ impl Menu {
     }
 }
 
-/// A field of what is sent, faded while it `waits` for the answer (`disabled:opacity-60`).
+/// A field of what is sent, faded while it `waits` for the answer (`disabled:opacity-60`): a click gives it no focus
+/// then, which gpui would, whatever the field does with the click.
 pub(super) fn sent_field(field: &Entity<TextInput>, waits: bool) -> gpui::Div {
-    div().when(waits, |b| b.opacity(0.6)).child(field.clone())
+    div()
+        .when(waits, |b| {
+            b.opacity(0.6)
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        })
+        .child(field.clone())
 }
 
 /// A label over what it names.
@@ -3413,14 +3419,12 @@ impl Root {
     }
 
     /// Nothing is typed in what was sent while it waits for the answer (gasho-web's `disabled={busy}`), and the other
-    /// fields can be typed in.
+    /// fields can be typed in. No field is told to draw: what shows it does, as the wait starts and ends, and told
+    /// while the window is drawn, it would draw that once more in the next frame.
     pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
         for (field, waits) in self.sent_fields(cx) {
             if field.read(cx).is_read_only() != waits {
-                field.update(cx, |field, cx| {
-                    field.set_read_only(waits);
-                    cx.notify();
-                });
+                field.update(cx, |field, _| field.set_read_only(waits));
             }
         }
         self.sync_card_fields(cx);
