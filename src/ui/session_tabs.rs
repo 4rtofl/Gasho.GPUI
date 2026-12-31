@@ -2888,6 +2888,8 @@ mod dragging {
     mod reaction_tests;
     #[cfg(feature = "canary")]
     mod subtask_tests;
+    #[cfg(feature = "canary")]
+    mod subtasks_at_work_tests;
 
     const S: [&str; 3] = ["s1", "s2", "s3"];
 
