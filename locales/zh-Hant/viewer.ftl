@@ -28,6 +28,29 @@ viewer-reader-stopped = 無法開啟檔案。讀取內容的處理程序中途�
 viewer-timed-out = 無法開啟檔案。過了 30 秒仍未讀完內容，因此已停止讀取。
 viewer-given-up = 已停止讀取檔案。
 
+## A 3D model
+
+viewer-model-broken = 檔案已損毀，因此無法開啟。
+viewer-model-empty = 檔案中沒有 3D 表面，因此無法顯示。
+viewer-model-too-fine = 模型過於精細，因此無法顯示。
+viewer-model-too-complex = 模型過於複雜，因此無法顯示。
+viewer-model-version = 無法顯示 glTF { $version } 檔案。僅支援版本 2。
+viewer-model-needs = 檔案使用了不支援的 { $name }，因此無法顯示。
+viewer-model-elsewhere = 部分內容在另一個檔案中，因此無法顯示。
+viewer-model-size = 深 { $depth } × 寬 { $width } × 高 { $height }
+viewer-model-size-meters = 深 { $depth } × 寬 { $width } × 高 { $height } m
+viewer-model-size-tip = 此檔案沒有註明長度單位，也沒有註明哪個方向朝上。大多數 3D 列印軟體以 mm 讀取。模型以 { $up } 軸朝上顯示。
+viewer-model-size-meters-tip = 依照 glTF 的規定，長度以公尺讀取。有些軟體會未經換算直接以 mm 匯出。
+viewer-model-triangles = { $count } 個三角形
+viewer-model-pictures-missing = 無法讀取的貼圖以純色顯示。
+viewer-model-front = 正面
+viewer-model-front-tip = 從正面檢視，並顯示整個模型
+viewer-model-top = 上面
+viewer-model-top-tip = 從上方檢視，並顯示整個模型
+viewer-model-side = 側面
+viewer-model-side-tip = 從右側檢視，並顯示整個模型
+viewer-model-flat-tip = 模型沒有厚度，從這個方向看不到
+
 viewer-font-name = { $name }（{ $english }）
 viewer-font-no-name = 未註明名稱
 viewer-font-weight = 字重

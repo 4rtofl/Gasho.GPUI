@@ -28,6 +28,29 @@ viewer-reader-stopped = Nem sikerült megnyitni a fájlt. A tartalmat beolvasó 
 viewer-timed-out = Nem sikerült megnyitni a fájlt. A beolvasás 30 másodperc alatt sem fejeződött be, ezért leállt.
 viewer-given-up = A fájl beolvasása leállt.
 
+## A 3D model
+
+viewer-model-broken = Nem sikerült megnyitni a fájlt, mert sérült.
+viewer-model-empty = Nem jeleníthető meg, mert a fájlban nincs 3D-felület.
+viewer-model-too-fine = Nem jeleníthető meg, mert a modell túl részletes.
+viewer-model-too-complex = Nem jeleníthető meg, mert a modell túl összetett.
+viewer-model-version = A glTF { $version } fájlok nem jeleníthetők meg. Csak a 2-es verzió támogatott.
+viewer-model-needs = Nem jeleníthető meg, mert a fájl nem támogatott bővítményt használ: { $name }.
+viewer-model-elsewhere = Nem jeleníthető meg, mert a tartalom egy része másik fájlban van.
+viewer-model-size = Mélység { $depth } × szélesség { $width } × magasság { $height }
+viewer-model-size-meters = Mélység { $depth } × szélesség { $width } × magasság { $height } m
+viewer-model-size-tip = A fájl nem adja meg a hosszak mértékegységét, és azt sem, merre van a felfelé. A legtöbb 3D-nyomtató szoftver mm-ként olvassa őket. A modellen a felfelé mutató tengely: { $up }.
+viewer-model-size-meters-tip = A hosszak méterben értendők, ahogy a glTF előírja. Egyes szoftverek átváltás nélkül, mm-ben exportálják őket.
+viewer-model-triangles = Háromszögek: { $count }
+viewer-model-pictures-missing = A nem olvasható textúrák egyszínű felületként jelennek meg.
+viewer-model-front = Elöl
+viewer-model-front-tip = Nézet elölről, a teljes modellel
+viewer-model-top = Felül
+viewer-model-top-tip = Nézet felülről, a teljes modellel
+viewer-model-side = Oldalt
+viewer-model-side-tip = Nézet jobbról, a teljes modellel
+viewer-model-flat-tip = A modell lapos, erről az oldalról nem látszik
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nincs megadva név
 viewer-font-weight = Vastagság

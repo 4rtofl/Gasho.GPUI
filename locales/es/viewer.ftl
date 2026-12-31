@@ -28,6 +28,29 @@ viewer-reader-stopped = No se pudo abrir el archivo. El proceso que lee el conte
 viewer-timed-out = No se pudo abrir el archivo. Tras 30 segundos aún no se había leído el contenido, así que se detuvo la lectura.
 viewer-given-up = Se detuvo la lectura del archivo.
 
+## A 3D model
+
+viewer-model-broken = No se pudo abrir el archivo porque está dañado.
+viewer-model-empty = No se puede mostrar porque el archivo no contiene superficies 3D.
+viewer-model-too-fine = No se puede mostrar porque el modelo es demasiado detallado.
+viewer-model-too-complex = No se puede mostrar porque el modelo es demasiado complejo.
+viewer-model-version = No se pueden mostrar archivos glTF { $version }. Solo se admite la versión 2.
+viewer-model-needs = No se puede mostrar porque el archivo usa { $name }, que no es compatible.
+viewer-model-elsewhere = No se puede mostrar porque parte del contenido está en otro archivo.
+viewer-model-size = Profundidad { $depth } × anchura { $width } × altura { $height }
+viewer-model-size-meters = Profundidad { $depth } × anchura { $width } × altura { $height } m
+viewer-model-size-tip = El archivo no indica la unidad de las longitudes ni qué lado es arriba. La mayoría de los programas de impresión 3D las leen en mm. El modelo se muestra con { $up } hacia arriba.
+viewer-model-size-meters-tip = Las longitudes se leen en metros, como establece glTF. Algunos programas las exportan en mm sin convertirlas.
+viewer-model-triangles = Triángulos: { $count }
+viewer-model-pictures-missing = Las texturas que no se pueden leer se muestran como colores lisos.
+viewer-model-front = Frente
+viewer-model-front-tip = Ver de frente, con el modelo entero a la vista
+viewer-model-top = Arriba
+viewer-model-top-tip = Ver desde arriba, con el modelo entero a la vista
+viewer-model-side = Lado
+viewer-model-side-tip = Ver desde la derecha, con el modelo entero a la vista
+viewer-model-flat-tip = El modelo es plano y no se ve desde este lado
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Sin nombre indicado
 viewer-font-weight = Grosor

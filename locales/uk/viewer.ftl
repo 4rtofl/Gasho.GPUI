@@ -28,6 +28,29 @@ viewer-reader-stopped = Не вдалося відкрити файл. Проц�
 viewer-timed-out = Не вдалося відкрити файл. За 30 секунд вміст не прочитано, тож читання зупинено.
 viewer-given-up = Читання файлу зупинено.
 
+## A 3D model
+
+viewer-model-broken = Не вдалося відкрити файл: він пошкоджений.
+viewer-model-empty = Не відображається: у файлі немає 3D-поверхонь.
+viewer-model-too-fine = Не відображається: модель надто детальна.
+viewer-model-too-complex = Не відображається: модель надто складна.
+viewer-model-version = Файли glTF { $version } не відображаються. Підтримується лише версія 2.
+viewer-model-needs = Не відображається: файл використовує непідтримуване розширення { $name }.
+viewer-model-elsewhere = Не відображається: частина вмісту міститься в іншому файлі.
+viewer-model-size = Глибина { $depth } × ширина { $width } × висота { $height }
+viewer-model-size-meters = Глибина { $depth } × ширина { $width } × висота { $height } м
+viewer-model-size-tip = У файлі не вказано одиницю довжини та напрямок угору. Більшість програм для 3D-друку читають довжини в мм. Модель показано так, що вгору спрямована вісь { $up }.
+viewer-model-size-meters-tip = Довжини читаються в метрах, як визначає glTF. Деякі програми експортують їх у мм без перерахунку.
+viewer-model-triangles = Трикутників: { $count }
+viewer-model-pictures-missing = Текстури, які не вдалося прочитати, замінено суцільним кольором.
+viewer-model-front = Спереду
+viewer-model-front-tip = Вигляд спереду, модель видно повністю
+viewer-model-top = Згори
+viewer-model-top-tip = Вигляд згори, модель видно повністю
+viewer-model-side = Збоку
+viewer-model-side-tip = Вигляд справа, модель видно повністю
+viewer-model-flat-tip = Модель пласка, з цього боку її не видно
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Назву не вказано
 viewer-font-weight = Насиченість

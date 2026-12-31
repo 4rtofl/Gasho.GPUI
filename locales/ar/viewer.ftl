@@ -28,6 +28,29 @@ viewer-reader-stopped = تعذّر فتح الملف. توقّفت العملي�
 viewer-timed-out = تعذّر فتح الملف. لم تنتهِ قراءة محتواه خلال 30 ثانية، ولذلك أُوقفت القراءة.
 viewer-given-up = أُوقفت قراءة الملف.
 
+## A 3D model
+
+viewer-model-broken = تعذّر فتح الملف لأنه تالف.
+viewer-model-empty = لا يمكن عرضه لأن الملف لا يحتوي على أسطح ثلاثية الأبعاد.
+viewer-model-too-fine = لا يمكن عرضه لأن النموذج مفصّل أكثر من اللازم.
+viewer-model-too-complex = لا يمكن عرضه لأن النموذج معقّد أكثر من اللازم.
+viewer-model-version = لا يمكن عرض ملفات glTF { $version }. الإصدار 2 وحده مدعوم.
+viewer-model-needs = لا يمكن عرضه لأن الملف يستخدم { $name }، وهو غير مدعوم.
+viewer-model-elsewhere = لا يمكن عرضه لأن جزءًا من المحتوى موجود في ملف آخر.
+viewer-model-size = العمق { $depth } × العرض { $width } × الارتفاع { $height }
+viewer-model-size-meters = العمق { $depth } × العرض { $width } × الارتفاع { $height } م
+viewer-model-size-tip = لا يذكر هذا الملف وحدة الأطوال ولا اتجاه الأعلى. تقرؤها معظم برامج الطباعة ثلاثية الأبعاد بوحدة mm. يُعرض النموذج بحيث يتجه المحور { $up } إلى الأعلى.
+viewer-model-size-meters-tip = تُقرأ الأطوال بالمتر كما يحدد glTF. تصدّرها بعض البرامج بوحدة mm دون تحويل.
+viewer-model-triangles = المثلثات: { $count }
+viewer-model-pictures-missing = تُعرض الأنسجة التي لا يمكن قراءتها بألوان بسيطة.
+viewer-model-front = الأمام
+viewer-model-front-tip = العرض من الأمام مع إظهار النموذج كاملًا
+viewer-model-top = الأعلى
+viewer-model-top-tip = العرض من الأعلى مع إظهار النموذج كاملًا
+viewer-model-side = الجانب
+viewer-model-side-tip = العرض من اليمين مع إظهار النموذج كاملًا
+viewer-model-flat-tip = النموذج مسطّح، ولذلك لا يظهر من هذه الجهة
+
 viewer-font-name = { "\u200F" }{ $name } ({ $english })
 viewer-font-no-name = الاسم غير مذكور
 viewer-font-weight = الوزن

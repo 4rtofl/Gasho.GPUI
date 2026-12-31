@@ -44,6 +44,35 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = ファイルが壊れているので、開けませんでした。
+viewer-model-empty = 3D の形（面）が入っていないので、表示できません。
+viewer-model-too-fine = 形が細かすぎるので、表示できません。
+viewer-model-too-complex = 形が複雑すぎるので、表示できません。
+viewer-model-version = glTF { $version } のファイルは表示できません（表示できるのは 2 です）。
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = { $name } を使うファイルには対応していないので、表示できません。
+viewer-model-elsewhere = 中身の一部が別のファイルにあるので、表示できません。
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = 縦 { $depth } × 横 { $width } × 高さ { $height }
+viewer-model-size-meters = 縦 { $depth } × 横 { $width } × 高さ { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を mm と読む。上の向きは { $up } として表示している
+viewer-model-size-meters-tip = glTF の決まりで、長さを m と読んでいる。ソフトによっては、mm の数のまま書き出している
+viewer-model-triangles = 三角形 { $count } 個
+viewer-model-pictures-missing = 読めない絵柄は、色だけで表示しています。
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = 正面
+viewer-model-front-tip = 正面の向きと、全体が収まる大きさに戻す
+viewer-model-top = 上
+viewer-model-top-tip = 上から見る向きにして、全体が収まる大きさに戻す
+viewer-model-side = 横
+viewer-model-side-tip = 右から見る向きにして、全体が収まる大きさに戻す
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = 厚みの無い形なので、この向きからは見えない
+
 ## A font: what it says of itself, and its characters shown at several sizes
 
 # { $name }: in Japanese. { $english }: in English.

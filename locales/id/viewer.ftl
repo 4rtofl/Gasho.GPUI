@@ -28,6 +28,29 @@ viewer-reader-stopped = Gagal membuka file. Proses yang membaca isinya berhenti 
 viewer-timed-out = Gagal membuka file. Isinya belum selesai dibaca setelah 30 detik, jadi pembacaan dihentikan.
 viewer-given-up = Pembacaan file dihentikan.
 
+## A 3D model
+
+viewer-model-broken = Gagal membuka file karena file rusak.
+viewer-model-empty = Tidak dapat ditampilkan karena file tidak berisi permukaan 3D.
+viewer-model-too-fine = Tidak dapat ditampilkan karena model terlalu detail.
+viewer-model-too-complex = Tidak dapat ditampilkan karena model terlalu rumit.
+viewer-model-version = File glTF { $version } tidak dapat ditampilkan. Hanya versi 2 yang didukung.
+viewer-model-needs = Tidak dapat ditampilkan karena file menggunakan { $name } yang tidak didukung.
+viewer-model-elsewhere = Tidak dapat ditampilkan karena sebagian isinya ada di file lain.
+viewer-model-size = Kedalaman { $depth } × lebar { $width } × tinggi { $height }
+viewer-model-size-meters = Kedalaman { $depth } × lebar { $width } × tinggi { $height } m
+viewer-model-size-tip = File ini tidak menyebutkan satuan panjang maupun arah atas. Sebagian besar perangkat lunak cetak 3D membacanya sebagai mm. Model ditampilkan dengan { $up } ke atas.
+viewer-model-size-meters-tip = Panjang dibaca dalam meter, sesuai ketentuan glTF. Beberapa perangkat lunak mengekspornya dalam mm tanpa mengonversi.
+viewer-model-triangles = Segitiga: { $count }
+viewer-model-pictures-missing = Tekstur yang tidak dapat dibaca ditampilkan sebagai warna polos.
+viewer-model-front = Depan
+viewer-model-front-tip = Lihat dari depan dengan seluruh model terlihat
+viewer-model-top = Atas
+viewer-model-top-tip = Lihat dari atas dengan seluruh model terlihat
+viewer-model-side = Samping
+viewer-model-side-tip = Lihat dari kanan dengan seluruh model terlihat
+viewer-model-flat-tip = Model ini datar sehingga tidak terlihat dari sisi ini
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nama tidak dicantumkan
 viewer-font-weight = Ketebalan

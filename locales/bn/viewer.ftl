@@ -28,6 +28,29 @@ viewer-reader-stopped = ফাইলটি খোলা যায়নি। �
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
 
+## A 3D model
+
+viewer-model-broken = ফাইলটি নষ্ট, তাই খোলা যায়নি।
+viewer-model-empty = ফাইলে কোনো 3D তল নেই, তাই দেখানো যায় না।
+viewer-model-too-fine = মডেলটি অতিরিক্ত সূক্ষ্ম, তাই দেখানো যায় না।
+viewer-model-too-complex = মডেলটি অতিরিক্ত জটিল, তাই দেখানো যায় না।
+viewer-model-version = glTF { $version } ফাইল দেখানো যায় না। শুধু সংস্করণ 2 সমর্থিত।
+viewer-model-needs = ফাইলটি অসমর্থিত { $name } ব্যবহার করে, তাই দেখানো যায় না।
+viewer-model-elsewhere = বিষয়বস্তুর কিছু অংশ অন্য ফাইলে আছে, তাই দেখানো যায় না।
+viewer-model-size = গভীরতা { $depth } × প্রস্থ { $width } × উচ্চতা { $height }
+viewer-model-size-meters = গভীরতা { $depth } × প্রস্থ { $width } × উচ্চতা { $height } m
+viewer-model-size-tip = এই ফাইলে দৈর্ঘ্যের একক বা কোন দিক উপরে, তা লেখা নেই। বেশির ভাগ 3D প্রিন্টিং সফটওয়্যার এগুলো mm হিসেবে পড়ে। মডেলটি { $up } অক্ষ উপরে রেখে দেখানো হয়েছে।
+viewer-model-size-meters-tip = glTF-এর নিয়ম অনুযায়ী দৈর্ঘ্য মিটারে পড়া হয়। কিছু সফটওয়্যার রূপান্তর না করেই mm-এ এক্সপোর্ট করে।
+viewer-model-triangles = ত্রিভুজ: { $count }
+viewer-model-pictures-missing = যে টেক্সচার পড়া যায় না, তা শুধু রং দিয়ে দেখানো হয়।
+viewer-model-front = সামনে
+viewer-model-front-tip = সামনে থেকে দেখুন, পুরো মডেলসহ
+viewer-model-top = উপর
+viewer-model-top-tip = উপর থেকে দেখুন, পুরো মডেলসহ
+viewer-model-side = পাশ
+viewer-model-side-tip = ডান দিক থেকে দেখুন, পুরো মডেলসহ
+viewer-model-flat-tip = মডেলটি সমতল, তাই এই দিক থেকে দেখা যায় না
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = নাম দেওয়া নেই
 viewer-font-weight = পুরুত্ব

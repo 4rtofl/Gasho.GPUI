@@ -44,6 +44,38 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = Couldn’t open the file, because it’s damaged.
+viewer-model-empty = Can’t show this file, because it has no 3D surfaces in it.
+viewer-model-too-fine = Can’t show this model, because it’s too detailed.
+viewer-model-too-complex = Can’t show this model, because it’s too complex.
+viewer-model-version = Can’t show glTF { $version } files. Only version 2 is supported.
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = Can’t show this file, because it uses { $name }, which isn’t supported.
+viewer-model-elsewhere = Can’t show this file, because part of its contents is in another file.
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = Depth { $depth } × width { $width } × height { $height }
+viewer-model-size-meters = Depth { $depth } × width { $width } × height { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = This file doesn’t say what unit its lengths are in, or which way is up. Most 3D printing software reads them as mm. The model is shown with { $up } up.
+viewer-model-size-meters-tip = Lengths are read as meters, as glTF specifies. Some software exports them in mm without converting.
+viewer-model-triangles = { $count ->
+    [one] { $count } triangle
+   *[other] { $count } triangles
+}
+viewer-model-pictures-missing = Textures that can’t be read are shown as plain colors.
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = Front
+viewer-model-front-tip = View from the front, and fit the whole model in view
+viewer-model-top = Top
+viewer-model-top-tip = View from above, and fit the whole model in view
+viewer-model-side = Side
+viewer-model-side-tip = View from the right, and fit the whole model in view
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
+
 ## A font: what it says of itself, and its characters shown at several sizes
 
 # { $name }: in Japanese. { $english }: in English.

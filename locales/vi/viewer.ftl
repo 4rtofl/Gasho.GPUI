@@ -28,6 +28,29 @@ viewer-reader-stopped = Không thể mở tệp. Tiến trình đọc nội dung
 viewer-timed-out = Không thể mở tệp. Sau 30 giây vẫn chưa đọc xong nội dung nên đã dừng đọc.
 viewer-given-up = Đã dừng đọc tệp.
 
+## A 3D model
+
+viewer-model-broken = Không thể mở tệp vì tệp đã hỏng.
+viewer-model-empty = Không thể hiển thị vì tệp không có bề mặt 3D nào.
+viewer-model-too-fine = Không thể hiển thị vì mô hình quá chi tiết.
+viewer-model-too-complex = Không thể hiển thị vì mô hình quá phức tạp.
+viewer-model-version = Không thể hiển thị tệp glTF { $version }. Chỉ hỗ trợ phiên bản 2.
+viewer-model-needs = Không thể hiển thị vì tệp dùng { $name }, vốn không được hỗ trợ.
+viewer-model-elsewhere = Không thể hiển thị vì một phần nội dung nằm trong tệp khác.
+viewer-model-size = Sâu { $depth } × rộng { $width } × cao { $height }
+viewer-model-size-meters = Sâu { $depth } × rộng { $width } × cao { $height } m
+viewer-model-size-tip = Tệp này không cho biết đơn vị độ dài và hướng nào là hướng lên. Hầu hết phần mềm in 3D đọc theo mm. Mô hình được hiển thị với trục { $up } hướng lên.
+viewer-model-size-meters-tip = Độ dài được đọc theo mét, như glTF quy định. Một số phần mềm xuất theo mm mà không chuyển đổi.
+viewer-model-triangles = { $count } tam giác
+viewer-model-pictures-missing = Họa tiết không đọc được sẽ hiển thị bằng màu trơn.
+viewer-model-front = Trước
+viewer-model-front-tip = Nhìn từ phía trước, thấy toàn bộ mô hình
+viewer-model-top = Trên
+viewer-model-top-tip = Nhìn từ trên xuống, thấy toàn bộ mô hình
+viewer-model-side = Bên
+viewer-model-side-tip = Nhìn từ bên phải, thấy toàn bộ mô hình
+viewer-model-flat-tip = Mô hình phẳng nên không nhìn thấy được từ phía này
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Không ghi tên
 viewer-font-weight = Độ đậm

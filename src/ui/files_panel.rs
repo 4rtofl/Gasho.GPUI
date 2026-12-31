@@ -1691,8 +1691,12 @@ fn render_file(
                     )
                 })
                 .when(lines.is_some(), |b| {
+                    // Over the text itself, it is drawn with that (`file_view`).
+                    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+                    let viewer = draft.and_then(|_| trial::panel_file_button(detail, path, &stop, cx));
                     let drawn = has_views(path) || files.view.is_drawn();
                     b.child(view_options(files, drawn && draft.is_none(), cx))
+                        .children(viewer)
                 }),
         );
     }

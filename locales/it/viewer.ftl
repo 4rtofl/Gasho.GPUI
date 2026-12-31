@@ -28,6 +28,29 @@ viewer-reader-stopped = Impossibile aprire il file. Il processo che ne legge il 
 viewer-timed-out = Impossibile aprire il file. Dopo 30 secondi il contenuto non era ancora stato letto, quindi la lettura è stata interrotta.
 viewer-given-up = La lettura del file è stata interrotta.
 
+## A 3D model
+
+viewer-model-broken = Impossibile aprire il file perché è danneggiato.
+viewer-model-empty = Impossibile mostrarlo perché il file non contiene superfici 3D.
+viewer-model-too-fine = Impossibile mostrarlo perché il modello è troppo dettagliato.
+viewer-model-too-complex = Impossibile mostrarlo perché il modello è troppo complesso.
+viewer-model-version = Impossibile mostrare i file glTF { $version }. È supportata solo la versione 2.
+viewer-model-needs = Impossibile mostrarlo perché il file usa { $name }, che non è supportato.
+viewer-model-elsewhere = Impossibile mostrarlo perché parte del contenuto si trova in un altro file.
+viewer-model-size = Profondità { $depth } × larghezza { $width } × altezza { $height }
+viewer-model-size-meters = Profondità { $depth } × larghezza { $width } × altezza { $height } m
+viewer-model-size-tip = Il file non indica l’unità delle lunghezze né quale sia l’alto. La maggior parte dei programmi di stampa 3D le legge in mm. Il modello è mostrato con { $up } verso l’alto.
+viewer-model-size-meters-tip = Le lunghezze sono lette in metri, come prevede glTF. Alcuni programmi le esportano in mm senza convertirle.
+viewer-model-triangles = Triangoli: { $count }
+viewer-model-pictures-missing = Le texture che non si possono leggere sono mostrate come colori uniformi.
+viewer-model-front = Fronte
+viewer-model-front-tip = Vedi di fronte, con l’intero modello visibile
+viewer-model-top = Alto
+viewer-model-top-tip = Vedi dall’alto, con l’intero modello visibile
+viewer-model-side = Lato
+viewer-model-side-tip = Vedi da destra, con l’intero modello visibile
+viewer-model-flat-tip = Il modello è piatto e da questo lato non si vede
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nome non indicato
 viewer-font-weight = Spessore

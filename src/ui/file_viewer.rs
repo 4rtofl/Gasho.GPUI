@@ -36,6 +36,8 @@ mod local;
 mod mail;
 mod mail_pane;
 mod memory;
+mod model;
+mod model_pane;
 mod notebook;
 mod notebook_pane;
 mod office;
@@ -83,12 +85,14 @@ use self::archive_pane::ArchivePane;
 use self::book::BookPane;
 use self::database::DatabasePane;
 use self::font_pane::FontPane;
-use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
+use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_model, is_text_name, kind};
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
 use self::json_pane::Place;
 use self::mail_pane::MailPane;
+use self::model::has_surface;
+use self::model_pane::ModelPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
@@ -194,7 +198,7 @@ struct PanelFile {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelFileAt {
-    /// The panel is reading it. The Viewer opens unless the panel can show it.
+    /// The panel is reading it. The Viewer opens unless the panel can show it as what it is.
     Asked,
     /// The panel cannot show it, and gasho-hub is asked whether the Viewer can read it: an older gasho-daemon refuses.
     /// The Viewer then opens (`opens`), but not for a file the panel went back to.
@@ -238,6 +242,7 @@ enum Stage {
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
     Sound(Box<SoundPane>),
+    Model(Box<ModelPane>),
     Video(Box<VideoPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
@@ -756,6 +761,8 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Mail(mail), bytes)) => {
                 Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx)))
             }
+            Ok(ReadFile::Whole(Contents::Model(model), _)) => Stage::Model(Box::new(ModelPane::new(*model))),
+            Ok(ReadFile::Whole(Contents::Declined(why), _)) => Stage::Said(why.said().into()),
             Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
                 Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, keys, cx)))
             }
@@ -1038,7 +1045,8 @@ impl Root {
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
     /// panel's all the same, which says why it does not show it. One with pages is opened for them, also where all that
-    /// is in it is text, which the panel shows; and so is an eml ([`Format::opens_over_text`]), unless it is empty.
+    /// is in it is text, which the panel shows; and so are an eml and a 3D model ([`Format::opens_over_text`]), but
+    /// not one that is empty, nor a model with no surface in it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -1069,7 +1077,8 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
-        let is_empty = text.is_some_and(|text| nothing_in(path, text));
+        // Over a model's text with no surface in it, the Viewer would only say so.
+        let is_empty = text.is_some_and(|text| nothing_in(path, text) || is_model(path) && !has_surface(path, text));
         let checking = PanelFileAt::Checking {
             opens: asked == Some(PanelFileAt::Asked) && !is_empty,
         };
@@ -1144,8 +1153,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, or shows no more than its text, back to the Viewer,
-/// which was closed over it: a button the keys come to by `stop`.
+/// The way from the file panel, which cannot show the file at `path` as what it is, or shows no more than its text, back
+/// to the Viewer, which was closed over it: a button the keys come to by `stop`.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
@@ -1329,6 +1338,7 @@ fn render_stage(
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        Stage::Model(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Font(pane, _) => {
             // Pressed, it has the keys, as a text does: Space then scrolls it and presses no button.
             let pressed = detail.viewer_stops.get(FONT, cx).tab_stop(false);
@@ -1394,7 +1404,7 @@ fn render_note(viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     )
 }
 
-/// Under the box: the file's kind and size, how its text or its pages are shown, 「別のアプリで開く」 and 「保存」.
+/// Under the box: the file's kind and size, how what is in it is shown, 「別のアプリで開く」 and 「保存」.
 fn render_info(
     root: &Root,
     detail: &Detail,
@@ -1411,6 +1421,7 @@ fn render_info(
     let options = match &viewer.stage {
         Stage::Text(_) | Stage::OnlyText(..) => Some(text_options(is_markdown(&viewer.name))),
         Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),
+        Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
         Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,
     };

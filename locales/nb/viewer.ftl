@@ -28,6 +28,29 @@ viewer-reader-stopped = Kunne ikke åpne filen. Prosessen som leser innholdet, s
 viewer-timed-out = Kunne ikke åpne filen. Innholdet var ikke lest etter 30 sekunder, så lesingen ble stoppet.
 viewer-given-up = Lesingen av filen ble stoppet.
 
+## A 3D model
+
+viewer-model-broken = Kunne ikke åpne filen fordi den er skadet.
+viewer-model-empty = Kan ikke vises fordi filen ikke inneholder 3D-flater.
+viewer-model-too-fine = Kan ikke vises fordi modellen er for detaljert.
+viewer-model-too-complex = Kan ikke vises fordi modellen er for kompleks.
+viewer-model-version = Kan ikke vise glTF { $version }-filer. Bare versjon 2 støttes.
+viewer-model-needs = Kan ikke vises fordi filen bruker { $name }, som ikke støttes.
+viewer-model-elsewhere = Kan ikke vises fordi en del av innholdet ligger i en annen fil.
+viewer-model-size = Dybde { $depth } × bredde { $width } × høyde { $height }
+viewer-model-size-meters = Dybde { $depth } × bredde { $width } × høyde { $height } m
+viewer-model-size-tip = Filen oppgir verken lengdeenheten eller hva som er opp. De fleste 3D-utskriftsprogrammer leser lengdene som mm. Modellen vises med { $up } opp.
+viewer-model-size-meters-tip = Lengder leses som meter, slik glTF angir. Noen programmer eksporterer dem i mm uten å regne om.
+viewer-model-triangles = Trekanter: { $count }
+viewer-model-pictures-missing = Teksturer som ikke kan leses, vises som ensfargede flater.
+viewer-model-front = Forfra
+viewer-model-front-tip = Se forfra med hele modellen synlig
+viewer-model-top = Ovenfra
+viewer-model-top-tip = Se ovenfra med hele modellen synlig
+viewer-model-side = Fra siden
+viewer-model-side-tip = Se fra høyre med hele modellen synlig
+viewer-model-flat-tip = Modellen er flat og kan ikke ses fra denne siden
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Navn ikke oppgitt
 viewer-font-weight = Vekt

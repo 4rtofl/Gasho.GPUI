@@ -123,6 +123,38 @@ impl Root {
         true
     }
 
+    /// Whether a control of a currently visible top warning banner holds focus.
+    pub(super) fn banner_focused(&self, window: &Window) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(id) = self.banner_stops.focused_id(window) else {
+            return false;
+        };
+        match id.as_str() {
+            "protocol-action" => match live.protocol {
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooOld(_)) => live.route != Route::Devices,
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooNew(_)) => true,
+                None => false,
+            },
+            "list-unread-action" => live.list_unread && live.protocol.is_none(),
+            "notice-action" => self.notice.as_deref() == Some(super::devices::device_gone().as_ref()),
+            "notice-close" => self.notice.is_some(),
+            "chat-stopped-action" => super::just_chat::stopped(live).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether a control of the plugin removal `UndoToast` currently holds focus.
+    pub(super) fn undo_toast_focused(&self, window: &Window, cx: &App) -> bool {
+        self.plugins_page(cx)
+            .grid
+            .removal
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.read(cx).focused(window, cx))
+    }
+
     /// Whether the keys are in the field of the file open in the Viewer.
     pub(super) fn file_field_focused(&self, window: &Window, cx: &App) -> bool {
         self.detail_ref().is_some_and(Detail::viewing)
@@ -148,6 +180,7 @@ impl Root {
             })
         };
         (self.accounts_page(cx).open && self.accounts_page(cx).has_focus(window, cx))
+            || self.banner_focused(window)
             || (!self.sidebar.narrow && self.sidebar_view.read(cx).stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow

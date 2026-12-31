@@ -28,6 +28,29 @@ viewer-reader-stopped = 파일을 열지 못했습니다. 내용을 읽는 프�
 viewer-timed-out = 파일을 열지 못했습니다. 30초가 지나도 내용을 다 읽지 못해 중단했습니다.
 viewer-given-up = 파일 읽기를 중단했습니다.
 
+## A 3D model
+
+viewer-model-broken = 파일이 손상되어 열지 못했습니다.
+viewer-model-empty = 파일에 3D 면이 들어 있지 않아 표시할 수 없습니다.
+viewer-model-too-fine = 모델이 너무 세밀해 표시할 수 없습니다.
+viewer-model-too-complex = 모델이 너무 복잡해 표시할 수 없습니다.
+viewer-model-version = glTF { $version } 파일은 표시할 수 없습니다. 버전 2만 지원합니다.
+viewer-model-needs = 지원하지 않는 확장({ $name })을 사용하는 파일이라 표시할 수 없습니다.
+viewer-model-elsewhere = 내용의 일부가 다른 파일에 있어 표시할 수 없습니다.
+viewer-model-size = 세로 { $depth } × 가로 { $width } × 높이 { $height }
+viewer-model-size-meters = 세로 { $depth } × 가로 { $width } × 높이 { $height } m
+viewer-model-size-tip = 이 파일에는 길이 단위도 위쪽 방향도 적혀 있지 않습니다. 3D 프린팅 소프트웨어는 대부분 mm로 읽습니다. 위쪽을 { $up }축으로 표시하고 있습니다.
+viewer-model-size-meters-tip = glTF 규격에 따라 길이를 m로 읽습니다. 소프트웨어에 따라 mm 값을 변환하지 않고 내보내기도 합니다.
+viewer-model-triangles = 삼각형 { $count }개
+viewer-model-pictures-missing = 읽을 수 없는 텍스처는 단색으로 표시합니다.
+viewer-model-front = 정면
+viewer-model-front-tip = 정면에서 모델 전체가 보이게 합니다
+viewer-model-top = 위
+viewer-model-top-tip = 위에서 모델 전체가 보이게 합니다
+viewer-model-side = 옆
+viewer-model-side-tip = 오른쪽에서 모델 전체가 보이게 합니다
+viewer-model-flat-tip = 두께가 없는 모델이라 이 방향에서는 보이지 않습니다
+
 viewer-font-name = { $name }({ $english })
 viewer-font-no-name = 이름 정보 없음
 viewer-font-weight = 굵기

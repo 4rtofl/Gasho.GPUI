@@ -28,6 +28,29 @@ viewer-reader-stopped = Die Datei konnte nicht geöffnet werden. Der Prozess, de
 viewer-timed-out = Die Datei konnte nicht geöffnet werden. Der Inhalt war nach 30 Sekunden noch nicht gelesen, daher wurde abgebrochen.
 viewer-given-up = Das Lesen der Datei wurde abgebrochen.
 
+## A 3D model
+
+viewer-model-broken = Die Datei konnte nicht geöffnet werden, weil sie beschädigt ist.
+viewer-model-empty = Kann nicht angezeigt werden, weil die Datei keine 3D-Flächen enthält.
+viewer-model-too-fine = Kann nicht angezeigt werden, weil das Modell zu detailliert ist.
+viewer-model-too-complex = Kann nicht angezeigt werden, weil das Modell zu komplex ist.
+viewer-model-version = Dateien mit glTF { $version } können nicht angezeigt werden. Nur Version 2 wird unterstützt.
+viewer-model-needs = Kann nicht angezeigt werden, weil die Datei { $name } verwendet. Das wird nicht unterstützt.
+viewer-model-elsewhere = Kann nicht angezeigt werden, weil ein Teil des Inhalts in einer anderen Datei liegt.
+viewer-model-size = Tiefe { $depth } × Breite { $width } × Höhe { $height }
+viewer-model-size-meters = Tiefe { $depth } × Breite { $width } × Höhe { $height } m
+viewer-model-size-tip = Die Datei gibt weder die Längeneinheit an noch, wo oben ist. Die meisten 3D-Druckprogramme lesen die Längen als mm. Das Modell wird mit { $up } nach oben angezeigt.
+viewer-model-size-meters-tip = Die Längen werden als Meter gelesen, wie glTF es vorgibt. Manche Programme exportieren sie unverändert in mm.
+viewer-model-triangles = Dreiecke: { $count }
+viewer-model-pictures-missing = Nicht lesbare Texturen werden als einfache Farben angezeigt.
+viewer-model-front = Vorne
+viewer-model-front-tip = Ansicht von vorne, das ganze Modell im Bild
+viewer-model-top = Oben
+viewer-model-top-tip = Ansicht von oben, das ganze Modell im Bild
+viewer-model-side = Seite
+viewer-model-side-tip = Ansicht von rechts, das ganze Modell im Bild
+viewer-model-flat-tip = Das Modell ist flach und von dieser Seite nicht zu sehen
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Kein Name angegeben
 viewer-font-weight = Schriftstärke

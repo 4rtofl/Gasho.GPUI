@@ -28,6 +28,29 @@ viewer-reader-stopped = เปิดไฟล์ไม่ได้ โปรเ�
 viewer-timed-out = เปิดไฟล์ไม่ได้ ผ่านไป 30 วินาทีแล้วยังอ่านเนื้อหาไม่เสร็จ จึงหยุดอ่าน
 viewer-given-up = หยุดอ่านไฟล์แล้ว
 
+## A 3D model
+
+viewer-model-broken = เปิดไฟล์ไม่ได้ เพราะไฟล์เสียหาย
+viewer-model-empty = แสดงไม่ได้ เพราะไม่มีพื้นผิว 3D ในไฟล์
+viewer-model-too-fine = แสดงไม่ได้ เพราะโมเดลละเอียดเกินไป
+viewer-model-too-complex = แสดงไม่ได้ เพราะโมเดลซับซ้อนเกินไป
+viewer-model-version = แสดงไฟล์ glTF { $version } ไม่ได้ รองรับเฉพาะเวอร์ชัน 2
+viewer-model-needs = แสดงไม่ได้ เพราะไฟล์ใช้ { $name } ซึ่งไม่รองรับ
+viewer-model-elsewhere = แสดงไม่ได้ เพราะเนื้อหาบางส่วนอยู่ในไฟล์อื่น
+viewer-model-size = ลึก { $depth } × กว้าง { $width } × สูง { $height }
+viewer-model-size-meters = ลึก { $depth } × กว้าง { $width } × สูง { $height } m
+viewer-model-size-tip = ไฟล์นี้ไม่ได้ระบุหน่วยความยาวและทิศที่เป็นด้านบน ซอฟต์แวร์พิมพ์ 3D ส่วนใหญ่อ่านเป็น mm โมเดลแสดงโดยให้แกน { $up } ชี้ขึ้น
+viewer-model-size-meters-tip = อ่านความยาวเป็นเมตรตามที่ glTF กำหนด ซอฟต์แวร์บางตัวส่งออกเป็น mm โดยไม่แปลงหน่วย
+viewer-model-triangles = สามเหลี่ยม { $count } รูป
+viewer-model-pictures-missing = พื้นผิวภาพที่อ่านไม่ได้จะแสดงเป็นสีพื้น
+viewer-model-front = หน้า
+viewer-model-front-tip = มองจากด้านหน้า ให้เห็นทั้งโมเดล
+viewer-model-top = บน
+viewer-model-top-tip = มองจากด้านบน ให้เห็นทั้งโมเดล
+viewer-model-side = ข้าง
+viewer-model-side-tip = มองจากด้านขวา ให้เห็นทั้งโมเดล
+viewer-model-flat-tip = โมเดลแบน จึงมองไม่เห็นจากด้านนี้
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = ไม่ได้ระบุชื่อ
 viewer-font-weight = ความหนา

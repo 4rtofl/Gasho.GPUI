@@ -28,6 +28,29 @@ viewer-reader-stopped = Tidak dapat membuka fail. Proses yang membaca kandungann
 viewer-timed-out = Tidak dapat membuka fail. Kandungannya belum habis dibaca selepas 30 saat, jadi pembacaan dihentikan.
 viewer-given-up = Pembacaan fail dihentikan.
 
+## A 3D model
+
+viewer-model-broken = Tidak dapat membuka fail kerana fail rosak.
+viewer-model-empty = Tidak dapat dipaparkan kerana fail tidak mengandungi permukaan 3D.
+viewer-model-too-fine = Tidak dapat dipaparkan kerana model terlalu terperinci.
+viewer-model-too-complex = Tidak dapat dipaparkan kerana model terlalu kompleks.
+viewer-model-version = Fail glTF { $version } tidak dapat dipaparkan. Hanya versi 2 disokong.
+viewer-model-needs = Tidak dapat dipaparkan kerana fail menggunakan { $name } yang tidak disokong.
+viewer-model-elsewhere = Tidak dapat dipaparkan kerana sebahagian kandungannya berada dalam fail lain.
+viewer-model-size = Kedalaman { $depth } × lebar { $width } × tinggi { $height }
+viewer-model-size-meters = Kedalaman { $depth } × lebar { $width } × tinggi { $height } m
+viewer-model-size-tip = Fail ini tidak menyatakan unit panjang atau arah atas. Kebanyakan perisian cetakan 3D membacanya sebagai mm. Model dipaparkan dengan { $up } ke atas.
+viewer-model-size-meters-tip = Panjang dibaca dalam meter, seperti yang ditetapkan oleh glTF. Sesetengah perisian mengeksportnya dalam mm tanpa menukarnya.
+viewer-model-triangles = Segi tiga: { $count }
+viewer-model-pictures-missing = Tekstur yang tidak dapat dibaca dipaparkan sebagai warna rata.
+viewer-model-front = Depan
+viewer-model-front-tip = Lihat dari depan dengan seluruh model kelihatan
+viewer-model-top = Atas
+viewer-model-top-tip = Lihat dari atas dengan seluruh model kelihatan
+viewer-model-side = Sisi
+viewer-model-side-tip = Lihat dari kanan dengan seluruh model kelihatan
+viewer-model-flat-tip = Model ini rata, jadi tidak kelihatan dari sisi ini
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nama tidak dinyatakan
 viewer-font-weight = Ketebalan

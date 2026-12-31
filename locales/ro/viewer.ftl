@@ -28,6 +28,29 @@ viewer-reader-stopped = Nu s-a putut deschide fișierul. Procesul care citește 
 viewer-timed-out = Nu s-a putut deschide fișierul. Conținutul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
 viewer-given-up = Citirea fișierului a fost oprită.
 
+## A 3D model
+
+viewer-model-broken = Nu s-a putut deschide fișierul, pentru că este deteriorat.
+viewer-model-empty = Nu se poate afișa, pentru că fișierul nu conține suprafețe 3D.
+viewer-model-too-fine = Nu se poate afișa, pentru că modelul este prea detaliat.
+viewer-model-too-complex = Nu se poate afișa, pentru că modelul este prea complex.
+viewer-model-version = Fișierele glTF { $version } nu pot fi afișate. Este acceptată doar versiunea 2.
+viewer-model-needs = Nu se poate afișa, pentru că fișierul folosește { $name }, care nu este acceptat.
+viewer-model-elsewhere = Nu se poate afișa, pentru că o parte din conținut se află în alt fișier.
+viewer-model-size = Adâncime { $depth } × lățime { $width } × înălțime { $height }
+viewer-model-size-meters = Adâncime { $depth } × lățime { $width } × înălțime { $height } m
+viewer-model-size-tip = Fișierul nu precizează unitatea lungimilor și nici care parte este în sus. Majoritatea programelor de imprimare 3D le citesc în mm. Modelul este afișat cu { $up } în sus.
+viewer-model-size-meters-tip = Lungimile sunt citite în metri, așa cum prevede glTF. Unele programe le exportă în mm fără să le convertească.
+viewer-model-triangles = Triunghiuri: { $count }
+viewer-model-pictures-missing = Texturile care nu pot fi citite sunt afișate în culori simple.
+viewer-model-front = Față
+viewer-model-front-tip = Vedere din față, cu tot modelul vizibil
+viewer-model-top = Sus
+viewer-model-top-tip = Vedere de sus, cu tot modelul vizibil
+viewer-model-side = Lateral
+viewer-model-side-tip = Vedere din dreapta, cu tot modelul vizibil
+viewer-model-flat-tip = Modelul este plat și nu se vede din această parte
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nume nespecificat
 viewer-font-weight = Grosime
