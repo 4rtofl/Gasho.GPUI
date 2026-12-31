@@ -51,6 +51,23 @@ viewer-model-side = 옆
 viewer-model-side-tip = 오른쪽에서 모델 전체가 보이게 합니다
 viewer-model-flat-tip = 두께가 없는 모델이라 이 방향에서는 보이지 않습니다
 
+viewer-book-broken = 파일을 열지 못했습니다. 손상되었거나 EPUB 파일이 아닙니다.
+viewer-book-drm = 이 전자책은 복사를 막는 DRM으로 보호되어 있어 열 수 없습니다.
+viewer-book-no-chapter = 이 장의 파일을 읽을 수 없어 본문을 표시할 수 없습니다.
+viewer-book-empty-chapter = 이 장에는 표시할 본문이 없습니다.
+viewer-book-broken-chapter = 이 장의 파일이 손상되어 읽을 수 있는 부분까지만 표시합니다.
+viewer-book-long-chapter = 이 장은 길어서 앞부분만 표시합니다.
+viewer-book-many-pictures = 이 장에 이미지가 많거나 그리는 데 시간이 오래 걸려 일부 이미지를 표시하지 않습니다.
+viewer-book-no-picture = 표시할 수 없는 이미지
+viewer-book-no-picture-named = 표시할 수 없는 이미지: { $name }
+viewer-book-chapter = { $number }장
+viewer-book-contents = 목차
+viewer-book-text = 본문
+viewer-book-previous = 이전 장
+viewer-book-next = 다음 장
+viewer-book-smaller = 글자 작게
+viewer-book-larger = 글자 크게
+
 viewer-json-search = 이름과 값 검색
 viewer-json-not-found = 찾을 수 없음
 viewer-json-previous = 이전

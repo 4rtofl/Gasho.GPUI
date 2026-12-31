@@ -51,6 +51,23 @@ viewer-model-side = Seite
 viewer-model-side-tip = Ansicht von rechts, das ganze Modell im Bild
 viewer-model-flat-tip = Das Modell ist flach und von dieser Seite nicht zu sehen
 
+viewer-book-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt oder keine EPUB-Datei.
+viewer-book-drm = Dieses E-Book kann nicht geöffnet werden, weil es mit DRM geschützt ist, das das Kopieren verhindert.
+viewer-book-no-chapter = Der Text kann nicht angezeigt werden, weil sich die Datei dieses Kapitels nicht lesen lässt.
+viewer-book-empty-chapter = Dieses Kapitel hat keinen Text zum Anzeigen.
+viewer-book-broken-chapter = Die Datei dieses Kapitels ist beschädigt, daher wird nur der lesbare Teil angezeigt.
+viewer-book-long-chapter = Dieses Kapitel ist lang, daher wird nur der erste Teil angezeigt.
+viewer-book-many-pictures = Einige Bilder werden nicht angezeigt, weil dieses Kapitel viele enthält oder das Zeichnen zu lange dauert.
+viewer-book-no-picture = Bild kann nicht angezeigt werden
+viewer-book-no-picture-named = Bild kann nicht angezeigt werden: { $name }
+viewer-book-chapter = Kapitel { $number }
+viewer-book-contents = Inhalt
+viewer-book-text = Text
+viewer-book-previous = Vorheriges Kapitel
+viewer-book-next = Nächstes Kapitel
+viewer-book-smaller = Text verkleinern
+viewer-book-larger = Text vergrößern
+
 viewer-json-search = Namen und Werte durchsuchen
 viewer-json-not-found = Nicht gefunden
 viewer-json-previous = Zurück

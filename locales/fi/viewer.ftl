@@ -51,6 +51,23 @@ viewer-model-side = Sivulta
 viewer-model-side-tip = Katso oikealta niin, että koko malli näkyy
 viewer-model-flat-tip = Malli on litteä, eikä sitä näe tästä suunnasta
 
+viewer-book-broken = Tiedostoa ei voitu avata. Se on vioittunut tai ei ole EPUB-tiedosto.
+viewer-book-drm = Tätä e-kirjaa ei voi avata, koska se on suojattu DRM:llä, joka estää kopioinnin.
+viewer-book-no-chapter = Tekstiä ei voi näyttää, koska tämän luvun tiedostoa ei voi lukea.
+viewer-book-empty-chapter = Tässä luvussa ei ole näytettävää tekstiä.
+viewer-book-broken-chapter = Tämän luvun tiedosto on vioittunut, joten siitä näytetään vain se osa, joka voitiin lukea.
+viewer-book-long-chapter = Tämä luku on pitkä, joten siitä näytetään vain alkuosa.
+viewer-book-many-pictures = Joitakin kuvia ei näytetä, koska niitä on tässä luvussa paljon tai niiden piirtäminen kestää liian kauan.
+viewer-book-no-picture = Kuvaa ei voi näyttää
+viewer-book-no-picture-named = Kuvaa ei voi näyttää: { $name }
+viewer-book-chapter = Luku { $number }
+viewer-book-contents = Sisällys
+viewer-book-text = Teksti
+viewer-book-previous = Edellinen luku
+viewer-book-next = Seuraava luku
+viewer-book-smaller = Pienennä tekstiä
+viewer-book-larger = Suurenna tekstiä
+
 viewer-json-search = Hae nimistä ja arvoista
 viewer-json-not-found = Ei löytynyt
 viewer-json-previous = Edellinen

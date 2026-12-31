@@ -51,6 +51,23 @@ viewer-model-side = Sisi
 viewer-model-side-tip = Lihat dari kanan dengan seluruh model kelihatan
 viewer-model-flat-tip = Model ini rata, jadi tidak kelihatan dari sisi ini
 
+viewer-book-broken = Tidak dapat membuka fail. Fail rosak, atau bukan fail EPUB.
+viewer-book-drm = E-buku ini tidak dapat dibuka kerana dilindungi DRM, yang menghalang penyalinan.
+viewer-book-no-chapter = Tidak dapat memaparkan teks kerana fail bab ini tidak dapat dibaca.
+viewer-book-empty-chapter = Tiada teks untuk dipaparkan dalam bab ini.
+viewer-book-broken-chapter = Fail bab ini rosak, jadi hanya bahagian yang dapat dibaca dipaparkan.
+viewer-book-long-chapter = Bab ini panjang, jadi hanya bahagian awalnya dipaparkan.
+viewer-book-many-pictures = Sesetengah imej tidak dipaparkan kerana bab ini mempunyai banyak imej atau imej terlalu lama untuk dilukis.
+viewer-book-no-picture = Imej tidak dapat dipaparkan
+viewer-book-no-picture-named = Imej tidak dapat dipaparkan: { $name }
+viewer-book-chapter = Bab { $number }
+viewer-book-contents = Kandungan
+viewer-book-text = Teks
+viewer-book-previous = Bab sebelumnya
+viewer-book-next = Bab seterusnya
+viewer-book-smaller = Kecilkan teks
+viewer-book-larger = Besarkan teks
+
 viewer-json-search = Cari nama dan nilai
 viewer-json-not-found = Tidak ditemui
 viewer-json-previous = Sebelumnya

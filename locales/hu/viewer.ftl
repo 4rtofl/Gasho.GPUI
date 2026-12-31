@@ -51,6 +51,23 @@ viewer-model-side = Oldalt
 viewer-model-side-tip = Nézet jobbról, a teljes modellel
 viewer-model-flat-tip = A modell lapos, erről az oldalról nem látszik
 
+viewer-book-broken = Nem sikerült megnyitni a fájlt. Sérült, vagy nem EPUB-fájl.
+viewer-book-drm = Ez az e-könyv nem nyitható meg, mert a másolást megakadályozó DRM védi.
+viewer-book-no-chapter = A szöveg nem jeleníthető meg, mert ennek a fejezetnek a fájlja nem olvasható.
+viewer-book-empty-chapter = Ebben a fejezetben nincs megjeleníthető szöveg.
+viewer-book-broken-chapter = Ennek a fejezetnek a fájlja sérült, ezért csak a beolvasható része látható.
+viewer-book-long-chapter = Ez a fejezet hosszú, ezért csak az első része látható.
+viewer-book-many-pictures = Néhány kép nem látható, mert ebben a fejezetben sok van, vagy túl sokáig tart a kirajzolásuk.
+viewer-book-no-picture = A kép nem jeleníthető meg
+viewer-book-no-picture-named = A kép nem jeleníthető meg: { $name }
+viewer-book-chapter = { $number }. fejezet
+viewer-book-contents = Tartalom
+viewer-book-text = Szöveg
+viewer-book-previous = Előző fejezet
+viewer-book-next = Következő fejezet
+viewer-book-smaller = Kisebb szöveg
+viewer-book-larger = Nagyobb szöveg
+
 viewer-json-search = Keresés a nevekben és értékekben
 viewer-json-not-found = Nincs találat
 viewer-json-previous = Előző
