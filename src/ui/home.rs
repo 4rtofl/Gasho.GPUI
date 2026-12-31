@@ -1855,7 +1855,7 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
             .into_any_element();
     }
     // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. Its words
-    // are wrapped rather than cut, as gasho-web cuts them: what it was done to is at their end, and a phone has no
+    // are wrapped, where gasho-web cuts them: what it was done to is at their end, and a phone has no
     // tooltip to tell it. A call in an open row is a little tighter.
     let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
         div()
