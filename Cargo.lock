@@ -2559,6 +2559,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_web",
  "hayro",
+ "icu_normalizer",
  "image",
  "js-sys",
  "libc",

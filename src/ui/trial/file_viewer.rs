@@ -43,9 +43,8 @@ pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window, cx: &App) -
     viewer::text_focused(root, window, cx)
 }
 
-/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, pick all of a text, go through its
-/// slides, those that
-/// scroll what it is drawn as, go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
+/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
+/// go through its slides, scroll what it is drawn as, go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,

@@ -4,9 +4,9 @@
 
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
-//! format's name, the most memory it may hold, which part of the file is asked for and the language of the screens, the
-//! bytes on its standard input, and answers the contents as JSON on its standard output. One that reads pages goes on:
-//! `pages.rs`.
+//! format's name, the most memory it may hold, which part of the file is asked for and the language of the screens, which
+//! what it says in cells and writes on pages itself is in, and the bytes on its standard input, and answers the contents
+//! as JSON on its standard output. One that reads pages goes on: `pages.rs`.
 //!
 //! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
 //! which are not all held at once.
@@ -27,7 +27,7 @@ use super::formats::{self, Contents, Format, Reads};
 use super::{memory, pages};
 
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold, the
-/// part of the file and the language of what is said in its cells.
+/// part of the file and the tag of the language of the screens.
 const READ_FILE: &str = "--read-file";
 /// As [`READ_FILE`], when it is started to take out the file that a file holds as the part. How many seconds it has to
 /// do it comes last.
@@ -289,14 +289,14 @@ fn answer(
     within: Duration,
 ) -> Option<i32> {
     let format = begun(format, max_memory, within)?;
+    if let Some(tag) = language {
+        i18n::use_language(i18n::resolve(&LANGUAGES, tag.to_str(), None));
+    }
     let read = match format.reads {
         Reads::Whole(read) => read,
         Reads::Pages(to_pdf) => return pages::serve(to_pdf).map(|()| 0),
     };
     let (part, bytes) = input(part)?;
-    if let Some(tag) = language {
-        i18n::use_language(i18n::resolve(&LANGUAGES, tag.to_str(), None));
-    }
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &read(bytes, part)).ok()?;
     output.flush().ok()?;

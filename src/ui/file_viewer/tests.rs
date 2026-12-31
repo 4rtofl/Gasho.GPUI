@@ -9223,20 +9223,18 @@ pub(in crate::ui) mod window {
 
         #[test]
         fn a_pptx_opened_by_a_key_is_gone_through_by_its_buttons() {
-            let hub = hub(&[("a.pptx", "PPTX")]);
+            let hub = slow_hub(&[("a.pptx", "PPTX")]);
             READER.set(Some(|| drawer("slide-buttons", 3, 0)));
             let text = format!("見て\n@{ATTACHED}a.pptx");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
             let mut app = TestAppContext::single();
             let (root, cx) = session(&mut app, true, entries, json!([]));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.connected.server = hub.url.clone();
+                root.connection.move_for_test(hub.url.clone());
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"));
             for button in [
