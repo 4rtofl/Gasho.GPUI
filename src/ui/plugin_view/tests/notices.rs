@@ -9,6 +9,8 @@ use gasho_gpui::plugin_views::{Notice, NoticeButton, Tone};
 use gpui::{FocusHandle, MouseButton};
 
 use super::super::super::builtin_plugins::TERMINAL_TEST;
+use super::super::super::input::InputEvent;
+use super::super::super::settings::SettingsField;
 use super::super::super::{PALETTE, SESSION_NAME};
 use super::super::embed_tests::embedding;
 use super::asks::next_of;
@@ -492,10 +494,35 @@ fn a_dialog_that_asks_to_confirm_keeps_the_focus_as_notices_come_and_go() {
     assert_eq!(focused(cx), rest);
 }
 
+/// Tab (Shift+Tab, `back`) pressed wherever the focus is: in the settings' fields and the command palette's, as in the
+/// message box ([`tab`]), it is the field's own, which the tests' window does not hear from them.
+fn tab_anywhere(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
+    let event = InputEvent::Tab { back };
+    let took = cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            let setting =
+                (SettingsField::ALL.into_iter()).find(|&field| root.settings_field_focus(field, cx).is_focused(window));
+            if let Some(field) = setting {
+                root.settings_field_event(field, &event, window, cx);
+            } else if root.focus(PALETTE, cx).is_focused(window) {
+                root.input_event(PALETTE, &event, window, cx);
+            } else {
+                return false;
+            }
+            true
+        })
+    });
+    if took {
+        redraw(root, cx);
+    } else {
+        tab(root, cx, back);
+    }
+}
+
 #[test]
 fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
     for over in SCREENS {
-        for key in ["tab", "shift-tab"] {
+        for back in [false, true] {
             let mut app = TestAppContext::single();
             let (root, cx, _sent, instance) = on(over, &mut app);
             say_of(&root, &instance, cx);
@@ -504,8 +531,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
             let mut left_notice = false;
             let mut seen_controls = Vec::new();
             for _ in 0..120 {
-                cx.simulate_keystrokes(key);
-                redraw(&root, cx);
+                tab_anywhere(&root, cx, back);
                 let on_notice = cx.update(|window, cx| root.read(cx).plugin_notice_focused(window, cx));
                 if on_notice {
                     hit_notice = true;
@@ -518,15 +544,15 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
                     break;
                 }
             }
-            assert!(hit_notice, "{over:?} ({key}): Tab must reach the plugin notice");
+            assert!(hit_notice, "{over:?} (back: {back}): Tab must reach the plugin notice");
             assert!(
                 seen_controls.len() >= 2,
-                "{over:?} ({key}): must visit both action button and close button (visited {})",
+                "{over:?} (back: {back}): must visit both action button and close button (visited {})",
                 seen_controls.len()
             );
             assert!(
                 left_notice,
-                "{over:?} ({key}): Tab must leave the notice back to the screen"
+                "{over:?} (back: {back}): Tab must leave the notice back to the screen"
             );
         }
     }
@@ -546,8 +572,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
         root.update_in(cx, |root, window, cx| root.toggle_palette(window, cx));
         redraw(&root, cx);
         for _ in 0..15 {
-            cx.simulate_keystrokes("tab");
-            redraw(&root, cx);
+            tab_anywhere(&root, cx, false);
             let now = focused(cx);
             assert_ne!(
                 now.as_ref(),
@@ -570,8 +595,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
         root.update(cx, |root, cx| root.ask_remove("m1", "s1", cx));
         redraw(&root, cx);
         for _ in 0..15 {
-            cx.simulate_keystrokes("tab");
-            redraw(&root, cx);
+            tab_anywhere(&root, cx, false);
             let now = focused(cx);
             assert_ne!(
                 now.as_ref(),
@@ -592,7 +616,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
 
     // On Home with both a top warning banner and a plugin notice shown together, both forward and reverse Tab visit
     // both regions on every full cycle.
-    for key in ["tab", "shift-tab"] {
+    for back in [false, true] {
         let mut app = TestAppContext::single();
         let (root, cx, _sent, instance) = on(Over::Home, &mut app);
         root.update(cx, |root, cx| {
@@ -606,8 +630,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
         let mut order: Vec<&'static str> = Vec::new();
         let mut current: Option<&'static str> = None;
         for _ in 0..240 {
-            cx.simulate_keystrokes(key);
-            redraw(&root, cx);
+            tab_anywhere(&root, cx, back);
             let region = cx.update(|window, cx| {
                 let root = root.read(cx);
                 if root.banner_focused(window) {
@@ -630,7 +653,7 @@ fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
         }
         assert!(
             order == ["banner", "notice", "banner", "notice"] || order == ["notice", "banner", "notice", "banner"],
-            "Home ({key}) with banner + plugin notice must alternate between both across 2 cycles (order={order:?})"
+            "Home (back: {back}) with banner + plugin notice must alternate between both across 2 cycles (order={order:?})"
         );
     }
 }
