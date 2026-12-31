@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Where the pages of a file are in the Viewer, one under another, each in the middle; which of them is the one being
-//! read; and which parts of them are to be drawn. In the window's pixels, from the top left corner of all the pages.
+//! Where the pages of a file are in the Viewer, one under another, each in the middle, or one slide alone; which of them
+//! is the one being read; and which parts of them are to be drawn. In the window's pixels, from the top left corner of
+//! all the pages.
 
 use super::pages::{MAX_SIDE, PageSize, Part};
 
@@ -18,6 +19,8 @@ const ZOOMS: [f32; 17] = [
     0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4., 5.,
 ];
 pub(super) const MIN_ZOOM: f32 = ZOOMS[0];
+/// The zoom that the widest page there can be takes in the smallest window.
+const LEAST: f32 = 0.004;
 pub(super) const MAX_ZOOM: f32 = ZOOMS[ZOOMS.len() - 1];
 
 /// The step above `zoom`, or under it.
@@ -132,6 +135,9 @@ pub(super) struct Sheets {
     /// How high the pages above each are together, in points.
     above: Vec<f64>,
     widest: f32,
+    highest: f32,
+    /// The slide shown, of slides, which are shown one at a time.
+    alone: Option<usize>,
 }
 
 impl Sheets {
@@ -145,17 +151,52 @@ impl Sheets {
             })
             .collect();
         let widest = sizes.iter().map(|size| size.width).fold(1., f32::max);
-        Self { sizes, above, widest }
+        let highest = sizes.iter().map(|size| size.height).fold(1., f32::max);
+        Self {
+            sizes,
+            above,
+            widest,
+            highest,
+            alone: None,
+        }
+    }
+
+    /// The first of slides.
+    pub(super) fn slides(sizes: Vec<PageSize>) -> Self {
+        Self {
+            alone: Some(0),
+            ..Self::new(sizes)
+        }
+    }
+
+    pub(super) fn are_slides(&self) -> bool {
+        self.alone.is_some()
+    }
+
+    /// Shows the slide `by` after the one shown, or before it, as far as the first and the last: whether that is another.
+    pub(super) fn step(&mut self, by: isize) -> bool {
+        let last = self.sizes.len() - 1;
+        let Some(shown) = &mut self.alone else {
+            return false;
+        };
+        let to = shown.saturating_add_signed(by).min(last);
+        std::mem::replace(shown, to) != to
     }
 
     pub(super) fn count(&self) -> usize {
         self.sizes.len()
     }
 
-    /// The zoom at which the widest page is as wide as a view `width` wide leaves it: no less than the widest there can be
-    /// takes in the smallest window.
+    /// The zoom at which the widest page is as wide as a view `width` wide leaves it: no less than [`LEAST`].
     pub(super) fn zoom_to_width(&self, width: f32) -> f32 {
-        ((width - 2. * GAP) / (self.widest * POINT)).max(0.004)
+        ((width - 2. * GAP) / (self.widest * POINT)).max(LEAST)
+    }
+
+    /// The zoom at which a whole slide is as large as a view of `width` and `height` leaves it, no less than that too.
+    pub(super) fn zoom_to_whole(&self, width: f32, height: f32) -> f32 {
+        self.zoom_to_width(width)
+            .min((height - 2. * GAP) / (self.highest * POINT))
+            .max(LEAST)
     }
 }
 
@@ -174,29 +215,38 @@ impl Layout<'_> {
         self.zoom * POINT
     }
 
-    /// How wide and high all the pages are together: no less than the box.
+    /// How wide and high all the pages are together, or the slide shown: no less than the box.
     pub(super) fn content(&self) -> (f32, f32) {
-        let last = self.page(self.sheets.count() - 1);
+        let last = self.page(self.sheets.alone.unwrap_or(self.sheets.count() - 1));
         (
             self.width.max(self.sheets.widest * self.point() + 2. * GAP),
             self.height.max(last.y + last.height + GAP),
         )
     }
 
+    /// Where `page` is. A slide is in the middle of the box, whichever is shown.
     pub(super) fn page(&self, page: usize) -> Rect {
         let size = self.sheets.sizes[page];
         let (width, height) = (size.width * self.point(), size.height * self.point());
         let across = self.width.max(self.sheets.widest * self.point() + 2. * GAP);
+        let y = if self.sheets.are_slides() {
+            ((self.height - height) / 2.).max(GAP)
+        } else {
+            (self.sheets.above[page] * f64::from(self.point())) as f32 + GAP * (page + 1) as f32
+        };
         Rect {
             x: (across - width) / 2.,
-            y: (self.sheets.above[page] * f64::from(self.point())) as f32 + GAP * (page + 1) as f32,
+            y,
             width,
             height,
         }
     }
 
-    /// The page `y` is on, or right above; the first above it, and the last under all of them.
+    /// The page `y` is on, or right above; the first above it, and the last under all of them. Of slides, the one shown.
     fn page_at(&self, y: f32) -> usize {
+        if let Some(shown) = self.sheets.alone {
+            return shown;
+        }
         let (mut from, mut to) = (0, self.sheets.count());
         while to - from > 1 {
             let middle = usize::midpoint(from, to);
@@ -223,7 +273,7 @@ impl Layout<'_> {
     }
 
     /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there: as far
-    /// from its middle, where it is wider or narrower.
+    /// from its middle, where it is wider or narrower, and for a slide where it is higher or lower too.
     pub(super) fn scrolled_from(&self, before: &Self, scrolled: Spot, at: Spot) -> Spot {
         let grown = self.point() / before.point();
         let y = scrolled.y + at.y;
@@ -235,9 +285,14 @@ impl Layout<'_> {
         let y = is.y + on_page * grown + (down - on_page);
         let from_middle = scrolled.x + at.x - before.content().0 / 2.;
         let x = self.content().0 / 2. + from_middle * grown;
+        let lower = if self.sheets.are_slides() {
+            (self.height - before.height) / 2.
+        } else {
+            0.
+        };
         self.held(Spot {
             x: x - (at.x + (self.width - before.width) / 2.),
-            y: y - at.y,
+            y: y - (at.y + lower),
         })
     }
 
@@ -309,7 +364,8 @@ impl Layout<'_> {
             // What was in the box is drawn again until it is `DRAWN` away from it: for up to 1 + `DRAWN` times the zoom
             // there was. Zoomed in on further, what was drawn for that is this far away at most.
             let zoomed = scale / part.scale;
-            self.away(part, scrolled) <= margin.max((1. + DRAWN) * zoomed - 1.)
+            (self.near(part.page, scrolled, margin))
+                .is_some_and(|(scrolled, margin)| self.away(part, scrolled) <= margin.max((1. + DRAWN) * zoomed - 1.))
         };
         let mut of_use: Vec<bool> = drawn.iter().map(is_near).collect();
         let mut near: Vec<&Part> = drawn.iter().filter(|part| is_near(part)).collect();
@@ -336,6 +392,33 @@ impl Layout<'_> {
         of_use
     }
 
+    /// The pages within `margin` of the box, each as [`Self::near`] has it. Around the slide shown are the next one and
+    /// then the one before it.
+    fn drawn(&self, scrolled: Spot, margin: f32) -> Vec<(usize, (Spot, f32))> {
+        let pages: Vec<usize> = match self.sheets.alone {
+            None => self.pages(scrolled.y, margin).collect(),
+            Some(shown) if margin > 0. => [Some(shown), Some(shown + 1), shown.checked_sub(1)]
+                .into_iter()
+                .flatten()
+                .filter(|page| *page < self.sheets.count())
+                .collect(),
+            Some(shown) => vec![shown],
+        };
+        (pages.into_iter())
+            .filter_map(|page| Some((page, self.near(page, scrolled, margin)?)))
+            .collect()
+    }
+
+    /// How far the box scrolled by `scrolled` is as `page` is shown, and how much around the box of what is within `margin`
+    /// is of use: of a slide beside the one shown, what is seen of it first alone, from its top. The others are not near.
+    fn near(&self, page: usize, scrolled: Spot, margin: f32) -> Option<(Spot, f32)> {
+        match self.sheets.alone.map_or(0, |shown| shown.abs_diff(page)) {
+            0 => Some((scrolled, margin)),
+            1 => Some((Spot { y: 0., ..scrolled }, 0.)),
+            _ => None,
+        }
+    }
+
     /// Whether `part` shows any of its page that `others` do not.
     fn shows_more<'a>(&self, part: &Part, others: impl Iterator<Item = &'a Part>) -> bool {
         // Its last pixels go over the edge of the page.
@@ -360,8 +443,12 @@ impl Layout<'_> {
         across.max(down)
     }
 
-    /// How much of `part` is in the box scrolled by `scrolled`, of what can be at once: from none to 1.
+    /// How much of `part` is in the box scrolled by `scrolled`, of what can be at once: from none to 1. None of a slide
+    /// that is not the one shown.
     pub(super) fn shown(&self, part: &Part, scrolled: Spot) -> f32 {
+        if self.sheets.alone.is_some_and(|shown| shown != part.page) {
+            return 0.;
+        }
         let (sheet, on_page) = (self.page(part.page), self.on_page(part));
         let across = shown(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
         let down = shown(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
@@ -369,11 +456,13 @@ impl Layout<'_> {
     }
 
     /// The parts of the pages in the box scrolled by `scrolled`, and within `margin` of its size around it, for a screen
-    /// of `device` pixels to the window's: those in the box first, then the closest to it.
+    /// of `device` pixels to the window's: those in the box first, then the closest to it. Those of a slide that is not
+    /// shown yet come after all of the one that is.
     pub(super) fn parts(&self, scrolled: Spot, margin: f32, device: f32) -> Vec<Part> {
         let scale = self.scale(device);
         let mut parts = Vec::new();
-        for page in self.pages(scrolled.y, margin) {
+        for (turn, (page, (scrolled, margin))) in self.drawn(scrolled, margin).into_iter().enumerate() {
+            let turn = if self.sheets.are_slides() { turn } else { 0 };
             let sheet = self.page(page);
             let size = self.sheets.sizes[page];
             let (width, height) = ((size.width * scale).ceil() as u32, (size.height * scale).ceil() as u32);
@@ -396,13 +485,13 @@ impl Layout<'_> {
                     };
                     let away = self.away(&part, scrolled);
                     if away <= margin {
-                        parts.push((away, part));
+                        parts.push((turn, away, part));
                     }
                 }
             }
         }
-        parts.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-        parts.into_iter().map(|(_, part)| part).collect()
+        parts.sort_by(|(turn, away, _), (its_turn, its, _)| turn.cmp(its_turn).then(away.total_cmp(its)));
+        parts.into_iter().map(|(.., part)| part).collect()
     }
 }
 
@@ -712,6 +801,87 @@ mod tests {
         assert!((then.x + pointer.x - is.x - 2. * across).abs() < 0.1);
         // At the top, it stays there.
         assert_eq!(after.scrolled_from(&before, Spot::default(), Spot::default()).y, 0.);
+    }
+
+    // Condition 1 of 4rtofl/Gasho.GPUI#747.
+    #[test]
+    fn a_slide_is_alone_in_the_middle_of_the_box_and_those_beside_it_are_drawn_after_it() {
+        let slide = PageSize {
+            width: 960.,
+            height: 540.,
+        };
+        let mut sheets = Sheets::slides(vec![slide; 5]);
+        assert!(sheets.step(2));
+        let layout = at(&sheets, sheets.zoom_to_whole(1000., 600.));
+        let near = |is: f32, its: f32| (is - its).abs() < 0.1;
+        let (across, high) = layout.content();
+        assert!(near(across, 1000.) && near(high, 600.), "there is nowhere to scroll to");
+        let sheet = layout.page(2);
+        assert!(near(sheet.width, 976.) && near(sheet.height, 549.));
+        assert!(near(sheet.x, 12.) && near(sheet.y, 25.5));
+        assert_eq!(layout.current(0.), 2);
+        assert_eq!(layout.pages(0., 1.), 2..=2);
+        let parts = layout.parts(Spot::default(), 0.5, 2.);
+        assert_eq!(parts.iter().map(|part| part.page).collect::<Vec<_>>(), [2, 3, 1]);
+        assert_eq!(
+            layout.parts(Spot::default(), 0., 2.),
+            [parts[0]],
+            "the others are not in the box"
+        );
+        // Those further on, and what was drawn of them for this zoom, are let go of.
+        let drawn: Vec<Part> = (0..5).map(|page| Part { page, ..parts[0] }).collect();
+        assert_eq!(
+            layout.of_use(&drawn, &parts, Spot::default(), 1., 2.),
+            [false, true, true, true, false]
+        );
+
+        assert!(sheets.step(9) && !sheets.step(1), "as far as the last");
+        assert_eq!(at(&sheets, 1.).current(0.), 4);
+        assert!(sheets.step(-9) && !sheets.step(-1));
+        assert!(!Sheets::new(vec![slide; 5]).step(1), "pages are scrolled");
+    }
+
+    // A slide zoomed in on takes tens of MB, and each of those beside it as much again were all of it drawn.
+    #[test]
+    fn of_the_slides_beside_one_zoomed_in_on_what_is_seen_first_is_drawn_alone() {
+        let slide = PageSize {
+            width: 960.,
+            height: 540.,
+        };
+        let mut sheets = Sheets::slides(vec![slide; 3]);
+        assert!(sheets.step(1));
+        let layout = at(&sheets, 5.);
+        // Of 5 columns and 3 rows of parts, near the bottom.
+        let scrolled = Spot { x: 2600., y: 2800. };
+        let parts = layout.parts(scrolled, 0.5, 2.);
+        let of = |page: usize| -> Vec<(u32, u32)> {
+            (parts.iter())
+                .filter(|part| part.page == page)
+                .map(|part| (part.x, part.y))
+                .collect()
+        };
+        assert_eq!(of(1), [(5120, 4800), (2560, 4800), (7680, 4800)]);
+        // From its top, where it is shown from.
+        assert_eq!((of(2), of(0)), (vec![(5120, 0)], vec![(5120, 0)]));
+        assert_eq!(layout.of_use(&parts, &parts, scrolled, 1., 2.), [true; 5]);
+    }
+
+    #[test]
+    fn what_is_in_the_middle_of_a_box_over_a_slide_stays_there_as_the_box_is_resized() {
+        let slide = PageSize {
+            width: 960.,
+            height: 540.,
+        };
+        let sheets = Sheets::slides(vec![slide; 2]);
+        let before = at(&sheets, 2.);
+        let after = Layout {
+            width: 700.,
+            height: 400.,
+            ..before
+        };
+        let (scrolled, middle) = (Spot { x: 500., y: 300. }, Spot { x: 500., y: 300. });
+        let to = after.scrolled_from(&before, scrolled, middle);
+        assert_eq!((to.x.round(), to.y.round()), (650., 400.));
     }
 
     #[test]
