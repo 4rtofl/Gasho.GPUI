@@ -29,7 +29,7 @@ use super::super::dock_panel::Heading;
 use super::super::focus_ring;
 use super::super::icons::icon;
 use super::super::parts::under_tabs;
-use super::super::plugin_tree_view::named;
+use super::super::plugin_tree_view::{icon_color, named};
 use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{act, round_until};
 use super::super::theme::*;
@@ -640,8 +640,10 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
 /// The icon `name` of a tab, in the color of its `tone`; of a neutral one in `color`, the tab's own, which lights with the
 /// tab `group` under the pointer.
 fn tab_icon(name: &str, tone: Tone, color: Rgba, group: SharedString) -> Option<impl IntoElement + Styled + use<>> {
-    let _ = tone;
-    let (color, pointed) = (color, FOREGROUND());
+    let (color, pointed) = match tone {
+        Tone::Neutral => (color, FOREGROUND()),
+        tone => (icon_color(tone), icon_color(tone)),
+    };
     Some(icon(named(name)?, 14., color).group_hover_now(group, |icon| icon.text_color(pointed)))
 }
 

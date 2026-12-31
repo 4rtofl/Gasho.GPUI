@@ -779,7 +779,7 @@ pub fn added_tabs(tree: &Value) -> Vec<AddedTab> {
                 .collect(),
             label: text(&val["label"])?,
             icon: text(&val["icon"]["name"]),
-            tone: plugin_tree::Tone::default(),
+            tone: plugin_tree::tone(&val["icon"]),
             badge: text(&val["badge"]),
             tooltip: text(&val["tooltip"]),
         })
