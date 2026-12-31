@@ -611,7 +611,7 @@ fn a_file_named_as_a_heic_is_read_whole_where_it_is_none() {
             Reply {
                 status: if part.is_some() { 206 } else { 200 },
                 headers: vec![("content-type".into(), HEIC.into())],
-                body: part.unwrap_or(&of_file).to_owned(),
+                body: part.unwrap_or(&of_file).into(),
             }
         });
         let device = Device {
