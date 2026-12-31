@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
-//! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
+//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708, of 4rtofl/Gasho.GPUI#726 and of 4rtofl/Gasho.GPUI#747,
+//! in the modules named `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
 //! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
 //! of #746, on a mail, with `mail/tests.rs`; those of 4rtofl/Gasho.GPUI#748, on a database; and those of
 //! 4rtofl/Gasho.GPUI#728, on a book.
@@ -432,6 +432,290 @@ fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
         1,
         "品目 is over two columns"
     );
+}
+
+/// The texts of each slide of `deck`, and which are titles.
+fn texts(deck: &super::ppt::Deck) -> Vec<Vec<(bool, &str)>> {
+    deck.slides
+        .iter()
+        .map(|slide| slide.iter().map(|text| (text.title, text.said.as_str())).collect())
+        .collect()
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#747: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_of_each_slide_of_a_ppt_is_read_without_the_notes() {
+    let deck = super::ppt::read(include_bytes!("../../../tests/fixtures/slides/plain.ppt")).unwrap();
+    assert_eq!((deck.width, deck.height), (5760, 4320));
+    assert_eq!(
+        texts(&deck),
+        [
+            vec![(true, "売上の見通し"), (false, "国内\r海外\rシンガポール")],
+            vec![(false, "残る文字 <&> ABC"), (false, "品目 | 金額")],
+            vec![],
+            vec![(false, "日")],
+            vec![(false, "本")],
+        ]
+    );
+}
+
+/// What a ppt is written of in its stream 「PowerPoint Document」: records, one after another and one in another.
+mod written {
+    pub fn record(head: u16, kind: u16, payload: &[u8]) -> Vec<u8> {
+        let size = payload.len() as u32;
+        [
+            &head.to_le_bytes()[..],
+            &kind.to_le_bytes(),
+            &size.to_le_bytes(),
+            payload,
+        ]
+        .concat()
+    }
+
+    pub fn container(kind: u16, records: &[Vec<u8>]) -> Vec<u8> {
+        record(0xF, kind, &records.concat())
+    }
+
+    pub fn atom(kind: u16, its: &[u32]) -> Vec<u8> {
+        let words: Vec<u8> = its.iter().flat_map(|word| word.to_le_bytes()).collect();
+        record(0, kind, &words)
+    }
+
+    /// `text` in a record of `kind`, whose `instance` tells what it is.
+    pub fn text(instance: u16, kind: u16, text: &str) -> Vec<u8> {
+        let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        record(instance << 4, kind, &units)
+    }
+
+    pub fn chars(its: &str) -> Vec<u8> {
+        text(0, 4000, its)
+    }
+
+    /// A slide: `records` of its own, then the text boxes on it.
+    pub fn slide(records: &[Vec<u8>], boxes: &[Vec<u8>]) -> Vec<u8> {
+        container(1006, &[records.concat(), container(1036, boxes)])
+    }
+
+    pub fn text_box(records: &[Vec<u8>]) -> Vec<u8> {
+        container(0xF00D, records)
+    }
+}
+
+/// PowerPoint, unlike the LibreOffice that made the file above, keeps the titles and the bodies apart from their slides,
+/// and adds what is changed after what was there.
+#[test]
+fn a_ppt_as_powerpoint_saves_it_again_is_read_as_it_is_last() {
+    use written::{atom, chars, container, record, slide, text_box};
+
+    let slides = container(
+        4080,
+        &[
+            atom(1011, &[2, 0, 2, 256, 0]),
+            atom(3999, &[1]),
+            chars("本文"),
+            atom(3999, &[0]),
+            record(0, 4008, b"Title"),
+        ],
+    );
+    let notes = record(0x2F, 4080, &atom(1011, &[9, 0, 0, 256, 0]));
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    let document = put(container(1000, &[atom(1001, &[7680, 4320]), slides, notes]));
+    let before = put(slide(&[], &[text_box(&[atom(3999, &[4]), chars("前の版")])]));
+    let directory = put(atom(6002, &[1 | (2 << 20), document, before]));
+    let first = put(atom(4085, &[256, 0, 0, directory, 1, 3, 0]));
+    let after = put(slide(
+        &[],
+        &[
+            text_box(&[atom(3998, &[0])]),
+            text_box(&[atom(3998, &[1])]),
+            // The number of the slide.
+            text_box(&[atom(3999, &[4]), record(0, 4008, b"*"), atom(4056, &[0])]),
+        ],
+    ));
+    let directory = put(atom(6002, &[2 | (1 << 20), after]));
+    let last = put(atom(4085, &[256, 0, first, directory, 1, 3, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let deck = super::ppt::deck(&file, &user).unwrap();
+    assert_eq!((deck.width, deck.height), (7680, 4320));
+    assert_eq!(texts(&deck), [[(true, "Title"), (false, "本文")]]);
+}
+
+/// A 「*」 in a text stands for the number of the slide, or for the date. What is at the foot of a slide comes from its
+/// master, with a text of the slide's own or that of them all.
+#[test]
+fn the_number_and_the_foot_of_a_slide_of_a_ppt_are_read_as_they_are_on_it() {
+    use written::{atom, chars, container, record, slide, text, text_box};
+
+    // A date (4) that is written out (1), and a footer (32), each where it is on the slide.
+    let foot = |instance: u16, flags: u32, date: &str, footer: &str| {
+        let its = [atom(4058, &[flags << 16]), text(0, 4026, date), text(2, 4026, footer)];
+        record((instance << 4) | 0xF, 4057, &its.concat())
+    };
+    // What a slide is laid out as, 0 for one of titles, and whether it has what is on its master.
+    let laid_out = |layout: u32, of_master: u32| atom(1007, &[layout, 0, 0, 0, 0, of_master]);
+    let say = |its: &str| text_box(&[atom(3999, &[4]), chars(its)]);
+    let slides = [
+        slide(&[laid_out(0, 1)], &[say("表紙")]),
+        slide(
+            &[laid_out(1, 1)],
+            &[text_box(&[
+                atom(3999, &[4]),
+                chars("ページ * / 作成 *"),
+                atom(4056, &[4]),
+                atom(4087, &[11, 0]),
+            ])],
+        ),
+        slide(&[laid_out(1, 1), foot(0, 1 | 4 | 32, "2003 年", "この 1 枚")], &[]),
+        slide(&[laid_out(1, 1), foot(0, 1 | 2, "2003 年", "出さない")], &[]),
+        slide(&[laid_out(1, 0)], &[say("マスターなし")]),
+    ];
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    // The first is number 3, and those of titles have nothing at their foot.
+    let document = put(container(
+        1000,
+        &[
+            atom(1001, &[5760, 4320, 0, 0, 0, 0, 0, 0, 3, 1 << 8]),
+            foot(3, 32, "", "社外秘"),
+            foot(4, 32, "", "ノートのもの"),
+            container(
+                4080,
+                &[2, 3, 4, 5, 6].map(|slide| atom(1011, &[slide, 0, 0, 256 + slide, 0])),
+            ),
+        ],
+    ));
+    let places = slides.map(&mut put);
+    let directory = put(atom(6002, &[&[1 | (6 << 20), document][..], &places].concat()));
+    let last = put(atom(4085, &[256, 0, 0, directory, 1, 7, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let deck = super::ppt::deck(&file, &user).unwrap();
+    assert_eq!(
+        texts(&deck),
+        [
+            vec![(false, "表紙")],
+            vec![(false, "ページ 4 / 作成 "), (false, "社外秘")],
+            vec![(false, "2003 年"), (false, "この 1 枚")],
+            vec![],
+            vec![(false, "マスターなし")],
+        ]
+    );
+}
+
+/// What the Viewer tells the number of a slide by is the number of its page.
+#[test]
+fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
+    use written::{atom, chars, container, record, slide, text_box};
+
+    let say = |its: &str| text_box(&[atom(3999, &[4]), chars(its)]);
+    // A table is a group of shapes, the first of which is the group itself, with what tells so among its properties.
+    let is_table = [
+        &0x0200_u16.to_le_bytes()[..],
+        &1_u32.to_le_bytes(),
+        &0x039F_u16.to_le_bytes(),
+        &1_u32.to_le_bytes(),
+    ]
+    .concat();
+    let mut shapes = vec![container(0xF004, &[record(0x23, 0xF122, &is_table)])];
+    // Its cells are in no order.
+    shapes.extend((0..50).rev().map(|cell: u32| {
+        let (row, column) = (cell / 5, cell % 5);
+        let place = atom(0xF00F, &[column * 100, row * 100, column * 100 + 100, row * 100 + 100]);
+        let said = match cell {
+            7 => say(""),
+            // There is none where one above it goes on over two rows.
+            10 => Vec::new(),
+            _ => say(&format!("{row}\r{column}")),
+        };
+        container(0xF004, &[place, said])
+    }));
+    let slides = [
+        slide(&[], &[container(0xF003, &shapes)]),
+        slide(&[], &[say(&"長い文章。".repeat(1500))]),
+        // Of which a line has fewer than its length tells: none of them goes on from one line to the next.
+        slide(
+            &[],
+            &[say(&"https://example.com/documents/2026/report-of-may ".repeat(24))],
+        ),
+        // Nothing of it can be in a docx.
+        slide(&[], &[say("\u{1}")]),
+        slide(&[], &[say("最後")]),
+    ];
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    let listed = [2, 3, 4, 5, 6].map(|slide| atom(1011, &[slide, 0, 0, 256 + slide, 0]));
+    let document = put(container(1000, &[atom(1001, &[5760, 4320]), container(4080, &listed)]));
+    let places = slides.map(&mut put);
+    let directory = put(atom(6002, &[&[1 | (6 << 20), document][..], &places].concat()));
+    let last = put(atom(4085, &[256, 0, 0, directory, 1, 7, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let mut deck = super::ppt::deck(&file, &user).unwrap();
+    let rows: Vec<&str> = deck.slides[0].iter().flat_map(|text| text.said.split('\r')).collect();
+    assert_eq!(rows.len(), 10);
+    assert_eq!(
+        rows[..3],
+        [
+            "0 0 | 0 1 | 0 2 | 0 3 | 0 4",
+            "1 0 | 1 1 |  | 1 3 | 1 4",
+            " | 2 1 | 2 2 | 2 3 | 2 4"
+        ]
+    );
+    let made = |deck: &super::ppt::Deck| super::powerpoint::pdf_of_deck(deck).unwrap();
+    let drawn = |pdf: Vec<u8>| {
+        let part = super::pages::Part {
+            page: 0,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 720,
+            height: 540,
+        };
+        super::pdf::Drawing::new(&super::pdf::open(pdf).unwrap()).draw(&part)
+    };
+    let pdf = made(&deck);
+    assert_eq!(super::pdf::sizes(&super::pdf::open(pdf.clone()).unwrap()).len(), 5);
+    // What is on the others does not make the text of the first one smaller.
+    deck.slides.truncate(1);
+    assert!(drawn(pdf) == drawn(made(&deck)));
+}
+
+/// As PowerPoint 97 saves one for PowerPoint 95 too: the streams of its own are in a folder in the file.
+#[test]
+fn a_ppt_saved_for_powerpoint_95_too_is_read() {
+    let mut file = include_bytes!("../../../tests/fixtures/slides/plain.ppt").to_vec();
+    let expected = super::ppt::read(&file).unwrap();
+    // Each stream has 128 bytes, from where the head of the file tells on: what it is at 66, and those beside it, before
+    // and after it, and the first in it from 68 on.
+    let first = 512 + 512 * u32::from_le_bytes([file[48], file[49], file[50], file[51]]) as usize;
+    let mut join = |entry: usize, beside: [i32; 3]| {
+        let at = first + 128 * entry + 68;
+        file[at..at + 12].copy_from_slice(&beside.map(i32::to_le_bytes).concat());
+    };
+    // After the root: \u{1}CompObj, \u{1}Ole, Current User, Pictures and PowerPoint Document.
+    join(1, [2, -1, -1]);
+    join(2, [-1, -1, 5]);
+    join(3, [-1, -1, -1]);
+    join(5, [3, -1, -1]);
+    let folder = first + 128 * 2;
+    let name: Vec<u8> = "PP97_DUALSTORAGE\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    file[folder..folder + name.len()].copy_from_slice(&name);
+    file[folder + 64] = name.len() as u8;
+    file[folder + 66] = 1;
+    file[folder + 116..folder + 128].fill(0);
+
+    assert_eq!(texts(&super::ppt::read(&file).unwrap()), texts(&expected));
 }
 
 #[test]
@@ -8789,6 +9073,300 @@ pub(in crate::ui) mod window {
                 close(&root, cx);
             }
             asked("word");
+        }
+
+        // Condition 1 of 4rtofl/Gasho.GPUI#747.
+        #[test]
+        fn a_pptx_of_five_slides_is_shown_one_at_a_time_and_the_arrows_go_to_the_others() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("slides", 5, 0));
+            let press = |cx: &mut VisualTestContext, key: &str| {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+            };
+            let whole = |cx: &mut VisualTestContext, slide: &'static str| {
+                let (slide, pages) = (
+                    cx.debug_bounds(slide).expect("the slide is drawn"),
+                    cx.debug_bounds("file-viewer-pages").unwrap(),
+                );
+                slide.top() >= pages.top() && slide.bottom() <= pages.bottom()
+            };
+            let pages = |asked: Vec<(usize, f32)>| asked.into_iter().map(|(page, _)| page).collect::<Vec<_>>();
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"));
+            assert!(whole(cx, "file-viewer-page 1"));
+            assert!(!drawn(cx, "file-viewer-page 2"));
+            assert_eq!(pages(asked("slides")), [1, 2], "the next one ahead");
+
+            press(cx, "right");
+            assert!(drawn(cx, "file-viewer-place 2 / 5"));
+            assert!(whole(cx, "file-viewer-page 2"));
+            assert!(!drawn(cx, "file-viewer-page 1"));
+            assert_eq!(pages(asked("slides")), [3]);
+            press(cx, "left");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"));
+            press(cx, "left");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"), "there is none before it");
+
+            for place in [
+                "file-viewer-place 2 / 5",
+                "file-viewer-place 3 / 5",
+                "file-viewer-place 4 / 5",
+                "file-viewer-place 5 / 5",
+                "file-viewer-place 5 / 5",
+            ] {
+                click(&root, cx, "file-viewer-next");
+                assert!(drawn(cx, place), "{place}");
+            }
+            click(&root, cx, "file-viewer-previous");
+            assert!(drawn(cx, "file-viewer-place 4 / 5"));
+
+            for _ in 0..3 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(!whole(cx, "file-viewer-page 4"));
+            click(&root, cx, "file-viewer-zoom-whole");
+            assert!(whole(cx, "file-viewer-page 4"));
+            asked("slides");
+            close(&root, cx);
+        }
+
+        // As they go on through the text of a file.
+        #[test]
+        fn the_keys_that_scroll_go_on_to_the_next_slide_where_no_more_of_this_one_is_left() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("slide-keys", 5, 0));
+            let press = |cx: &mut VisualTestContext, key: &str| {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+            };
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (key, place) in [
+                ("pagedown", "file-viewer-place 2 / 5"),
+                ("down", "file-viewer-place 3 / 5"),
+                ("space", "file-viewer-place 4 / 5"),
+                ("home", "file-viewer-place 1 / 5"),
+                ("end", "file-viewer-place 5 / 5"),
+                ("pagedown", "file-viewer-place 5 / 5"),
+                ("pageup", "file-viewer-place 4 / 5"),
+                ("up", "file-viewer-place 3 / 5"),
+                ("shift-space", "file-viewer-place 2 / 5"),
+            ] {
+                press(cx, key);
+                assert!(drawn(cx, place), "{key}: {place}");
+            }
+
+            // Of one higher than the box, all is seen first.
+            for _ in 0..3 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            let above = |cx: &mut VisualTestContext, slide: &'static str| {
+                let slide = cx.debug_bounds(slide).expect("the slide is drawn");
+                f32::from(slide.top() - cx.debug_bounds("file-viewer-pages").unwrap().top())
+            };
+            let middle = above(cx, "file-viewer-page 2");
+            press(cx, "down");
+            assert!((above(cx, "file-viewer-page 2") - (middle - 40.)).abs() < 1.);
+            let mut last = above(cx, "file-viewer-page 2");
+            for _ in 0..9 {
+                press(cx, "pagedown");
+                if drawn(cx, "file-viewer-place 3 / 5") {
+                    break;
+                }
+                let now = above(cx, "file-viewer-page 2");
+                assert!(now < last - 1., "{now} after {last}");
+                last = now;
+            }
+            // The next one is shown from its top, by an arrow too, however far down this one was.
+            assert!((above(cx, "file-viewer-page 3") - 12.).abs() < 1.);
+            press(cx, "pagedown");
+            press(cx, "right");
+            assert!((above(cx, "file-viewer-page 4") - 12.).abs() < 1.);
+            press(cx, "home");
+            press(cx, "down");
+            assert!(above(cx, "file-viewer-page 1") < 0.);
+            press(cx, "home");
+            assert!((above(cx, "file-viewer-page 1") - 12.).abs() < 1.);
+            close(&root, cx);
+            asked("slide-keys");
+        }
+
+        // The pointer stays on 「次のスライド」 as it is pressed again and again.
+        #[test]
+        fn the_buttons_to_the_slides_stay_where_they_are_as_the_number_of_the_slide_gets_longer() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("many-slides", 120, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            let buttons = |cx: &mut VisualTestContext| {
+                ["file-viewer-previous", "file-viewer-next"].map(|button| cx.debug_bounds(button).expect("a button"))
+            };
+            assert!(drawn(cx, "file-viewer-place 1 / 120"));
+            let first = buttons(cx);
+            for _ in 0..9 {
+                cx.simulate_keystrokes("right");
+            }
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 10 / 120"));
+            assert_eq!(buttons(cx), first);
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 120 / 120"));
+            assert_eq!(buttons(cx), first);
+            close(&root, cx);
+            asked("many-slides");
+        }
+
+        #[test]
+        fn a_slide_stays_whole_as_the_window_is_resized() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("resized-slide", 2, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (width, height) in [(1400., 900.), (720., 480.), (900., 1200.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                let [across, down] = [
+                    pages.size.width - slide.size.width,
+                    pages.size.height - slide.size.height,
+                ];
+                assert!(
+                    across.min(down) >= px(23.) && across.min(down) <= px(25.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().x - pages.center().x).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().y - pages.center().y).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+            }
+
+            // What is in the middle of one zoomed in on stays there.
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            redraw(&root, cx);
+            for _ in 0..7 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 125%"));
+            for (width, height) in [(1400., 900.), (1000., 700.), (1400., 1000.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                assert!(slide.size.height > pages.size.height);
+                let off = slide.center() - pages.center();
+                assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{slide:?} in {pages:?}");
+            }
+            close(&root, cx);
+            asked("resized-slide");
+        }
+
+        #[test]
+        fn a_pptx_opened_by_a_key_is_gone_through_by_its_buttons() {
+            let hub = slow_hub(&[("a.pptx", "PPTX")]);
+            READER.set(Some(|| drawer("slide-buttons", 3, 0)));
+            let text = format!("見て\n@{ATTACHED}a.pptx");
+            let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            root.update(cx, |root, _| {
+                root.connection.move_for_test(hub.url.clone());
+            });
+            tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+            press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 3"));
+            for button in [
+                "slide-previous",
+                "slide-next",
+                "zoom-out",
+                "zoom-in",
+                "zoom-whole",
+                "open-elsewhere",
+                "save",
+                "close",
+                "slide-previous",
+                "slide-next",
+            ] {
+                tab(&root, cx, false);
+                assert_eq!(at(&root, cx), format!("viewer:{button}"));
+            }
+            for (key, place) in [
+                ("enter", "file-viewer-place 2 / 3"),
+                ("space", "file-viewer-place 3 / 3"),
+                ("enter", "file-viewer-place 3 / 3"),
+            ] {
+                press_and_let_go(&root, cx, key);
+                assert!(drawn(cx, place), "{place}");
+                assert_eq!(at(&root, cx), "viewer:slide-next", "it keeps the keys");
+            }
+            tab(&root, cx, true);
+            press_and_let_go(&root, cx, "enter");
+            assert!(drawn(cx, "file-viewer-place 2 / 3"));
+            close(&root, cx);
+            asked("slide-buttons");
+        }
+
+        // Condition 2 of 4rtofl/Gasho.GPUI#747.
+        #[test]
+        fn only_a_ppt_is_said_not_to_look_as_it_does_in_powerpoint() {
+            let hub = hub(&[("a.ppt", "PPT"), ("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("powerpoint", 2, 0));
+            let note = "file-viewer-note 古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。";
+            for (file, said) in [("/repo/a.ppt", true), ("/repo/a.pptx", false)] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                assert!(drawn(cx, "file-viewer-place 1 / 2"), "{file}");
+                assert!(!drawn(cx, "file-viewer-page 2"), "{file}");
+                assert_eq!(drawn(cx, note), said, "{file}");
+                close(&root, cx);
+            }
+            asked("powerpoint");
+        }
+
+        // Condition 5 of 4rtofl/Gasho.GPUI#747, with the tests of the PDF and of Word above.
+        #[test]
+        fn the_arrows_leave_a_pdf_and_a_word_file_where_they_are_scrolled() {
+            let hub = hub(&[("a.PDF", "%PDF"), ("a.docx", "DOCX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("still", 3, 0));
+            for file in ["/repo/a.PDF", "/repo/a.docx"] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                scroll(&root, cx, -1300., Modifiers::none());
+                let page = cx.debug_bounds("file-viewer-page 2");
+                assert!(page.is_some(), "{file}");
+                for key in ["right", "left", "left"] {
+                    cx.simulate_keystrokes(key);
+                    redraw(&root, cx);
+                    assert!(drawn(cx, "file-viewer-place 2 / 3"), "{file}: {key}");
+                    assert_eq!(cx.debug_bounds("file-viewer-page 2"), page, "{file}: {key}");
+                }
+                assert!(
+                    drawn(cx, "file-viewer-page 1") || drawn(cx, "file-viewer-page 3"),
+                    "{file}"
+                );
+                assert!(
+                    !drawn(cx, "file-viewer-next") && !drawn(cx, "file-viewer-previous"),
+                    "{file}"
+                );
+                assert!(drawn(cx, "file-viewer-zoom-width"), "{file}");
+                close(&root, cx);
+            }
+            asked("still");
         }
     }
 

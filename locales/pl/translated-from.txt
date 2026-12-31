@@ -2367,6 +2367,19 @@ viewer-book-no-picture-named ba6f8f2b 0bb43499
 viewer-book-previous eb02be23 8b1d8425
 viewer-book-smaller f9b470f4 1109bc4f
 viewer-book-text 2617ab4a 5d07abcd
+viewer-chart-axis-title 0ce49c35 9231c569
+viewer-chart-billions 29abbce5 6667d5c2
+viewer-chart-hundred-millions 156c544b 375a2c0a
+viewer-chart-hundred-thousands d4609710 9667c7f0
+viewer-chart-hundreds 089d8c4c 2683b4c8
+viewer-chart-millions 9d229561 dc575aa1
+viewer-chart-not-shown c79c802d 5f862ef0
+viewer-chart-series 96db2878 86a87589
+viewer-chart-ten-millions 1a7f74b6 f0a3cde4
+viewer-chart-ten-thousands fc227df4 67cac15e
+viewer-chart-thousands 23d862de b441b8c1
+viewer-chart-title ab0c362d aa8ba859
+viewer-chart-trillions 28009e67 a0c9c957
 viewer-close 5f25625b eb39c488
 viewer-database-broken b74b838a f0c150ec
 viewer-database-cell-binary 74a4966a 51c28bd9
@@ -2446,6 +2459,9 @@ viewer-pdf-broken 0ab6c004 57f1609b
 viewer-pdf-locked bb6bac9a da57c730
 viewer-pdf-unknown-lock 8f1bb351 931232d2
 viewer-play d25e1490 aa12be84
+viewer-powerpoint-broken 78f0c816 d254aec4
+viewer-powerpoint-empty d4ebf210 7d52b2a5
+viewer-powerpoint-ppt-note a12e2b94 ca718117
 viewer-reader-stopped 5c372ce3 04a95779
 viewer-save a3030bf8 b6a0c0c4
 viewer-save-tip 673bea61 d397a416
@@ -2454,6 +2470,8 @@ viewer-saving ff509c9b 177003e9
 viewer-sheet-empty 904519ab 7fd3c127
 viewer-sheet-not-read 60e25e79 1b417ce3
 viewer-sheet-timed-out f7041407 19538ef5
+viewer-slide-next 3830a3e3 1d32f2b6
+viewer-slide-previous fad938e0 f695f817
 viewer-sound-broken 4ee16b82 f215a9a4
 viewer-sound-device-busy d256a9ce 77c9e452
 viewer-sound-device-failed 1e55c61a adc9d0b7
@@ -2475,6 +2493,8 @@ viewer-word-no-text 1948646f 049ca683
 viewer-zoom 205f1483 9618af23
 viewer-zoom-in da39c794 d5c73a3b
 viewer-zoom-out 092a4a0b a261bd01
+viewer-zoom-whole 454f55f7 f8d03013
+viewer-zoom-whole-tip d4e49d9d fc0242d2
 viewer-zoom-width fe40b7fe 1fdade8b
 viewer-zoom-width-tip dc954021 476d3e84
 visuals-amount ddf1cb68 1044db3a
