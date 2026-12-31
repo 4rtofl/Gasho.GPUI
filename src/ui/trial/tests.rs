@@ -681,7 +681,7 @@ fn gif_sent(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, Arc<Rende
             .to_image_data(cx.svg_renderer())
             .expect("a GIF");
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.entries = vec![
+        detail.transcript_mut().entries = vec![
             serde_json::from_value(json!({
                 "uuid": "a", "role": "assistant", "blocks": [
                     {"type": "tool_use", "id": "t1", "name": "SendUserFile",
@@ -690,7 +690,7 @@ fn gif_sent(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, Arc<Rende
             }))
             .expect("an entry"),
         ];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
         detail.media.put(GIF, Outcome::Loaded(image.clone()));
         cx.notify();
         image

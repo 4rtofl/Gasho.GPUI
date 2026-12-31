@@ -979,9 +979,9 @@ fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frame
         let detail = live(root).detail.as_mut().expect("its conversation is open");
         // Its turns asked for, and none told: the conversation shown whole.
         detail.transcript_error = None;
-        detail.transcript.loaded = true;
-        detail.transcript.asked_turns = true;
-        detail.transcript.entries = serde_json::from_value(json!([
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().asked_turns = true;
+        detail.transcript_mut().entries = serde_json::from_value(json!([
             {"uuid": "e0", "role": "assistant", "blocks": [
                 {"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
                     "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}}
@@ -989,7 +989,7 @@ fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frame
             {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "一つの段落。\n\n".repeat(80)}]}
         ]))
         .unwrap();
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
         detail.media.put("/repo/a.gif", Outcome::Loaded(image));
     });
     // Come to its end, where it opens.

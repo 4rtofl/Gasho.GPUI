@@ -84,7 +84,7 @@ fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity
         ]
         .into();
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.entries = vec![
+        detail.transcript_mut().entries = vec![
             serde_json::from_value(json!({
                 "uuid": "a", "role": "assistant", "blocks": [
                     {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}}
@@ -92,7 +92,7 @@ fn window(app: &mut TestAppContext, reduced: bool, images: Vec<Sent>) -> (Entity
             }))
             .expect("an entry"),
         ];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
         for (path, image) in media {
             detail.media.put(path, Outcome::Loaded(image));
         }
@@ -665,13 +665,13 @@ fn space_plays_an_image_opened_by_the_keys_until_tab_comes_to_a_button() {
     cx.update(|window, _| window.activate_window());
     root.update(cx, |root, _| {
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.entries = vec![
+        detail.transcript_mut().entries = vec![
             serde_json::from_value(json!({
                 "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{PATH}")}]
             }))
             .expect("an entry"),
         ];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
     });
     redraw(&root, cx);
     let picture = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
@@ -940,7 +940,7 @@ fn bring(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str
         let top = cx.debug_bounds(selector).expect("it is drawn").top();
         root.update(cx, |root, _| {
             let detail = root.detail_ref().expect("the session is open");
-            let paged = detail.transcript.turns.is_some();
+            let paged = detail.transcript().turns.is_some();
             let scroll = if paged { &detail.paging.scroll } else { &detail.scroll };
             let offset = scroll.offset();
             scroll.set_offset(point(offset.x, offset.y + y - top));
