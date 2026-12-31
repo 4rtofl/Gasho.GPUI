@@ -2308,7 +2308,7 @@ fn render_entry(
             .into_any_element();
     }
     let key = format!("md-{number}");
-    let msg_key = gasho_gpui::github_refs::entry_key(first, (number - first) as usize, entry);
+    let msg_key = gasho_gpui::github_refs::entry_key(number, 0, entry);
     let ref_overrides = detail.ref_overrides(&msg_key);
     let system = entry.role == TranscriptRole::System;
     // In a card, Claude's own tool calls are in its activity.

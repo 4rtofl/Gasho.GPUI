@@ -410,11 +410,14 @@ impl Root {
         self.conversation_shows(cx);
     }
 
-    /// Requests context-based `#number` repository inference for uncached messages in the open conversation.
+    /// Requests context-based `#number` repository inference for uncached messages in the open conversation, bounded
+    /// to at most a few concurrent requests (newest messages first) so opening a long history does not flood Haiku.
     #[cfg(feature = "canary")]
     pub(super) fn resolve_github_refs(&mut self, cx: &mut Context<Self>) {
         use gasho_gpui::attachment::{MessagePart, message_parts};
         use gasho_gpui::state::{GitHubRefRepo, SessionStatus, TranscriptBlock, TranscriptRole};
+
+        const MAX_IN_FLIGHT: usize = 3;
 
         let enabled = self.ref_context.on;
         let (machine, session_id, default_repo, repos, pending) = {
@@ -429,6 +432,10 @@ impl Root {
             if !github_refs::resolves_for(&live.machines, &machine, &session_id, enabled) {
                 return;
             }
+            let remaining = MAX_IN_FLIGHT.saturating_sub(detail.ref_resolutions.in_flight_count());
+            if remaining == 0 {
+                return;
+            }
             let busy = live
                 .machines
                 .session(&machine, &session_id)
@@ -441,6 +448,7 @@ impl Root {
                 .reading
                 .repos
                 .iter()
+                .take(github_refs::MAX_RESOLVE_REPOS)
                 .map(|r| GitHubRefRepo {
                     owner: r.owner.clone(),
                     repo: r.name.clone(),
@@ -450,7 +458,10 @@ impl Root {
             let entries = &transcript.entries;
             let start = transcript.start;
             let mut pending = Vec::new();
-            for (idx, entry) in entries.iter().enumerate() {
+            for (idx, entry) in entries.iter().enumerate().rev() {
+                if pending.len() >= remaining {
+                    break;
+                }
                 if !matches!(entry.role, TranscriptRole::User | TranscriptRole::Assistant) {
                     continue;
                 }
@@ -492,7 +503,8 @@ impl Root {
                     continue;
                 }
                 let context = github_refs::context_before(entries, idx);
-                pending.push((msg_key, raw_parts.join("\n"), numbers, context));
+                let text = github_refs::clip_resolve_text(&raw_parts.join("\n"));
+                pending.push((msg_key, text, numbers, context));
             }
             (machine, session_id, default_repo, repos, pending)
         };
@@ -545,6 +557,7 @@ impl Root {
         if !Rc::make_mut(&mut detail.ref_resolutions).answered(request_id, result) {
             return;
         }
+        self.resolve_github_refs(cx);
         self.conversation_shows(cx);
     }
 

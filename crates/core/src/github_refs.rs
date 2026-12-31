@@ -25,6 +25,11 @@ use crate::trial::GITHUB_REF_CARDS;
 
 /// The most numbers one `github.refs` or `github.refs.resolve` asks for.
 pub const MAX_REFS: usize = 20;
+/// Maximum UTF-16 length of the target message text sent to `github.refs.resolve` (well within gasho-hub's 16,000 cap).
+pub const MAX_RESOLVE_TEXT_CHARS: usize = 8_000;
+/// Maximum number of known repositories sent to `github.refs.resolve` (matching gasho-hub's 100 cap).
+pub const MAX_RESOLVE_REPOS: usize = 100;
+const MAX_MESSAGE_KEY_CHARS: usize = 256;
 const MAX_CONTEXT_TURNS: usize = 6;
 const MAX_CONTEXT_TURN_CHARS: usize = 1_500;
 
@@ -161,13 +166,19 @@ pub fn resolves_for(machines: &Machines, machine: &str, session_id: &str, enable
             .is_some_and(|(m, _)| m.can_read_github_refs && m.can_resolve_github_refs)
 }
 
-/// Stable per-message key for caching context resolutions across full-transcript and paged views.
+/// Stable per-message key for caching context resolutions across full-transcript and paged views, bounded to
+/// gasho-hub's 256-character `messageKey` limit.
 pub fn entry_key(start: u64, index: usize, entry: &TranscriptEntry) -> String {
-    if !entry.uuid.is_empty() {
+    if !entry.uuid.is_empty() && entry.uuid.encode_utf16().count() <= MAX_MESSAGE_KEY_CHARS {
         entry.uuid.clone()
     } else {
         format!("entry-{}", start + index as u64)
     }
+}
+
+/// Clips target message text for `github.refs.resolve` so long replies stay within gasho-hub's validation limit.
+pub fn clip_resolve_text(text: &str) -> String {
+    clip_turn(text, MAX_RESOLVE_TEXT_CHARS)
 }
 
 /// Bare `#number` references (with no explicit `owner/repo#` or `repo#` prefix, not inside code, links, or tables)
@@ -716,6 +727,13 @@ impl ResolveCache {
 
     pub fn needs_ask(&self, message_key: &str) -> bool {
         !self.kept.contains_key(message_key)
+    }
+
+    pub fn in_flight_count(&self) -> usize {
+        self.kept
+            .values()
+            .filter(|v| matches!(v, ResolvedState::Asked(_)))
+            .count()
     }
 
     pub fn asked(&mut self, message_key: String, request_id: String) {

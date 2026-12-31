@@ -6,9 +6,9 @@
 //! and what their cards say (4rtofl/Gasho.Epic#1156).
 
 use gasho_gpui_core::github_refs::{
-    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Overrides, Paragraph, Reading, RefCache, ResolveCache,
-    ResolvedState, bare_numbers, blocks, card, cards_for, context_before, day, entry_key, find, of_url, resolves_for,
-    url_of,
+    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, MAX_RESOLVE_TEXT_CHARS, Overrides, Paragraph, Reading, RefCache,
+    ResolveCache, ResolvedState, bare_numbers, blocks, card, cards_for, clip_resolve_text, context_before, day,
+    entry_key, find, of_url, resolves_for, url_of,
 };
 use gasho_gpui_core::markdown::{self, Html};
 use gasho_gpui_core::state::{
@@ -942,9 +942,17 @@ fn resolve_cache_falls_back_while_pending_or_failed_and_clears_asked_on_disconne
 
     // Disconnecting drops Asked so reconnect retries, while keeping Resolved.
     cache.asked("m3".into(), "r3".into());
+    assert_eq!(cache.in_flight_count(), 1);
     cache.connection_lost();
+    assert_eq!(cache.in_flight_count(), 0);
     assert!(cache.needs_ask("m3"));
     assert!(cache.overrides("m1").is_some());
+
+    // Long message text is clipped within MAX_RESOLVE_TEXT_CHARS (plus the separator) so gasho-hub accepts it.
+    let long = "a".repeat(20_000);
+    let clipped = clip_resolve_text(&long);
+    assert!(clipped.encode_utf16().count() <= MAX_RESOLVE_TEXT_CHARS + 3);
+    assert!(clipped.contains('…'));
 }
 
 // 4rtofl/Gasho.GPUI#1166 conditions 5, 6, 7: resolves_for requires Canary, enabled setting, canReadGitHubRefs, and

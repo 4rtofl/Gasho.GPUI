@@ -577,6 +577,7 @@ fn told_fold(key: &str, told: &str, open: bool, drawn: &Drawn<'_>, cx: &Context<
             MarkdownLook::Card,
             drawn.detail,
             drawn.files,
+            None,
             drawn.layer,
             scale,
             cx,
