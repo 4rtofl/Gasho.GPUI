@@ -635,31 +635,39 @@ fn read_above_its_end_a_conversation_stays_as_the_working_server_is_back_and_its
     }
 }
 
-// 4rtofl/Gasho.GPUI#1201, 完了の条件 2. Its images but their names, a conversation of many is too short to stay where it
-// was read: it ends there, but it was not read at its end.
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 2. Its images but their names, a conversation of images is too short to stay where it
+// was read, or as high as the window: it ends there, but it was not read at its end.
 #[test]
-fn read_far_above_its_end_among_images_a_conversation_is_there_again_as_the_working_server_is_back() {
-    for scrolled_while_away in [None, Some(px(-20.))] {
+fn read_above_its_end_among_images_a_conversation_is_there_again_as_the_working_server_is_back() {
+    for (count, place, scrolled_while_away) in [
+        (14, px(-2000.), None),
+        (14, px(-2000.), Some(px(-20.))),
+        (4, px(-60.), None),
+        (4, px(0.), None),
+    ] {
         let mut app = TestAppContext::single();
         let server = Server::start(images);
         let (root, cx, _next) = window_at(&mut app, &server);
-        let paths: Vec<_> = (0..14).map(|at| format!("/tmp/{at}.svg")).collect();
+        let paths: Vec<_> = (0..count).map(|at| format!("/tmp/{at}.svg")).collect();
         let paths: Vec<_> = paths.iter().map(String::as_str).collect();
         let entries: Vec<_> = paths.iter().map(|path| sending(path, &[path])).collect();
         page(&root, cx, "s1", &entries);
         until_read(&root, cx, &paths);
-        let place = px(-2000.);
         read_at(&root, cx, place);
+        let (_, max) = scrolled(&root, cx);
+        assert!(place > -max, "{count} images, {place:?}: above the end, {max:?}");
 
         working_server(&root, cx, false);
         redraw(&root, cx);
         let (away, max) = scrolled(&root, cx);
-        assert!(away == -max && away > place && max > px(20.), "{away:?} of {max:?}");
+        assert_eq!(away, -max, "{count} images, {place:?}: it ends there");
         if let Some(to) = scrolled_while_away {
+            assert!(to > -max);
             read_at(&root, cx, to);
         }
         working_server(&root, cx, true);
         redraw(&root, cx);
-        assert_eq!(scrolled(&root, cx).0, scrolled_while_away.unwrap_or(place));
+        let is = scrolled_while_away.unwrap_or(place);
+        assert_eq!(scrolled(&root, cx).0, is, "{count} images, {place:?}");
     }
 }

@@ -8,7 +8,7 @@
 
 use gasho_gpui::state::{HubToClient, Transcript};
 use gasho_gpui::store::conversation::{Input, Page, Reading};
-use gpui::{point, px};
+use gpui::{Pixels, point, px};
 
 use super::{Detail, Live, PAGE, detail};
 
@@ -33,27 +33,27 @@ impl Detail {
         }
     }
 
-    /// Whether the conversation is scrolled to its very end, as it was drawn last. Nearer than [`Self::near_end`], for
-    /// what is to leave it where it is read anywhere above (4rtofl/Gasho.Epic#1807).
-    fn at_end(&self) -> bool {
-        self.near_end() && self.scroll.offset().y <= -self.scroll.max_offset().y + px(1.)
+    /// Whether `y` is the very end of the conversation, as it was drawn last, or below it. Nearer than
+    /// [`Self::near_end`], for what is to leave the conversation where it is read anywhere above (4rtofl/Gasho.Epic#1807).
+    fn is_end(&self, y: Pixels) -> bool {
+        y <= -self.scroll.max_offset().y + px(1.)
     }
 
     /// The working server goes: its images are but their names from the next frame on, and the conversation may be too
     /// short to stay where it is read above its end.
     pub(super) fn images_go(&mut self) {
-        let above = self.glide.get().is_none() && !self.at_end();
-        self.read_above = above.then(|| self.scroll.offset().y);
+        let y = self.scroll.offset().y;
+        self.read_above = (self.glide.get().is_none() && !self.is_end(y)).then_some(y);
     }
 
     /// The working server is back: its images take their room again in the next frame, before any is read. At its end,
     /// the conversation stays there; where it only ends there for want of room, it is where it was read again.
     pub(super) fn images_come_back(&mut self) {
         let above = self.read_above.take();
-        if !self.at_end() {
+        if self.glide.get().is_some() || !self.is_end(self.scroll.offset().y) {
             return;
         }
-        match above.filter(|above| *above < -self.scroll.max_offset().y) {
+        match above.filter(|above| self.is_end(*above)) {
             Some(above) => self.scroll.set_offset(point(px(0.), above)),
             None => self.scroll_to_bottom(),
         }
