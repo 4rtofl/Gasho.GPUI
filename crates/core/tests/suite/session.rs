@@ -105,6 +105,7 @@ fn pairs_connects_and_logs_out() {
             ctrl_enter_send: true,
             sent_cards: Vec::new(),
             island_header: true,
+            github_ref_context: None,
             language: Some("en".into()),
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -136,6 +137,7 @@ fn pairs_connects_and_logs_out() {
             ctrl_enter_send: true,
             sent_cards: Vec::new(),
             island_header: true,
+            github_ref_context: None,
             language: Some("en".into()),
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -171,6 +173,7 @@ fn pairs_connects_and_logs_out() {
             ctrl_enter_send: true,
             sent_cards: Vec::new(),
             island_header: true,
+            github_ref_context: None,
             language: Some("en".into()),
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -234,6 +237,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -267,6 +271,7 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -300,6 +305,7 @@ fn a_revoked_token_is_unauthorized() {
         ctrl_enter_send: false,
         sent_cards: Vec::new(),
         island_header: false,
+        github_ref_context: None,
         language: None,
         plugin_kept: Default::default(),
         #[cfg(feature = "canary")]
@@ -340,6 +346,7 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         ctrl_enter_send: false,
         sent_cards: Vec::new(),
         island_header: false,
+        github_ref_context: None,
         language: None,
         plugin_kept: Default::default(),
         #[cfg(feature = "canary")]
@@ -382,6 +389,7 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -417,6 +425,7 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         ctrl_enter_send: false,
         sent_cards: Vec::new(),
         island_header: false,
+        github_ref_context: None,
         language: None,
         plugin_kept: Default::default(),
         #[cfg(feature = "canary")]
@@ -462,6 +471,7 @@ fn logs_out_with_json_and_the_cookie() {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

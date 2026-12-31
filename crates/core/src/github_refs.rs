@@ -15,14 +15,21 @@ use std::ops::Range;
 
 use crate::calendar::{civil_from_days, day_and_second};
 use crate::i18n::{self, dates, grouped};
+use crate::markdown;
 use crate::state::{
-    CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
-    GitHubStateReason, MachineInfo, Machines, SessionInfo,
+    CommandResult, GitHubRefContextRole, GitHubRefContextTurn, GitHubRefItem, GitHubRefKey, GitHubRefKind,
+    GitHubRefState, GitHubRefsError, GitHubRepo, GitHubStateReason, MachineInfo, Machines, SessionInfo,
+    TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use crate::trial::GITHUB_REF_CARDS;
 
-/// The most numbers one `github.refs` asks for.
+/// The most numbers one `github.refs` or `github.refs.resolve` asks for.
 pub const MAX_REFS: usize = 20;
+const MAX_CONTEXT_TURNS: usize = 6;
+const MAX_CONTEXT_TURN_CHARS: usize = 1_500;
+
+/// Per-number overrides resolved from conversation context (`Some(home)` -> link to that repo, `None` -> not a link).
+pub type Overrides = HashMap<u64, Option<Home>>;
 
 /// GitHub's address, before an owner.
 const GITHUB: &str = "https://github.com/";
@@ -144,6 +151,157 @@ pub fn cards_for(machines: &Machines, machine: &str, session_id: &str) -> Option
     (machine.can_read_github_refs && GITHUB_REF_CARDS).then(|| Reading::of(machine, session))
 }
 
+/// Whether bare `#number` references in `session_id` on `machine` should be resolved with Haiku: only in Gasho Canary,
+/// when the setting is on, and when the working server supports both `github.refs` and `github.refs.resolve`.
+pub fn resolves_for(machines: &Machines, machine: &str, session_id: &str, enabled: bool) -> bool {
+    enabled
+        && GITHUB_REF_CARDS
+        && machines
+            .session(machine, session_id)
+            .is_some_and(|(m, _)| m.can_read_github_refs && m.can_resolve_github_refs)
+}
+
+/// Stable per-message key for caching context resolutions across full-transcript and paged views.
+pub fn entry_key(start: u64, index: usize, entry: &TranscriptEntry) -> String {
+    if !entry.uuid.is_empty() {
+        entry.uuid.clone()
+    } else {
+        format!("entry-{}", start + index as u64)
+    }
+}
+
+/// Bare `#number` references (with no explicit `owner/repo#` or `repo#` prefix, not inside code, links, or tables)
+/// in `blocks`, deduplicated in order of appearance, up to [`MAX_REFS`].
+pub fn bare_numbers(blocks: &[markdown::Block]) -> Vec<u64> {
+    let mut out = Vec::new();
+    collect_bare_blocks(blocks, &mut out);
+    out
+}
+
+fn collect_bare_blocks(blocks: &[markdown::Block], out: &mut Vec<u64>) {
+    for block in blocks {
+        if out.len() >= MAX_REFS {
+            return;
+        }
+        match block {
+            markdown::Block::Heading { spans, .. } | markdown::Block::Paragraph(spans) => {
+                collect_bare_inlines(spans, out);
+            }
+            markdown::Block::List(list) => {
+                for item in &list.items {
+                    collect_bare_blocks(&item.blocks, out);
+                }
+            }
+            markdown::Block::Quote(inner) => collect_bare_blocks(inner, out),
+            markdown::Block::CodeBlock { .. }
+            | markdown::Block::Table(_)
+            | markdown::Block::Rule
+            | markdown::Block::Html(_) => {}
+        }
+    }
+}
+
+fn collect_bare_inlines(spans: &[markdown::Inline], out: &mut Vec<u64>) {
+    for span in spans {
+        if out.len() >= MAX_REFS {
+            return;
+        }
+        match span {
+            markdown::Inline::Text(text) => collect_bare_text(text, out),
+            markdown::Inline::Strong(children)
+            | markdown::Inline::Emphasis(children)
+            | markdown::Inline::Strike(children) => collect_bare_inlines(children, out),
+            markdown::Inline::Break
+            | markdown::Inline::Code(_)
+            | markdown::Inline::Link { .. }
+            | markdown::Inline::Image { .. } => {}
+        }
+    }
+}
+
+fn collect_bare_text(text: &str, out: &mut Vec<u64>) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < text.len() && out.len() < MAX_REFS {
+        let next_url = text[at..].find(GITHUB).map(|i| at + i);
+        let next_hash = text[at..].find('#').map(|i| at + i);
+        match (next_url, next_hash) {
+            (Some(url), hash) if hash.is_none_or(|hash| url < hash) => {
+                let before_ok = url == 0 || !word(bytes[url - 1]);
+                match url_at(&text[url..]).filter(|_| before_ok) {
+                    Some((_, len)) if !bytes.get(url + len).is_some_and(|&b| word(b) || b == b'/') => {
+                        at = url + len;
+                    }
+                    _ => at = url + GITHUB.len(),
+                }
+            }
+            (_, Some(hash)) => {
+                at = hash + 1;
+                if let Some((digits, number)) = number_at(&text[hash + 1..]) {
+                    let end = hash + 1 + digits;
+                    if !bytes.get(end).copied().is_some_and(word) {
+                        let repo = name_at_end(&text[..hash], true);
+                        let bare = repo.is_empty() && (hash == 0 || !matches!(bytes[hash - 1], b'/' | b'#' | b'.'));
+                        if bare && number <= i32::MAX as u64 && !out.contains(&number) {
+                            out.push(number);
+                        }
+                        at = end;
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+}
+
+/// Preceding user/assistant turns before `target_index` in chronological order (up to 6 turns), clipped to keep
+/// requests compact.
+pub fn context_before(entries: &[TranscriptEntry], target_index: usize) -> Vec<GitHubRefContextTurn> {
+    let mut turns = Vec::new();
+    for entry in entries[..target_index.min(entries.len())].iter().rev() {
+        let role = match entry.role {
+            TranscriptRole::User => GitHubRefContextRole::User,
+            TranscriptRole::Assistant => GitHubRefContextRole::Assistant,
+            _ => continue,
+        };
+        let text: String = entry
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                TranscriptBlock::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        turns.push(GitHubRefContextTurn {
+            role,
+            text: clip_turn(trimmed, MAX_CONTEXT_TURN_CHARS),
+        });
+        if turns.len() >= MAX_CONTEXT_TURNS {
+            break;
+        }
+    }
+    turns.reverse();
+    turns
+}
+
+fn clip_turn(text: &str, max_chars: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() <= max_chars {
+        return text.to_owned();
+    }
+    let half = max_chars / 2;
+    format!(
+        "{}\n…\n{}",
+        String::from_utf16_lossy(&units[..half]),
+        String::from_utf16_lossy(&units[units.len() - half..])
+    )
+}
+
 /// A number found in a text: where it is written, and what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -224,6 +382,7 @@ pub fn find(text: &str, reading: &Reading) -> Vec<Found> {
 #[derive(Debug)]
 pub struct Paragraph<'a> {
     reading: &'a Reading,
+    overrides: Option<&'a Overrides>,
     /// Its text so far.
     text: String,
     /// Where the last number in it ends, and of which repository it is: those of its row are of the same.
@@ -232,8 +391,13 @@ pub struct Paragraph<'a> {
 
 impl<'a> Paragraph<'a> {
     pub fn new(reading: &'a Reading) -> Self {
+        Self::with_overrides(reading, None)
+    }
+
+    pub fn with_overrides(reading: &'a Reading, overrides: Option<&'a Overrides>) -> Self {
         Self {
             reading,
+            overrides,
             text: String::new(),
             last: None,
         }
@@ -335,7 +499,11 @@ impl<'a> Paragraph<'a> {
                 owner: owner.to_owned(),
                 name: repo.to_owned(),
             }),
-            (None, "") => self.repository_before(from + hash)?,
+            (None, "") => match self.overrides.and_then(|map| map.get(&number)) {
+                Some(Some(repo)) => Of::Repo(repo.clone()),
+                Some(None) => Of::Untold,
+                None => self.repository_before(from + hash)?,
+            },
             (None, repo) => match self.reading.named(repo) {
                 Some(of) => of,
                 None if repo.starts_with(OURS) => Of::Repo(Home {
@@ -517,6 +685,74 @@ impl RefCache {
                 .filter(|url| !url.is_empty()),
             _ => None,
         })
+    }
+}
+
+/// Resolution state of bare `#number` references for one message (`github.refs.resolve`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedState {
+    Asked(String),
+    Resolved(Overrides),
+    Failed,
+}
+
+/// Per-session cache of `github.refs.resolve` results keyed by message key.
+#[derive(Debug, Clone, Default)]
+pub struct ResolveCache {
+    kept: HashMap<String, ResolvedState>,
+}
+
+impl ResolveCache {
+    pub fn state(&self, message_key: &str) -> Option<&ResolvedState> {
+        self.kept.get(message_key)
+    }
+
+    pub fn overrides(&self, message_key: &str) -> Option<&Overrides> {
+        match self.kept.get(message_key) {
+            Some(ResolvedState::Resolved(map)) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn needs_ask(&self, message_key: &str) -> bool {
+        !self.kept.contains_key(message_key)
+    }
+
+    pub fn asked(&mut self, message_key: String, request_id: String) {
+        self.kept.insert(message_key, ResolvedState::Asked(request_id));
+    }
+
+    pub fn answered(&mut self, request_id: &str, result: &CommandResult) -> bool {
+        let Some(key) = self
+            .kept
+            .iter()
+            .find_map(|(k, v)| matches!(v, ResolvedState::Asked(r) if r == request_id).then(|| k.clone()))
+        else {
+            return false;
+        };
+        let next = match result.resolved_github_refs.as_deref().filter(|_| result.ok) {
+            Some(list) => {
+                let mut map = Overrides::with_capacity(list.len());
+                for item in list {
+                    map.insert(
+                        item.number,
+                        item.repo.as_ref().map(|r| Home {
+                            owner: r.owner.clone(),
+                            name: r.repo.clone(),
+                        }),
+                    );
+                }
+                ResolvedState::Resolved(map)
+            }
+            None => ResolvedState::Failed,
+        };
+        self.kept.insert(key, next);
+        true
+    }
+
+    /// Drops in-flight requests on disconnect so reconnect retries them while keeping resolved entries.
+    pub fn connection_lost(&mut self) {
+        self.kept.retain(|_, v| !matches!(v, ResolvedState::Asked(_)));
     }
 }
 
