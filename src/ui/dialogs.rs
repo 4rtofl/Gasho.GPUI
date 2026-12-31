@@ -84,6 +84,8 @@ mod session_rename;
 pub(super) mod switch_account;
 #[cfg(all(test, target_os = "linux"))]
 mod text_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod waiting_fields_tests;
 use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
