@@ -132,6 +132,7 @@ mod canary {
     use gasho_gpui::state::CommandResult;
     use gasho_gpui::usage::now_ms;
 
+    use super::super::super::MAX_INPUT;
     use super::super::super::pickers::Pick;
     use super::*;
 
@@ -571,6 +572,67 @@ mod canary {
             assert!(cx.debug_bounds("pick-tools-plan").is_some(), "{agent}");
             let seen = cx.debug_bounds("pick-tools-ultracode").is_some();
             assert!(!seen, "{agent}: one icon, and how many more are on");
+        }
+    }
+
+    /// The buttons under the message, the first first, and the one that sends.
+    const ROW: [&str; 4] = ["pick-model", "pick-effort", "pick-tools", "send"];
+
+    // 完了の条件 12: whichever are on, in a window as narrow as a phone, and beside the sidebar.
+    #[test]
+    fn the_button_of_the_tools_stays_clear_of_the_one_that_sends() {
+        let on = json!({"ultracode": true, "fast": true, "plan": true, "orchestration": true});
+        for (agent, width, text) in [
+            ("claude", 402., 0),
+            ("codex", 402., 0),
+            ("codex", 402., MAX_INPUT - 10),
+            ("codex", 780., 0),
+        ] {
+            let what = format!("{agent}, {width}px wide, {text} written");
+            let mut app = TestAppContext::single();
+            let mut machine = all(agent, on.clone());
+            if agent == "codex" {
+                machine["agents"][agent]["models"][0]["name"] = json!("Quick, whose name is a long one");
+            }
+            let (root, cx) = window(&mut app, machine);
+            press(&root, cx, "goal-row");
+            root.update(cx, |root, cx| {
+                root.message_box(cx)
+                    .update(cx, |input, cx| input.set_text("a".repeat(text), cx));
+            });
+            cx.simulate_resize(size(px(width), px(700.)));
+            cx.run_until_parked();
+            let drawn = ROW.map(|name| bounds(&root, cx, name).unwrap_or_else(|| panic!("{what}: {name}")));
+            for pair in drawn.windows(2) {
+                assert!(pair[0].right() <= pair[1].left(), "{what}: {drawn:?}");
+            }
+            assert!(drawn[0].size.width >= px(80.), "{what}: something of the name is left");
+        }
+    }
+
+    // 完了の条件 12: where there is room, no name is cut for the tools, and no button is elsewhere than without them.
+    #[test]
+    fn the_buttons_are_where_they_were_while_there_is_room() {
+        let before = ["model", "effort", "ultracode", "fast", "files"];
+        for width in [402., 780., 1200.] {
+            let laid = |machine: Value| {
+                let mut app = TestAppContext::single();
+                let (root, cx) = window(&mut app, machine);
+                cx.simulate_resize(size(px(width), px(700.)));
+                cx.run_until_parked();
+                ROW.map(|name| bounds(&root, cx, name).unwrap_or_else(|| panic!("{width}: {name}")))
+            };
+            let was = laid(machine(&before, "claude", CLAUDE, &json!({})));
+            let is = laid(all("claude", json!({})));
+            for (was, is) in was.iter().zip(&is) {
+                let moved = [
+                    was.left() - is.left(),
+                    was.right() - is.right(),
+                    was.top() - is.top(),
+                    was.bottom() - is.bottom(),
+                ];
+                assert!(moved.iter().all(|by| by.abs() <= px(1.)), "{width}: {was:?}, {is:?}");
+            }
         }
     }
 
