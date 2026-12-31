@@ -132,6 +132,7 @@ composer-schedule-change = Změnit
 composer-schedule-cancel = Zrušit
 composer-schedule-dismiss = Odebrat
 composer-schedule-no-files = Zprávu s přílohami nelze naplánovat. Přílohy odeberte, nebo zprávu neplánujte.
+composer-schedule-no-goal = Cíl nelze naplánovat. Vypněte Cíl, nebo zprávu neplánujte.
 composer-schedule-past = Čas odeslání už uplynul. Vyberte jiný.
 composer-schedule-not-kept = Naplánování se nezdařilo.
 composer-schedule-not-canceled = Zrušení se nezdařilo.

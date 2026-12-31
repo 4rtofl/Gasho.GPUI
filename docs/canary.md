@@ -74,7 +74,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
-| prompt-tools（どのエージェントでも） | Canary だけのモジュール（`ui/agent_tools.rs`） | ツールのボタンを Claude Code 以外のセッションにも出し、Codex の Fast（`AgentModel.fast` のモデルだけ）・Plan・ゴール・オーケストレーションを足す（`session.input` の `fast`・`plan`・`goal`・`orchestration`）。working server の `features` と、エージェントの `operations` の両方にあるものだけを出す。ゴールは次の 1 通だけに付く。オーケストレーションは、チャット・Reaction の会話・任された子には出さない |
+| prompt-tools（どのエージェントでも） | Canary だけのモジュール（`ui/agent_tools.rs`） | ツールのボタンを Claude Code 以外のセッションにも出し、Codex の Fast（`AgentModel.fast` のモデルだけ）・Plan・ゴール・オーケストレーションを足す（`session.input` の `fast`・`plan`・`goal`・`orchestration`）。working server の `features` と、エージェントの `operations` の両方にあるものだけを出す。ゴールは次の 1 通だけに付き、選んでいるあいだはメッセージを予約できない。オーケストレーションは、チャット・Reaction の会話・任された子には出さない |
 | worktree-remove-background | 定数 `WORKTREE_REMOVE_BACKGROUND` | worktree の削除を裏で進める |
 | session-tab-pin | 定数 `SESSION_TAB_PIN` | タブの固定 |
 | senju | 定数 `SENJU` | Senju の画面と、画面のツールの質問のカード |

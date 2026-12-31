@@ -112,6 +112,7 @@ composer-schedule-change = Değiştir
 composer-schedule-cancel = İptal
 composer-schedule-dismiss = Kaldır
 composer-schedule-no-files = Ekli mesajlar zamanlanamaz. Ekleri kaldırın veya zamanlamadan vazgeçin.
+composer-schedule-no-goal = Hedef zamanlanamaz. Hedef’i kapatın veya zamanlamadan vazgeçin.
 composer-schedule-past = Gönderilme zamanı geçti. Başka bir zaman seçin.
 composer-schedule-not-kept = Zamanlanamadı.
 composer-schedule-not-canceled = İptal edilemedi.

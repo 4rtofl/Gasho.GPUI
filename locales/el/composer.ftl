@@ -130,6 +130,7 @@ composer-schedule-change = Αλλαγή
 composer-schedule-cancel = Ακύρωση
 composer-schedule-dismiss = Αφαίρεση
 composer-schedule-no-files = Δεν είναι δυνατός ο προγραμματισμός μηνύματος με συνημμένα. Αφαιρέστε τα ή στείλτε το χωρίς προγραμματισμό.
+composer-schedule-no-goal = Δεν είναι δυνατός ο προγραμματισμός στόχου. Απενεργοποιήστε τον στόχο ή στείλτε το μήνυμα χωρίς προγραμματισμό.
 composer-schedule-past = Η ώρα αποστολής έχει περάσει. Επιλέξτε άλλη ώρα.
 composer-schedule-not-kept = Ο προγραμματισμός απέτυχε.
 composer-schedule-not-canceled = Η ακύρωση απέτυχε.

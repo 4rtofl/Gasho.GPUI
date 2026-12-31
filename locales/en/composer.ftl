@@ -144,6 +144,7 @@ composer-schedule-cancel = Cancel
 composer-schedule-dismiss = Dismiss
 # The message being written is to be sent at once again.
 composer-schedule-no-files = Can’t schedule a message with attachments. Remove them, or don’t schedule it.
+composer-schedule-no-goal = Can’t schedule a goal. Turn Goal off, or don’t schedule the message.
 composer-schedule-past = The time to send it has passed. Choose another time.
 composer-schedule-not-kept = Couldn’t schedule it.
 composer-schedule-not-canceled = Couldn’t cancel it.

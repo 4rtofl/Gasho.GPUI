@@ -127,6 +127,7 @@ composer-schedule-change = Ändern
 composer-schedule-cancel = Abbrechen
 composer-schedule-dismiss = Verwerfen
 composer-schedule-no-files = Eine Nachricht mit Anhängen kann nicht geplant werden. Bitte die Anhänge entfernen oder „Nicht planen“ wählen.
+composer-schedule-no-goal = Ein Ziel kann nicht geplant werden. Bitte „Ziel“ ausschalten oder „Nicht planen“ wählen.
 composer-schedule-past = Der Zeitpunkt zum Senden ist vorbei. Bitte einen anderen wählen.
 composer-schedule-not-kept = Planen fehlgeschlagen.
 composer-schedule-not-canceled = Abbrechen fehlgeschlagen.

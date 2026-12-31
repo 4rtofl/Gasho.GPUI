@@ -684,6 +684,7 @@ composer-schedule-in-hours b96d5cce c73ceb84
 composer-schedule-in-hours-minutes 90c9be5a ac7283d2
 composer-schedule-in-minutes 81f11269 2ad56732
 composer-schedule-no-files 41f02de3 347736c9
+composer-schedule-no-goal 46b33f9b 6321749e
 composer-schedule-not-canceled 66245610 1b7e2474
 composer-schedule-not-changed 591fa5f0 5f18f379
 composer-schedule-not-kept 47207398 b00f1e91

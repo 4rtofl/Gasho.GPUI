@@ -164,6 +164,7 @@ composer-schedule-cancel = إلغاء
 composer-schedule-dismiss = إزالة
 # The message being written is to be sent at once again.
 composer-schedule-no-files = لا يمكن جدولة رسالة معها مرفقات. أزل المرفقات أو ألغِ الجدولة.
+composer-schedule-no-goal = لا يمكن جدولة هدف. أوقف «الهدف» أو ألغِ الجدولة.
 composer-schedule-past = فات وقت الإرسال. اختر وقتًا آخر.
 composer-schedule-not-kept = تعذّرت الجدولة.
 composer-schedule-not-canceled = تعذّر الإلغاء.

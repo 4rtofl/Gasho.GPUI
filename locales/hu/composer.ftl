@@ -115,6 +115,7 @@ composer-schedule-change = Módosítás
 composer-schedule-cancel = Visszavonás
 composer-schedule-dismiss = Elvetés
 composer-schedule-no-files = Mellékletet tartalmazó üzenet nem ütemezhető. Távolítsa el a mellékleteket, vagy ne ütemezze.
+composer-schedule-no-goal = Cél nem ütemezhető. Kapcsolja ki a Cél funkciót, vagy ne ütemezze az üzenetet.
 composer-schedule-past = A küldés időpontja már elmúlt. Válasszon másikat.
 composer-schedule-not-kept = Nem sikerült ütemezni.
 composer-schedule-not-canceled = Nem sikerült visszavonni.

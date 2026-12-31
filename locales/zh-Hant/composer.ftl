@@ -112,6 +112,7 @@ composer-schedule-change = 變更
 composer-schedule-cancel = 取消
 composer-schedule-dismiss = 移除
 composer-schedule-no-files = 無法排程有附件的訊息。請移除附件，或取消排程。
+composer-schedule-no-goal = 無法排程目標。請關閉「目標」，或取消排程。
 composer-schedule-past = 傳送時間已過。請重新選擇時間。
 composer-schedule-not-kept = 無法排程。
 composer-schedule-not-canceled = 無法取消。

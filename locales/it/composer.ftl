@@ -130,6 +130,7 @@ composer-schedule-change = Modifica
 composer-schedule-cancel = Annulla
 composer-schedule-dismiss = Rimuovi
 composer-schedule-no-files = Non si può programmare un messaggio con allegati. Rimuovili o non programmarlo.
+composer-schedule-no-goal = Non si può programmare un obiettivo. Disattiva Obiettivo o non programmare il messaggio.
 composer-schedule-past = L’ora di invio è già passata. Scegline un’altra.
 composer-schedule-not-kept = Programmazione non riuscita.
 composer-schedule-not-canceled = Annullamento non riuscito.

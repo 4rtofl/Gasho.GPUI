@@ -127,6 +127,7 @@ composer-schedule-change = Ændr
 composer-schedule-cancel = Annuller
 composer-schedule-dismiss = Fjern
 composer-schedule-no-files = Kan ikke planlægge en besked med vedhæftede filer. Fjern dem, eller lad være med at planlægge beskeden.
+composer-schedule-no-goal = Kan ikke planlægge et mål. Slå Mål fra, eller lad være med at planlægge beskeden.
 composer-schedule-past = Afsendelsestidspunktet er passeret. Vælg et andet.
 composer-schedule-not-kept = Kunne ikke planlægge beskeden.
 composer-schedule-not-canceled = Kunne ikke annullere beskeden.

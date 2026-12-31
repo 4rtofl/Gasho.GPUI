@@ -112,6 +112,7 @@ composer-schedule-change = เปลี่ยน
 composer-schedule-cancel = ยกเลิก
 composer-schedule-dismiss = ปิด
 composer-schedule-no-files = ตั้งเวลาข้อความที่มีไฟล์แนบไม่ได้ ให้นำไฟล์แนบออก หรือไม่ตั้งเวลา
+composer-schedule-no-goal = ตั้งเวลาเป้าหมายไม่ได้ ให้ปิดเป้าหมาย หรือไม่ตั้งเวลา
 composer-schedule-past = เลยเวลาที่จะส่งแล้ว ให้เลือกเวลาใหม่
 composer-schedule-not-kept = ตั้งเวลาไม่ได้
 composer-schedule-not-canceled = ยกเลิกไม่ได้

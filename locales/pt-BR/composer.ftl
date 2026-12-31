@@ -133,6 +133,7 @@ composer-schedule-change = Alterar
 composer-schedule-cancel = Cancelar
 composer-schedule-dismiss = Dispensar
 composer-schedule-no-files = Não é possível agendar uma mensagem com anexos. Remova os anexos ou não agende a mensagem.
+composer-schedule-no-goal = Não é possível agendar um objetivo. Desative Objetivo ou não agende a mensagem.
 composer-schedule-past = O horário de envio já passou. Escolha outro horário.
 composer-schedule-not-kept = Não foi possível agendar.
 composer-schedule-not-canceled = Não foi possível cancelar.
