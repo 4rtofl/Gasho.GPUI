@@ -26,7 +26,7 @@ use gpui::{
 
 use super::super::clock::Clock;
 use super::super::session_pages::PageKey;
-use super::super::{PendingState, Popover, Root, Route, Screen, reply_card, touch, trial};
+use super::super::{PendingState, Popover, Root, Route, Screen, reply_card, trial};
 use super::{Files, TranscriptLook, hit_above, render_transcript_area, under_composer};
 
 pub(in crate::ui) struct TranscriptView {
@@ -270,7 +270,7 @@ impl Root {
             window_height: px(self.sidebar.window_height),
             layer: Some(self.parts.conversation_layer()),
             cards: reply_card::cards_of(live),
-            wide: touch::room(window).width >= px(reply_card::WIDE),
+            wide: self.laid_out_in(window).width >= px(reply_card::WIDE),
             ends: trial::conversation_ends(self),
             covered: trial::header_over_conversation(self),
         };

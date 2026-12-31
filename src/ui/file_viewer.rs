@@ -10,7 +10,7 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
 //! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
-//! the Viewer stops both.
+//! the Viewer stops both. A video is played while its bytes are read, a part at a time (`video.rs`).
 //!
 //! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file panel too (`views.rs`).
 
@@ -53,6 +53,7 @@ mod table;
 #[cfg(test)]
 pub(in crate::ui) mod tests;
 mod text;
+mod video;
 mod views;
 mod word;
 
@@ -68,9 +69,10 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_previewed_image;
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent, Pixels,
-    Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Canvas, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent,
+    Pixels, Rgba, ScrollHandle, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::archive_pane::ArchivePane;
@@ -88,6 +90,7 @@ use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
 use self::sound::SoundPane;
 use self::text::{TextPane, draws_markdown, scroll_by_keystroke};
+use self::video::VideoPane;
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -107,7 +110,9 @@ pub(super) use self::views::PanelView;
 /// What writes the file to the path it is given, once it is moved to a thread of its own.
 type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
 
-/// The largest file whose contents are read, whatever its format.
+pub(super) use self::video::{has_window, sent as sent_video};
+
+/// The largest file whose contents are read whole, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// How wide a window has room for wider margins (gasho-web's `sm:`), and a book's contents beside its chapter.
 const WIDE: f32 = 640.;
@@ -165,6 +170,8 @@ pub(super) struct FileViewing {
     /// The control to give the keys to: the one that opened what has closed, or the first of an image that has come.
     to_focus: Option<SharedString>,
     panel: Option<PanelFile>,
+    /// The first pictures of the videos in the conversation.
+    covers: video::Covers,
     /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
     asked_after: usize,
     /// The Viewer that was open, if one was, as the last press of a key or the mouse began: its `stop`, and the image
@@ -227,6 +234,7 @@ enum Stage {
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
     Sound(Box<SoundPane>),
+    Video(Box<VideoPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
     Database(Box<DatabasePane>),
@@ -290,9 +298,11 @@ impl FileViewer {
         facts.join(" · ")
     }
 
-    /// Whether another app may open it: not one it would run, nor one too large to be kept for that.
+    /// Whether another app may open it: not one it would run, nor one too large to be kept for that. A video, which may be
+    /// as large as it is to be played here, may be to be played there, but for one another file holds.
     fn opens_elsewhere(&self) -> bool {
-        self.size.is_some_and(|size| size <= MAX_BYTES) && !local::is_program(&local::local_name(&self.name))
+        let video = self.inner.is_none() && Format::of(&self.name).is_some_and(Format::is_video);
+        self.size.is_some_and(|size| size <= MAX_BYTES || video) && !local::is_program(&local::local_name(&self.name))
     }
 }
 
@@ -305,7 +315,7 @@ fn nothing_in(name: &str, text: &str) -> bool {
 /// The format that reads the file `name` of `size` bytes, or the id of why what is in it is not shown.
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
     match Format::of(name) {
-        Some(format) if size <= format.max_bytes.min(MAX_BYTES) => Ok(format),
+        Some(format) if size <= format.max_bytes => Ok(format),
         Some(format) => Err(too_large(format, name, size)),
         None if size > MAX_BYTES => Err(TOO_LARGE),
         None => Err(NOT_SHOWN),
@@ -330,6 +340,8 @@ fn read_file(
         Reads::Pages(_) => {
             pages::open(command, bytes, reader::WITHIN, stop).map(|(pages, sizes)| ReadFile::Pages(pages, sizes))
         }
+        // Only its parts are read (`video.rs`).
+        Reads::Video => Err(i18n::text(NOT_SHOWN).into_owned()),
     }
 }
 
@@ -379,6 +391,25 @@ impl Remote {
         )
         .await
         .map(|media| media.bytes)
+    }
+
+    /// What reads the parts of it asked for, one after another over the same connection.
+    fn parts(self: Arc<Self>) -> video::Parts {
+        let agent = hub::download_agent();
+        Arc::new(move |from, length, stop| {
+            block_on(hub::fetch_media_range(
+                &agent,
+                &self.server,
+                &self.device,
+                &self.machine,
+                &self.session_id,
+                &self.path,
+                from,
+                length,
+                stop,
+            ))
+            .map_err(|error| error.to_string())
+        })
     }
 
     /// Holds the thread that asks until it is saved.
@@ -488,6 +519,35 @@ pub(super) fn take_focus(detail: &mut Detail) -> Option<SharedString> {
     detail.file_viewing.to_focus.take()
 }
 
+/// Whether what is open is a video that takes the whole screen.
+pub(super) fn takes_full_screen(detail: &Detail) -> bool {
+    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Video(pane), .. }) if pane.is_full())
+}
+
+/// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
+pub(super) fn forget_failed_covers(detail: &mut Detail) {
+    detail.file_viewing.covers.forget_failed();
+}
+
+/// Those read already of the videos `block` sends.
+pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    detail.file_viewing.covers.asked_for(block)
+}
+
+/// Goes before the box `scroll` scrolls the conversation in, or the turn `page` of it, for what is read there to stay
+/// where it is as a video over it takes more room or less.
+pub(super) fn hold_under_videos(detail: &Detail, page: Option<String>, scroll: &ScrollHandle) -> Canvas<()> {
+    // What comes has the conversation shown whole go to its end, though a page of it is shown.
+    let to_end = if page.is_some() { 0 } else { detail.scrolled };
+    let covers = &detail.file_viewing.covers;
+    covers.hold(scroll, page, to_end, &detail.glide, detail.jumping)
+}
+
+/// The video at `path` was sent again, perhaps changed.
+pub(super) fn forget_cover(detail: &mut Detail, path: &str) {
+    detail.file_viewing.covers.forget(path);
+}
+
 impl Root {
     /// The file at `path` of the open session, while its working server is connected.
     fn remote(&self, path: &str) -> Option<Remote> {
@@ -559,9 +619,13 @@ impl Root {
                     cx.background_executor().spawn(async move { remote.size().await }).await
                 }
             };
-            let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
+            let Ok(Some((format, size))) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
+            if format.is_video() {
+                Self::open_viewed_video(this, remote, size, format, stop, cx).await;
+                return;
+            }
             let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
@@ -589,13 +653,13 @@ impl Root {
             .find(|viewer| Arc::ptr_eq(&viewer.stop, stop))
     }
 
-    /// Shows the size gasho-hub told, or why it did not: the format that is to read the file.
+    /// Shows the size gasho-hub told, or why it did not: the format that is to read the file, with its size.
     fn viewed_file_sized(
         &mut self,
         stop: &Arc<AtomicBool>,
         size: Result<u64, hub::Error>,
         cx: &mut Context<Self>,
-    ) -> Option<&'static Format> {
+    ) -> Option<(&'static Format, u64)> {
         let viewer = self.file_viewer_of(stop)?;
         cx.notify();
         let size = match size {
@@ -607,7 +671,7 @@ impl Root {
         };
         viewer.size = Some(size);
         match format_for(&viewer.name, size) {
-            Ok(format) => Some(format),
+            Ok(format) => Some((format, size)),
             Err(why) => {
                 viewer.stage = Stage::Said(i18n::text(why).into());
                 None
@@ -893,6 +957,7 @@ impl Root {
                 cx.stop_propagation();
             }
         }
+        self.button_around_viewed_video(cx);
         // As in a page, the focus leaves the button it was on, no longer ringed: Space, to go on in the text, would press
         // it. What is pressed takes the focus where it has one of its own.
         let on_a_button = (self.detail_ref()).is_some_and(|d| is_open(d) && d.viewer_stops.focused(window));
@@ -905,6 +970,7 @@ impl Root {
     pub(super) fn key_around_viewer(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let again = kept_down(cx);
         self.press_around_viewer(again, cx);
+        self.key_around_viewed_video(&event.keystroke.key, again, cx);
         // Nor does it press a button again and again, which is not told on X11 that it is only kept down.
         if again
             && self.detail_ref().is_some_and(is_open)
@@ -1094,6 +1160,26 @@ fn dim() -> Rgba {
 pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Context<Root>) -> Option<AnyElement> {
     let detail = root.detail_ref()?;
     let viewer = detail.file_viewing.open.as_ref()?;
+    if let Stage::Video(pane) = &viewer.stage
+        && pane.is_full()
+    {
+        // In what comes in as the Viewer opens, which would come in again as it is back.
+        let full = div().size_full().child(pane.render(&detail.viewer_stops, cx));
+        return Some(
+            enter::backdrop(
+                "file-viewer-backdrop",
+                div()
+                    .id("file-viewer")
+                    .debug_selector(|| "file-viewer".into())
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .child(enter::fade_in("file-viewer-enter", full)),
+                rgba(0x000000e6),
+            )
+            .into_any_element(),
+        );
+    }
     let wide = window.width >= px(WIDE);
     let close = div()
         .id("file-viewer-close")
@@ -1219,6 +1305,7 @@ fn render_stage(
     }
     let said = match &viewer.stage {
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
+        Stage::Video(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
         Stage::Archive(pane) => {
             // The app keeps its window at least 720px wide, but not every window manager does.
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
@@ -1246,6 +1333,11 @@ fn render_stage(
         _ => i18n::text("viewer-loading").into(),
     };
     let selector = format!("file-viewer-said {said}");
+    let kind = if Format::of(&viewer.name).is_some_and(Format::is_video) {
+        "film"
+    } else {
+        "file-text"
+    };
     stage
         // As under a text: the conversation, seen through the window's dark, would run into the words.
         .bg(SURFACE())
@@ -1257,7 +1349,7 @@ fn render_stage(
         .text_center()
         .tw_text_sm()
         .text_color(MUTED_FG())
-        .child(icon("file-text", 40., MUTED_FG()))
+        .child(icon(kind, 40., MUTED_FG()))
         .child(div().debug_selector(move || selector).child(said))
 }
 

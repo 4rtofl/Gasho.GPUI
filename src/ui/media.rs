@@ -198,6 +198,7 @@ impl Root {
         for read in reads {
             self.read_image(read, cx);
         }
+        trial::read_covers(self, cx);
     }
 
     /// Reads again the images that could not be read, once gasho-hub or the working server is connected again: they may
@@ -207,6 +208,7 @@ impl Root {
     pub(super) fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.media.connected_again();
+            trial::forget_failed_covers(detail);
         }
         self.fetch_media(cx);
     }

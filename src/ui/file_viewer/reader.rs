@@ -7,6 +7,7 @@
 //! format's name, the most memory it may hold, which part of the file is asked for and the language of the screens, which
 //! what it says in cells and writes on pages itself is in, and the bytes on its standard input, and answers the contents
 //! as JSON on its standard output. One that reads pages goes on: `pages.rs`.
+//! A video's is given its size in place of the part, and asks for the bytes it needs (`video/serve.rs`).
 //!
 //! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
 //! which are not all held at once.
@@ -24,7 +25,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::trial::LANGUAGES;
 
 use super::formats::{self, Contents, Format, Reads};
-use super::{memory, pages};
+use super::{memory, pages, video};
 
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold, the
 /// part of the file and the tag of the language of the screens.
@@ -323,6 +324,10 @@ fn answer(
     let read = match format.reads {
         Reads::Whole(read) => read,
         Reads::Pages(to_pdf) => return pages::serve(to_pdf).map(|()| 0),
+        Reads::Video => {
+            let size = part?.to_str()?.parse().ok()?;
+            return video::serve(size, std::io::stdin(), std::io::stdout()).ok().map(|()| 0);
+        }
     };
     let (part, bytes) = input(part)?;
     let mut output = std::io::stdout().lock();
@@ -350,11 +355,12 @@ fn give(
 }
 
 /// How long the process that reads a file may take, whatever it does: the app ends it before that, unless the app itself
-/// is gone. One that draws pages ends as the app closes the file, or is gone, and goes on until then (`pages::serve`).
+/// is gone. One that draws pages or reads a video ends as the app closes the file, or is gone, and goes on until then
+/// (`pages::serve`, `video::serve`).
 pub(super) fn ends_within(reads: &Reads) -> Option<Duration> {
     match reads {
         Reads::Whole(_) => Some(WITHIN + Duration::from_secs(5)),
-        Reads::Pages(_) => None,
+        Reads::Pages(_) | Reads::Video => None,
     }
 }
 
