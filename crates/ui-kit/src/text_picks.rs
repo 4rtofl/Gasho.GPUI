@@ -41,6 +41,7 @@ use super::fonts::{MonoText, mono_text};
 use super::md_input::{CODE_OPEN, code_rooms};
 use super::reading;
 use super::rich_text::{Inlines, RichText, index_at, lines_of};
+use super::scrollbar::RowBars;
 use super::theme::overlay;
 
 /// The ground of what is picked, as the text fields draw it (white at 20%).
@@ -476,8 +477,8 @@ struct State {
     boxes: HashMap<SharedString, (ScrollHandle, bool)>,
     /// They stay so while they are not drawn.
     keeps_boxes: bool,
-    /// The text is a conversation's, which leaves out its rows out of view ([`TextPicks::of_rows`]).
-    of_rows: bool,
+    /// The text is drawn by rows, of which those out of view may be left out ([`TextPicks::by_rows`]): the bars in them.
+    row_bars: Option<RowBars>,
     /// It left some out as it was drawn last ([`TextPicks::forget_drawn_in_part`]).
     in_part: bool,
 }
@@ -578,6 +579,12 @@ impl State {
         };
     }
 
+    fn forget_bars(&self) {
+        if let Some(bars) = &self.row_bars {
+            bars.forget_drawn();
+        }
+    }
+
     /// The bytes picked of piece `i`, which is in `range`, and whether the pick goes on past its end.
     fn in_piece(&self, ((first, from), (last, to)): Ends, i: usize) -> (usize, usize, bool) {
         let text = &self.drawn[i].text;
@@ -636,17 +643,18 @@ impl TextPicks {
         picks
     }
 
-    /// Those of a conversation that leaves out its rows out of view: a table in it is as far scrolled when its row is
-    /// drawn again, and lies as it did.
-    pub fn of_rows() -> Self {
-        let picks = Self::default();
-        picks.state.borrow_mut().of_rows = true;
-        picks
+    /// Told as the text is drawn, whether it is `by_rows`, of which those out of view may be left out: a table in one is
+    /// then as far scrolled when its row is drawn again, and lies as it did.
+    pub fn by_rows(&self, by_rows: bool) {
+        let mut state = self.state.borrow_mut();
+        if by_rows != state.row_bars.is_some() {
+            state.row_bars = by_rows.then(RowBars::default);
+        }
     }
 
-    /// Whether these are [`Self::of_rows`].
-    pub(crate) fn are_of_rows(&self) -> bool {
-        self.state.borrow().of_rows
+    /// The bars in the rows, where the text is drawn [`Self::by_rows`].
+    pub fn row_bars(&self) -> Option<RowBars> {
+        self.state.borrow().row_bars.clone()
     }
 
     /// As [`Self::forget_drawn`], as the conversation is drawn without its rows out of view: what is in those stays as far
@@ -655,6 +663,7 @@ impl TextPicks {
         let mut state = self.state.borrow_mut();
         state.drawn.clear();
         state.places.clear();
+        state.forget_bars();
         state.in_part = true;
     }
 
@@ -677,13 +686,23 @@ impl TextPicks {
     }
 
     /// How far down the window the pieces the pick goes by were drawn: those it starts and ends in, and those of the word
-    /// or paragraph picked first. A press alone has them too, for Shift and a press to pick from there.
+    /// or paragraph picked first. A press alone has them too, for Shift and a press to pick from there. And where the
+    /// boxes in the rows are whose bars are held.
     pub fn held_at(&self) -> Vec<Pixels> {
         let state = self.state.borrow();
         (state.ends.iter().chain(&state.base))
             .flat_map(|(from, to)| [from, to])
             .filter_map(|spot| state.places.get(&spot.key))
             .map(|&piece| state.drawn[piece].layout.bounds().center().y)
+            .chain(state.row_bars.iter().flat_map(RowBars::held_at))
+            .collect()
+    }
+
+    /// How far down the window each piece was drawn.
+    pub fn drawn_at(&self) -> Vec<Pixels> {
+        let state = self.state.borrow();
+        (state.drawn.iter())
+            .map(|piece| piece.layout.bounds().center().y)
             .collect()
     }
 
@@ -692,6 +711,7 @@ impl TextPicks {
         let mut state = self.state.borrow_mut();
         state.drawn.clear();
         state.places.clear();
+        state.forget_bars();
         state.in_part = false;
         // A box no longer drawn starts from its top when it is again, as gpui forgets an element's scrolling.
         if !state.keeps_boxes {
@@ -711,7 +731,7 @@ impl TextPicks {
     pub(crate) fn kept_scroll(&self, key: &str) -> Option<ScrollHandle> {
         let keeps = {
             let state = self.state.borrow();
-            state.keeps_boxes || state.of_rows
+            state.keeps_boxes || state.row_bars.is_some()
         };
         keeps.then(|| self.scroll_of(key.to_owned()))
     }

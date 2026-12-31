@@ -658,11 +658,11 @@ fn rows_without_text_are_not_made_out_of_view_for_a_pick_to_end_in() {
     let (root, cx) = window(&mut app, entries);
     scroll_to(&root, cx, px(0.));
     assert!(in_part(&root, cx));
-    let texts = read(&root, cx, |detail| {
-        let measured = detail.row_heights.0.borrow().measured.clone();
-        measured.expect("measured").texts.iter().filter(|text| **text).count()
-    });
-    assert!(texts < 200, "some have no text");
+    let measured = read(&root, cx, |detail| detail.row_heights.0.borrow().measured.clone());
+    let without = (measured.expect("measured").texts.iter())
+        .filter(|text| !**text)
+        .count();
+    assert!(without > 100, "{without} rows have no text");
     MADE.set(0);
     wheel(cx, -100.);
     let made = MADE.get();

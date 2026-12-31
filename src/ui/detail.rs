@@ -656,6 +656,8 @@ pub struct TranscriptLook<'a> {
     pub(super) covered: f32,
     /// The rows left out of the transcript, while it is drawn in part.
     pub(super) in_part: Option<rows_in_view::InPart>,
+    /// Whether it is ever drawn so.
+    pub(super) by_rows: bool,
 }
 
 /// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
@@ -987,6 +989,7 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
+    detail.text_picks.by_rows(view.by_rows);
     let files = files_drawn(live, detail, view);
     let scale = chat_scale(view.chat_text_size);
     match live.pages().filter(|_| view.pages) {
@@ -1505,10 +1508,11 @@ fn render_transcript(
         // under the permission requests.
         .child(column(div().pt(px(16. + view.covered)).child(top)))
         .children((0..grouped.rows.len()).map(|index| {
-            if let Some(height) = view.in_part.as_ref().and_then(|part| part.left_out(index)) {
+            if let Some((height, text)) = view.in_part.as_ref().and_then(|part| part.left_out(index)) {
                 return LeftOut {
                     row: index,
                     height,
+                    text,
                     makes: makes.clone(),
                 }
                 .into_any_element();
@@ -1574,7 +1578,7 @@ fn render_transcript(
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
-        .child(detail.row_heights.placed(detail.scroll.clone(), measured))
+        .child((detail.row_heights).placed(detail.scroll.clone(), detail.text_picks.clone(), measured))
         .child(render_sent_prompts(
             grouped.sent.clone(),
             clock,

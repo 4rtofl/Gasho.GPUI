@@ -1492,7 +1492,7 @@ impl Detail {
             handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
-            text_picks: conversation_pick::TextPicks::of_rows(),
+            text_picks: conversation_pick::TextPicks::default(),
             row_heights: detail::rows_in_view::RowHeights::default(),
             card_picks: conversation_pick::TextPicks::default(),
         }
@@ -4983,8 +4983,19 @@ impl Root {
 
     /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
     /// wasm-plugins).
-    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        trial::text_picked(self, event.position, cx);
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = event.position;
+        let in_part = self
+            .detail_ref()
+            .is_some_and(|detail| detail.text_picks.picked() && detail.text_picks.drawn_in_part().is_some());
+        if !in_part {
+            trial::text_picked(self, at, cx);
+            return;
+        }
+        // The rows between the pick's ends are drawn in the next frame, at the end of which what is picked is known.
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |root, _, cx| trial::text_picked(root, at, cx));
+        });
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.

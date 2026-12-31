@@ -316,9 +316,10 @@ impl Root {
             ends: trial::conversation_ends(self),
             covered: trial::header_over_conversation(self),
             in_part: None,
+            // Its pages are drawn one at a time.
+            by_rows: live.pages().is_none(),
         };
-        // Its pages are drawn one at a time.
-        if live.pages().is_none() {
+        if look.by_rows {
             look.in_part = self.rows_left_out(live, detail, &look, window, cx);
         }
         if look.in_part.is_some() {

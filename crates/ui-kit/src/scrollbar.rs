@@ -71,7 +71,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
         beside: false,
-        room_as_left: false,
+        row_bars: None,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -98,7 +98,7 @@ pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListSc
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
         beside: false,
-        room_as_left: false,
+        row_bars: None,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -170,8 +170,8 @@ pub struct Scrollbars {
     handle: Option<ScrollHandle>,
     /// [`Scrollbars::beside_content`].
     beside: bool,
-    /// [`Scrollbars::room_as_left`].
-    room_as_left: bool,
+    /// [`Scrollbars::in_row`].
+    row_bars: Option<RowBars>,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
     /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
@@ -194,11 +194,12 @@ impl Scrollbars {
         self
     }
 
-    /// Drawn again after it was not for a while, the content gives up the bar's room at once where it overflowed when it
-    /// was drawn last, as the handle given ([`Scrollbars::handle`]) has it: the scroller is as high as it was from its
-    /// first frame on.
-    pub fn room_as_left(mut self) -> Self {
-        self.room_as_left = true;
+    /// The scroller is in a row that is left out of the drawing out of view, but while one of its bars is held or on its
+    /// way, which `bars` tells of. Drawn again after it was not for a while, its content gives up the bar's room at once
+    /// where it overflowed when it was drawn last, as the handle given ([`Scrollbars::handle`]) has it: the scroller is as
+    /// high as it was from its first frame on.
+    pub fn in_row(mut self, bars: &RowBars) -> Self {
+        self.row_bars = Some(bars.clone());
         self
     }
 
@@ -256,6 +257,28 @@ struct State {
     glide: Option<Glide>,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
+}
+
+/// The bars drawn in the rows of what leaves out those out of view ([`Scrollbars::in_row`]), and how far down the window
+/// their scrollers are.
+#[derive(Clone, Default)]
+pub struct RowBars(Rc<RefCell<Vec<(Rc<RefCell<State>>, Pixels)>>>);
+
+impl RowBars {
+    /// Forgets those drawn: run as the rows are drawn again.
+    pub(crate) fn forget_drawn(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// How far down the window the scrollers are whose thumb or track is held, or that glide where a press sent them: not
+    /// drawn for a while, they would be let go of.
+    pub(crate) fn held_at(&self) -> Vec<Pixels> {
+        let held = |state: &State| state.grab.is_some() || state.paging.is_some() || state.glide.is_some();
+        (self.0.borrow().iter())
+            .filter(|(state, _)| held(&state.borrow()))
+            .map(|(_, at)| *at)
+            .collect()
+    }
 }
 
 /// How large a scroller and its content were as the content fitted with a bar's room given up.
@@ -477,7 +500,7 @@ impl Element for Scrollbars {
                     style.overflow.y == Some(Overflow::Scroll),
                 );
                 let borders = borders(style);
-                if first && self.room_as_left {
+                if first && self.row_bars.is_some() {
                     let max = handle.max_offset();
                     gutter = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
                     state.borrow_mut().gutter = gutter;
@@ -543,6 +566,9 @@ impl Element for Scrollbars {
             }
         }
         self.element.as_mut().expect("laid out").prepaint(window, cx);
+        if let Some(RowBars(drawn)) = &self.row_bars {
+            drawn.borrow_mut().push((state.clone(), bounds.center().y));
+        }
 
         let mut state = state.borrow_mut();
         let max = source.max(bounds.size);

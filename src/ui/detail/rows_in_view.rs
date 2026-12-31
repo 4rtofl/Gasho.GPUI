@@ -80,6 +80,8 @@ struct Measured {
     heights: Vec<Pixels>,
     /// Whether each is the same whenever it is made ([`still`]).
     still: Vec<bool>,
+    /// Whether text to be picked is drawn in each, as of a line across alone it is not.
+    texts: Vec<bool>,
     /// Those with a card, in order: Tab comes to each of these, whatever is in it.
     cards: Vec<usize>,
 }
@@ -91,15 +93,15 @@ pub(in crate::ui) struct InPart {
 }
 
 impl InPart {
-    /// How high the row is that is left out in its place, if it is.
-    pub(super) fn left_out(&self, row: usize) -> Option<Pixels> {
-        (self.out.get(row) == Some(&true)).then(|| self.measured.heights[row])
+    /// How high the row is that is left out in its place, if it is, and whether it has text.
+    pub(super) fn left_out(&self, row: usize) -> Option<(Pixels, bool)> {
+        (self.out.get(row) == Some(&true)).then(|| (self.measured.heights[row], self.measured.texts[row]))
     }
 }
 
 impl RowHeights {
     /// How the conversation is drawn now, at `now`: in part, but for the rows that are not to be left out, among them those
-    /// something of which is `held` that far down the window (it has the focus, or a pick starts there); or whole (none),
+    /// something of which is `held` that far down the window (it has the focus, a pick starts there, or its bar is held); or whole (none),
     /// where it is to be (`whole`) or was not measured since what its rows are as high by changed.
     pub(super) fn drawing(
         &self,
@@ -153,10 +155,11 @@ impl RowHeights {
     }
 
     /// Drawn after the box `scroll` scrolls: keeps where its rows were placed, and how high they are where `rows` has
-    /// whether each is [`still`], and those with a card.
+    /// whether each is [`still`], and those with a card; `picks` has where their text was drawn.
     pub(super) fn placed(
         &self,
         scroll: ScrollHandle,
+        picks: TextPicks,
         rows: Option<(Vec<bool>, Vec<usize>)>,
     ) -> impl IntoElement + use<> {
         let heights = self.0.clone();
@@ -167,7 +170,15 @@ impl RowHeights {
                 state.measured = match rows {
                     Some((still, cards)) => {
                         let gap = window.rem_size();
-                        measure(&scroll, still.len(), gap).map(|heights| Rc::new(Measured { heights, still, cards }))
+                        let texts = with_text(&scroll, still.len(), &picks.drawn_at());
+                        measure(&scroll, still.len(), gap).map(|heights| {
+                            Rc::new(Measured {
+                                heights,
+                                still,
+                                texts,
+                                cards,
+                            })
+                        })
                     }
                     None => state.measured.take(),
                 };
@@ -191,6 +202,22 @@ fn measure(scroll: &ScrollHandle, rows: usize, gap: Pixels) -> Option<Vec<Pixels
     (1..=rows)
         .map(|child| Some((top(child + 1)? - top(child)? - gap).max(px(0.))))
         .collect()
+}
+
+/// Which of the `rows` rows in `scroll`'s box have one of the pieces of text drawn `at` down the window: one that is not in
+/// a row counts for that under it.
+fn with_text(scroll: &ScrollHandle, rows: usize, at: &[Pixels]) -> Vec<bool> {
+    let scrolled = scroll.offset().y;
+    let ends: Vec<Pixels> = (1..=rows)
+        .map(|child| (scroll.bounds_for_item(child)).map_or(px(0.), |bounds| bounds.bottom()))
+        .collect();
+    let mut with = vec![false; rows];
+    for at in at {
+        if let Some(row) = with.get_mut(ends.partition_point(|end| *end <= *at - scrolled)) {
+            *row = true;
+        }
+    }
+    with
 }
 
 /// The one of the `rows` rows in `scroll`'s box that is `at` down the window, with the box not scrolled.
@@ -311,6 +338,8 @@ pub(super) struct Makes {
 pub(super) struct LeftOut {
     pub(super) row: usize,
     pub(super) height: Pixels,
+    /// Whether text is drawn in it.
+    pub(super) text: bool,
     pub(super) makes: Rc<Makes>,
 }
 
@@ -371,7 +400,7 @@ impl Element for LeftOut {
     ) -> Option<AnyElement> {
         let view = window.content_mask().bounds;
         let after = bounds.top() - AROUND >= view.bottom();
-        if bounds.bottom() + AROUND <= view.top() || (after && self.makes.text_after.get()) {
+        if bounds.bottom() + AROUND <= view.top() || (after && (!self.text || self.makes.text_after.get())) {
             return None;
         }
         // Laid out once the conversation's state is no longer being updated, as what is in a row may update it.
