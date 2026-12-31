@@ -1,0 +1,121 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+viewer-open = ভিউয়ারে খুলুন
+viewer-close = বন্ধ করুন (Esc)
+viewer-open-elsewhere = অন্য অ্যাপে খুলুন
+viewer-open-elsewhere-tip = এই ডিভাইসে শুধু পড়ার জন্য সেভ করে OS-এর ডিফল্ট অ্যাপে খুলুন
+viewer-opening = খোলা হচ্ছে…
+viewer-opened = ফাইলটি অন্য অ্যাপে পাঠানো হয়েছে। না খুললে সেভ করা ফাইলটি নিজে খুলুন: { $file }
+viewer-not-opened = ফাইলটি অন্য অ্যাপে খোলা যায়নি: { $error }
+viewer-folder-not-made = সেভ করার ফোল্ডার তৈরি করা যায়নি: { $error }
+viewer-save = সেভ করুন
+viewer-save-tip = এই ডিভাইসে সেভ করুন
+viewer-save-tip-busy = অন্য একটি ফাইল সেভ হচ্ছে। সেটি শেষ হলে এটি সেভ করতে পারবেন।
+viewer-saving = সেভ হচ্ছে…
+viewer-kind = { $extension } ফাইল
+viewer-kind-unknown = ফাইল
+viewer-loading = লোড হচ্ছে…
+viewer-empty = ফাইলটি খালি।
+viewer-offline = ওয়ার্কিং সার্ভার অফলাইনে আছে, তাই ফাইলটি পড়া যাচ্ছে না। সংযুক্ত হলে আবার খুলুন।
+viewer-too-large = ফাইলটি 50 MB-এর চেয়ে বড়, তাই ভেতরের অংশ দেখানো হচ্ছে না। এই ডিভাইসে সেভ করতে “সেভ করুন” চাপুন।
+viewer-text-too-large = ফাইলটি খুব বড়, তাই ভেতরের অংশ দেখানো হচ্ছে না। টেক্সট সর্বোচ্চ 1 MB হতে পারে।
+viewer-not-shown = এই ফরম্যাটের ফাইলের ভেতরের অংশ দেখানো যায় না।
+viewer-not-shown-large = এই ফরম্যাটের ফাইলের ভেতরের অংশ দেখানো যায় না (টেক্সট ফাইল সর্বোচ্চ 1 MB হলে দেখানো যায়)।
+viewer-not-text = UTF-8 টেক্সট হিসেবে পড়া যাচ্ছে না, তাই ভেতরের অংশ দেখানো যায় না। ফাইলটির এনকোডিং আলাদা, অথবা এটি টেক্সট নয়।
+viewer-reader-stopped = ফাইলটি খোলা যায়নি। ভেতরের অংশ পড়ার প্রক্রিয়াটি মাঝপথে থেমে গেছে।
+viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
+viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
+
+viewer-frames-play = চালান
+viewer-frames-stop = থামান
+viewer-frame-previous = আগের ফ্রেম
+viewer-frame-next = পরের ফ্রেম
+
+viewer-play = চালান
+viewer-pause = বিরতি
+viewer-sound-not-played = শব্দ চালানো যাচ্ছে না। { $why }
+viewer-sound-broken = এই শব্দটি চালানো যায় না। ফাইলটি নষ্ট, অথবা ফরম্যাটটি সমর্থিত নয়।
+viewer-sound-timed-out = 30 সেকেন্ডেও শব্দটি পড়া শেষ না হওয়ায় থামানো হয়েছে।
+viewer-sound-reader-stopped = শব্দ পড়ার প্রসেসটি মাঝপথে থেমে গেছে।
+viewer-sound-no-device = শব্দ শোনার কোনো ডিভাইস পাওয়া যায়নি।
+viewer-sound-device-busy = অন্য একটি অ্যাপ শব্দের ডিভাইসটি ব্যবহার করছে।
+viewer-sound-device-failed = শব্দের ডিভাইসটি ব্যবহার করা যায়নি ({ $error })।
+viewer-sound-no-library = শব্দ চালানোর লাইব্রেরি (libasound.so.2) এই ডিভাইসে নেই।
+viewer-archive-facts = ফাইল: { $count } · আনপ্যাক করলে { $size }
+viewer-archive-cut = ফাইল অনেক বেশি, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে।
+viewer-archive-empty = এতে কোনো ফাইল নেই।
+viewer-archive-password = পাসওয়ার্ড দিয়ে সুরক্ষিত, তাই খোলা যায় না।
+viewer-archive-unsupported = অসমর্থিত পদ্ধতিতে কম্প্রেস করা, তাই খোলা যায় না।
+viewer-archive-too-much-memory = খুলতে অনেক বেশি মেমরি লাগবে, তাই খোলা যায় না।
+viewer-archive-split = এটি ভাগ করা আর্কাইভের একটি অংশ, তাই খোলা যায় না।
+viewer-archive-broken = ফাইলটি খোলা যায়নি। এটি আর্কাইভ হিসেবে পড়া যায় না, হয়তো নষ্ট হয়ে গেছে।
+viewer-archive-broken-file = আর্কাইভ থেকে ফাইলটি বের করা যায়নি। এটি হয়তো নষ্ট হয়ে গেছে।
+viewer-archive-no-file = এটি লিংক বা এমন কিছু যার নিজের কোনো কনটেন্ট নেই, তাই খোলা যায় না।
+viewer-mail-facts = অ্যাটাচমেন্ট: { $count }
+viewer-mail-no-subject = (বিষয় নেই)
+viewer-mail-from = প্রেরক
+viewer-mail-to = প্রাপক
+viewer-mail-cc = Cc
+viewer-mail-date = তারিখ
+viewer-mail-unnamed = অ্যাটাচমেন্ট { $number }{ $extension }
+viewer-mail-no-body = এই ইমেইলে কোনো লেখা নেই।
+viewer-mail-only-rtf = লেখাটি অসমর্থিত ফরম্যাটে (RTF) আছে, তাই দেখানো যায় না।
+viewer-mail-sealed = লেখাটি এনক্রিপ্ট করা বা ডিজিটাল স্বাক্ষরযুক্ত (S/MIME বা PGP), তাই দেখানো যায় না।
+viewer-mail-cut = লেখাটি লম্বা, তাই শুধু প্রথম 1 MB দেখানো হচ্ছে।
+viewer-mail-broken = ফাইলটি খোলা যায়নি। এটি ইমেইল হিসেবে পড়া যায় না, হয়তো নষ্ট হয়ে গেছে।
+viewer-mail-broken-file = ইমেইল থেকে ফাইলটি বের করা যায়নি। এটি হয়তো নষ্ট হয়ে গেছে।
+viewer-mail-no-contents = এই ফাইলের কনটেন্ট ইমেইলে নেই।
+viewer-mail-embedded = এটি লেখার মধ্যে বসানো ছবি বা টেবিল, তাই বের করা যায় না।
+viewer-image-broken = ছবিটি দেখানো যায়নি। এটি হয়তো নষ্ট হয়ে গেছে।
+viewer-image-too-large = ছবিটি খুব বড়, তাই দেখানো হচ্ছে না।
+viewer-inner-save-timed-out = 10 মিনিটেও শেষ না হওয়ায় থামানো হয়েছে।
+viewer-inner-save-stopped = ফাইল বের করার প্রক্রিয়া মাঝপথে থেমে গেছে।
+viewer-pdf-broken = ফাইলটি খোলা যায়নি। এটি PDF হিসেবে পড়া যায় না, হয়তো নষ্ট হয়ে গেছে।
+viewer-pdf-locked = পাসওয়ার্ড দিয়ে সুরক্ষিত, তাই খোলা যায় না।
+viewer-pdf-unknown-lock = এই PDF-এর এনক্রিপশন পদ্ধতি সমর্থিত নয়, তাই খোলা যায় না।
+viewer-page-not-shown = এই পৃষ্ঠা দেখানো যায় না। { $why }
+viewer-page-not-shown-zoomed = এই জুমে পৃষ্ঠাটি দেখানো যায় না। { $why }
+viewer-page-timed-out = 30 সেকেন্ডেও আঁকা শেষ না হওয়ায় থামানো হয়েছে।
+viewer-page-stopped = আঁকার প্রক্রিয়া মাঝপথে থেমে গেছে।
+viewer-page-drawing = পৃষ্ঠা আঁকা হচ্ছে…
+viewer-page-not-shown-short = আঁকা যায় না
+viewer-page-drawing-short = আঁকা হচ্ছে…
+viewer-word-broken = ফাইলটি খোলা যায়নি। এটি Word ফাইল হিসেবে পড়া যায় না, হয়তো নষ্ট বা অন্য ফরম্যাটের।
+viewer-word-no-text = ফাইলটি খোলা যায়নি। কোনো লেখা পড়া যাচ্ছে না। ফাইলটি হয়তো নষ্ট, বা এতে শুধু ছবি আছে।
+viewer-word-95 = ফাইলটি খোলা যায়নি। Word 95-এ জাপানি ও আরও কিছু ভাষায় তৈরি ফাইলের লেখা পড়া যায় না।
+viewer-word-doc-note = এটি পুরোনো ফরম্যাটের Word ফাইল, তাই শুধু মূল লেখা ও টেবিল দেখানো হচ্ছে। আসল ফাইলটি দেখতে আলাদা।
+viewer-zoom = জুম
+viewer-zoom-in = বড় করুন
+viewer-zoom-out = ছোট করুন
+viewer-zoom-width = প্রস্থে মানান
+viewer-zoom-width-tip = পৃষ্ঠার প্রস্থ ফ্রেমের প্রস্থের সমান করুন
+viewer-excel-locked = পাসওয়ার্ড বা অন্য কিছু দিয়ে সুরক্ষিত, তাই খোলা যায় না।
+viewer-excel-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, অথবা Excel ফাইল নয়।
+viewer-excel-too-wide = ব্যবহৃত সেলের পরিসর খুব বড়, তাই দেখানো যায় না। “অন্য অ্যাপে খুলুন” চেপে Excel বা এমন কোনো অ্যাপে খুলুন।
+viewer-sheet-empty = এই শিটে দেখানোর মতো কোনো সেল নেই।
+viewer-sheet-not-read = এই শিট পড়া যায়নি। “অন্য অ্যাপে খুলুন” চেপে খুলুন।
+viewer-sheet-timed-out = 30 সেকেন্ডেও এই শিট পড়া শেষ না হওয়ায় থামানো হয়েছে। “অন্য অ্যাপে খুলুন” চেপে খুলুন।
+viewer-table-cut = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে।
+viewer-table-cut-in-row = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে, শেষ সারিটি আংশিক।
+viewer-table-cell = সারি { $row } · { $column }
+
+viewer-database-not-sqlite = ফাইলটি খোলা যায়নি। এটি এনক্রিপ্ট করা, অথবা SQLite ডেটাবেস নয়।
+viewer-database-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, তাই পড়া যাচ্ছে না।
+viewer-database-no-tables = এই ডেটাবেসে কোনো টেবিল নেই।
+viewer-database-table-unread = এই টেবিলের সারিগুলো পড়া যায়নি।
+viewer-database-wal = এই ডেটাবেসটি WAL মোডে আছে। সদ্য লেখা সারি হয়তো এখনও দেখা যাবে না।
+viewer-database-rows = { $count ->
+    [one] { $count } টি সারি
+   *[other] { $count } টি সারি
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ টি সারি
+   *[other] { $count }+ টি সারি
+}
+viewer-database-rows-cut = কিছু সারিতে বড় মান থাকায় সেগুলো দেখানো হয়নি।
+viewer-database-rows-unread = কিছু সারি পড়া যায়নি।
+viewer-database-cell-unread = পড়া যাচ্ছে না
+viewer-database-cell-text = টেক্সট, { $size }
+viewer-database-cell-binary = বাইনারি, { $size }

@@ -19,6 +19,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
@@ -32,6 +33,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
+use super::super::reading;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
 use super::super::theme::{
@@ -596,7 +598,8 @@ impl Render for TablePane {
             .tabular_nums()
             // A heading may have no rows under it.
             .when(self.places.rows > 0, |b| b.child(self.render_picked(cx)))
-            .child(cells)
+            // The first column is at the left, as in Excel for a workbook made so.
+            .child(reading::left_to_right(cells))
             .children(cut)
             // Its ring is within the round corners of the box the table is in, which gpui does not cut it to.
             .rounded_t(px(RADIUS_XL - 1.))
@@ -653,8 +656,7 @@ fn shown_text(text: &str) -> String {
         Some((end, _)) => (&text[..end], "…"),
         None => (text, ""),
     };
-    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
-    lines.replace(|c: char| c.is_control() && c != '\n', " ") + more
+    normalize_newlines(text).replace(|c: char| c.is_control() && c != '\n', " ") + more
 }
 
 /// Keeps a scroll over what `scroll` moves from what is around it, which scrolls too in a low window: it goes on there
@@ -1438,6 +1440,14 @@ mod tests {
         assert_eq!(rows(&cx), [1, 2]);
         cx.run_until_parked();
         assert_eq!(rows(&cx), [2, 1]);
+    }
+
+    #[test]
+    fn every_line_break_of_the_cell_picked_is_shown_as_one() {
+        assert_eq!(shown_text("a\r\nb\rc\n\r\nd\te\r\r\nf"), "a\nb\nc\n\nd e\n\nf");
+        let long = "あ".repeat(MAX_PICKED);
+        assert_eq!(shown_text(&long), long);
+        assert_eq!(shown_text(&format!("{long}\r")), format!("{long}…"));
     }
 
     // All of a file may be on one line. Finding each name from the start of the line would take minutes.

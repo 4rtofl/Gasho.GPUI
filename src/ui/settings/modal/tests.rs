@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, EntityInputHandler as _, Modifiers, MouseButton, NavigationDirection, Pixels, TestAppContext,
-    VisualTestContext, point, px, size,
+    Bounds, Entity, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, NavigationDirection, Pixels,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -17,11 +17,11 @@ use crate::ui::anim::set_motion_reduced;
 use crate::ui::focus_ring::focus_visible;
 use crate::ui::parts::painted_boxes;
 use crate::ui::scrollbar::{out_of_panel, thumbs_on};
-use crate::ui::settings::Category;
+use crate::ui::settings::{Category, SettingsField};
 use crate::ui::tab_stops::session_tests::{self, hub, session};
 use crate::ui::theme::{PRIMARY, RADIUS_2XL, to_hex};
 use crate::ui::trail::Way;
-use crate::ui::{HEADING_NEW, INPUT, Root, Route, SETTINGS_QUERY, Screen, SidePanel, touch, ws};
+use crate::ui::{INPUT, Root, Route, Screen, SidePanel, touch, ws};
 
 /// What gasho-hub is sent as a default is picked.
 const DEFAULTS: &[&str] = &[
@@ -130,14 +130,14 @@ fn on(session_id: &str) -> Route {
 fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     let (shown, held) = (
         drawn(cx, "settings-modal").is_some(),
-        root.read_with(cx, |root, _| root.modal_open()),
+        root.read_with(cx, |root, cx| root.modal_open(cx)),
     );
     assert_eq!(shown, held, "drawn, and holding the keys");
     shown
 }
 
 fn type_in_search(root: &Entity<Root>, cx: &mut VisualTestContext, query: &str) {
-    root.update(cx, |root, cx| root.set_value(SETTINGS_QUERY, query, cx));
+    root.update(cx, |root, cx| root.set_settings_field(SettingsField::Query, query, cx));
     settle(root, cx);
 }
 
@@ -286,7 +286,7 @@ fn c3_the_keys_pick_a_model_and_an_effort(app: &mut TestAppContext) {
     open_defaults(&root, cx);
     let to = |cx: &mut VisualTestContext, stop: &'static str| {
         cx.update(|window, cx| {
-            let focus = root.read(cx).settings.stops.get(stop, cx);
+            let focus = root.read(cx).settings_page(cx).stops.get(stop, cx);
             window.focus(&focus, cx);
         });
         settle(&root, cx);
@@ -386,7 +386,7 @@ fn c4_wherever_an_agent_s_category_is_asked_for_the_defaults_open(app: &mut Test
     for category in [Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen] {
         root.update(cx, |root, cx| {
             root.go(Route::Settings, cx);
-            root.settings.nav.show(category);
+            root.change_settings(cx, |settings| settings.nav.show(category));
         });
         settle(&root, cx);
         for section in ["default-agent-tabs", "claude-defaults", "codex-defaults"] {
@@ -535,7 +535,7 @@ fn they_stay_open_as_the_connection_comes_back_and_go_with_another(app: &mut Tes
     assert!(is_open(&root, cx));
     at(cx, "claude-defaults");
 
-    root.update(cx, |root, _| root.settings.reset());
+    root.update(cx, |root, cx| root.settings_reset(cx));
     settle(&root, cx);
     assert!(!is_open(&root, cx));
 }
@@ -578,11 +578,11 @@ fn they_keep_the_category_as_the_window_narrows_and_widens(app: &mut TestAppCont
 fn the_folds_of_the_sample_are_its_own_and_not_the_conversation_s_behind_it(app: &mut TestAppContext) {
     let (root, cx) = window(app, unset());
     let folds = |cx: &mut VisualTestContext| {
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             let behind = root
                 .detail_ref()
                 .is_some_and(|detail| detail.toggled.contains("a-step"));
-            let sample = (root.settings.sample_mut()).is_some_and(|detail| detail.toggled.contains("a-step"));
+            let sample = root.settings_page(cx).sample().toggled.contains("a-step");
             (sample, behind)
         })
     };
@@ -660,7 +660,9 @@ fn the_arrows_pick_the_next_effort_level_round_the_ends(app: &mut TestAppContext
     let (root, cx) = window(app, server);
     let sent = hub(&root, cx, DEFAULTS);
     open_defaults(&root, cx);
-    let tabs = root.read_with(cx, |root, cx| root.settings.stops.get("claude-effort-tabs", cx));
+    let tabs = root.read_with(cx, |root, cx| {
+        root.settings_page(cx).stops.get("claude-effort-tabs", cx)
+    });
     cx.update(|window, cx| window.focus(&tabs, cx));
     settle(&root, cx);
     for (key, effort) in [("up", "max"), ("down", "medium"), ("right", "medium")] {
@@ -832,10 +834,11 @@ fn a_press_outside_them_closes_the_bubble_of_a_section_alone(app: &mut TestAppCo
 fn esc_leaves_what_is_converted_then_what_is_searched_for_before_it_closes_them(app: &mut TestAppContext) {
     let (root, cx) = window(app, unset());
     open(&root, cx);
-    let field = root.read_with(cx, |root, _| root.inputs[SETTINGS_QUERY].clone());
+    let field = root.read_with(cx, |root, cx| {
+        root.settings.read(cx).fields[SettingsField::Query].clone()
+    });
     cx.update(|window, cx| {
-        let focus = root.read(cx).focus(SETTINGS_QUERY, cx);
-        window.focus(&focus, cx);
+        window.focus(&field.read(cx).focus_handle(cx), cx);
         field.update(cx, |field, cx| {
             field.replace_and_mark_text_in_range(None, "つうち", None, window, cx)
         });
@@ -847,7 +850,14 @@ fn esc_leaves_what_is_converted_then_what_is_searched_for_before_it_closes_them(
     cx.update(|window, cx| field.update(cx, |field, cx| field.replace_text_in_range(None, "通知", window, cx)));
     settle(&root, cx);
     press_and_let_go(&root, cx, "escape");
-    assert_eq!(root.read_with(cx, |root, cx| root.value(SETTINGS_QUERY, cx)), "");
+    assert_eq!(
+        root.read_with(cx, |root, cx| root
+            .settings_field(SettingsField::Query, cx)
+            .read(cx)
+            .text()
+            .to_owned()),
+        ""
+    );
     assert!(is_open(&root, cx), "what was searched for is let go");
     press_and_let_go(&root, cx, "escape");
     assert!(is_open(&root, cx), "the box is left");
@@ -861,7 +871,7 @@ fn what_is_pressed_in_them_has_no_ring_though_a_key_opened_them(app: &mut TestAp
     let (root, cx) = window(app, unset());
     let ring_of = |cx: &mut VisualTestContext, stop: String| {
         cx.update(|window, cx| {
-            let focus = root.read(cx).settings.stops.get(stop.clone(), cx);
+            let focus = root.read(cx).settings_page(cx).stops.get(stop.clone(), cx);
             assert!(focus.is_focused(window), "{stop} has the focus");
             focus_visible(&focus, window, cx)
         })
@@ -890,16 +900,16 @@ fn tab_goes_round_the_settings_alone(app: &mut TestAppContext) {
     let (root, cx) = window(app, unset());
     open(&root, cx);
     press(&root, cx, "settings-category:サイドバー");
-    let fields = [SETTINGS_QUERY, HEADING_NEW];
+    let fields = [SettingsField::Query, SettingsField::HeadingNew];
     let mut gone = Vec::new();
     for _ in 0..60 {
         cx.simulate_keystrokes("tab");
         settle(&root, cx);
         let now = cx.update(|window, cx| {
             let root = root.read(cx);
-            let field = (fields.iter()).find(|&&i| root.focus(i, cx).is_focused(window));
-            let stop = root.settings.stops.focused_id(window).map(|id| id.to_string());
-            field.map(|i| format!("field {i}")).or(stop)
+            let field = (fields.iter()).find(|&&i| root.settings_field_focus(i, cx).is_focused(window));
+            let stop = root.settings_page(cx).stops.focused_id(window).map(|id| id.to_string());
+            field.map(|i| format!("field {i:?}")).or(stop)
         });
         let now = now.unwrap_or_else(|| panic!("Tab left the settings after {gone:?}"));
         if gone.first() == Some(&now) {
@@ -907,7 +917,7 @@ fn tab_goes_round_the_settings_alone(app: &mut TestAppContext) {
         }
         gone.push(now);
     }
-    for there in ["settings-modal-close".to_owned(), format!("field {HEADING_NEW}")] {
+    for there in ["settings-modal-close".to_owned(), "field HeadingNew".to_owned()] {
         assert!(gone.contains(&there), "{there} in {gone:?}");
     }
 }
@@ -945,8 +955,8 @@ fn page_thumb() -> Bounds<Pixels> {
 
 /// How far the page is scrolled, and how far it scrolls.
 fn page_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (f32, f32) {
-    root.read_with(cx, |root, _| {
-        let scroll = &root.settings.scroll;
+    root.read_with(cx, |root, cx| {
+        let scroll = &root.settings_page(cx).scroll;
         (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y))
     })
 }

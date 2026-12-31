@@ -5,22 +5,26 @@
 //! What waits for gasho-hub's answer as the connection is lost, or as the launch form that asked goes: it is told all
 //! the same.
 
+use gasho_gpui::i18n;
 use gasho_gpui::launch::{LaunchFlow, LaunchOutcome};
-use gasho_gpui::state::{CommandResult, HubToClient, RESULT_LOST};
+use gasho_gpui::state::{CommandResult, HubToClient, result_lost};
 use gasho_gpui::worktree::basename;
 use gasho_gpui::ws;
-use gpui::Context;
+use gpui::{App, Context};
 
+use super::launcher::tool_answered;
 use super::sidebar::Launching;
 use super::{AfterEvents, LaunchPlacement, Launcher, Live, Root, Screen, Tool};
 
 impl Live {
     /// Another screen takes the launch form's place, and that of the home's under a dialog: one that waits for its
-    /// answer is kept for it.
-    pub(super) fn leave_launcher(&mut self) {
-        let left = [self.launcher.take(), self.home_kept.take()];
+    /// answer is kept for it. Whether one was open as a dialog.
+    pub(super) fn leave_launcher(&mut self, cx: &mut App) -> bool {
+        let dialog = self.launch_open.dialog;
+        let left = [LaunchPlacement::Modal, LaunchPlacement::Home].map(|placement| self.take_launcher(placement, cx));
         self.launch_left
             .extend(left.into_iter().flatten().filter(Launcher::busy));
+        dialog
     }
 }
 
@@ -35,8 +39,14 @@ impl Root {
             .chain(live.heading_launch.iter().map(Launching::request_id))
             .chain(live.launch_left.iter().filter_map(Launcher::waiting));
         // Those taken back to how it was before them: the newest first.
-        let moves =
-            (self.sidebar.placing.iter().rev().map(|p| p.request_id.as_str())).chain(self.tab_sort.pinning().rev());
+        let moves = (self
+            .sidebar_view
+            .read(cx)
+            .placing
+            .iter()
+            .rev()
+            .map(|p| p.request_id.as_str()))
+        .chain(self.tabs(cx).pinning().rev());
         let removals = (live.removing.iter())
             .filter(|r| !r.asked)
             .map(|r| r.request_id.as_str());
@@ -52,7 +62,7 @@ impl Root {
                 request_id,
                 machine: String::new(),
                 result: CommandResult {
-                    error: Some(RESULT_LOST.into()),
+                    error: Some(result_lost().into()),
                     ..CommandResult::default()
                 },
             };
@@ -68,15 +78,13 @@ impl Root {
             return;
         };
         let waits = |l: &Launcher| l.waiting() == Some(request_id);
-        if live.home_kept.as_ref().is_some_and(waits) {
-            std::mem::swap(&mut live.launcher, &mut live.home_kept);
-            let started = live.launcher.as_mut().and_then(|l| l.result(request_id, result));
-            self.swap_launch_fields();
-            self.tool_result(request_id, result, cx);
-            self.swap_launch_fields();
-            if let Screen::Connected(live) = &mut self.screen {
-                std::mem::swap(&mut live.launcher, &mut live.home_kept);
-            }
+        if live.launch_open.home && waits(&live.launch.home.read(cx).form) {
+            let form = live.launch.home.clone();
+            let started = form.update(cx, |view, cx| {
+                cx.notify();
+                view.form.result(request_id, result)
+            });
+            tool_answered(live, &form, request_id, result, cx);
             if let Some((machine, session_id)) = started {
                 self.open_under_launcher(&machine, &session_id, cx);
             }
@@ -95,12 +103,15 @@ impl Root {
     ) {
         if let Some((tool, _)) = form.working {
             let (made, failed) = match tool {
-                Tool::Folder => ("フォルダーを作りました", "フォルダーを作れませんでした"),
-                Tool::Clone => ("clone しました", "clone できませんでした"),
+                Tool::Folder => ("clone-left-folder-made", "clone-left-folder-not-made"),
+                Tool::Clone => ("clone-left-cloned", "clone-left-not-cloned"),
             };
             let said = match result.path.as_deref().filter(|_| result.ok) {
-                Some(path) => format!("{made}：{path}"),
-                None => format!("{failed}：{}", result.error.as_deref().unwrap_or("理由は不明です")),
+                Some(path) => i18n::text_with(made, [("path", path.into())]),
+                None => {
+                    let why = (result.error.as_deref()).map_or_else(|| i18n::text("app-unknown-reason"), Into::into);
+                    i18n::text_with(failed, [("why", why.into())])
+                }
             };
             self.notice = Some(said.into());
             return cx.notify();
@@ -119,36 +130,39 @@ impl Root {
                 }
                 return;
             }
-            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open() => {
+            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open(cx) => {
                 return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
             }
             // Asked over what is being written in the dialog open, it would take its place.
-            Some(LaunchOutcome::NeedsTrust) => {
-                "Claude Code が、フォルダーを信頼するか確かめています。もう一度起動して、答えてください。".to_owned()
-            }
+            Some(LaunchOutcome::NeedsTrust) => i18n::text("clone-left-needs-trust").into(),
             Some(LaunchOutcome::Failed(why)) => why,
             Some(LaunchOutcome::Started { session_id: None, .. }) | None => return,
         };
-        self.notice = Some(format!("「{}」の新しいセッション：{why}", basename(&launch.cwd)).into());
+        let said = i18n::text_with(
+            "app-not-launched-in",
+            [("worktree", basename(&launch.cwd).into()), ("why", why.into())],
+        );
+        self.notice = Some(said.into());
         cx.notify();
     }
 
     /// Opens the session a launch form started, under the launcher open meanwhile, which stays.
     fn open_under_launcher(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        // Not open as the session opens, the dialog's form is not left with the screen before it.
         let over = match &mut self.screen {
-            Screen::Connected(live) => live.launcher.take_if(|l| l.placement == LaunchPlacement::Modal),
-            _ => None,
+            Screen::Connected(live) => std::mem::take(&mut live.launch_open.dialog),
+            _ => false,
         };
         self.open_session(machine, session_id, cx);
         if let Screen::Connected(live) = &mut self.screen {
-            live.launcher = over;
+            live.launch_open.dialog = over;
         }
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gasho_gpui::state::RESULT_LOST;
+    use gasho_gpui::state::result_lost;
     use gasho_gpui::{worktree, ws};
     use gpui::{Context, TestAppContext, prelude::*};
     use serde_json::{Value, json};
@@ -192,8 +206,8 @@ mod tests {
             sent().expect("session.launch");
             lost(root, cx);
             assert!(live(root).heading_launch.is_none(), "the + no longer spins");
-            let launcher = live(root).launcher.as_ref().expect("the launcher opens");
-            assert_eq!(launcher.error.as_deref(), Some(RESULT_LOST));
+            let launcher = root.launcher(cx).expect("the launcher opens");
+            assert_eq!(launcher.error.as_deref(), Some(&*result_lost()));
             assert_eq!(root.value(FOLDER, cx), "/app");
         });
     }
@@ -213,14 +227,15 @@ mod tests {
                 }
                 lost(root, cx);
                 assert!(live(root).tab_launch.is_none(), "the + no longer spins");
-                let at_the_top = format!("「wt」の新しいセッション：{RESULT_LOST}");
+                let why = result_lost();
+                let at_the_top = format!("「wt」の新しいセッション：{why}");
                 let by_the_tabs = live(root).tab_launch_error.clone();
                 assert_eq!(
                     (by_the_tabs.as_deref(), root.notice.as_deref()),
                     if closed {
                         (None, Some(at_the_top.as_str()))
                     } else {
-                        (Some(RESULT_LOST), None)
+                        (Some(&*why), None)
                     }
                 );
             });
@@ -245,7 +260,7 @@ mod tests {
             assert!(live(root).removing.is_empty());
             assert_eq!(
                 root.notice.as_deref(),
-                Some(format!("「調査」：{RESULT_LOST}").as_str())
+                Some(format!("「調査」：{}", result_lost()).as_str())
             );
         });
     }
@@ -257,7 +272,7 @@ mod tests {
         root.update(&mut app, |root, cx| {
             live(root).machines.list = vec![machine()].into();
             for (at, path) in ["/app-old", "/app-wt"].into_iter().enumerate() {
-                root.sidebar.placing.push(Placing {
+                root.sidebar_view.as_mut(cx).placing.push(Placing {
                     request_id: format!("r{at}"),
                     key: worktree::key("m1", path),
                     heading: Some("h2".into()),
@@ -267,10 +282,17 @@ mod tests {
                 });
             }
             lost(root, cx);
-            assert!(root.sidebar.placing.is_empty(), "the rows are back under their heading");
+            assert!(
+                root.sidebar_view.read(cx).placing.is_empty(),
+                "the rows are back under their heading"
+            );
             assert_eq!(
-                root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string()),
-                Some(format!("「old」「wt」を移せませんでした（{RESULT_LOST}）。"))
+                root.sidebar_view
+                    .read(cx)
+                    .move_error
+                    .as_ref()
+                    .map(|(text, _)| text.to_string()),
+                Some(format!("「old」「wt」を移せませんでした（{}）。", result_lost()))
             );
         });
     }
@@ -295,26 +317,21 @@ mod tests {
             root.launch(cx);
             sent().expect("session.launch");
             root.close_launcher(cx);
-            assert!(root.launcher_mut().is_some_and(|l| l.busy()), "its own ✕ waits");
+            assert!(root.launcher(cx).is_some_and(|l| l.busy()), "its own ✕ waits");
 
             root.new_session(LaunchPlacement::Modal, cx);
-            assert!(root.modal_open(), "another form, over it");
+            assert!(root.modal_open(cx), "another form, over it");
             root.close_modal(cx);
             assert!(
-                (root.launcher_mut()).is_some_and(|l| l.busy() && l.placement == LaunchPlacement::Home),
+                (root.launcher(cx)).is_some_and(|l| l.busy() && l.placement == LaunchPlacement::Home),
                 "back, still waiting"
             );
             root.open_dialog(Dialog::Repos(Default::default()), cx);
-            assert!(root.modal_open());
+            assert!(root.modal_open(cx));
             root.close_modal(cx);
-            // As the window is drawn.
-            root.restore_home_launcher(cx);
 
             root.go(Route::Home, cx);
-            assert!(
-                root.launcher_mut().is_some_and(|l| l.busy()),
-                "the home again: it stays"
-            );
+            assert!(root.launcher(cx).is_some_and(|l| l.busy()), "the home again: it stays");
 
             root.go(Route::Devices, cx);
             assert_eq!(live(root).route, Route::Devices);
@@ -396,7 +413,7 @@ mod tests {
                     if connection_lost {
                         lost(root, cx);
                         let notice = root.notice.clone().expect("it says so");
-                        assert!(notice.ends_with(RESULT_LOST), "{notice}");
+                        assert!(notice.ends_with(&*result_lost()), "{notice}");
                     } else {
                         answer(root, &wire, result.clone(), cx);
                         assert_eq!(root.notice.as_deref(), Some(said.as_str()));
@@ -422,9 +439,9 @@ mod tests {
                     root.open_dialog(Dialog::Repos(Default::default()), cx);
                 }
                 answer(root, &wire, json!({"ok": false, "needsTrust": true}), cx);
-                let asked = root.launcher_mut().is_some_and(|l| l.flow.to_trust().is_some());
+                let asked = root.launcher(cx).is_some_and(|l| l.flow.to_trust().is_some());
                 assert_eq!((asked, root.notice.is_some()), (!dialog, dialog));
-                assert_eq!(matches!(live(root).dialog, Some(Dialog::Repos(_))), dialog);
+                assert_eq!(matches!(live(root).dialog(cx), Some(Dialog::Repos(_))), dialog);
             });
         }
     }
@@ -445,7 +462,7 @@ mod tests {
             answer(root, &wire, json!({"ok": true, "path": "/app/hello"}), cx);
             assert_eq!(root.value(CLONE_REPO, cx), "acme/other");
             root.close_modal(cx);
-            let made = root.launcher_mut().and_then(|l| l.made_notice.take());
+            let made = root.change_launcher(cx, |l| l.made_notice.take()).flatten();
             assert_eq!(
                 made.map(|(text, path, _)| (text.to_string(), path)),
                 Some(("acme/hello を clone しました".into(), "/app/hello".into()))
@@ -458,7 +475,7 @@ mod tests {
             root.set_value(LAUNCH_NAME, "書きかけ", cx);
             answer(root, &wire, json!({"ok": true, "sessionId": "s2"}), cx);
             assert_eq!(live(root).route, session("s2"));
-            assert!(root.modal_open(), "the dialog stays over the session");
+            assert!(root.modal_open(cx), "the dialog stays over the session");
             assert_eq!(root.value(LAUNCH_NAME, cx), "書きかけ");
         });
     }
@@ -474,9 +491,11 @@ mod tests {
             root.open_dialog(Dialog::Repos(Default::default()), cx);
             lost(root, cx);
             root.close_modal(cx);
-            root.restore_home_launcher(cx);
-            let launcher = root.launcher_mut().expect("the form is back");
-            assert_eq!((launcher.busy(), launcher.error.as_deref()), (false, Some(RESULT_LOST)));
+            let launcher = root.launcher(cx).expect("the form is back");
+            assert_eq!(
+                (launcher.busy(), launcher.error.as_deref()),
+                (false, Some(&*result_lost()))
+            );
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };

@@ -37,7 +37,7 @@ fn window(app: &mut TestAppContext, route: Route) -> (Entity<Root>, &mut VisualT
             serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true, "sessions": []}])).unwrap();
         live.machines.received = true;
         live.machines.list.keep(kept.clone());
-        root.sidebar.kept = kept;
+        root.sidebar_view.as_mut(cx).kept = kept;
         if !matches!(route, Route::Session { .. }) {
             root.go(route, cx);
         }
@@ -63,7 +63,7 @@ fn at_home(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
 }
 
 fn kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
-    root.read_with(cx, |root, _| root.sidebar.kept.worktrees.len())
+    root.read_with(cx, |root, cx| root.sidebar_view.read(cx).kept.worktrees.len())
 }
 
 #[gpui::test]

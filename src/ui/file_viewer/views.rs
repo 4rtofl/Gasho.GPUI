@@ -5,9 +5,8 @@
 //! A text that is also drawn as what it says, as a CSV is as a table: 「表示」 shows that and 「テキスト」 the text, in
 //! the Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws it, in [`View`].
 
-use gpui::{AnyElement, App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
-use super::super::Root;
 use super::super::focus_ring::watch_pointer;
 use super::super::tab_stops::{Stop, Stops};
 use super::super::theme::{RADIUS_XL, SURFACE, border};
@@ -64,7 +63,7 @@ impl PanelView {
         text: Option<&SharedString>,
         stops: &Stops,
         scroll: &ScrollHandle,
-        cx: &mut Context<Root>,
+        cx: &mut App,
     ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {

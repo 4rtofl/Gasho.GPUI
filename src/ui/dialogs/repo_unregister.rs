@@ -6,12 +6,13 @@
 //! gasho-web's `UnregisterDialog` (`components/repo-menu.tsx`): what stays in the list (its worktrees with sessions)
 //! and what leaves it (those without), as they were when it opened. Its folders and files stay.
 
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::worktree::UnregisterPlan;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{Context, SharedString, div, prelude::*};
 
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, Fact, LOST, Root, danger, error_text, facts, pressable_button, secondary};
+use super::{Asked, Confirmed, Dialog, Fact, Root, facts, says};
 
 pub struct RepoUnregister {
     pub machine: String,
@@ -21,37 +22,26 @@ pub struct RepoUnregister {
     /// The title of its category.
     pub title: String,
     pub plan: UnregisterPlan,
-    /// The `requestId` of the `repo.unregister` not answered yet.
-    pub busy: Option<String>,
-    pub error: Option<SharedString>,
+    /// The `repo.unregister` not answered yet.
+    pub busy: Option<Asked>,
 }
 
 impl RepoUnregister {
-    pub(super) fn connection_lost(&mut self) {
-        if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
-        }
-    }
-
     /// The answer to `request_id`, if it is its: whether the dialog closes.
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
-        self.busy.take_if(|r| r == request_id)?;
-        if !result.ok {
-            self.error = Some(
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("登録を外せませんでした。")
-                    .to_owned()
-                    .into(),
-            );
+        let asked = Asked::take(&mut self.busy, request_id)?;
+        if result.ok {
+            asked.answer.done();
+        } else {
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("dialogs-repo-unregister-failed").into());
+            asked.answer.failed(SharedString::from(error));
         }
         Some(result.ok)
     }
 }
 
-pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let busy = d.busy.is_some();
+/// What the dialog says under its title.
+pub(super) fn body(d: &RepoUnregister) -> impl IntoElement + use<> {
     let UnregisterPlan {
         staying,
         sessions,
@@ -60,73 +50,43 @@ pub(super) fn render(d: &RepoUnregister, focus: &DialogFocus, cx: &Context<Root>
     div()
         .flex()
         .flex_col()
+        .text_color(FOREGROUND())
         .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("リポジトリの登録を外しますか？"),
-        )
-        .child(
-            div()
-                .mt_2()
-                .flex()
-                .debug_selector(|| "confirm-says".into())
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .child(format!(
-                    "{} を、{} に登録したリポジトリから外します。フォルダーとファイルは消しません。",
-                    d.title, d.machine_name
+            says()
+                .child(i18n::text_with(
+                    "dialogs-repo-unregister-does",
+                    [
+                        ("name", d.title.as_str().into()),
+                        ("server", d.machine_name.as_str().into()),
+                    ],
                 ))
                 .when(staying > 0, |b| {
-                    b.child(format!(
-                        "セッションのある worktree {staying} 件（セッション {sessions} 件）は、登録を外したあとも一覧に残ります。"
+                    let sessions = i18n::text_with("dialogs-sessions", [("count", i18n::plain(sessions))]);
+                    b.child(i18n::text_with(
+                        "dialogs-repo-unregister-staying",
+                        [("count", i18n::plain(staying)), ("sessions", sessions.into())],
                     ))
                 })
                 .when(leaving > 0, |b| {
-                    b.child(format!("セッションの無い worktree {leaving} 件は、一覧から消えます。"))
+                    b.child(i18n::text_with(
+                        "dialogs-repo-unregister-leaving",
+                        [("count", i18n::plain(leaving))],
+                    ))
                 }),
         )
         .child(facts(&[
-            Fact::path("フォルダー", d.path.clone()),
-            Fact::text("working server", d.machine_name.clone()),
+            Fact::path("common-folder", d.path.clone()),
+            Fact::text("dialogs-working-server", d.machine_name.clone()),
         ]))
-        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("repo-unregister-cancel", "キャンセル", !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    danger(
-                        "repo-unregister-run",
-                        if busy { "外しています…" } else { "登録を外す" },
-                        !busy,
-                    ),
-                    focus.get(&Control::Confirm),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.unregister_from_heading(cx),
-                )),
-        )
 }
 
 impl Root {
-    pub(in crate::ui) fn unregister_from_heading(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|l| l.dialog.as_ref()) else {
-            return;
+    pub(in crate::ui) fn unregister_from_heading(&mut self, cx: &mut Context<Self>) -> Confirmed {
+        let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
+            return Confirmed::NotStarted;
         };
         if d.busy.is_some() {
-            return;
+            return Confirmed::NotStarted;
         }
         let (machine, path) = (d.machine.clone(), d.path.clone());
         let sent = self.send_command(|request_id| ClientToHub::RepoUnregister {
@@ -134,15 +94,7 @@ impl Root {
             machine,
             path,
         });
-        if let Some(Dialog::RepoUnregister(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
-            match sent {
-                Ok(request_id) => {
-                    d.busy = Some(request_id);
-                    d.error = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
         cx.notify();
+        self.awaits(sent, cx)
     }
 }

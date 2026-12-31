@@ -7,17 +7,19 @@
 //! is over it, or the drawer is open (gasho-web's `holdList`).
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
+use gasho_gpui::sidebar_ui_state::{Dragged, HeldList};
 use gasho_gpui::state::ClientToHub;
 use gasho_gpui::worktree::grouping::{self, Group, Grouping};
 use gasho_gpui::worktree::{self, Row};
 use gpui::{App, Context, KeyDownEvent, Pixels, Point, Window};
 
+use super::super::key_bindings::KeyBindings;
 use super::super::sortable::{Dropped, moved, previewed};
-use super::super::{Placing, Refused, Root, Screen, sort_key, trial};
-use super::List;
+use super::super::{Placing, Refused, Root, Screen, trial};
+use super::{List, SidebarView};
 
 /// A list of the sidebar whose items are dragged into another order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,15 +56,6 @@ fn heading_of(id: &str) -> Option<&str> {
 
 /// Saved orders of the rows of at most this many categories of a grouping: those of categories gone go first.
 const MAX_SAVED_CATEGORIES: usize = 100;
-
-/// The list as it showed when it was held: it stays so until it is let go.
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::ui) struct Held {
-    /// The keys of all the worktrees, ungrouped, in the order they showed.
-    pub(in crate::ui) order: Vec<String>,
-    /// The categories of the grouping shown, with their worktrees.
-    pub(in crate::ui) categories: Option<(Grouping, Vec<grouping::Held>)>,
-}
 
 /// `rows` in blocks: each row at the top with those nested under it, which are dragged with it.
 fn blocks(rows: &[Row]) -> Vec<&[Row]> {
@@ -311,84 +304,105 @@ fn move_held(held: &mut [grouping::Held], key: &str, to: &str, index: usize) {
     }
 }
 
+impl SidebarView {
+    /// The orders the list was dragged into.
+    pub(in crate::ui) fn dragged(&self) -> Dragged<'_> {
+        Dragged {
+            worktrees: &self.order,
+            categories: &self.group_order,
+            rows: &self.row_order,
+        }
+    }
+}
+
 impl Root {
     /// The ids of the items of `list` as the sidebar shows them while nothing is dragged.
-    fn sort_ids(&self, list: &SortList) -> Vec<String> {
-        if let Some(ids) = trial::plugin_list_ids(self, list) {
+    fn sort_ids(&self, list: &SortList, cx: &App) -> Vec<String> {
+        if let Some(ids) = trial::plugin_list_ids(self, list, cx) {
             return ids;
         }
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
         };
-        let lists = self.lists(live);
-        self.shown_list(live, &lists).sort_ids(list)
+        let lists = self.lists(live, cx);
+        self.shown_list(live, &lists, cx).sort_ids(list)
     }
 
     /// The mouse pressed the item `id` of `list` at `at`: it is dragged once the pointer moves, and Alt+↑↓ moves it.
-    pub(in crate::ui) fn press_sorted(&mut self, list: SortList, id: &str, at: Point<Pixels>) {
-        let ids = self.sort_ids(&list);
+    pub(in crate::ui) fn press_sorted(&mut self, list: SortList, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let ids = self.sort_ids(&list, cx);
         let first = list.first();
-        self.sidebar.sort.press(list.clone(), id, ids, first, at);
-        self.sidebar.focused = Some((list, id.to_owned()));
+        self.update_sidebar(cx, |sidebar| {
+            sidebar.sort.press(list.clone(), id, ids, first, at);
+            sidebar.focused = Some((list, id.to_owned()));
+        });
     }
 
     /// The pointer moved to `at`, the button held.
     pub(in crate::ui) fn drag_sorted(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let dragging = self.sidebar.sort.dragging();
-        if self.sidebar.sort.pointer(at) {
-            if !dragging {
-                // No row is under the mouse while one is dragged, nor a tooltip, as gasho-web's.
-                self.sidebar.tip.go();
+        self.sidebar_view.update(cx, |sidebar, cx| {
+            let dragging = sidebar.sort.dragging();
+            if sidebar.sort.pointer(at) {
+                if !dragging {
+                    // No row is under the mouse while one is dragged, nor a tooltip, as gasho-web's.
+                    sidebar.tip.go();
+                }
+                cx.notify();
             }
-            cx.notify();
-        }
+        });
     }
 
     /// The button was let go: the order dragged into is kept.
     pub(in crate::ui) fn release_sorted(&mut self, cx: &mut Context<Self>) {
-        if let Some(dropped) = self.sidebar.sort.release() {
+        if let Some(dropped) = self.update_sidebar(cx, |sidebar| sidebar.sort.release()) {
             self.drop_sorted(dropped, cx);
-            cx.notify();
+            self.sidebar_shows(cx);
         }
-        self.sidebar.sort.clicked();
+        self.update_sidebar(cx, |sidebar| sidebar.sort.clicked());
     }
 
     /// Esc while an item is dragged: the order goes back. Whether one was, as Esc then does nothing else.
     pub(in crate::ui) fn cancel_sorted(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.sidebar.sort.cancel();
+        let cancelled = self.update_sidebar(cx, |sidebar| sidebar.sort.cancel());
         if cancelled {
-            cx.notify();
+            self.sidebar_shows(cx);
         }
         cancelled
     }
 
     /// Before the list is drawn: it is held while the pointer is over it or the drawer is open, and the item dragged
     /// follows the pointer again.
-    pub(in crate::ui) fn sorting_frame(&mut self, window: &mut Window, cx: &App) {
-        self.hold_list(self.sidebar.over_list || (self.sidebar.narrow && self.sidebar.drawer));
-        if self.sidebar.sort.frame(cx.background_executor().now()) {
+    pub(in crate::ui) fn sorting_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let over = self.sidebar_view.read(cx).over_list || (self.sidebar.narrow && self.sidebar.drawer);
+        self.hold_list(over, cx);
+        let now = cx.background_executor().now();
+        let moving = self.update_sidebar(cx, |sidebar| {
+            let moving = sidebar.sort.frame(now);
+            sidebar.sort.drawing();
+            moving
+        });
+        if moving {
             window.request_animation_frame();
         }
-        self.sidebar.sort.drawing();
     }
 
     /// The list is not drawn (the settings' categories take its place, or the drawer closed): the pointer is over it
     /// no longer, and it is let go.
-    pub(in crate::ui) fn list_gone(&mut self) {
-        self.sidebar.over_list = false;
-        self.hold_list(false);
+    pub(in crate::ui) fn list_gone(&mut self, cx: &mut Context<Self>) {
+        self.update_sidebar(cx, |sidebar| sidebar.over_list = false);
+        self.hold_list(false, cx);
     }
 
     /// Alt+↑↓: the row or heading pressed last goes one place up (-1) or down (1), as gasho-web's `moveTo`. Whether
     /// there is one.
     pub(in crate::ui) fn step_sorted(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
-        let Some((list, id)) = self.sidebar.focused.clone() else {
+        let Some((list, id)) = self.sidebar_view.read(cx).focused.clone() else {
             return false;
         };
-        if self.sidebar.sort.dragging() {
+        if self.sidebar_view.read(cx).sort.dragging() {
             return true;
         }
-        let ids = self.sort_ids(&list);
+        let ids = self.sort_ids(&list, cx);
         let Some(from) = ids.iter().position(|i| *i == id) else {
             return false;
         };
@@ -401,17 +415,18 @@ impl Root {
 
     /// Alt+↑↓ with the focus on the item `id` of `list`: it goes one place up or down, whichever was pressed last.
     pub(super) fn sort_focused(&mut self, event: &KeyDownEvent, list: &SortList, id: &str, cx: &mut Context<Self>) {
-        let Some(step) = sort_key(&event.keystroke) else {
+        let Some(step) = KeyBindings::of(cx).sort_step(&event.keystroke) else {
             return;
         };
-        let pressed = self.sidebar.focused.replace((list.clone(), id.to_owned()));
+        let focused = Some((list.clone(), id.to_owned()));
+        let pressed = self.update_sidebar(cx, |sidebar| std::mem::replace(&mut sidebar.focused, focused));
         self.step_sorted(step, cx);
-        self.sidebar.focused = pressed;
+        self.update_sidebar(cx, |sidebar| sidebar.focused = pressed);
         cx.stop_propagation();
     }
 
     fn drop_sorted(&mut self, dropped: Dropped<SortList>, cx: &mut Context<Self>) {
-        if let Some(next) = dropped.next(&self.sort_ids(&dropped.list)) {
+        if let Some(next) = dropped.next(&self.sort_ids(&dropped.list, cx)) {
             self.reorder(dropped.list, next, cx);
         }
     }
@@ -424,21 +439,23 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let grouping = self.shown_grouping(live);
-        let current: Vec<String> = self.sort_ids(&SortList::Groups);
+        let grouping = self.shown_grouping(live, cx);
+        let current: Vec<String> = self.sort_ids(&SortList::Groups, cx);
         match list {
             SortList::Worktrees => {
-                let all: Vec<String> = self.arranged(live).into_iter().map(|e| e.key).collect();
+                let all: Vec<String> = self.arranged(live, cx).into_iter().map(|e| e.key).collect();
                 let order = worktree::reorder_shown(&all, &next);
-                self.sidebar.order = worktree::remember_order(order, &self.sidebar.order);
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                sidebar.order = worktree::remember_order(order, &sidebar.order);
             }
             SortList::Groups => {
-                let saved = self.sidebar.group_order.entry(grouping).or_default();
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                let saved = sidebar.group_order.entry(grouping).or_default();
                 *saved = worktree::remember_order(next, saved);
             }
             SortList::Rows(group) => {
                 with_rows(
-                    self.sidebar.row_order.entry(grouping).or_default(),
+                    self.sidebar_view.as_mut(cx).row_order.entry(grouping).or_default(),
                     &group,
                     next,
                     &current,
@@ -446,8 +463,8 @@ impl Root {
             }
             SortList::Moving => {
                 let before: Vec<(String, Vec<String>)> = {
-                    let lists = self.lists(live);
-                    let shown = self.shown_list(live, &lists);
+                    let lists = self.lists(live, cx);
+                    let shown = self.shown_list(live, &lists, cx);
                     shown
                         .groups
                         .iter()
@@ -464,7 +481,7 @@ impl Root {
                     Some(GroupDrop::Move { key, from, to, keys }) => self.place_rows(&key, &from, &to, &keys, cx),
                     Some(GroupDrop::Reorder { group, keys }) => {
                         with_rows(
-                            self.sidebar.row_order.entry(grouping).or_default(),
+                            self.sidebar_view.as_mut(cx).row_order.entry(grouping).or_default(),
                             &group,
                             keys,
                             &current,
@@ -474,8 +491,7 @@ impl Root {
                 }
             }
         }
-        self.keep_sidebar();
-        cx.notify();
+        self.keep_sidebar(cx);
     }
 
     /// The row `key` dropped from the category `from` in `to` of 「手で決めた状態」, whose rows are then `keys`: it goes
@@ -487,15 +503,15 @@ impl Root {
         };
         // The categories with their rows, as they show before the drop.
         let before: Vec<(String, Vec<String>)> = {
-            let lists = self.lists(live);
-            let list = self.shown_list(live, &lists);
+            let lists = self.lists(live, cx);
+            let list = self.shown_list(live, &lists, cx);
             let keys = |g: &Group| g.rows.iter().map(|r| list.entries[r.index].key.clone()).collect();
             list.groups.iter().map(|g| (g.id.clone(), keys(g))).collect()
         };
         let selected: Vec<String> = before
             .iter()
             .flat_map(|(_, rows)| rows)
-            .filter(|k| self.sidebar.selection.contains(*k))
+            .filter(|k| self.sidebar_view.read(cx).selection.contains(*k))
             .cloned()
             .collect();
         let (keys, moves) = moves_of_drop(key, from, keys, &selected, |k| {
@@ -503,22 +519,25 @@ impl Root {
             home.map(|(category, _)| category.clone())
         });
         let entries = live.machines.list.worktrees().to_vec();
-        let current = self.sort_ids(&SortList::Groups);
+        let current = self.sort_ids(&SortList::Groups, cx);
+        let mut sidebar = self.sidebar_view.as_mut(cx);
         with_rows(
-            self.sidebar.row_order.entry(Grouping::Manual).or_default(),
+            sidebar.row_order.entry(Grouping::Manual).or_default(),
             to,
             keys.clone(),
             &current,
         );
-        self.sidebar.move_error = None;
-        if self.sidebar.placing.is_empty() {
+        sidebar.move_error = None;
+        if sidebar.placing.is_empty() {
             // Of a drop whose other answers were left with the sign-out.
-            self.sidebar.refused.clear();
+            sidebar.refused.clear();
         }
-        self.sidebar.drops += 1;
+        sidebar.drops += 1;
+        let this_drop = sidebar.drops;
+        drop(sidebar);
         let heading = (to != grouping::OTHER).then(|| to.to_owned());
         for (at, (moved, from)) in moves.into_iter().enumerate() {
-            let drop = (self.sidebar.drops, at);
+            let of_drop = (this_drop, at);
             let Some(entry) = entries.iter().find(|e| e.key == moved) else {
                 continue;
             };
@@ -533,26 +552,27 @@ impl Root {
                 heading: heading.clone(),
             });
             if let Err(e) = sent {
-                self.sidebar.refused.push(Refused {
+                self.sidebar_view.as_mut(cx).refused.push(Refused {
                     key: moved,
                     reason: e.to_string(),
-                    drop,
+                    drop: of_drop,
                 });
                 continue;
             }
-            if let Some((_, held)) = self.sidebar.held.as_mut().and_then(|h| h.categories.as_mut()) {
+            let mut sidebar = self.sidebar_view.as_mut(cx);
+            if let Some((_, held)) = sidebar.held.as_mut().and_then(|h| h.categories.as_mut()) {
                 let index = keys.iter().position(|k| *k == moved).unwrap_or(0);
                 move_held(held, &moved, to, index);
             }
-            self.sidebar.placing.retain(|p| p.key != moved);
+            sidebar.placing.retain(|p| p.key != moved);
             let before = before.iter().find(|(category, _)| *category == from);
-            self.sidebar.placing.push(Placing {
+            sidebar.placing.push(Placing {
                 request_id,
                 key: moved,
                 heading: heading.clone(),
                 before: before.map(|(_, rows)| rows.clone()).unwrap_or_default(),
                 from,
-                drop,
+                drop: of_drop,
             });
         }
         self.tell_refused(cx);
@@ -560,8 +580,9 @@ impl Root {
 
     /// gasho-hub refused to put the row of `placing` under its heading: while the list is held, it goes back where it was
     /// in the category it came from.
-    pub(in crate::ui) fn unplace_held(&mut self, placing: &Placing) {
-        let held = self.sidebar.held.as_mut().and_then(|h| h.categories.as_mut());
+    pub(in crate::ui) fn unplace_held(&mut self, placing: &Placing, cx: &mut Context<Self>) {
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        let held = sidebar.held.as_mut().and_then(|h| h.categories.as_mut());
         for category in held.into_iter().flat_map(|(_, held)| held) {
             if category.id == placing.from {
                 category.keys = worktree::put_back(&category.keys, &placing.key, &placing.before);
@@ -573,11 +594,14 @@ impl Root {
 
     /// Tells of the rows refused of each drop whose rows are all answered, together (gasho-web's `moveRow`).
     pub(in crate::ui) fn tell_refused(&mut self, cx: &mut Context<Self>) {
-        let placing = &self.sidebar.placing;
-        let (waiting, mut told): (Vec<Refused>, Vec<Refused>) = std::mem::take(&mut self.sidebar.refused)
-            .into_iter()
-            .partition(|r| placing.iter().any(|p| p.drop.0 == r.drop.0));
-        self.sidebar.refused = waiting;
+        let mut told = self.update_sidebar(cx, |sidebar| {
+            let placing = &sidebar.placing;
+            let (waiting, told): (Vec<Refused>, Vec<Refused>) = std::mem::take(&mut sidebar.refused)
+                .into_iter()
+                .partition(|r| placing.iter().any(|p| p.drop.0 == r.drop.0));
+            sidebar.refused = waiting;
+            told
+        });
         if !told.is_empty() {
             told.sort_by_key(|r| r.drop);
             self.show_move_error(&told, cx);
@@ -595,53 +619,20 @@ impl Root {
     /// The pointer came over the list or left it, or the drawer opened or closed: the order it shows stays meanwhile,
     /// and is the latest once it is let go. The time a worktree was used last changes as Claude works, and its row
     /// would move away from under the pointer; in a grouping, its category changes too.
-    pub(super) fn hold_list(&mut self, on: bool) {
-        trial::hold_plugin_list(self, on);
-        if on == self.sidebar.held.is_some() {
+    pub(super) fn hold_list(&mut self, on: bool, cx: &mut Context<Self>) {
+        trial::hold_plugin_list(self, on, cx);
+        if on == self.sidebar_view.read(cx).held.is_some() {
             return;
         }
-        self.sidebar.held = if on { self.held_now() } else { None };
+        let held = if on { self.held_now(cx) } else { None };
+        self.update_sidebar(cx, |sidebar| sidebar.held = held);
     }
 
-    fn held_now(&self) -> Option<Held> {
+    fn held_now(&self, cx: &App) -> Option<HeldList> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let order = self.arranged(live).into_iter().map(|e| e.key).collect();
-        let grouping = self.shown_grouping(live);
-        let categories = (grouping != Grouping::Flat).then(|| {
-            // Every row, those of folded categories and parents too, for when they unfold.
-            let entries = self.sidebar_entries(live, &self.narrowed(live));
-            let groups = grouping::groups(
-                grouping,
-                &entries,
-                live.machines.list.len() > 1,
-                &[],
-                &HashSet::new(),
-                None,
-                self.order_of(live, grouping, None),
-            );
-            let held = groups
-                .into_iter()
-                .map(|g| grouping::Held {
-                    id: g.id,
-                    keys: g.rows.iter().map(|r| entries[r.index].key.clone()).collect(),
-                })
-                .collect();
-            (grouping, held)
-        });
-        Some(Held { order, categories })
-    }
-
-    /// Whether the order shown is one dragged into: 「最後に使った順に戻す」 then shows.
-    pub(in crate::ui) fn has_order(&self, grouping: Grouping) -> bool {
-        match grouping {
-            Grouping::Flat => !self.sidebar.order.is_empty(),
-            grouping => {
-                self.sidebar.group_order.get(&grouping).is_some_and(|o| !o.is_empty())
-                    || self.sidebar.row_order.get(&grouping).is_some_and(|o| !o.is_empty())
-            }
-        }
+        Some(self.sidebar_input(live, cx).hold())
     }
 
     /// 「最後に使った順に戻す」: the orders dragged into of the grouping shown go; the folded categories stay. Held, the
@@ -650,18 +641,22 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        match self.shown_grouping(live) {
-            Grouping::Flat => self.sidebar.order.clear(),
+        let grouping = self.shown_grouping(live, cx);
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        match grouping {
+            Grouping::Flat => sidebar.order.clear(),
             grouping => {
-                self.sidebar.group_order.remove(&grouping);
-                self.sidebar.row_order.remove(&grouping);
+                sidebar.group_order.remove(&grouping);
+                sidebar.row_order.remove(&grouping);
             }
         }
-        if self.sidebar.held.take().is_some() {
-            self.sidebar.held = self.held_now();
+        let was_held = sidebar.held.take().is_some();
+        drop(sidebar);
+        if was_held {
+            let held = self.held_now(cx);
+            self.update_sidebar(cx, |sidebar| sidebar.held = held);
         }
-        self.keep_sidebar();
-        cx.notify();
+        self.keep_sidebar(cx);
     }
 }
 

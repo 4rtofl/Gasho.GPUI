@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Dropped, Part, SessionRef, WorktreeRef};
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name, display_name};
 use gasho_gpui::worktree::WorktreeEntry;
@@ -27,13 +28,14 @@ use super::{Act, ButtonStyle, Drawing, NodeId, hugged, icon_color, marked_button
 pub(super) fn found<'a>(live: &'a Live, of: &SessionRef) -> Result<(&'a MachineInfo, &'a SessionInfo), String> {
     let SessionRef { machine, session_id } = of;
     if !live.machines.list.iter().any(|m| m.id == *machine) {
-        return Err(format!("working server {machine} のことが分かりません。"));
+        return Err(i18n::text_with(
+            "plugins-view-unknown-server",
+            [("server", machine.as_str().into())],
+        ));
     }
-    live.machines.session(machine, session_id).ok_or_else(|| {
-        format!(
-            "このセッション（{session_id}）は見つかりません。終了したか、working server の gasho-daemon が接続していません。"
-        )
-    })
+    live.machines
+        .session(machine, session_id)
+        .ok_or_else(|| i18n::text_with("plugins-view-no-session", [("id", session_id.as_str().into())]))
 }
 
 /// A row of `title` over `under`, `scale` times their standard size ([`Drawing::scale`]), with `mark` on its left and
@@ -125,7 +127,7 @@ pub(in crate::ui) fn worktree_row(
     let under = if under.is_empty() {
         entry.path.clone()
     } else {
-        under.join(" · ")
+        i18n::in_a_row(under)
     };
     row(id, mark, entry.title().to_owned(), under, scale, None)
 }
@@ -184,7 +186,10 @@ impl Drawing {
         let entries = live.machines.list.worktrees();
         let entry = (entries.iter()).find(|entry| entry.machine_id == of.machine && entry.path == of.path);
         let Some(entry) = entry else {
-            return self.not_shown(format!("このワークツリー（{}）は見つかりません。", of.path));
+            return self.not_shown(i18n::text_with(
+                "plugins-view-no-worktree",
+                [("path", of.path.as_str().into())],
+            ));
         };
         let unread = Unread::of(&live.machines);
         let row = worktree_row(self.id("worktree", id), entry, &unread, self.scale, &self.kept.moving);

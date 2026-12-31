@@ -12,7 +12,7 @@
 //     its program (executable), its icon, the licenses and a signature (app.ts, appProblems); a .zip has each entry's
 //     CRC-32 checked too
 //   - every archive is of the one app the release is of: Gasho, or Gasho Canary with GASHO_NATIVE_FEATURES=canary
-//     (docs/canary.md). macOS's and Linux's gasho-gpui is told by the icon it carries (src/app_icon.rs), Windows's by its
+//     (docs/canary.md). macOS's and Linux's gasho-gpui is told by the icon it carries (crates/core/src/app_icon.rs), Windows's by its
 //     ProductName, and macOS's app by its name and bundle id too
 //   - gasho-gpui.exe, read as Windows reads it (its PE headers and resources), opens no console window, and has the
 //     version and the icon build.rs links: ProductName Gasho or Gasho Canary and the version in Cargo.toml, and
@@ -153,7 +153,7 @@ export function appSignatureProblems(mac: MacApp, zip: string, required: string,
   }
 }
 
-/** The icon the program of `platform` carries as `app` (src/app_icon.rs), from the root of the source. */
+/** The icon the program of `platform` carries as `app` (crates/core/src/app_icon.rs), from the root of the source. */
 function iconOf(app: MacApp, platform: string): string {
   return path.posix.join(app.icons, platform.startsWith("darwin-") ? "icon-mac-256.png" : "icon-256.png");
 }
