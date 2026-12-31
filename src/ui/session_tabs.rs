@@ -18,8 +18,9 @@
 //! "+", apart behind a line (none when there are none), whose run is picked in a row under the tabs
 //! ([`reaction_tab`], 4rtofl/Gasho.Epic#2135).
 //!
-//! In Gasho Canary, a subtask open over the whole window has its tab right after its orchestrator's, whichever list that
-//! is in, as short as the pinned tabs: it is in none of the lists ([`subtask_tab`]).
+//! In Gasho Canary, the subtasks at work, and the one open over the whole window, have tabs right after their
+//! orchestrator's, whichever list that is in, as short as the pinned tabs: they are in none of the lists
+//! ([`subtask_tab`]).
 
 use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
@@ -70,7 +71,7 @@ use super::parts::TabsLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
-use super::tab_stops::{KeyedExt, Stop, Stops, act};
+use super::tab_stops::{KeyedExt, Stop, Stops, act, reveal_across};
 use super::theme::*;
 use super::tooltip;
 use super::touch;
@@ -128,14 +129,16 @@ impl TabSort {
         self.stops.stop_in(id, &self.scroll, cx)
     }
 
-    /// Scrolls the tab at `at` among what is in the row into view, once as `open` comes to be the one open.
-    pub(super) fn opened(&self, open: (String, String), at: usize) {
+    /// Scrolls the tab at `at` among what is in the row into view, once as `open` comes to be the one open: whether it
+    /// did now.
+    pub(super) fn opened(&self, open: (String, String), at: usize) -> bool {
         if self.scrolled_to.borrow().as_ref() == Some(&open) {
-            return;
+            return false;
         }
         self.scroll.set_offset(Point::default());
         self.scroll.scroll_to_item(at);
         *self.scrolled_to.borrow_mut() = Some(open);
+        true
     }
 
     /// The order kept for the worktree `key`.
@@ -793,24 +796,26 @@ pub fn render_tabs(
                 tabs.into_iter().map(move |s| (list.clone(), s))
             })
             .collect();
-        // The open session and the one its tab goes right after, in the same item of the row.
-        let beside = (live.open_session()).and_then(|(machine, s)| Some((s, tab_before(machine, s)?)));
+        let subtasks = super::trial::SubtaskTabs::of(live, machine);
         let mut hasher = DefaultHasher::new();
         for (_, s) in &tabs {
             s.session_id.hash(&mut hasher);
+            subtasks.hash_after(&s.session_id, &mut hasher);
         }
-        beside.map(|(s, _)| &s.session_id).hash(&mut hasher);
         let generation = hasher.finish();
-        let item = beside.map_or(open_id, |(_, before)| before.session_id.as_str());
+        // The tab of the session open, or the one its own goes right after, in the same item of the row.
+        let item = (live.open_session())
+            .and_then(|(machine, s)| tab_before(machine, s))
+            .map_or(open_id, |before| before.session_id.as_str());
         // After the past conversations' button, and the Reaction tab after the others, "+" and its line too.
         let at = match tabs.iter().position(|(_, s)| s.session_id == item) {
             Some(i) => Some(i + 1),
             None => run.filter(|run| run.session_id == item).map(|_| tabs.len() + 3),
         };
-        if let Some(at) = at {
-            sort.opened((machine.id.clone(), open_id.to_owned()), at);
-        }
-        let draw = |s: &SessionInfo, short: bool| {
+        let just_opened = at.is_some_and(|at| sort.opened((machine.id.clone(), open_id.to_owned()), at));
+        // A subtask's: where the item it is in is wider than the row, it is not in view as that one is.
+        let reveals = just_opened && item != open_id;
+        let draw = |s: &SessionInfo, short: bool, press: Press| {
             render_tab(
                 machine,
                 s,
@@ -820,28 +825,31 @@ pub fn render_tabs(
                 &unread,
                 sort,
                 layers.tabs,
+                press,
                 cx,
             )
             .children(super::trial::tab_bubble(live, open_id, &machine.id, &s.session_id, cx))
+            .children((reveals && s.session_id == open_id).then(|| revealing(&sort.scroll)))
         };
-        // The subtask open whose tab goes right after that of the session `id`.
-        let subtask_of = |id: &str| {
-            let subtask = beside.filter(|(_, before)| before.session_id == id);
-            subtask.map(|(subtask, _)| draw(subtask, true))
+        // `tab`, that of the session `id`, with those of its subtasks after it.
+        let with_subtasks = |id: &str, tab, is_lifted: bool| {
+            subtasks.after(id, tab, is_lifted, sort, |s, press| draw(s, true, press), cx)
         };
         let sessions = tabs
             .into_iter()
             .map(|(list, s)| {
                 let id = s.session_id.clone();
                 let pressed = id.clone();
+                let opens = (machine.id.clone(), id.clone());
+                let press: Press = Rc::new(move |this, cx| this.open_session(&opens.0, &opens.1, cx));
                 // With the mouse, as gasho-web's.
-                let tab = draw(s, list.kind.short()).on_mouse_down(
+                let tab = draw(s, list.kind.short(), press).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.press_tab(&pressed, event.position, cx)
                     }),
                 );
-                let tab = super::trial::with_subtask_tab(tab, subtask_of(&id), sort.sort.lifted(&list, &id));
+                let tab = with_subtasks(&id, tab, sort.sort.lifted(&list, &id));
                 sort.sort.item(list, id, generation, tab).into_any_element()
             })
             .collect();
@@ -851,7 +859,7 @@ pub fn render_tabs(
                 (runs.iter()).filter_map(|s| super::trial::tab_bubble(live, open_id, &machine.id, &s.session_id, cx));
             let tab =
                 reaction_tab::render(machine, &runs, run, active, &unread, sort, layers.tabs, cx).children(bubbles);
-            super::trial::with_subtask_tab(tab, subtask_of(&run.session_id), false)
+            with_subtasks(&run.session_id, tab, false)
         });
         (Some(machine), Some(key), sessions, reaction)
     } else {
@@ -1246,7 +1254,25 @@ fn row_button(
         })
 }
 
-/// A session's tab: `short`, with its status and agent only, and without its "×" (gasho-web's `short`).
+/// What a tab does as it is pressed, while it is not the one open.
+pub(super) type Press = Rc<dyn Fn(&mut Root, &mut Context<Root>)>;
+
+/// In a tab which `scroll` scrolls: brings it into view once it is laid out.
+fn revealing(scroll: &ScrollHandle) -> impl IntoElement + use<> {
+    let scroll = scroll.clone();
+    canvas(
+        move |tab, window, _| {
+            reveal_across(tab, &scroll);
+            window.request_animation_frame();
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A session's tab, which does `press`: `short`, with its status and agent only, and without its "×" (gasho-web's
+/// `short`).
 #[allow(clippy::too_many_arguments)]
 fn render_tab(
     machine: &MachineInfo,
@@ -1257,14 +1283,14 @@ fn render_tab(
     unread: &Unread,
     sort: &TabSort,
     over: &Slots,
+    press: Press,
     cx: &Context<Root>,
 ) -> Hovered<Stateful<gpui::Div>> {
-    let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
-    let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
-    let (held_m, held_s) = (open_m.clone(), open_s.clone());
-    let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
-    let keyed = (machine.id.clone(), session.session_id.clone());
-    let (open_key, close_key) = (keyed.clone(), keyed);
+    let press_by_key = press.clone();
+    let (menu_m, menu_s) = (machine.id.clone(), session.session_id.clone());
+    let (held_m, held_s) = (menu_m.clone(), menu_s.clone());
+    let (close_m, close_s) = (menu_m.clone(), menu_s.clone());
+    let close_key = (menu_m.clone(), menu_s.clone());
     let stop = |part: &str| sort.stop(format!("{part}-{}", session.session_id), cx);
     let close_stop = stop("tab-close");
     // Removed at once, it spins until it is gone, as bright as it was. Another tab's removal does not wait for it.
@@ -1352,7 +1378,7 @@ fn render_tab(
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // Not the click that ends a drag.
                     if !active && !this.tabs(cx).sort.swallows_click() {
-                        this.open_session(&open_m, &open_s, cx);
+                        press(this, cx);
                     }
                 }))
                 .child(status_dot(
@@ -1410,7 +1436,7 @@ fn render_tab(
                     &stop("tab-open"),
                     act(cx, move |this, _, cx| {
                         if !active {
-                            this.open_session(&open_key.0, &open_key.1, cx);
+                            press_by_key(this, cx);
                         }
                     }),
                 )

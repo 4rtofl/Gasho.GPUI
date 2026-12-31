@@ -404,7 +404,7 @@ pub(in crate::ui) fn with_delegated(
 }
 
 /// How a subtask goes, in words, which the tests find by what `selector` makes of it.
-pub(super) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
+pub(in crate::ui) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
     let (part, said) = match doing {
         Doing::Asking => ("asking", None),
         Doing::Working => ("working", Some("conversation-subtask-working")),

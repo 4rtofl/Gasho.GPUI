@@ -50,6 +50,8 @@ use super::launcher;
 use super::overlay_host::OverlayFields;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
+#[cfg(feature = "canary")]
+use super::session_tabs::subtask_tab;
 use super::session_tabs::{pings, session_dot};
 use super::tab_stops;
 use super::theme::*;
@@ -923,6 +925,10 @@ pub enum Menu {
     Worktrees(Vec<String>),
     /// A session's tab.
     Session { machine: String, session_id: String },
+    /// The subtasks of `orchestrator` at work that have no tab beside its own (orchestration), by the button after those
+    /// that have one.
+    #[cfg(feature = "canary")]
+    Subtasks { machine: String, orchestrator: String },
     /// The 「＋」 of a category of the worktrees, which starts a session in the worktree of this key.
     Launch(String),
     /// The 「＋」 of the tabs, which starts a session in the open worktree, of this key.
@@ -954,6 +960,8 @@ pub struct OpenMenu {
     pub anchor: gpui::Anchor,
     /// The item the keys or the pointer highlight, among all of them (Radix's `data-highlighted`).
     pub highlight: Option<usize>,
+    /// What scrolls its items, in a menu that may have more than show at a time (`Menu::Subtasks`, Gasho Canary's).
+    pub scroll: gpui::ScrollHandle,
 }
 
 impl OpenMenu {
@@ -975,6 +983,8 @@ impl Menu {
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+            #[cfg(feature = "canary")]
+            Self::Subtasks { machine, orchestrator } => !subtask_tab::more(live, machine, orchestrator).is_empty(),
             Self::Launch(key) | Self::TabLaunch(key) => {
                 live.machines.list.worktrees().iter().any(|entry| entry.key == *key)
             }
@@ -2087,6 +2097,13 @@ pub enum MenuAction {
     /// orchestration).
     #[cfg(feature = "canary")]
     Orchestrate(String),
+    /// Opens the conversation of a subtask in the panel beside its orchestrator's.
+    #[cfg(feature = "canary")]
+    OpenSubtask {
+        machine: String,
+        orchestrator: String,
+        session_id: String,
+    },
     UnregisterRepo {
         machine: String,
         path: String,
@@ -2207,6 +2224,16 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             actions.push(ok.then(|| action(SessionAction::Remove)));
             actions
         }
+        #[cfg(feature = "canary")]
+        Menu::Subtasks { machine, orchestrator } => (subtask_tab::more(live, machine, orchestrator).into_iter())
+            .map(|(subtask, _)| {
+                Some(MenuAction::OpenSubtask {
+                    machine: machine.clone(),
+                    orchestrator: orchestrator.clone(),
+                    session_id: subtask.session_id.clone(),
+                })
+            })
+            .collect(),
         Menu::AccountAdd { machine } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
                 return vec![];
@@ -2662,6 +2689,11 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 ))
                 .when_some(unavailable, |b, text| b.child(note(text)))
         }
+        #[cfg(feature = "canary")]
+        Menu::Subtasks { machine, orchestrator } => {
+            let subtasks = subtask_tab::more(live, machine, orchestrator);
+            div().child(subtask_tab::more_list(&subtasks, open.highlight, &open.scroll, entry))
+        }
         Menu::AccountAdd { machine } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
                 return div().into_any_element();
@@ -2847,6 +2879,12 @@ impl Root {
             }
             #[cfg(feature = "canary")]
             MenuAction::Orchestrate(key) => self.open_orchestration(&key, cx),
+            #[cfg(feature = "canary")]
+            MenuAction::OpenSubtask {
+                machine,
+                orchestrator,
+                session_id,
+            } => self.open_beside_orchestrator(&machine, &orchestrator, &session_id, cx),
             MenuAction::UnregisterRepo { machine, path, title } => {
                 self.open_repo_unregister(&machine, &path, &title, cx)
             }
@@ -2889,6 +2927,9 @@ impl Root {
                 let next = menu_step(&usable, open.highlight, key);
                 if let Some(open) = &mut self.menu {
                     open.highlight = next;
+                    if let Some(next) = next {
+                        open.scroll.scroll_to_item(next);
+                    }
                 }
                 cx.notify();
                 true
@@ -3269,6 +3310,7 @@ impl Root {
             at,
             anchor,
             highlight: None,
+            scroll: gpui::ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -4272,6 +4314,7 @@ mod tests {
             at: gpui::point(gpui::px(x), gpui::px(y)),
             anchor: gpui::Anchor::TopLeft,
             highlight: None,
+            scroll: gpui::ScrollHandle::new(),
         };
         // Drawn again where it is, it does not come in again.
         assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());
