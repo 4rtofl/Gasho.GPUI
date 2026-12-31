@@ -1181,14 +1181,92 @@ impl Root {
         } else {
             stops[0].clone()
         };
+        let items = super::trial::item_tile_stops(self, cx);
+        let enter_notices = |this: &Self, back: bool, window: &mut Window, cx: &mut App| -> bool {
+            if !super::trial::has_plugin_notices(this) {
+                return false;
+            }
+            let prev = window.focused(cx);
+            window.focus(&this.focus, cx);
+            if tab_stops::round_until(back, window, cx, |window, cx| {
+                super::trial::plugin_notice_focused(this, window, cx)
+            }) {
+                focus_ring::moved_by_key(window, cx);
+                return true;
+            }
+            if let Some(prev) = prev {
+                window.focus(&prev, cx);
+            }
+            false
+        };
+        let has_banner = self.notice.is_some()
+            || matches!(
+                &self.screen,
+                Screen::Connected(live)
+                    if live.protocol.is_some()
+                        || live.list_unread
+                        || super::just_chat::stopped(live).is_some()
+            );
+        let enter_banner = |this: &Self, back: bool, window: &mut Window, cx: &mut App| -> bool {
+            if !has_banner {
+                return false;
+            }
+            let prev = window.focused(cx);
+            window.focus(&this.focus, cx);
+            if tab_stops::round_until(back, window, cx, |window, _| this.banner_focused(window)) {
+                focus_ring::moved_by_key(window, cx);
+                return true;
+            }
+            if let Some(prev) = prev {
+                window.focus(&prev, cx);
+            }
+            false
+        };
+
+        if super::trial::plugin_notice_focused(self, window, cx) {
+            tab_stops::step(m.shift, window, cx);
+            if !super::trial::plugin_notice_focused(self, window, cx) {
+                if m.shift {
+                    self.tab_to_home_stop(&edge, true, window, cx);
+                } else if let Some(item) = items.first() {
+                    window.focus(item, cx);
+                } else if !enter_banner(self, false, window, cx) && !stack.focus_first(window, cx) {
+                    self.tab_to_home_stop(&edge, false, window, cx);
+                }
+            }
+            focus_ring::moved_by_key(window, cx);
+            return true;
+        }
+        if self.banner_focused(window) {
+            tab_stops::step(m.shift, window, cx);
+            if !self.banner_focused(window) {
+                if m.shift {
+                    if let Some(item) = items.last() {
+                        window.focus(item, cx);
+                    } else if !enter_notices(self, true, window, cx) {
+                        self.tab_to_home_stop(&edge, true, window, cx);
+                    }
+                } else if !stack.focus_first(window, cx) {
+                    self.tab_to_home_stop(&edge, false, window, cx);
+                }
+            }
+            focus_ring::moved_by_key(window, cx);
+            return true;
+        }
+
         // The sidebar's items come before the home's own, where they are tiles the keys come to: Tab goes from the last
         // of them on to the home, and past the home's last tile, or back from its first control, round to them.
-        let items = super::trial::item_tile_stops(self, cx);
         let on_item = items.iter().position(|focus| focus.is_focused(window));
         if let Some(at) = on_item {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| items.get(i)) {
                 window.focus(focus, cx);
+                return true;
+            }
+            if m.shift && enter_notices(self, true, window, cx) {
+                return true;
+            }
+            if !m.shift && enter_banner(self, false, window, cx) {
                 return true;
             }
         }
@@ -1202,9 +1280,16 @@ impl Root {
             // the tiles.
             tab_stops::step(m.shift, window, cx);
             if !in_stack.contains_focused(window, cx) {
-                match round.filter(|_| m.shift) {
-                    Some(item) => window.focus(item, cx),
-                    None => self.tab_to_home_stop(&edge, m.shift, window, cx),
+                if m.shift {
+                    if !enter_banner(self, true, window, cx) {
+                        match round {
+                            Some(item) => window.focus(item, cx),
+                            None if enter_notices(self, true, window, cx) => {}
+                            None => self.tab_to_home_stop(&edge, m.shift, window, cx),
+                        }
+                    }
+                } else {
+                    self.tab_to_home_stop(&edge, m.shift, window, cx);
                 }
             }
             focus_ring::moved_by_key(window, cx);
@@ -1220,8 +1305,14 @@ impl Root {
             window.focus(&self.focus, cx);
             left_tiles = true;
         }
+        if left_tiles && !m.shift && enter_notices(self, false, window, cx) {
+            return true;
+        }
         if let Some(item) = round.filter(|_| !m.shift) {
             window.focus(item, cx);
+            return true;
+        }
+        if !m.shift && enter_banner(self, false, window, cx) {
             return true;
         }
 
@@ -1233,8 +1324,12 @@ impl Root {
             left_tiles && stack.focus_last(window, cx)
         };
         if !entered {
+            if m.shift && left_tiles && enter_banner(self, true, window, cx) {
+                return true;
+            }
             match round.filter(|_| left_tiles) {
                 Some(item) => window.focus(item, cx),
+                None if m.shift && left_tiles && enter_notices(self, true, window, cx) => {}
                 None => self.tab_to_home_stop(&edge, m.shift, window, cx),
             }
         }

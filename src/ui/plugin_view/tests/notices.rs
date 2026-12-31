@@ -491,3 +491,146 @@ fn a_dialog_that_asks_to_confirm_keeps_the_focus_as_notices_come_and_go() {
     redraw(&root, cx);
     assert_eq!(focused(cx), rest);
 }
+
+#[test]
+fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
+    for over in SCREENS {
+        for key in ["tab", "shift-tab"] {
+            let mut app = TestAppContext::single();
+            let (root, cx, _sent, instance) = on(over, &mut app);
+            say_of(&root, &instance, cx);
+            let _ = at_rest(&root, cx);
+            let mut hit_notice = false;
+            let mut left_notice = false;
+            let mut seen_controls = Vec::new();
+            for _ in 0..120 {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+                let on_notice = cx.update(|window, cx| root.read(cx).plugin_notice_focused(window, cx));
+                if on_notice {
+                    hit_notice = true;
+                    let handle = focused(cx).expect("a control of the notice has focus");
+                    if !seen_controls.contains(&handle) {
+                        seen_controls.push(handle);
+                    }
+                } else if hit_notice {
+                    left_notice = true;
+                    break;
+                }
+            }
+            assert!(hit_notice, "{over:?} ({key}): Tab must reach the plugin notice");
+            assert!(
+                seen_controls.len() >= 2,
+                "{over:?} ({key}): must visit both action button and close button (visited {})",
+                seen_controls.len()
+            );
+            assert!(
+                left_notice,
+                "{over:?} ({key}): Tab must leave the notice back to the screen"
+            );
+        }
+    }
+
+    // While a dialog or the command palette is open over the home or settings, Tab stays inside it and does not reach
+    // the plugin notice (verified directly against the notice's own focus handles and the active overlay's focus).
+    for over in [Over::Home, Over::Settings] {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(over, &mut app);
+        say_of(&root, &instance, cx);
+        focus(&root, "plugin-notice-1-action", cx);
+        let notice_action = focused(cx).expect("action handle");
+        focus(&root, "plugin-notice-1-close", cx);
+        let notice_close = focused(cx).expect("close handle");
+        let _ = at_rest(&root, cx);
+
+        root.update_in(cx, |root, window, cx| root.toggle_palette(window, cx));
+        redraw(&root, cx);
+        for _ in 0..15 {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            let now = focused(cx);
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_action),
+                "{over:?}: palette leaked to notice action"
+            );
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_close),
+                "{over:?}: palette leaked to notice close"
+            );
+            assert_eq!(
+                at(&root, cx),
+                format!("input {PALETTE}"),
+                "{over:?}: focus stays in palette"
+            );
+        }
+        root.update(cx, |root, cx| root.close_palette(cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.ask_remove("m1", "s1", cx));
+        redraw(&root, cx);
+        for _ in 0..15 {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            let now = focused(cx);
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_action),
+                "{over:?}: dialog leaked to notice action"
+            );
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_close),
+                "{over:?}: dialog leaked to notice close"
+            );
+            assert!(
+                cx.update(|window, cx| root.read(cx).confirming_focused(window, cx)),
+                "{over:?}: focus stays in confirm dialog"
+            );
+        }
+    }
+
+    // On Home with both a top warning banner and a plugin notice shown together, both forward and reverse Tab visit
+    // both regions on every full cycle.
+    for key in ["tab", "shift-tab"] {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(Over::Home, &mut app);
+        root.update(cx, |root, cx| {
+            root.notice = Some("ホームの上の案内".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        say_of(&root, &instance, cx);
+        let _ = at_rest(&root, cx);
+
+        let mut order: Vec<&'static str> = Vec::new();
+        let mut current: Option<&'static str> = None;
+        for _ in 0..240 {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            let region = cx.update(|window, cx| {
+                let root = root.read(cx);
+                if root.banner_focused(window) {
+                    Some("banner")
+                } else if root.plugin_notice_focused(window, cx) {
+                    Some("notice")
+                } else {
+                    None
+                }
+            });
+            if region != current {
+                if let Some(region) = region {
+                    order.push(region);
+                }
+                current = region;
+            }
+            if order.len() >= 4 {
+                break;
+            }
+        }
+        assert!(
+            order == ["banner", "notice", "banner", "notice"] || order == ["notice", "banner", "notice", "banner"],
+            "Home ({key}) with banner + plugin notice must alternate between both across 2 cycles (order={order:?})"
+        );
+    }
+}

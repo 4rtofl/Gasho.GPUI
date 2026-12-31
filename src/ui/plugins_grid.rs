@@ -203,7 +203,7 @@ impl Root {
             self.grid_send_removal(&waiting, cx);
         }
         let (undo, expire) = (cx.weak_entity(), cx.weak_entity());
-        let toast = cx.new(|_| {
+        let toast = cx.new(|cx| {
             UndoToast::new(
                 i18n::text_with("plugins-removed", [("name", name.into())]),
                 i18n::text_with("plugins-restored", [("name", name.into())]),
@@ -214,6 +214,7 @@ impl Root {
                 Rc::new(move |_, cx| {
                     expire.update(cx, |this, cx| this.grid_expire(cx)).ok();
                 }),
+                cx,
             )
         });
         self.change_plugins(cx, |page| {
