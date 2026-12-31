@@ -7,9 +7,9 @@
 use gpui::{Bounds, Pixels};
 
 /// The test platform's text system, which writes down each line it is asked to lay out, and in which size: what the
-/// window draws.
+/// window draws. It also counts the times it is given fonts.
 #[derive(Default)]
-pub struct Written(std::sync::Mutex<Vec<(String, Pixels)>>);
+pub struct Written(std::sync::Mutex<Vec<(String, Pixels)>>, std::sync::atomic::AtomicUsize);
 
 impl Written {
     /// Each line laid out so far, and its size.
@@ -45,6 +45,11 @@ impl Written {
         (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line.contains(part))
     }
 
+    /// How many times it was given fonts.
+    pub fn fonts_added(&self) -> usize {
+        self.1.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Forgets what was drawn so far.
     pub fn clear(&self) {
         self.0.lock().expect("not poisoned").clear();
@@ -53,6 +58,7 @@ impl Written {
 
 impl gpui::PlatformTextSystem for Written {
     fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         gpui::NoopTextSystem.add_fonts(fonts)
     }
 
