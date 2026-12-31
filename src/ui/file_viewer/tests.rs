@@ -6265,7 +6265,7 @@ pub(in crate::ui) mod window {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, || {
-            sh(r#"cat > /dev/null; printf '{"refused":{"id":"viewer-excel-locked"}}'"#)
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-excel-locked"}'"#)
         });
         assert!(drawn(
             cx,
