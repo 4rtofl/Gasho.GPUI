@@ -55,6 +55,7 @@ impl Detail {
             unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
+            read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
@@ -119,6 +120,7 @@ impl Detail {
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
+            row_heights: detail::rows_in_view::RowHeights::default(),
             card_picks: conversation_pick::TextPicks::default(),
         }
     }
@@ -372,6 +374,7 @@ impl Live {
     }
 
     pub(super) fn connection_lost(&mut self, cx: &mut App) {
+        self.machines.connection_lost();
         // The dialog open tells how it went.
         self.removing.clear();
         self.worktree_history.connection_lost();

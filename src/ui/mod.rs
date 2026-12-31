@@ -1185,6 +1185,8 @@ struct Detail {
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
+    /// Where it was scrolled to as its working server went, above its end ([`Self::images_go`]).
+    read_above: Cell<Option<Pixels>>,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
     scrolled: u64,
@@ -1299,6 +1301,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// How high the rows of its conversation are, for those out of view to be left out.
+    row_heights: detail::rows_in_view::RowHeights,
     /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
     card_picks: conversation_pick::TextPicks,
 }
@@ -2419,6 +2423,9 @@ impl Root {
         if let Some(panel) = carried {
             self.panel = panel;
         }
+        if ordinary {
+            self.remember_run(machine, session_id, cx);
+        }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
@@ -2779,7 +2786,8 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
+                let tabs = self.parts.tabs(session_tabs::reaction_tab::height(live));
+                detail::render(live, detail, view, tabs, conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.

@@ -208,6 +208,7 @@ impl Root {
     /// not come over the lost connection.
     pub(super) fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
+            detail.images_come_back();
             detail.media.connected_again();
             trial::forget_failed_covers(detail);
         }

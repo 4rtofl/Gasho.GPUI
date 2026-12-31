@@ -55,7 +55,19 @@ impl Root {
         step(m.shift, window, cx);
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
+    }
+
+    /// Has the conversation drawn whole where it was drawn without its rows out of view: the keys may have come into it, and
+    /// go on through all of its controls.
+    fn focus_came_by_key(&self, cx: &mut App) {
+        if self
+            .detail_ref()
+            .is_some_and(|detail| detail.text_picks.drawn_in_part().is_some())
+        {
+            self.redraw_conversation(cx);
+        }
     }
 
     /// Whether a menu of the sidebar's is open, which holds Tab as Radix's do.
@@ -166,7 +178,14 @@ impl Root {
     /// longer drawn keeps the focus, so those of a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
+            // Of the screen shown alone: what is answered before the window is drawn again goes from the one to connect
+            // again from to the one to register at with nothing drawn between, its button still with the focus.
+            let its: &[&str] = match self.screen {
+                Screen::Pair => &["pair", "show-server"],
+                Screen::Retry => &["retry", "to-pair"],
+                Screen::Connecting | Screen::Connected(_) => &[],
+            };
+            return (self.auth_stops.focused_id(window)).is_some_and(|id| its.contains(&&*id));
         };
         let grid = &self.plugins_page(cx).grid;
         let plugin_detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)));
@@ -591,6 +610,7 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
     }
 }
@@ -625,7 +645,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::dialogs::Dialog;
-    use super::super::focus_ring::drawn;
+    use super::super::focus_ring::{drawn, focus_visible};
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     // The message box: in the test of the accounts by agent, Gasho's.
@@ -820,6 +840,70 @@ mod tests {
 
         cx.simulate_keystrokes("tab");
         assert!(rings(cx) > 0, "Tab again");
+    }
+
+    // 4rtofl/Gasho.Epic#1906: the button that gives a logout up goes with what it is in, and Tab goes on from there with
+    // a ring, in the list beside the button and on the accounts' screen.
+    fn gives_a_logout_up_and_goes_on_by_tab(app: &mut TestAppContext, route: Option<Route>, by_key: bool) {
+        let listed = route.is_none();
+        let (root, cx) = window(app, route);
+        if listed {
+            root.update(cx, |root, cx| root.toggle_accounts(cx));
+            redraw(&root, cx);
+        }
+        root.update(cx, |root, cx| root.account_logout("m1", "codex", "work", cx));
+        redraw(&root, cx);
+        let dismiss = cx.debug_bounds("account-dismiss").expect("the logout is asked");
+        if by_key {
+            focus(&root, cx, |root, cx| &root.accounts_page(cx).stops, "m1/codex/dismiss");
+            enter(&root, cx);
+        } else {
+            cx.simulate_click(dismiss.center(), Modifiers::none());
+            cx.run_until_parked();
+            let before = drawn::times();
+            redraw(&root, cx);
+            assert_eq!(drawn::times(), before, "pressed with the pointer");
+        }
+        assert!(cx.debug_bounds("account-dismiss").is_none(), "given up");
+        for times in 1..=2 {
+            let before = drawn::times();
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let (at, ringed) = cx.update(|window, cx| {
+                let root = root.read(cx);
+                let focus = window.focused(cx).filter(|focus| root.focus.contains(focus, window));
+                let ringed = focus.is_some_and(|focus| focus.tab_stop && focus_visible(&focus, window, cx));
+                (root.focus_described(window, cx), ringed)
+            });
+            assert!(
+                ringed,
+                "no control drawn has the focus with a ring after Tab {times}: {at}"
+            );
+            if listed {
+                assert!(at.starts_with("accounts:"), "the open list holds Tab: {at}");
+                assert!(drawn::times() > before, "the ring of {at} is drawn");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, true);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), true);
     }
 
     // Radix's menu on gasho-web, left as it was by 4rtofl/Gasho.Epic#1847.

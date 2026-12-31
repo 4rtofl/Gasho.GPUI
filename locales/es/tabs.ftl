@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = No se pudo guardar el orden de las pestañas. { $error }
 tabs-not-pinned = No se pudo anclar la pestaña.
 tabs-not-unpinned = No se pudo desanclar la pestaña.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

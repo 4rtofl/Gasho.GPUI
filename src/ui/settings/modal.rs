@@ -454,7 +454,7 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
                                                 .pb_1()
                                                 .tw_text_xs()
                                                 .text_color(MUTED_FG())
-                                                .child(title)
+                                                .child(i18n::text(title))
                                         }))
                                         .children(
                                             rows.into_iter().map(|row| category(row, at == Some(row.id), page, cx)),

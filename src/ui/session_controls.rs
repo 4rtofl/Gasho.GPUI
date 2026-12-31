@@ -607,7 +607,10 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        // Told for the first time, as the conversation opened is first shown whole, its working server neither went nor came
+        // back.
+        let first = detail.composer_height == px(0.);
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online && !first;
         if detail.composer_height != height {
             if !turned && detail.near_end() {
                 detail.scroll_to_bottom();

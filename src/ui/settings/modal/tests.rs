@@ -5,15 +5,18 @@
 //! The settings in a dialog, by what 4rtofl/Gasho.GPUI#895 asks of them, in its order: a test named `cN_…` is of its
 //! condition N.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
 use gpui::{
     Bounds, Entity, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, NavigationDirection, Pixels,
-    TestAppContext, VisualTestContext, point, px, size,
+    TestAppContext, TestDispatcher, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
 use crate::ui::anim::set_motion_reduced;
+use crate::ui::detail::layer_tests::Written;
 use crate::ui::focus_ring::focus_visible;
 use crate::ui::parts::painted_boxes;
 use crate::ui::scrollbar::{out_of_panel, thumbs_on};
@@ -219,6 +222,23 @@ fn c1_on_a_device_used_by_touch_they_fill_the_window_however_wide(app: &mut Test
     at(cx, "settings-category:表示");
     assert!(drawn(cx, "settings-modal-page").is_none(), "the categories first");
     touch::set_for_test(false);
+}
+
+// 4rtofl/Gasho.Epic#2040. The other heading (`AGENTS_HEADING`) is over the categories of each agent, which the dialog
+// lists as one, 「既定」.
+#[test]
+fn the_heading_over_the_categories_is_in_the_language_picked() {
+    for (language, heading) in [(&JAPANESE, "エージェント"), (&ENGLISH, "Agents")] {
+        let written = Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app, unset());
+        use_language_on_this_thread(language);
+        written.clear();
+        open(&root, cx);
+        assert!(!written.says("settings-agents"), "the id of a text in {}", language.tag);
+        assert!(written.drew(heading), "{heading} in {}", language.tag);
+    }
+    use_language_on_this_thread(&JAPANESE);
 }
 
 /// One way to close them.

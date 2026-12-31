@@ -91,6 +91,8 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
+        // Once those kept in the settings are in the list ([`Self::remember_worktrees`]).
+        self.check_worktrees(cx);
         self.chat_sync(cx);
         // Before the open session's, which may be such a subtask: each is sent once.
         if after.sync_notification_reads {
@@ -135,6 +137,10 @@ impl Root {
             _ => MediaState::default(),
         };
         let asked = std::mem::take(&mut after.media);
+        let gone = !media_now.online && media_was.online;
+        if gone && let Some(detail) = self.detail_ref() {
+            detail.images_go();
+        }
         if media_now.online && !media_was.online {
             self.read_failed_media_again(cx);
         } else if asked || media_now != media_was {

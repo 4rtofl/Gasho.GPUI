@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Die Reihenfolge der Tabs konnte nicht gespeichert werden. { $error }
 tabs-not-pinned = Der Tab konnte nicht angeheftet werden.
 tabs-not-unpinned = Der Tab konnte nicht gelöst werden.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

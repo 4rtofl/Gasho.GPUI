@@ -29,6 +29,8 @@ tabs-background = { $count ->
 tabs-order-not-saved = Couldn’t save the order of the tabs. { $error }
 tabs-not-pinned = Couldn’t pin the tab.
 tabs-not-unpinned = Couldn’t unpin the tab.
+# The one tab of the sessions a Reaction started.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

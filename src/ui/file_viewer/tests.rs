@@ -2161,7 +2161,7 @@ pub(in crate::ui) mod window {
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
-        at, press_and_let_go, round_from_the_box, session, settle, tab, tab_to, tab_until,
+        self, at, press_and_let_go, round_from_the_box, session, tab, tab_to, tab_until,
     };
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{bmp, hub_event, root_for_test};
@@ -2268,6 +2268,16 @@ pub(in crate::ui) mod window {
         for _ in 0..3 {
             draw_as_it_is(root, cx);
             hub_answered(root, cx);
+        }
+    }
+
+    /// [`session_tests::settle`], with what gasho-hub is asked for answered: it answers on a thread of its own, which the
+    /// window settling does not wait for.
+    fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        session_tests::settle(root, cx);
+        while root.read_with(cx, |root, _| asks_hub(root)) {
+            hub_answered(root, cx);
+            session_tests::settle(root, cx);
         }
     }
 
@@ -3944,7 +3954,7 @@ pub(in crate::ui) mod window {
     // As the buttons of the Viewer: Tab comes to each part of a tree, but of its rows, which may be many, to one.
     #[test]
     fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
-        let hub = hub(&[("a.json", JSON)]);
+        let hub = slow_hub(&[("a.json", JSON)]);
         READER.set(Some(|| reads_json(json::read, JSON)));
         let text = format!("見て\n@{ATTACHED}a.json");
         let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);

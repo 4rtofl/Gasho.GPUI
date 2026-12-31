@@ -1083,6 +1083,10 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
+        // Drawn without its rows out of view, it goes on with those that the pick, or the focus just given, needs.
+        if let Some(conversation) = detail.text_picks.drawn_in_part() {
+            App::notify(cx, conversation);
+        }
         if self.terminal_focused(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
@@ -1090,8 +1094,25 @@ impl Root {
 
     /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
     /// wasm-plugins).
-    pub(super) fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        trial::text_picked(self, event.position, cx);
+    pub(super) fn release_text(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = event.position;
+        let in_part = (self.detail_ref().map(|detail| detail.text_picks.clone()))
+            .filter(|picks| picks.picked() && picks.drawn_in_part().is_some());
+        let Some(picks) = in_part else {
+            trial::text_picked(self, at, cx);
+            return;
+        };
+        // The rows between the pick's ends are drawn in the next frame, after which what is picked is known: unless
+        // something else is by then, or another conversation is open.
+        let turn = picks.turn();
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |root, _, cx| {
+                let open = (root.detail_ref()).is_some_and(|detail| detail.text_picks.place() == picks.place());
+                if open && picks.turn() == turn {
+                    trial::text_picked(root, at, cx);
+                }
+            });
+        });
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.

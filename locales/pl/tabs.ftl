@@ -31,6 +31,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Nie udało się zapisać kolejności kart. { $error }
 tabs-not-pinned = Nie udało się przypiąć karty.
 tabs-not-unpinned = Nie udało się odpiąć karty.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

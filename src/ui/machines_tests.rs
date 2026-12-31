@@ -11,6 +11,7 @@ use std::time::Duration;
 use gasho_gpui::config;
 use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
 use gasho_gpui::store::{Reducer, machines::Effect};
+use gasho_gpui::worktree::Checks;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -258,10 +259,13 @@ fn the_working_servers_go_with_the_sign_in_and_the_app_s_settings_stay() {
         assert_eq!(app_s, of_the_app(&root, cx, &dir), "{end_by:?}");
 
         if end_by == End::LogOutFailed {
-            // Signed in still: they show until the connection made again tells of them anew.
+            // Signed in still: they show until the connection made again tells of them anew. Only what was asked about
+            // their worktrees on the one before is over.
             let _again = sockets.recv_timeout(WAIT).expect("it connects again");
             run_until(cx, |cx| online(&root, cx));
-            assert_eq!(machines(&root, cx), known);
+            let mut known = known.expect("signed in");
+            known.checks = Checks::default();
+            assert_eq!(machines(&root, cx), Some(known));
         } else {
             assert!(to_register(&root, cx), "{end_by:?}");
             let (other, others) = Server::start_hub(hub);

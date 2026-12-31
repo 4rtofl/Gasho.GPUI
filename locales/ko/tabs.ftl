@@ -21,6 +21,7 @@ tabs-background = 백그라운드에서 작업 { $count }개 실행 중
 tabs-order-not-saved = 탭 순서를 저장하지 못했습니다. { $error }
 tabs-not-pinned = 탭을 고정하지 못했습니다.
 tabs-not-unpinned = 탭 고정을 해제하지 못했습니다.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

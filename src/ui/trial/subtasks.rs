@@ -11,13 +11,14 @@
 //! is drawn keeps which conversation that was ([`Conversation`]), and has it in the open one's place while it acts.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::mem;
 use std::time::Duration;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
+use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, result_lost};
 use gasho_gpui::store::conversation::{self, Page};
-use gasho_gpui::trial::orchestration::subtasks::Stops;
+use gasho_gpui::trial::orchestration::subtasks::{self, Stops, Tabs};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, ScrollHandle, Task, Window};
 use web_time::Instant;
@@ -28,9 +29,10 @@ mod list;
 mod panel;
 mod used;
 
-pub(in crate::ui) use super::super::session_tabs::subtask_tab::with_subtask_tab;
+pub(in crate::ui) use super::super::session_tabs::subtask_tab::SubtaskTabs;
 pub(in crate::ui) use list::{
-    Delegated, delegated, render_subtasks_over_box, subtask_list, subtasks_at_work, subtasks_over_box, with_delegated,
+    Delegated, delegated, lists_delegated, render_subtasks_over_box, state as subtask_state, subtask_list,
+    subtasks_at_work, subtasks_over_box, with_delegated,
 };
 pub(in crate::ui) use panel::{subtask_heading, subtask_panel};
 pub(in crate::ui) use used::used_subtasks;
@@ -155,6 +157,12 @@ pub(in crate::ui) fn beside(subtasks: &Subtasks) -> Option<&Detail> {
 pub(in crate::ui) fn subtask_talk(subtasks: &Subtasks) -> Option<(String, String)> {
     let transcript = subtasks.beside.as_ref()?.transcript();
     Some((transcript.machine.clone(), transcript.session_id.clone()))
+}
+
+/// The subtasks on `machine` beside the tabs of their orchestrators, by the orchestrators' ids.
+pub(in crate::ui) fn subtask_tabs<'a>(live: &'a Live, machine: &'a MachineInfo) -> HashMap<&'a str, Tabs<'a>> {
+    let open = live.open_session().map(|(_, session)| session.session_id.as_str());
+    subtasks::tabs(machine, &live.subtasks.stops, open)
 }
 
 /// The connection was lost: the answers waited for do not come.
@@ -302,8 +310,12 @@ impl Root {
         live.follow_open_session();
         let media = MediaState::of(live);
         let back = media.online && !live.subtasks.media.online;
+        let gone = !media.online && live.subtasks.media.online;
         let changed = media != live.subtasks.media;
         live.subtasks.media = media;
+        if gone && let Some(detail) = &live.detail {
+            detail.images_go();
+        }
         self.sync_forms(cx);
         if back {
             self.read_failed_media_again(cx);
@@ -316,6 +328,25 @@ impl Root {
     fn open_subtask(&mut self, session: &str, cx: &mut Context<Self>) {
         let session_id = session.to_owned();
         self.open_panel(SidePanel::Subtask { session_id }, cx);
+    }
+
+    /// Opens the conversation of the subtask `session` in the panel beside that of `orchestrator`, which is opened first
+    /// where another is: one move, which back takes back at once.
+    pub(in crate::ui) fn open_beside_orchestrator(
+        &mut self,
+        machine: &str,
+        orchestrator: &str,
+        session: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.place();
+        self.replacing(cx, |this, cx| {
+            if this.panel_session() != Some((machine, orchestrator)) {
+                this.open_session(machine, orchestrator, cx);
+            }
+            this.open_subtask(session, cx);
+        });
+        self.passed(from);
     }
 
     /// Opens the session of the subtask in the panel over the whole window, its conversation as it is read already.

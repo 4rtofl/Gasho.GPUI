@@ -464,16 +464,62 @@ impl Root {
         self.write_sidebar(cx).ok();
     }
 
+    /// Forgets the worktrees kept whose working server says they are gone, and asks it about the others when something
+    /// came that may have removed one ([`worktree::Checks`]).
+    pub(super) fn check_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        let gone = checks.take_gone(list, list.kept());
+        self.forget_worktrees(&gone, cx);
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        for (machine, paths) in checks.questions(list, list.kept()) {
+            let sent = self.send_command(|request_id| ClientToHub::WorktreeCheck {
+                request_id,
+                machine: machine.clone(),
+                paths: paths.clone(),
+            });
+            if let (Ok(request_id), Some(live)) = (sent, self.live_mut()) {
+                live.machines.checks.asked(&machine, request_id, paths);
+            }
+        }
+    }
+
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
     pub(super) fn forget_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.sidebar_view.read(cx).kept.without(key) else {
+        self.forget_worktrees(&[key.to_owned()], cx);
+    }
+
+    /// [`Self::forget_worktree`] of each of `keys`, the settings written once.
+    pub(super) fn forget_worktrees(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let Some(kept) = self.sidebar_view.read(cx).kept.without(keys) else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
         self.sidebar_view.as_mut(cx).kept = kept;
-        self.write_sidebar(cx).ok();
+        // Those alone are taken off the settings as they are now, which another window may have written to since.
+        let Ok(path) = &self.path else {
+            return;
+        };
+        let Ok(Some(mut saved)) = config::load(path) else {
+            return;
+        };
+        if let Some(others) = saved.sidebar.kept.without(keys) {
+            saved.sidebar.kept = others;
+            if config::save(path, &saved).is_err() {
+                return;
+            }
+        }
+        // What could not be written before is still to be.
+        if let Some(written) = &mut self.kept_sidebar
+            && let Some(others) = written.kept.without(keys)
+        {
+            written.kept = others;
+        }
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.

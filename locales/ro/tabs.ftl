@@ -29,6 +29,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Nu s-a putut salva ordinea filelor. { $error }
 tabs-not-pinned = Nu s-a putut fixa fila.
 tabs-not-unpinned = Nu s-a putut anula fixarea filei.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
