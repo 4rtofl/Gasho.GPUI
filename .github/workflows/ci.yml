@@ -81,8 +81,10 @@ jobs:
               cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
           - command: test
             run: |
-              cargo test --workspace --locked
-              cargo test --workspace --locked --features canary
+              failed=0
+              cargo test --workspace --locked || failed=1
+              cargo test --workspace --locked --features canary || failed=1
+              exit $failed
     steps:
       # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
