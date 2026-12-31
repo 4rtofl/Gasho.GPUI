@@ -258,10 +258,13 @@ fn the_working_servers_go_with_the_sign_in_and_the_app_s_settings_stay() {
         assert_eq!(app_s, of_the_app(&root, cx, &dir), "{end_by:?}");
 
         if end_by == End::LogOutFailed {
-            // Signed in still: they show until the connection made again tells of them anew.
+            // Signed in still: they show until the connection made again tells of them anew. Only what was asked of them
+            // on the one before is over.
             let _again = sockets.recv_timeout(WAIT).expect("it connects again");
             run_until(cx, |cx| online(&root, cx));
-            assert_eq!(machines(&root, cx), known);
+            let mut known = known.expect("signed in");
+            known.connection_lost();
+            assert_eq!(machines(&root, cx), Some(known));
         } else {
             assert!(to_register(&root, cx), "{end_by:?}");
             let (other, others) = Server::start_hub(hub);
