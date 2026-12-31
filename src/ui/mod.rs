@@ -2361,6 +2361,8 @@ pub struct Root {
     edge_focus: resize_edge::EdgeFocus,
     /// The buttons of the screens before the connection Tab comes to, with their fields.
     auth_stops: tab_stops::Stops,
+    /// The buttons and close controls of the warning banners shown above the page.
+    banner_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     home: Entity<home::HomeView>,
@@ -2679,6 +2681,7 @@ impl Root {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             home,
             launch,
@@ -5367,6 +5370,7 @@ impl Render for Root {
             && !self.home.read(cx).notifications.focused(window, cx)
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
+            && !self.undo_toast_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
@@ -5536,8 +5540,8 @@ impl Render for Root {
             (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => self.parts.screen(),
         };
-        let chat_stopped =
-            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        let chat_stopped = just_chat::stopped(live)
+            .map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, &self.banner_stops, cx));
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -5551,18 +5555,17 @@ impl Render for Root {
             .h_full()
             .flex()
             .flex_col()
-            .children(
-                live.protocol
-                    .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
-            )
+            .children(live.protocol.map(|mismatch| {
+                pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, &self.banner_stops, cx)
+            }))
             .children(
                 live.list_unread
-                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(
                 self.notice
                     .clone()
-                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
+                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(chat_stopped)
             // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
@@ -9122,6 +9125,7 @@ mod tests {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             launch,
             home: {

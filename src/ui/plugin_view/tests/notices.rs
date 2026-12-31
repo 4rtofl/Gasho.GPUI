@@ -9,6 +9,8 @@ use gasho_gpui::plugin_views::{Notice, NoticeButton, Tone};
 use gpui::{FocusHandle, MouseButton};
 
 use super::super::super::builtin_plugins::TERMINAL_TEST;
+use super::super::super::input::InputEvent;
+use super::super::super::settings::SettingsField;
 use super::super::super::{PALETTE, SESSION_NAME};
 use super::super::embed_tests::embedding;
 use super::asks::next_of;
@@ -490,4 +492,168 @@ fn a_dialog_that_asks_to_confirm_keeps_the_focus_as_notices_come_and_go() {
     root.update(cx, |root, cx| root.close_modal(cx));
     redraw(&root, cx);
     assert_eq!(focused(cx), rest);
+}
+
+/// Tab (Shift+Tab, `back`) pressed wherever the focus is: in the settings' fields and the command palette's, as in the
+/// message box ([`tab`]), it is the field's own, which the tests' window does not hear from them.
+fn tab_anywhere(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
+    let event = InputEvent::Tab { back };
+    let took = cx.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            let setting =
+                (SettingsField::ALL.into_iter()).find(|&field| root.settings_field_focus(field, cx).is_focused(window));
+            if let Some(field) = setting {
+                root.settings_field_event(field, &event, window, cx);
+            } else if root.focus(PALETTE, cx).is_focused(window) {
+                root.input_event(PALETTE, &event, window, cx);
+            } else {
+                return false;
+            }
+            true
+        })
+    });
+    if took {
+        redraw(root, cx);
+    } else {
+        tab(root, cx, back);
+    }
+}
+
+#[test]
+fn tab_and_shift_tab_reach_notices_on_every_screen_and_cycle_back() {
+    for over in SCREENS {
+        for back in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx, _sent, instance) = on(over, &mut app);
+            say_of(&root, &instance, cx);
+            let _ = at_rest(&root, cx);
+            let mut hit_notice = false;
+            let mut left_notice = false;
+            let mut seen_controls = Vec::new();
+            for _ in 0..120 {
+                tab_anywhere(&root, cx, back);
+                let on_notice = cx.update(|window, cx| root.read(cx).plugin_notice_focused(window, cx));
+                if on_notice {
+                    hit_notice = true;
+                    let handle = focused(cx).expect("a control of the notice has focus");
+                    if !seen_controls.contains(&handle) {
+                        seen_controls.push(handle);
+                    }
+                } else if hit_notice {
+                    left_notice = true;
+                    break;
+                }
+            }
+            assert!(hit_notice, "{over:?} (back: {back}): Tab must reach the plugin notice");
+            assert!(
+                seen_controls.len() >= 2,
+                "{over:?} (back: {back}): must visit both action button and close button (visited {})",
+                seen_controls.len()
+            );
+            assert!(
+                left_notice,
+                "{over:?} (back: {back}): Tab must leave the notice back to the screen"
+            );
+        }
+    }
+
+    // While a dialog or the command palette is open over the home or settings, Tab stays inside it and does not reach
+    // the plugin notice (verified directly against the notice's own focus handles and the active overlay's focus).
+    for over in [Over::Home, Over::Settings] {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(over, &mut app);
+        say_of(&root, &instance, cx);
+        focus(&root, "plugin-notice-1-action", cx);
+        let notice_action = focused(cx).expect("action handle");
+        focus(&root, "plugin-notice-1-close", cx);
+        let notice_close = focused(cx).expect("close handle");
+        let _ = at_rest(&root, cx);
+
+        root.update_in(cx, |root, window, cx| root.toggle_palette(window, cx));
+        redraw(&root, cx);
+        for _ in 0..15 {
+            tab_anywhere(&root, cx, false);
+            let now = focused(cx);
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_action),
+                "{over:?}: palette leaked to notice action"
+            );
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_close),
+                "{over:?}: palette leaked to notice close"
+            );
+            assert_eq!(
+                at(&root, cx),
+                format!("input {PALETTE}"),
+                "{over:?}: focus stays in palette"
+            );
+        }
+        root.update(cx, |root, cx| root.close_palette(cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.ask_remove("m1", "s1", cx));
+        redraw(&root, cx);
+        for _ in 0..15 {
+            tab_anywhere(&root, cx, false);
+            let now = focused(cx);
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_action),
+                "{over:?}: dialog leaked to notice action"
+            );
+            assert_ne!(
+                now.as_ref(),
+                Some(&notice_close),
+                "{over:?}: dialog leaked to notice close"
+            );
+            assert!(
+                cx.update(|window, cx| root.read(cx).confirming_focused(window, cx)),
+                "{over:?}: focus stays in confirm dialog"
+            );
+        }
+    }
+
+    // On Home with both a top warning banner and a plugin notice shown together, both forward and reverse Tab visit
+    // both regions on every full cycle.
+    for back in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx, _sent, instance) = on(Over::Home, &mut app);
+        root.update(cx, |root, cx| {
+            root.notice = Some("ホームの上の案内".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        say_of(&root, &instance, cx);
+        let _ = at_rest(&root, cx);
+
+        let mut order: Vec<&'static str> = Vec::new();
+        let mut current: Option<&'static str> = None;
+        for _ in 0..240 {
+            tab_anywhere(&root, cx, back);
+            let region = cx.update(|window, cx| {
+                let root = root.read(cx);
+                if root.banner_focused(window) {
+                    Some("banner")
+                } else if root.plugin_notice_focused(window, cx) {
+                    Some("notice")
+                } else {
+                    None
+                }
+            });
+            if region != current {
+                if let Some(region) = region {
+                    order.push(region);
+                }
+                current = region;
+            }
+            if order.len() >= 4 {
+                break;
+            }
+        }
+        assert!(
+            order == ["banner", "notice", "banner", "notice"] || order == ["notice", "banner", "notice", "banner"],
+            "Home (back: {back}) with banner + plugin notice must alternate between both across 2 cycles (order={order:?})"
+        );
+    }
 }
