@@ -44,6 +44,39 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = No name given
+viewer-font-weight = Weight
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }–{ $max } (shown in { $shown })
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Made by
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = License
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = Not given
+# In the empty field of the text it is shown with.
+viewer-font-field = Type text to preview
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = Not in this font: { $kinds }.
+viewer-font-separator = { ", " }
+# Of the alphabet, from A to Z.
+viewer-font-letters = Latin letters
+viewer-font-digits = digits
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marks a character this font doesn’t have.
+viewer-font-colored = Characters drawn in color or as images can’t be shown correctly.
+viewer-font-broken = Couldn’t open the file. It’s damaged, or isn’t a font file.
+viewer-font-only-images = Can’t show fonts whose characters are images.
+viewer-font-too-detailed = Can’t show this font, because its characters are too detailed.
+# Of the text typed in the field.
+viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
+
 ## Of an electronic book
 
 viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
