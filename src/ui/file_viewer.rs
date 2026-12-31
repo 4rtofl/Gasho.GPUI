@@ -25,6 +25,8 @@ mod database;
 mod doc;
 mod epub;
 mod excel;
+mod font;
+mod font_pane;
 mod formats;
 mod grid;
 mod inner;
@@ -78,6 +80,7 @@ use gpui::{
 use self::archive_pane::ArchivePane;
 use self::book::BookPane;
 use self::database::DatabasePane;
+use self::font_pane::FontPane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
@@ -88,7 +91,7 @@ use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
 use self::sound::SoundPane;
-use self::text::{TextPane, draws_markdown};
+use self::text::{TextPane, draws_markdown, scroll_by_keystroke};
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -115,6 +118,8 @@ const WIDE: f32 = 640.;
 /// The ids of what is said of a larger one, and of one no format reads.
 const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
+/// The font among the parts of the Viewer the keys come to, called as the links of a Markdown are: Space presses none.
+const FONT: &str = "file-viewer-font";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -218,6 +223,8 @@ type Outcome = Result<SharedString, SharedString>;
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    /// A font, and the field of the text it is shown with.
+    Font(Entity<FontPane>, Entity<TextInput>),
     /// A text shown only as one, and why.
     OnlyText(SharedString, Box<TextPane>),
     Book(Box<BookPane>),
@@ -437,13 +444,16 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
     }
 }
 
-/// The field of what a file is drawn as: in the Viewer, or in the file panel while nothing is open over the window.
+/// The field of what a file is shown as: in the Viewer, or in the file panel while nothing is open over the window.
 pub(super) fn field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
     let detail = root.detail_ref()?;
     let files = &root.dock.read(cx).files;
     let source = files.source;
     let view = match &detail.file_viewing.open {
-        Some(viewer) => viewer.stage.view(source),
+        Some(viewer) => match &viewer.stage {
+            Stage::Font(_, field) => return Some(field),
+            stage => stage.view(source),
+        },
         None => files.view.view().filter(|_| {
             !source
                 && !detail.viewing()
@@ -642,6 +652,11 @@ impl Root {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
             Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Font(font), bytes)) => {
+                let field = font_pane::field(cx);
+                let pane = cx.new(|cx| FontPane::new(format, bytes, *font, field.clone(), stop.clone(), cx));
+                Stage::Font(pane, field)
+            }
             Ok(ReadFile::Whole(Contents::Book(book), bytes)) => {
                 Stage::Book(Box::new(BookPane::new(format, bytes, book, text_size, cx)))
             }
@@ -741,15 +756,17 @@ impl Root {
         }
     }
 
-    /// The keys that scroll the text of a file, and pick all of it, do that to what it is drawn as too, while no part of
-    /// that takes them: whether `keystroke` was one of them.
+    /// The keys that scroll the text of a file, and pick all of it, do that to what it is drawn as too, and those that
+    /// scroll it scroll a font, while no part of that takes them: whether `keystroke` was one of them.
     pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
         let on_button = self.presses_in_viewer("space", window);
         let source = self.dock.read(cx).files.source;
-        let taken = self
-            .detail_ref()
-            .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(source))
-            .is_some_and(|view| view.key(keystroke, on_button, cx));
+        let viewer = (self.detail_ref()).and_then(|detail| detail.file_viewing.open.as_ref());
+        let taken = match viewer.map(|viewer| &viewer.stage) {
+            Some(Stage::Font(pane, _)) => scroll_by_keystroke(&pane.read(cx).scroll, keystroke, on_button),
+            Some(stage) => (stage.view(source)).is_some_and(|view| view.key(keystroke, on_button, cx)),
+            None => false,
+        };
         if taken {
             cx.notify();
         }
@@ -1225,6 +1242,11 @@ fn render_stage(
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        Stage::Font(pane, _) => {
+            // Pressed, it has the keys, as a text does: Space then scrolls it and presses no button.
+            let pressed = detail.viewer_stops.get(FONT, cx).tab_stop(false);
+            return stage.bg(SURFACE()).track_focus(&pressed).child(pane.clone());
+        }
         // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
         Stage::Pages(pane) => {
             // Each page is drawn in parts, put where they are from its left.

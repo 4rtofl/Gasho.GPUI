@@ -12,6 +12,7 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
@@ -25,6 +26,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
     Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
@@ -61,8 +63,8 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
     /// A JSON or a Jupyter Notebook that breaks its form, too large to be shown as a text.
     Broken(Why),
@@ -127,6 +129,13 @@ const JSON_TOO_LARGE: &str = "viewer-json-too-large";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
+    },
     Format {
         id: "epub",
         takes: |name| has_extension(name, &["epub"]),
