@@ -193,6 +193,44 @@ viewer-image-too-large = 画像が大きすぎるので、表示しません。
 viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
 viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
 
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name }（押すと再生）
+viewer-full-screen = 全画面
+viewer-full-screen-leave = 全画面をやめる
+viewer-video-broken = この動画は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-video-no-picture = このファイルには、映像がありません。
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = この動画は再生できません。{ $what } の映像には対応していません。
+viewer-video-codec-in-webm = この動画は再生できません。webm の中の { $what } の映像には対応していません。
+# On Linux.
+viewer-video-h264-not-here = この動画は再生できません。この OS では、H.264 の映像を再生できません。別のアプリでは、開けることがあります。
+viewer-video-h264-no-media-foundation = この動画は再生できません。この Windows には、H.264 の映像を再生する機能（Media Foundation）がありません。
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = この動画は再生できません。macOS が、この H.264 の映像を再生できません（{ $what }）。
+viewer-video-timed-out = 30 秒たっても動画を読み終わらないので、止めました。
+viewer-video-reader-stopped = 動画を読み取る処理が、途中で止まりました。
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = 音を出せません。{ $why }
+viewer-video-sound-codec = 音は出ません。{ $what } の音には対応していません。
+viewer-video-sound-unknown = 音は出ません。この形式の音には対応していません。
+viewer-video-sound-aac = 音は出ません。この種類の AAC の音には対応していません。
+viewer-video-sound-aac-channels = 音は出ません。3 チャンネル以上の AAC の音には対応していません。
+viewer-video-sound-not-aac = 音は出ません。AAC でない音には対応していません。
+viewer-video-sound-opus = 音は出ません。この Opus の音には対応していません。
+viewer-video-sound-opus-channels = 音は出ません。3 チャンネル以上の Opus の音には対応していません。
+viewer-video-sound-vorbis = 音は出ません。この Vorbis の音には対応していません。
+viewer-video-sound-in-webm = 音は出ません。Opus でも Vorbis でもない音には対応していません。
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = Gasho サーバーが、ファイルを途中から読ませませんでした
+viewer-part-changed = ファイルが、読んでいる間に変わりました
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。

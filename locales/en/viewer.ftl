@@ -202,6 +202,44 @@ viewer-image-too-large = This image is too large, so it isn’t shown.
 viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
 viewer-inner-save-stopped = The process that extracts the file stopped partway.
 
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name } (press to play)
+viewer-full-screen = Full screen
+viewer-full-screen-leave = Exit full screen
+viewer-video-broken = Can’t play this video. The file is damaged, or its format isn’t supported.
+viewer-video-no-picture = This file has no video in it.
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = Can’t play this video. { $what } video isn’t supported.
+viewer-video-codec-in-webm = Can’t play this video. { $what } video in a webm file isn’t supported.
+# On Linux.
+viewer-video-h264-not-here = Can’t play this video. H.264 video can’t be played on this OS. Another app may be able to open it.
+viewer-video-h264-no-media-foundation = Can’t play this video. This Windows doesn’t have the feature that plays H.264 video (Media Foundation).
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = Can’t play this video. macOS can’t play its H.264 video ({ $what }).
+viewer-video-timed-out = The video still wasn’t read after 30 seconds, so reading was stopped.
+viewer-video-reader-stopped = The process that reads the video stopped partway.
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = Can’t play the sound. { $why }
+viewer-video-sound-codec = There’s no sound. { $what } audio isn’t supported.
+viewer-video-sound-unknown = There’s no sound. Audio in this format isn’t supported.
+viewer-video-sound-aac = There’s no sound. This kind of AAC audio isn’t supported.
+viewer-video-sound-aac-channels = There’s no sound. AAC audio with 3 or more channels isn’t supported.
+viewer-video-sound-not-aac = There’s no sound. Audio other than AAC isn’t supported.
+viewer-video-sound-opus = There’s no sound. This Opus audio isn’t supported.
+viewer-video-sound-opus-channels = There’s no sound. Opus audio with 3 or more channels isn’t supported.
+viewer-video-sound-vorbis = There’s no sound. This Vorbis audio isn’t supported.
+viewer-video-sound-in-webm = There’s no sound. Audio other than Opus and Vorbis isn’t supported.
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = The Gasho server didn’t allow reading the file from partway.
+viewer-part-changed = The file changed while it was being read.
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
