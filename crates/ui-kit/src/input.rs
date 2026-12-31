@@ -249,6 +249,8 @@ pub struct TextInput {
     question: bool,
     /// It lies on a gray ground, which its placeholder is told apart from in Light ([`SUBTLE_ON_GRAY`]).
     on_gray: bool,
+    /// Its one line is wrapped to its width ([`Self::wrapped`]).
+    wrapped: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -1098,6 +1100,7 @@ impl TextInput {
             read_only: false,
             question: false,
             on_gray: false,
+            wrapped: false,
             pass_tab: false,
             intercept: false,
             markdown: false,
@@ -1353,6 +1356,12 @@ impl TextInput {
         self.tab_stop()
     }
 
+    /// A field of one line that grows with its text, for all of it to show, instead of sending it sideways.
+    pub fn wrapped(mut self) -> Self {
+        self.wrapped = true;
+        self
+    }
+
     /// At most `max` characters typed or pasted in (HTML's `maxLength`).
     pub fn max_chars(mut self, max: usize) -> Self {
         self.buffer.set_max_chars(max);
@@ -1479,9 +1488,10 @@ impl TextInput {
         });
     }
 
-    /// Whether its lines are wrapped to its width: not in a field of one line, nor in a file's editor that does not.
+    /// Whether its lines are wrapped to its width: not in a field of one line, but for one that is [`Self::wrapped`],
+    /// nor in a file's editor that does not.
     fn wraps(&self) -> bool {
-        self.editor_wrap.unwrap_or(self.buffer.is_multiline())
+        self.editor_wrap.unwrap_or(self.wrapped || self.buffer.is_multiline())
     }
 
     /// What is being written at the cursor: the text being composed, or the word at the text's end.
@@ -2739,7 +2749,7 @@ impl Element for TextElement {
         };
         let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
         let room = bounds.size.width;
-        let sideways = !input.buffer.is_multiline() && shaped.width + CURSOR > room;
+        let sideways = !input.buffer.is_multiline() && !input.wrapped && shaped.width + CURSOR > room;
         // From its start away from the field, as in a browser, and while the place pressed is yet to be found in it.
         let across = if sideways && input.pressed.is_none() && input.focus.is_focused(window) {
             let was = input.last_paint.as_ref().map_or(px(0.), |metrics| metrics.across);
