@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::ws;
-use gpui::{Entity, Image, ImageFormat, ImageId, Pixels, RenderImage, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Image, ImageFormat, ImageId, Pixels, RenderImage, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
+};
 use serde_json::{Value, json};
 
 use super::file_reads_tests::{
@@ -635,8 +638,44 @@ fn read_above_its_end_a_conversation_stays_as_the_working_server_is_back_and_its
     }
 }
 
-// 4rtofl/Gasho.GPUI#1201, 完了の条件 2. Its images but their names, a conversation of images is too short to stay where it
-// was read, or as high as the window: it ends there, but it was not read at its end.
+/// A window on a conversation of `count` images, all read, which is read at `place`, above its end, as the working server
+/// goes. Its images but their names, it is too short to stay there, or as high as the window: it ends there.
+fn read_above_as_it_goes<'a>(
+    app: &'a mut TestAppContext,
+    server: &Server,
+    count: usize,
+    place: Pixels,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
+    let (root, cx, _next) = window_at(app, server);
+    let paths: Vec<_> = (0..count).map(|at| format!("/tmp/{at}.svg")).collect();
+    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+    let entries: Vec<_> = paths.iter().map(|path| sending(path, &[path])).collect();
+    page(&root, cx, "s1", &entries);
+    until_read(&root, cx, &paths);
+    read_at(&root, cx, place);
+    let (_, max) = scrolled(&root, cx);
+    assert!(place > -max, "{count} images, {place:?}: above the end, {max:?}");
+    working_server(&root, cx, false);
+    redraw(&root, cx);
+    let (away, max) = scrolled(&root, cx);
+    assert_eq!(away, -max, "{count} images, {place:?}: it ends there");
+    (root, cx)
+}
+
+/// The wheel is turned over the conversation: up, where `y` is more than 0.
+fn wheel(root: &Entity<Root>, cx: &mut VisualTestContext, y: Pixels) {
+    let over = cx.debug_bounds("conversation").expect("a conversation is drawn");
+    let before = scrolled(root, cx).0;
+    cx.simulate_event(ScrollEvent {
+        position: over.origin + point(px(10.), px(100.)),
+        delta: ScrollDelta::Pixels(point(px(0.), y)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_ne!(scrolled(root, cx).0, before, "it scrolls");
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 2: it was not read at the end it has while the working server is away.
 #[test]
 fn read_above_its_end_among_images_a_conversation_does_not_go_to_its_end_as_the_working_server_is_back() {
     for (count, place, scrolled_while_away) in [
@@ -647,20 +686,8 @@ fn read_above_its_end_among_images_a_conversation_does_not_go_to_its_end_as_the_
     ] {
         let mut app = TestAppContext::single();
         let server = Server::start(images);
-        let (root, cx, _next) = window_at(&mut app, &server);
-        let paths: Vec<_> = (0..count).map(|at| format!("/tmp/{at}.svg")).collect();
-        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
-        let entries: Vec<_> = paths.iter().map(|path| sending(path, &[path])).collect();
-        page(&root, cx, "s1", &entries);
-        until_read(&root, cx, &paths);
-        read_at(&root, cx, place);
-        let (_, max) = scrolled(&root, cx);
-        assert!(place > -max, "{count} images, {place:?}: above the end, {max:?}");
-
-        working_server(&root, cx, false);
-        redraw(&root, cx);
+        let (root, cx) = read_above_as_it_goes(&mut app, &server, count, place);
         let (away, max) = scrolled(&root, cx);
-        assert_eq!(away, -max, "{count} images, {place:?}: it ends there");
         if let Some(to) = scrolled_while_away {
             assert!(to > -max);
             read_at(&root, cx, to);
@@ -670,4 +697,122 @@ fn read_above_its_end_among_images_a_conversation_does_not_go_to_its_end_as_the_
         let left = scrolled_while_away.unwrap_or(away);
         assert_eq!(scrolled(&root, cx).0, left, "{count} images, {place:?}");
     }
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 2: back and gone again before the window is drawn, it still ends there only for want
+// of room.
+#[test]
+fn read_above_its_end_a_conversation_does_not_go_there_as_the_working_server_comes_and_goes_undrawn() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx) = read_above_as_it_goes(&mut app, &server, 14, px(-2000.));
+    let (away, _) = scrolled(&root, cx);
+    // A test's window is drawn after each update: both come in one.
+    root.update(cx, |root, cx| {
+        for connected in [true, false] {
+            root.ws_event(hub_event(working_server_told(connected)), cx);
+        }
+    });
+    redraw(&root, cx);
+    working_server(&root, cx, true);
+    redraw(&root, cx);
+    assert_eq!(scrolled(&root, cx).0, away);
+
+    // Where it was read then counts for nothing once it is read at its end.
+    let (_, max) = scrolled(&root, cx);
+    read_at(&root, cx, -max);
+    for connected in [false, true] {
+        working_server(&root, cx, connected);
+        redraw(&root, cx);
+    }
+    assert_at_its_end(&root, cx, "read there");
+}
+
+/// Scrolled up and, by `to_end`, to its end again while the working server is away, the conversation is at its end as that
+/// is back.
+#[track_caller]
+fn at_its_end_once_scrolled_there_while_away(to_end: impl Fn(&Entity<Root>, &mut VisualTestContext)) {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx) = read_above_as_it_goes(&mut app, &server, 14, px(-2000.));
+    let (end, _) = scrolled(&root, cx);
+    wheel(&root, cx, px(200.));
+    to_end(&root, cx);
+    assert_eq!(scrolled(&root, cx).0, end);
+    working_server(&root, cx, true);
+    redraw(&root, cx);
+    assert_at_its_end(&root, cx, "back");
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1: 「最新の発言へ」.
+#[test]
+fn sent_to_the_latest_while_the_working_server_is_away_a_conversation_is_at_its_end_as_it_is_back() {
+    at_its_end_once_scrolled_there_while_away(|root, cx| {
+        root.update(cx, |root, cx| root.scroll_to_latest(cx));
+        redraw(root, cx);
+    });
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1.
+#[test]
+fn scrolled_to_its_end_while_the_working_server_is_away_a_conversation_is_there_as_it_is_back() {
+    at_its_end_once_scrolled_there_while_away(|root, cx| wheel(root, cx, px(-900.)));
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1: the message box grows as what tells that the working server is back asks something.
+#[test]
+fn read_at_its_end_a_conversation_stays_there_as_the_working_server_is_back_with_a_question() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &ending_with_images());
+    replied_comes(&root, cx, &next);
+    working_server(&root, cx, false);
+    redraw(&root, cx);
+    assert_at_its_end(&root, cx, "away");
+    let box_height =
+        |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().expect("open").composer_height);
+    let before = box_height(cx);
+    let mut back = working_server_told(true);
+    let session = &mut back["machine"]["sessions"][0];
+    session["status"] = json!("waiting");
+    session["permissionRequests"] = json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+        {"question": "どちらにしますか？", "options": [{"label": "A"}, {"label": "B"}]}
+    ]}]);
+    told(&root, cx, back);
+    redraw(&root, cx);
+    assert!(box_height(cx) > before + px(50.), "it asks over the box");
+    assert_at_its_end(&root, cx, "back");
+}
+
+// 4rtofl/Gasho.GPUI#1201, 完了の条件 1: 「最新の発言へ」, still on its way.
+#[test]
+fn on_its_way_to_the_latest_a_conversation_goes_to_its_end_as_the_working_server_is_back() {
+    let mut app = TestAppContext::single();
+    let server = Server::start(images);
+    let (root, cx, next) = window_at(&mut app, &server);
+    page(&root, cx, "s1", &ending_with_images());
+    replied_comes(&root, cx, &next);
+    working_server(&root, cx, false);
+    redraw(&root, cx);
+    let (_, max) = scrolled(&root, cx);
+    let from = px(1000.) - max;
+    read_at(&root, cx, from);
+    root.update(cx, |root, cx| {
+        let now = cx.background_executor().now();
+        let detail = root.detail_mut().expect("a session is open");
+        detail.glide_to_end(now, false);
+    });
+    let frame = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        redraw(&root, cx);
+    };
+    frame(cx);
+    let (on_its_way, _) = scrolled(&root, cx);
+    assert!(-max < on_its_way && on_its_way < from, "{on_its_way:?}");
+    working_server(&root, cx, true);
+    for _ in 0..10 {
+        frame(cx);
+    }
+    assert_at_its_end(&root, cx, "back");
 }
