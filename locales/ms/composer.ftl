@@ -19,6 +19,7 @@ composer-model-api-note = Model sambungan API (tidak boleh ditukar)
 
 composer-model-others = Model lain
 composer-switches-on-send = Ditukar apabila anda menghantar
+composer-switches-on-send-simplify = Ditukar apabila anda menghantar (Ringkaskan balasan: hidup)
 composer-switches-on-send-to = Ditukar kepada { $names } apabila anda menghantar
 composer-effort-low = Mengutamakan kelajuan
 composer-effort-medium = Standard
@@ -28,6 +29,8 @@ composer-effort-max = Berfikir seteliti mungkin
 composer-effort-and-ultracode = Effort dan Ultracode
 composer-tools-heading = Alat
 composer-tools-both = Ultracode dan Fast
+composer-tools-simplify = Ringkaskan balasan
+composer-tools-simplify-on = Ringkaskan balasan (hidup)
 composer-tools-goal = Matlamat
 composer-tools-goal-about = Menjadikan mesej seterusnya sebagai matlamat
 

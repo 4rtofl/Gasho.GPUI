@@ -382,6 +382,29 @@ fn lists_the_latest_operations_in_words() {
     );
 }
 
+// gasho-hub writes what an instruction switched after its text: 「回答を簡略化」 as Ultracode and Fast
+// (4rtofl/Gasho.GPUI#786), and none of it is said.
+#[test]
+fn an_instruction_is_said_without_what_it_switched() {
+    for (summary, text) in [
+        ("直して [simplify: on]", "直して"),
+        ("直して [simplify: off] (by desk)", "直して"),
+        (
+            "直して [ultracode: on] [fast: off] [simplify: on] [file: a.png, 1KB]",
+            "直して",
+        ),
+        ("[simplify: on] [file: a.png, 1KB]", "ファイルを 1 件送った"),
+        ("[simplify: on]", "指示を送った"),
+        ("[simplify: off] (by desk)", "指示を送った"),
+    ] {
+        assert_eq!(
+            operation_text(&operation("Gasho:session.input", 0., summary)),
+            text,
+            "{summary}"
+        );
+    }
+}
+
 // gasho-hub writes what an instruction switched after its text: Plan, the goal and the orchestration as Ultracode and
 // Fast (4rtofl/Gasho.GPUI#1154), and none of it is said.
 #[test]

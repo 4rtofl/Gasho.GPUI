@@ -19,6 +19,8 @@ composer-model-api-note = API 接続のモデル（切り替えられません�
 
 composer-model-others = その他のモデル
 composer-switches-on-send = 送るときに切り替えます
+# The same, with the tool composer-tools-simplify on.
+composer-switches-on-send-simplify = 送るときに切り替えます（回答を簡略化：オン）
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = 送るときに { $names } に切り替えます
 composer-effort-low = 速さを優先する
@@ -29,6 +31,9 @@ composer-effort-max = いちばんじっくり考える
 composer-effort-and-ultracode = Effort と Ultracode
 composer-tools-heading = ツール
 composer-tools-both = Ultracode と Fast
+# A switch: the agent writes shorter replies, with no cards in them.
+composer-tools-simplify = 回答を簡略化
+composer-tools-simplify-on = 回答を簡略化（オン）
 # What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
 composer-tools-goal = ゴール
 composer-tools-goal-about = 次のメッセージをゴールにする

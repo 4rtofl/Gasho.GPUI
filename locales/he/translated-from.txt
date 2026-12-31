@@ -707,6 +707,7 @@ composer-session-starting 5e1066af 9c5b3486
 composer-shell 40be3fe1 c121a796
 composer-shell-tip 0afe9646 ed5f05f5
 composer-switches-on-send 649b905e 693efd04
+composer-switches-on-send-simplify 9a3ec7ff 3afcd40a
 composer-switches-on-send-to 35a5b859 2de0c06f
 composer-terminal-attach 33825b5c d739a33a
 composer-terminal-badge 23f9b292 336c3278
@@ -721,6 +722,8 @@ composer-tools-both 83eaa657 a8855855
 composer-tools-goal 3ee7099e 381d8e1a
 composer-tools-goal-about 81801bb7 f2b9e982
 composer-tools-heading 76389aaa 19fe8442
+composer-tools-simplify b6f12444 489d0fe1
+composer-tools-simplify-on 75b42075 76ac84af
 composer-unsent a063c2a6 2b357574
 composer-unsent-put-back c8b2b428 ce12d2af
 composer-unsent-put-back-of 62442ea7 6d220bfe
