@@ -143,7 +143,7 @@ CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれか�
 
 - `CARGO_PROFILE_DEV_DEBUG: line-tables-only`：dev と、それを引き継ぐ test の profile のデバッグ情報を、ファイルと行番号だけにします。落ちた試験のバックトレースには、今までどおり行番号が出ます
 - `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe`：`windows-x64` だけ、Visual Studio の `link.exe` の代わりに、Rust に付いてくる lld でリンクします。Linux の Rust は、もともと lld でリンクします。リリースの Windows のビルドは、今までどおり `link.exe` です
-- `CARGO_CI_DEPS_OPT_LEVEL: 1`：`test (linux-x64)` と `windows-x64` だけ、依存の crate を `opt-level = 1` で組みます（[4rtofl/Gasho.Epic#2003](https://github.com/4rtofl/Gasho.Epic/issues/2003)）。workspace の crate は、今までどおり最適化なしです。Cargo は、package ごとの profile を環境変数からは読まないので、job の step が、ランナーの Cargo のホーム（`$CARGO_HOME/config.toml`）に `[profile.dev.package."*"]` を書きます。この変数は Cargo の設定ではなく、rust-cache のキーに値を入れるために `env` に置いています
+- `CARGO_CI_DEPS_OPT_LEVEL: 1`：`test (linux-x64)` だけ、依存の crate を `opt-level = 1` で組みます（[4rtofl/Gasho.Epic#2003](https://github.com/4rtofl/Gasho.Epic/issues/2003)）。workspace の crate は、今までどおり最適化なしです。`windows-x64` は、試験の実行がほとんど短くならず、一から組む回が長くなるので、入れていません。Cargo は、package ごとの profile を環境変数からは読まないので、job の step が、ランナーの Cargo のホーム（`$CARGO_HOME/config.toml`）に `[profile.dev.package."*"]` を書きます。この変数は Cargo の設定ではなく、rust-cache のキーに値を入れるために `env` に置いています
 
 rust-cache のキーには、`CARGO`・`RUST` などで始まる環境変数の値が入ります。これらの設定を変えた PR の CI は、main のキャッシュを読めず、すべて組み直すので長くかかります。マージのあと、main への push の CI が保存すると、元に戻ります。前と後の時間を比べるときは、キャッシュの一致した実行（ログの `full match: true`）どうしを比べます。
 

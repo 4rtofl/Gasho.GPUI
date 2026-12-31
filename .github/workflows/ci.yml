@@ -25,7 +25,7 @@
 # links with it already. Both are set here, not in Cargo.toml or .cargo/, so that the release and a developer's own build
 # stay as they are.
 #
-# Linux's test and Windows's job build the dependencies optimized (opt-level 1), and the workspace's own crates as before:
+# Linux's test builds the dependencies optimized (opt-level 1), and the workspace's own crates as before:
 # the tests run the dependencies' code (GPUI's layout and text, wasmtime), and a pull request builds only the workspace's
 # crates, the dependencies being in the cache (4rtofl/Gasho.GPUI#1078). Cargo takes a profile of the packages from no
 # variable of the environment, so a step writes it to the runner's Cargo home, which every cargo of the job reads;
@@ -189,7 +189,6 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
-      CARGO_CI_DEPS_OPT_LEVEL: 1
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -201,10 +200,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # The dependencies' opt-level, for every cargo of the job after it (the comment at the top).
-      - name: the dependencies' optimization
-        shell: bash
-        run: printf '[profile.dev.package."*"]\nopt-level = %s\n' "$CARGO_CI_DEPS_OPT_LEVEL" >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: clippy (canary)
