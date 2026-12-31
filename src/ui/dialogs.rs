@@ -50,12 +50,14 @@ use super::launcher;
 use super::overlay_host::OverlayFields;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::ScrollbarsExt;
+#[cfg(feature = "canary")]
+use super::session_tabs::subtask_tab;
 use super::session_tabs::{pings, session_dot};
 use super::tab_stops;
 use super::theme::*;
 use super::{
-    CLONE_QUERY, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root, Route,
-    SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
+    CLONE_QUERY, FORK_NAME, LAUNCH_FIELDS, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
@@ -84,6 +86,8 @@ mod session_rename;
 pub(super) mod switch_account;
 #[cfg(all(test, target_os = "linux"))]
 mod text_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod waiting_fields_tests;
 use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
@@ -387,12 +391,13 @@ impl Dialog {
     pub(super) fn visible_fields(&self) -> &'static [usize] {
         match self {
             Self::ClonePalette(d) if d.step.in_input() => &[CLONE_QUERY],
+            // What was sent is passed over while it waits (gasho-web's `disabled={busy}`).
+            _ if self.busy() => &[],
             Self::WorktreeName(_) => &[WORKTREE_NAME],
-            // The name sent is passed over while it waits (gasho-web's `disabled={busy}`).
-            Self::SessionRename(d) if d.notice.is_none() && d.busy.is_none() => &[SESSION_NAME],
+            Self::SessionRename(d) if d.notice.is_none() => &[SESSION_NAME],
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
-            Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
+            Self::SessionFork(d) if d.notice.is_none() => &[FORK_NAME],
             _ => &[],
         }
     }
@@ -727,13 +732,20 @@ pub(super) fn folder_repo_name(path: &str) -> &str {
     name.strip_suffix(".git").unwrap_or(name)
 }
 
+/// The names the dialogs send, typed in [`OverlayHost`](super::overlay_host::OverlayHost)'s fields: of a session renamed
+/// or forked, of a worktree or of several together, and of a Reaction. A device's is the 端末 screen's own.
+const SENT_NAMES: [usize; 6] = [
+    SESSION_NAME,
+    FORK_NAME,
+    WORKTREE_NAME,
+    NAMES_SEARCH,
+    NAMES_REPLACE,
+    REACTION_NAME,
+];
+
 /// Whether 「登録する」 registers the folder typed in.
 /// Whether 「登録する」 of `machine` can be pressed: a folder typed in its field, the IME done with it, and the working
 /// server busy with no other.
-/// The names the dialogs send, typed in [`OverlayHost`](super::overlay_host::OverlayHost)'s fields: renaming a session and forking it. A device's is the 端末
-/// screen's own.
-const SENT_NAMES: [usize; 2] = [SESSION_NAME, FORK_NAME];
-
 fn repos_ready(d: &Repos, machine: &str, field: &Entity<TextInput>, cx: &App) -> bool {
     let field = field.read(cx);
     d.busy_with(machine).is_none() && !field.text().trim().is_empty() && !field.is_composing()
@@ -829,7 +841,7 @@ impl Dialog {
             // The name dialogs (gasho-web's `Dialog`): the field, then the buttons in the order they show.
             Self::WorktreeName(d) => {
                 let free = d.busy.is_none();
-                stops.push((Stop::Field(WORKTREE_NAME), true));
+                stops.push((Stop::Field(WORKTREE_NAME), free));
                 if d.current.is_some() {
                     stops.push(control(Control::Clear, free));
                 }
@@ -839,9 +851,10 @@ impl Dialog {
             Self::WorktreeNames(d) => {
                 let text = |field: usize| inputs[field].read(cx).text();
                 let changes = name_changes(&plan_names(live, d, text(NAMES_SEARCH), text(NAMES_REPLACE)));
-                stops.push((Stop::Field(NAMES_SEARCH), true));
-                stops.push((Stop::Field(NAMES_REPLACE), true));
-                stops.push(control(Control::Cancel, d.busy.is_empty()));
+                let free = d.busy.is_empty();
+                stops.push((Stop::Field(NAMES_SEARCH), free));
+                stops.push((Stop::Field(NAMES_REPLACE), free));
+                stops.push(control(Control::Cancel, free));
                 stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
             }
             Self::AccountAdd(d, fields) => stops.extend(d.stops(matches!(live.link, super::Link::Online), fields, cx)),
@@ -868,7 +881,7 @@ impl Dialog {
                 if d.picks_server(live) {
                     stops.push(control(Control::ReactionServer, free));
                 }
-                stops.push((Stop::Field(REACTION_NAME), true));
+                stops.push((Stop::Field(REACTION_NAME), free));
                 stops.push(control(reaction::EMOJI, free));
                 stops.push(control(Control::Cancel, free));
                 stops.push(control(
@@ -923,6 +936,10 @@ pub enum Menu {
     Worktrees(Vec<String>),
     /// A session's tab.
     Session { machine: String, session_id: String },
+    /// The subtasks of `orchestrator` at work that have no tab beside its own (orchestration), by the button after those
+    /// that have one.
+    #[cfg(feature = "canary")]
+    Subtasks { machine: String, orchestrator: String },
     /// The 「＋」 of a category of the worktrees, which starts a session in the worktree of this key.
     Launch(String),
     /// The 「＋」 of the tabs, which starts a session in the open worktree, of this key.
@@ -954,6 +971,8 @@ pub struct OpenMenu {
     pub anchor: gpui::Anchor,
     /// The item the keys or the pointer highlight, among all of them (Radix's `data-highlighted`).
     pub highlight: Option<usize>,
+    /// What scrolls its items, in a menu that may have more than show at a time (`Menu::Subtasks`, Gasho Canary's).
+    pub scroll: gpui::ScrollHandle,
 }
 
 impl OpenMenu {
@@ -975,6 +994,8 @@ impl Menu {
                 keys.iter().all(|key| entries.iter().any(|entry| entry.key == *key))
             }
             Self::Session { machine, session_id } => live.machines.session(machine, session_id).is_some(),
+            #[cfg(feature = "canary")]
+            Self::Subtasks { machine, orchestrator } => !subtask_tab::more(live, machine, orchestrator).is_empty(),
             Self::Launch(key) | Self::TabLaunch(key) => {
                 live.machines.list.worktrees().iter().any(|entry| entry.key == *key)
             }
@@ -996,6 +1017,17 @@ impl Menu {
             Self::DeviceCard { .. } => true,
         }
     }
+}
+
+/// A field of what is sent, faded while it `waits` for the answer (`disabled:opacity-60`): a click gives it no focus
+/// then, which gpui would, whatever the field does with the click.
+pub(super) fn sent_field(field: &Entity<TextInput>, waits: bool) -> gpui::Div {
+    div()
+        .when(waits, |b| {
+            b.opacity(0.6)
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        })
+        .child(field.clone())
 }
 
 /// A label over what it names.
@@ -1569,7 +1601,7 @@ fn render_worktree_name(
         .child(
             div()
                 .mt_4()
-                .child(field_label(i18n::text("common-name")).child(inputs[WORKTREE_NAME].clone())),
+                .child(field_label(i18n::text("common-name")).child(sent_field(&inputs[WORKTREE_NAME], busy))),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
@@ -1700,13 +1732,13 @@ fn render_worktree_names(
                     field_label(i18n::text("dialogs-worktree-names-search"))
                         .flex_1()
                         .min_w_0()
-                        .child(inputs[NAMES_SEARCH].clone()),
+                        .child(sent_field(&inputs[NAMES_SEARCH], busy)),
                 )
                 .child(
                     field_label(i18n::text("dialogs-worktree-names-replace"))
                         .flex_1()
                         .min_w_0()
-                        .child(inputs[NAMES_REPLACE].clone()),
+                        .child(sent_field(&inputs[NAMES_REPLACE], busy)),
                 ),
         )
         .child(
@@ -1883,7 +1915,8 @@ fn worktree_remove_body(
                                     .child(name.clone()),
                             )
                     }))
-                    .scrollbars(),
+                    .scrollbars()
+                    .inside_corners(RADIUS_LG, RADIUS_LG, 1.),
             )
         })
         .when_some(d.branch.clone(), |b, name| {
@@ -2086,6 +2119,13 @@ pub enum MenuAction {
     /// orchestration).
     #[cfg(feature = "canary")]
     Orchestrate(String),
+    /// Opens the conversation of a subtask in the panel beside its orchestrator's.
+    #[cfg(feature = "canary")]
+    OpenSubtask {
+        machine: String,
+        orchestrator: String,
+        session_id: String,
+    },
     UnregisterRepo {
         machine: String,
         path: String,
@@ -2206,6 +2246,16 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             actions.push(ok.then(|| action(SessionAction::Remove)));
             actions
         }
+        #[cfg(feature = "canary")]
+        Menu::Subtasks { machine, orchestrator } => (subtask_tab::more(live, machine, orchestrator).into_iter())
+            .map(|(subtask, _)| {
+                Some(MenuAction::OpenSubtask {
+                    machine: machine.clone(),
+                    orchestrator: orchestrator.clone(),
+                    session_id: subtask.session_id.clone(),
+                })
+            })
+            .collect(),
         Menu::AccountAdd { machine } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
                 return vec![];
@@ -2661,6 +2711,11 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 ))
                 .when_some(unavailable, |b, text| b.child(note(text)))
         }
+        #[cfg(feature = "canary")]
+        Menu::Subtasks { machine, orchestrator } => {
+            let subtasks = subtask_tab::more(live, machine, orchestrator);
+            div().child(subtask_tab::more_list(&subtasks, open.highlight, &open.scroll, entry))
+        }
         Menu::AccountAdd { machine } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
                 return div().into_any_element();
@@ -2846,6 +2901,12 @@ impl Root {
             }
             #[cfg(feature = "canary")]
             MenuAction::Orchestrate(key) => self.open_orchestration(&key, cx),
+            #[cfg(feature = "canary")]
+            MenuAction::OpenSubtask {
+                machine,
+                orchestrator,
+                session_id,
+            } => self.open_beside_orchestrator(&machine, &orchestrator, &session_id, cx),
             MenuAction::UnregisterRepo { machine, path, title } => {
                 self.open_repo_unregister(&machine, &path, &title, cx)
             }
@@ -2888,6 +2949,9 @@ impl Root {
                 let next = menu_step(&usable, open.highlight, key);
                 if let Some(open) = &mut self.menu {
                     open.highlight = next;
+                    if let Some(next) = next {
+                        open.scroll.scroll_to_item(next);
+                    }
                 }
                 cx.notify();
                 true
@@ -3268,6 +3332,7 @@ impl Root {
             at,
             anchor,
             highlight: None,
+            scroll: gpui::ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -3369,25 +3434,67 @@ impl Root {
         }
     }
 
-    /// Nothing is typed in the name a dialog sent while it waits for the answer (gasho-web's `disabled={busy}`), and
-    /// the names of the others can be typed in.
-    pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
+    /// The fields of what the dialogs and the launch forms send, each with whether it waits for the answer.
+    fn sent_fields(&self, cx: &App) -> Vec<(Entity<TextInput>, bool)> {
         let dialog = match &self.screen {
             Screen::Connected(live) => live.dialog(cx),
             _ => None,
         };
-        let waiting = match dialog {
-            Some(Dialog::SessionRename(d)) if d.busy.is_some() => Some(SESSION_NAME),
-            Some(Dialog::SessionFork(d)) if d.busy.is_some() => Some(FORK_NAME),
-            _ => None,
+        let waiting: &[usize] = match dialog.filter(|dialog| dialog.busy()) {
+            Some(Dialog::SessionRename(_)) => &[SESSION_NAME],
+            Some(Dialog::SessionFork(_)) => &[FORK_NAME],
+            Some(Dialog::WorktreeName(_)) => &[WORKTREE_NAME],
+            Some(Dialog::WorktreeNames(_)) => &[NAMES_SEARCH, NAMES_REPLACE],
+            Some(Dialog::Reaction(_)) => &[REACTION_NAME],
+            _ => &[],
         };
+        let names = SENT_NAMES.map(|index| (self.field(index, cx).clone(), waiting.contains(&index)));
         let device_waits = matches!(dialog, Some(Dialog::DeviceRename(d, _)) if d.busy);
-        let device_name = self.devices.read(cx).name.clone();
-        let sent = SENT_NAMES.map(|index| (self.field(index, cx).clone(), waiting == Some(index)));
-        for (field, read_only) in sent.into_iter().chain([(device_name, device_waits)]) {
-            if field.read(cx).is_read_only() != read_only {
+        let device = (self.devices.read(cx).name.clone(), device_waits);
+        let api_waits = matches!(dialog, Some(Dialog::AccountAdd(d, _)) if d.busy());
+        let api = &self.accounts.read(cx).add;
+        let api = AddField::API.map(|field| (api[field].clone(), api_waits));
+        let launch = [&self.launch.home, &self.launch.dialog].into_iter().flat_map(|form| {
+            let form = form.read(cx);
+            LAUNCH_FIELDS.map(|index| (form.fields[index].clone(), form.form.busy()))
+        });
+        names.into_iter().chain([device]).chain(api).chain(launch).collect()
+    }
+
+    /// Nothing is typed in what was sent while it waits for the answer (gasho-web's `disabled={busy}`), and the other
+    /// fields can be typed in. No field is told to draw: what shows it does, as the wait starts and ends, and told
+    /// while the window is drawn, it would draw that once more in the next frame.
+    pub(super) fn sync_name_fields(&mut self, cx: &mut Context<Self>) {
+        for (field, waits) in self.sent_fields(cx) {
+            if field.read(cx).is_read_only() != waits {
+                field.update(cx, |field, _| field.set_read_only(waits));
+            }
+        }
+        self.sync_card_fields(cx);
+    }
+
+    /// Nor in the cards of what is asked, while their buttons send nothing: as the answer is sent, once it was taken,
+    /// and while the working server is offline (gasho-web's `disabled`). The field keeps the focus, as a chat's name
+    /// does ([`Self::sync_chat_name`]): the next one is the message box, where Enter would send what is typed on.
+    fn sync_card_fields(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let connected = |id: &str| live.machines.list.iter().any(|m| m.id == id && m.connected);
+        let fields: Vec<(Entity<TextInput>, bool)> = (self.details())
+            .flat_map(|detail| {
+                let online = connected(&detail.transcript().machine);
+                detail.forms.iter().flat_map(move |form| {
+                    let waits = !online || detail.answer_held(&form.permission_id);
+                    form.fields.iter().map(move |field| (field.clone(), waits))
+                })
+            })
+            .collect();
+        for (field, waits) in fields {
+            // What the IME converts is left to it first: cut off, it would stay unfinished, and nothing could be sent.
+            if field.read(cx).is_read_only() != waits && !(waits && field.read(cx).is_composing()) {
                 field.update(cx, |field, cx| {
-                    field.set_read_only(read_only);
+                    field.set_disabled(waits);
                     cx.notify();
                 });
             }
@@ -3395,18 +3502,12 @@ impl Root {
     }
 
     /// A field that waits lets the focus go, as Chromium's does a field disabled: that of a working server waiting in
-    /// the registering dialog, or the name a dialog sent.
+    /// the registering dialog, or what a dialog or a launch form sent.
     pub(super) fn blur_waiting_fields(&self, window: &mut Window, cx: &mut App) {
-        let waiting = self
-            .dialog_focus
-            .repo_fields
-            .values()
-            .chain(SENT_NAMES.iter().map(|&index| self.field(index, cx)))
-            .chain([&self.devices.read(cx).name])
-            .any(|field| {
-                let field = field.read(cx);
-                field.is_read_only() && field.focus_handle(cx).is_focused(window)
-            });
+        let focused = |field: &Entity<TextInput>| field.read(cx).focus_handle(cx).is_focused(window);
+        let waiting = (self.dialog_focus.repo_fields.values())
+            .any(|field| field.read(cx).is_read_only() && focused(field))
+            || (self.sent_fields(cx).iter()).any(|(field, waits)| *waits && focused(field));
         if waiting {
             window.blur(cx);
         }
@@ -4271,6 +4372,7 @@ mod tests {
             at: gpui::point(gpui::px(x), gpui::px(y)),
             anchor: gpui::Anchor::TopLeft,
             highlight: None,
+            scroll: gpui::ScrollHandle::new(),
         };
         // Drawn again where it is, it does not come in again.
         assert_eq!(open(120., 48.).entrance(), open(120., 48.).entrance());
@@ -5121,6 +5223,45 @@ mod root_tests {
             cx,
             |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some())
         ));
+    }
+
+    // 4rtofl/Gasho.Epic#1907.
+    #[gpui::test]
+    fn the_thumb_of_the_sessions_in_a_worktree_to_remove_stays_inside_their_box(app: &mut gpui::TestAppContext) {
+        use super::super::scrollbar::out_at_ends;
+        use super::super::theme::RADIUS_LG;
+
+        let (root, cx) = confirming_window(app);
+        cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let sessions: Vec<_> = (0..12)
+                .map(|i| {
+                    json!({"sessionId": format!("o{i}"), "cwd": "/repo-wt", "managed": false, "status": "idle", "pid": 100,
+                        "worktree": {"path": "/repo-wt", "repo": "/repo", "branch": "feat"}})
+                })
+                .collect();
+            live.machines.list = vec![machine(json!({
+                "id": "m1", "name": "box", "connected": true, "canRemoveWorktree": true, "canEnd": true,
+                "repos": [{"path": "/repo", "worktrees": [{"path": "/repo-wt", "branch": "feat"}]}],
+                "sessions": sessions
+            }))]
+            .into();
+            root.open_worktree_remove(&gasho_gpui::worktree::key("m1", "/repo-wt"), cx);
+            cx.notify();
+        });
+        for _ in 0..3 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(500));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let list = cx
+            .debug_bounds("worktree-remove-sessions")
+            .expect("the sessions are listed");
+        let out = out_at_ends(cx, "worktree-remove-sessions", list, RADIUS_LG);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {list:?}");
     }
 
     // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.

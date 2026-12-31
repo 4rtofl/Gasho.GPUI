@@ -28,7 +28,7 @@ use gpui::{
 use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
 use super::dialogs::{
-    Control, DIALOG_TIP, DialogFocus, Stop, field_label, pressable_button, primary, secondary, tipped_label,
+    Control, DIALOG_TIP, DialogFocus, Stop, field_label, pressable_button, primary, secondary, sent_field, tipped_label,
 };
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -115,7 +115,8 @@ pub(super) fn visible_fields(live: &Live, view: &LaunchFormView, cx: &App) -> &'
     let Some(machine) = selected_machine(live, launcher) else {
         return &[];
     };
-    if launcher.started.is_some() {
+    // What was sent is passed over while it waits, as the dialogs' ([`Dialog::visible_fields`]).
+    if launcher.started.is_some() || launcher.busy() {
         return &[];
     }
     let typed = picked_folder(launcher, machine).is_none();
@@ -146,7 +147,7 @@ pub(super) fn stops(live: &Live, view: &LaunchFormView, cx: &App) -> Vec<(Stop, 
     }
     let agent = launcher.effective_agent(machine, live);
     stops.push(control(Control::LaunchMachine, !busy));
-    stops.push((Stop::Field(LAUNCH_NAME), true));
+    stops.push((Stop::Field(LAUNCH_NAME), !busy));
     if offers_agent_choice(machine) {
         stops.push(control(Control::LaunchAgent, !busy));
     }
@@ -417,7 +418,7 @@ fn render_form(
                     .debug_selector(|| "launch-name-label".into())
                     .flex_1()
                     .min_w_0()
-                    .child(inputs[LAUNCH_NAME].clone()),
+                    .child(sent_field(&inputs[LAUNCH_NAME], busy)),
             ),
     );
 
@@ -518,7 +519,7 @@ fn render_form(
         drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
     )));
     if picked.is_none() {
-        folders = folders.child(inputs[FOLDER].clone());
+        folders = folders.child(sent_field(&inputs[FOLDER], busy));
     }
     if can_make {
         let tool_button = |id: &'static str, name: &'static str, label: &'static str, tool: Tool, control: Control| {
@@ -588,7 +589,10 @@ fn render_form(
             let ready = !busy && !name.is_empty() && !composing;
             folders = folders.child(
                 tool_panel()
-                    .child(field_label(i18n::text("clone-launch-new-folder-name")).child(inputs[FOLDER_NAME].clone()))
+                    .child(
+                        field_label(i18n::text("clone-launch-new-folder-name"))
+                            .child(sent_field(&inputs[FOLDER_NAME], busy)),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, if name.is_empty() { "…" } else { &name })).child(
                             pressable_button(
@@ -621,8 +625,10 @@ fn render_form(
             };
             folders = folders.child(
                 tool_panel()
-                    .child(field_label(i18n::text("clone-launch-repo")).child(inputs[CLONE_REPO].clone()))
-                    .child(field_label(i18n::text("clone-launch-clone-name")).child(inputs[CLONE_AS].clone()))
+                    .child(field_label(i18n::text("clone-launch-repo")).child(sent_field(&inputs[CLONE_REPO], busy)))
+                    .child(
+                        field_label(i18n::text("clone-launch-clone-name")).child(sent_field(&inputs[CLONE_AS], busy)),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, &target)).child(pressable_button(
                             tool_action(

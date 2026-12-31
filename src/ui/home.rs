@@ -1854,11 +1854,13 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
             .child(i18n::text("home-operations-none"))
             .into_any_element();
     }
-    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. A call
-    // in an open row is a little tighter, its words wrapped rather than cut, for what came of it is at their end.
+    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. Its words
+    // are wrapped, where gasho-web cuts them: what it was done to is at their end, and a phone has no
+    // tooltip to tell it. A call in an open row is a little tighter.
     let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .flex()
             .items_start()
             .gap(px(10.))
@@ -1870,14 +1872,8 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .when(!call, |b| b.truncate())
-                            .tw_text_sm()
-                            .text_color(FOREGROUND())
-                            .child(text),
-                    )
-                    .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
+                    .child(div().tw_text_sm().text_color(FOREGROUND()).child(text))
+                    .child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
     let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<SessionPlace>| match opens {
@@ -3163,6 +3159,48 @@ mod home_window_tests {
         near(after.left() - long.right(), 8.);
         near(after.size.width, f32::from(time.size.width));
         assert!(after.right() <= read.left(), "{after:?}, then {read:?}");
+    }
+
+    // 4rtofl/Gasho.Epic#2016: what was done to folders whose paths start alike is told apart, on a phone too, where
+    // nothing is under a pointer. Pressed, such a row opens nothing.
+    #[test]
+    fn a_latest_operation_is_told_in_full_however_narrow_its_tile_is() {
+        let removed = ["feat-12-cart", "fix-15-login", "feat-20-search"]
+            .map(|branch| format!("GitHub Implement：worktree を削除：/home/t/work/shop-worktrees/acme/{branch}"));
+        for width in [1500., 390.] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(size(px(width), px(4000.)));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.operations = (removed.iter())
+                    .map(|summary| MachineHookEvent {
+                        machine: "m1".into(),
+                        event: "Gasho:plugin.call".into(),
+                        at: now() - 60_000.,
+                        summary: Some(summary.clone()),
+                        ..Default::default()
+                    })
+                    .collect();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            for text in &removed {
+                assert!(written.drew(text), "{text} is listed, {width} wide");
+                assert!(!written.cut(text), "{text} is cut, {width} wide");
+            }
+            let tile = cx.debug_bounds("home-tile-operations").expect("the tile is drawn");
+            for row in ["operation-0", "operation-1", "operation-2"] {
+                let row = cx.debug_bounds(row).expect("the operation is drawn");
+                assert!(
+                    row.left() >= tile.left() && row.right() <= tile.right() && row.bottom() <= tile.bottom(),
+                    "{row:?} in {tile:?}"
+                );
+            }
+        }
     }
 
     // The operations of screens are senju's, Gasho Canary's.

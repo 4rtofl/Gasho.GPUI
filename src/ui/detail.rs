@@ -1090,7 +1090,7 @@ fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) ->
 }
 
 /// Moves the transcript along its glide at each frame while it glides, before the transcript is placed in the frame.
-fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
+pub(super) fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
     gpui::canvas(
         move |_, window, cx| {
             if glide_on(&glide, &scroll, cx.background_executor().now()) {
@@ -2998,7 +2998,8 @@ fn render_compaction(
                         cx,
                     ))
                     .scrollbars()
-                    .handle(&scroll),
+                    .handle(&scroll)
+                    .inside_corners(RADIUS_MD, RADIUS_MD, 1.),
             )
         })
         .into_any_element()

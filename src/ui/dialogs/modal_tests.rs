@@ -70,14 +70,7 @@ const KINDS: &[Kind] = &[
         },
         waits: || {
             use Control::*;
-            vec![
-                Stop::AccountAdd(AddField::Name),
-                Stop::AccountAdd(AddField::Url),
-                Stop::AccountAdd(AddField::Model),
-                Stop::AccountAdd(AddField::Tokens),
-                Stop::AccountAdd(AddField::Key),
-                Stop::Control(AccountKeyShown),
-            ]
+            vec![Stop::Control(AccountKeyShown)]
         },
         open: |root, window, cx| root.open_account_add("m1", Provider::Api, window, cx),
     },
@@ -87,7 +80,7 @@ const KINDS: &[Kind] = &[
             use Control::*;
             vec![Stop::Field(WORKTREE_NAME), Stop::Control(Cancel)]
         },
-        waits: || vec![Stop::Field(WORKTREE_NAME)],
+        waits: Vec::new,
         open: |root, window, cx| root.open_worktree_name(&wt(), window, cx),
     },
     Kind {
@@ -100,7 +93,7 @@ const KINDS: &[Kind] = &[
                 Stop::Control(Cancel),
             ]
         },
-        waits: || vec![Stop::Field(NAMES_SEARCH), Stop::Field(NAMES_REPLACE)],
+        waits: Vec::new,
         open: |root, _, cx| {
             root.open_worktree_names(vec![wt()], cx);
         },
@@ -193,7 +186,7 @@ const KINDS: &[Kind] = &[
                 Stop::Control(Close),
             ]
         },
-        waits: || vec![Stop::Field(REACTION_NAME)],
+        waits: Vec::new,
         open: |root, window, cx| root.open_reaction_dialog(None, window, cx),
     },
     #[cfg(feature = "canary")]
@@ -246,7 +239,7 @@ const KINDS: &[Kind] = &[
         },
         waits: || {
             use Control::*;
-            vec![Stop::Field(LAUNCH_NAME), Stop::Control(Tip)]
+            vec![Stop::Control(Tip)]
         },
         open: |root, _, cx| root.new_session(LaunchPlacement::Modal, cx),
     },
