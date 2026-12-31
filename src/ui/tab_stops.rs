@@ -115,6 +115,9 @@ impl Root {
             }
         } else if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
             reveal(stop.bounds(), &stop.within);
+            if let Some(across) = &stop.across {
+                reveal_across(stop.bounds(), across);
+            }
         }
         super::focus_ring::moved_by_key(window, cx);
         true

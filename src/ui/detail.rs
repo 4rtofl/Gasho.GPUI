@@ -3612,7 +3612,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, None, cx)
+    markdown_in(key, blocks, detail, scale, picks, None, false, cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3625,9 +3625,24 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+    markdown_in(key, blocks, detail, 1., picks, Some(within), false, cx)
 }
 
+/// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn book_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, Some(within), true, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn markdown_in(
     key: &str,
     blocks: &[Block],
@@ -3635,6 +3650,7 @@ fn markdown_in(
     scale: f32,
     picks: &TextPicks,
     on_viewer: Option<&ScrollHandle>,
+    of_book: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
@@ -3656,6 +3672,7 @@ fn markdown_in(
             layer: None,
             picks,
             on_viewer,
+            of_book,
             plugin: None,
             cx,
         },
@@ -3713,6 +3730,7 @@ pub(super) fn reply_body(
             layer,
             picks: &detail.text_picks,
             on_viewer: None,
+            of_book: false,
             plugin: None,
             cx,
         },

@@ -28,6 +28,23 @@ viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zaw
 viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
 viewer-given-up = Odczyt pliku przerwano.
 
+viewer-book-broken = Nie udało się otworzyć pliku. Jest uszkodzony albo nie jest plikiem EPUB.
+viewer-book-drm = Nie można otworzyć tego e-booka, bo jest chroniony przez DRM, który uniemożliwia kopiowanie.
+viewer-book-no-chapter = Nie można wyświetlić tekstu, bo pliku tego rozdziału nie da się odczytać.
+viewer-book-empty-chapter = W tym rozdziale nie ma tekstu do wyświetlenia.
+viewer-book-broken-chapter = Plik tego rozdziału jest uszkodzony, więc widać tylko część, którą udało się odczytać.
+viewer-book-long-chapter = Ten rozdział jest długi, więc widać tylko jego pierwszą część.
+viewer-book-many-pictures = Niektórych obrazów nie widać, bo w tym rozdziale jest ich dużo lub ich rysowanie trwa zbyt długo.
+viewer-book-no-picture = Nie można wyświetlić obrazu
+viewer-book-no-picture-named = Nie można wyświetlić obrazu: { $name }
+viewer-book-chapter = Rozdział { $number }
+viewer-book-contents = Spis treści
+viewer-book-text = Tekst
+viewer-book-previous = Poprzedni rozdział
+viewer-book-next = Następny rozdział
+viewer-book-smaller = Zmniejsz tekst
+viewer-book-larger = Powiększ tekst
+
 viewer-json-search = Szukaj w nazwach i wartościach
 viewer-json-not-found = Nie znaleziono
 viewer-json-previous = Poprzedni

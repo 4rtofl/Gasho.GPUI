@@ -18,10 +18,11 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutDirection, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle,
-    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px,
-    relative,
+    InspectorElementId, LayoutDirection, LayoutId, LineLayout, Pixels, Point, RenderImage, Rgba, ScrollEvent,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img,
+    prelude::*, px, relative,
 };
+use icu_segmenter::LineSegmenter;
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, place};
 use super::focus_ring::FocusRingExt;
@@ -144,6 +145,10 @@ const LEADING: f32 = 1.625;
 /// The room on each side of a table's cell (`px-2.5`).
 const CELL_X: f32 = 10.;
 
+/// How much wider than its text a cell of a book's table is, for a word to fit whichever way its width and its cell's room
+/// are rounded to the screen's pixels.
+const CELL_SPARE: f32 = 2.;
+
 /// How Markdown looks where it is drawn: as gasho-web's `MarkdownText` draws it, or in a card of a reply, as the card's
 /// `MarkdownBlocks` does (`components/ui/ai-response.tsx`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,6 +193,8 @@ pub struct Md<'a> {
     pub picks: &'a TextPicks,
     /// What scrolls it in the Viewer, over the conversation: Tab brings its links and its code into view there.
     pub on_viewer: Option<&'a ScrollHandle>,
+    /// It is of a book, whose tables are written by no Markdown ([`TableLook::Book`]).
+    pub of_book: bool,
     /// What a plugin's text has of its own.
     pub plugin: Option<OfPlugin<'a>>,
     pub cx: &'a App,
@@ -588,7 +595,7 @@ impl Md<'_> {
     /// `inlines` drawn as `id`, its links controls the keys come to: ringed in a card as gasho-web's `Link` is, elsewhere
     /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
-        let stops = self.link_stops(&id, &inlines);
+        let stops = self.link_stops(&id, &inlines, None);
         let peeks = (self.peeks.as_ref()).filter(|_| inlines.links.iter().any(|link| link.peek.is_some()));
         let rich = rich_text(id, Rc::new(inlines))
             .keys(stops, self.look == Look::Text)
@@ -614,10 +621,16 @@ impl Md<'_> {
         self.picks.piece(element, mark).into_any_element()
     }
 
-    /// The focus of each of the links of `inlines`, drawn as `id`.
-    fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
+    /// The focus of each of the links of `inlines`, drawn as `id`, in what `across` scrolls sideways.
+    fn link_stops(&self, id: &str, inlines: &Inlines, across: Option<&ScrollHandle>) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.stop(format!("{id}-link-{n}")))
+            .map(|n| {
+                let id = format!("{id}-link-{n}");
+                match self.on_viewer.zip(across) {
+                    Some((within, across)) => self.stops.stop_across(id, within, across, self.cx),
+                    None => self.stop(id),
+                }
+            })
             .collect()
     }
 
@@ -921,12 +934,15 @@ impl Md<'_> {
     }
 
     fn table(&self, key: &str, table: &Table, path: &Path) -> impl IntoElement + use<> {
+        // A book's is scrolled sideways to the link the keys come to, and stays there while it is not drawn.
+        let across = (self.of_book).then(|| self.stop(format!("{key}-table")).scroll().clone());
         let cells = |row: &[Vec<Inline>], r: usize| {
             (row.iter().enumerate())
                 .map(|(c, cell)| {
                     let inlines = inlines_in(cell, self.look);
+                    let id = format!("{key}-{r}-{c}");
                     TableCell {
-                        stops: self.link_stops(&format!("{key}-{r}-{c}"), &inlines),
+                        stops: self.link_stops(&id, &inlines, across.as_ref()),
                         inlines: Rc::new(inlines),
                     }
                 })
@@ -944,7 +960,11 @@ impl Md<'_> {
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
-                look: TableLook::Markdown,
+                look: if self.of_book {
+                    TableLook::Book
+                } else {
+                    TableLook::Markdown
+                },
                 aligns: table.aligns.clone(),
                 head: cells(&table.head, 0),
                 rows: (table.rows.iter().enumerate())
@@ -956,6 +976,7 @@ impl Md<'_> {
                 path: path.inside(key.to_owned(), Kind::Block),
             })
             .scrollbars()
+            .when_some(across.as_ref(), |bars, across| bars.handle(across))
     }
 }
 
@@ -1140,6 +1161,9 @@ struct TableFit {
 enum TableLook {
     /// A Markdown table's (`markdown.tsx`).
     Markdown,
+    /// A book's: as a Markdown table's, but its heads wrap, as a browser's do, and are not drawn where they are all empty,
+    /// as those of a table without a heading are; and its cells may have lines of their own.
+    Book,
     /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
     /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
     Figure,
@@ -1148,7 +1172,7 @@ enum TableLook {
 impl TableLook {
     fn cell_x(self) -> f32 {
         match self {
-            Self::Markdown => CELL_X,
+            Self::Markdown | Self::Book => CELL_X,
             Self::Figure => FIGURE_CELL_X,
         }
     }
@@ -1174,7 +1198,7 @@ impl TableFit {
         let mut head_style = style.clone();
         head_style.font_weight = FontWeight::MEDIUM;
         let mut fits = vec![Fit::default(); self.aligns.len()];
-        let cell_x = self.look.cell_x();
+        let room = 2. * self.look.cell_x() + if self.look == TableLook::Book { CELL_SPARE } else { 0. };
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
             for ((fit, cell), c) in fits.iter_mut().zip(row).zip(0..) {
@@ -1182,29 +1206,34 @@ impl TableFit {
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
-                let max = f32::from(line.width);
-                // `whitespace-nowrap` for the heads, and for a figure's numbers.
-                let min = if head || self.numeric(c) {
-                    max
+                let (min, max) = if self.look == TableLook::Book {
+                    widths(&cell.inlines.text, &line)
                 } else {
-                    // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
-                    let apart = reading::from_right() && reading::has_right_to_left(&cell.inlines.text);
-                    let system = window.text_system();
-                    words(&cell.inlines.text)
-                        .into_iter()
-                        .map(|word| {
-                            if apart {
-                                let runs = [style.to_run(word.len())];
-                                let word = &cell.inlines.text[word];
-                                f32::from(system.layout_line(word, font_size, &runs, None).width)
-                            } else {
-                                f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
-                            }
-                        })
-                        .fold(0., f32::max)
+                    let max = f32::from(line.width);
+                    // `whitespace-nowrap` for the heads, and for a figure's numbers.
+                    let min = if head || self.numeric(c) {
+                        max
+                    } else {
+                        // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
+                        let apart = reading::from_right() && reading::has_right_to_left(&cell.inlines.text);
+                        let system = window.text_system();
+                        words(&cell.inlines.text)
+                            .into_iter()
+                            .map(|word| {
+                                if apart {
+                                    let runs = [style.to_run(word.len())];
+                                    let word = &cell.inlines.text[word];
+                                    f32::from(system.layout_line(word, font_size, &runs, None).width)
+                                } else {
+                                    f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
+                                }
+                            })
+                            .fold(0., f32::max)
+                    };
+                    (min, max)
                 };
-                fit.min = fit.min.max(min + 2. * cell_x);
-                fit.max = fit.max.max(max + 2. * cell_x);
+                fit.min = fit.min.max(min + room);
+                fit.max = fit.max.max(max + room);
             }
         }
         fits
@@ -1231,6 +1260,9 @@ impl TableFit {
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
         let figure = self.look == TableLook::Figure;
+        let is_headless = self.look == TableLook::Book && self.head.iter().all(|cell| cell.inlines.text.is_empty());
+        // Cells whose factors are less than 1 together give up only as much of the room that there is not.
+        let shrink = if self.look == TableLook::Book { 1000. } else { 1. };
         let row = |cells: &[TableCell], head: bool, r: usize| {
             let last = !head && r == self.rows.len();
             div()
@@ -1240,7 +1272,7 @@ impl TableFit {
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
-                        .whitespace_nowrap()
+                        .when(self.look != TableLook::Book, |row| row.whitespace_nowrap())
                 })
                 .children(
                     cells
@@ -1260,7 +1292,7 @@ impl TableFit {
                                 .when_some(*align, |b, align| b.text_align(align))
                                 .child(self.cell(cell, r, c));
                             cell_box.style().flex_grow = Some(fit.max);
-                            cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
+                            cell_box.style().flex_shrink = Some(shrink * (fit.max - fit.min) / fit.max);
                             cell_box
                         }),
                 )
@@ -1270,7 +1302,7 @@ impl TableFit {
             .min_w(px(narrowest))
             .flex()
             .flex_col()
-            .child(row(&self.head, true, 0))
+            .children((!is_headless).then(|| row(&self.head, true, 0)))
             .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
             .into_any_element()
     }
@@ -1324,6 +1356,29 @@ impl Element for TableFit {
     ) {
         table.paint(window, cx);
     }
+}
+
+/// How wide `text`, laid out as `line`, is at its narrowest, broken wherever gpui may break it, and at its widest, broken
+/// only where it is itself. The spaces after a word count, which gpui wants room for on the word's line.
+fn widths(text: &str, line: &LineLayout) -> (f32, f32) {
+    let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default())
+        .segment_str(text)
+        .collect();
+    let ends: Vec<usize> = text.match_indices('\n').map(|(end, _)| end).collect();
+    let (mut stretches, mut lines) = (vec![0_f32; breaks.len() + 1], vec![0_f32; ends.len() + 1]);
+    let mut glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter()).peekable();
+    while let Some(glyph) = glyphs.next() {
+        let at = glyph.index;
+        if text.as_bytes().get(at) == Some(&b'\n') {
+            continue;
+        }
+        let next = glyphs.peek().map_or(line.width, |next| next.position.x);
+        let wide = f32::from(next - glyph.position.x);
+        stretches[breaks.partition_point(|start| *start <= at)] += wide;
+        lines[ends.partition_point(|end| *end < at)] += wide;
+    }
+    let widest = |widths: Vec<f32>| widths.into_iter().fold(0., f32::max);
+    (widest(stretches), widest(lines))
 }
 
 /// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.

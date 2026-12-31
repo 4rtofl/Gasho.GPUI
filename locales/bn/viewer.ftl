@@ -28,6 +28,23 @@ viewer-reader-stopped = ফাইলটি খোলা যায়নি। �
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
 
+viewer-book-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, অথবা EPUB ফাইল নয়।
+viewer-book-drm = এই ই-বুকটি DRM দিয়ে সুরক্ষিত, তাই খোলা যায় না। DRM কপি করা আটকায়।
+viewer-book-no-chapter = এই অধ্যায়ের ফাইল পড়া যায় না, তাই লেখা দেখানো যাচ্ছে না।
+viewer-book-empty-chapter = এই অধ্যায়ে দেখানোর মতো কোনো লেখা নেই।
+viewer-book-broken-chapter = এই অধ্যায়ের ফাইল নষ্ট, তাই যতটুকু পড়া গেছে শুধু ততটুকু দেখানো হচ্ছে।
+viewer-book-long-chapter = অধ্যায়টি বড়, তাই শুধু প্রথম অংশ দেখানো হচ্ছে।
+viewer-book-many-pictures = এই অধ্যায়ে ছবি বেশি বা আঁকতে বেশি সময় লাগে, তাই কিছু ছবি দেখানো হচ্ছে না।
+viewer-book-no-picture = ছবিটি দেখানো যায় না
+viewer-book-no-picture-named = ছবিটি দেখানো যায় না: { $name }
+viewer-book-chapter = অধ্যায় { $number }
+viewer-book-contents = সূচিপত্র
+viewer-book-text = লেখা
+viewer-book-previous = আগের অধ্যায়
+viewer-book-next = পরের অধ্যায়
+viewer-book-smaller = লেখা ছোট করুন
+viewer-book-larger = লেখা বড় করুন
+
 viewer-json-search = নাম ও মান খুঁজুন
 viewer-json-not-found = পাওয়া যায়নি
 viewer-json-previous = আগেরটি
