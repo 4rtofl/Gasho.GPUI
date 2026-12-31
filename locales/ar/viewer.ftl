@@ -27,6 +27,12 @@ viewer-not-text = لا يمكن عرض المحتوى لأنه لا يُقرأ �
 viewer-reader-stopped = تعذّر فتح الملف. توقّفت العملية التي تقرأ محتواه قبل أن تنتهي.
 viewer-timed-out = تعذّر فتح الملف. لم تنتهِ قراءة محتواه خلال 30 ثانية، ولذلك أُوقفت القراءة.
 viewer-given-up = أُوقفت قراءة الملف.
+
+viewer-frames-play = تشغيل
+viewer-frames-stop = إيقاف
+viewer-frame-previous = الإطار السابق
+viewer-frame-next = الإطار التالي
+
 viewer-play = تشغيل
 viewer-pause = إيقاف مؤقت
 viewer-sound-not-played = لا يمكن تشغيل الصوت. { $why }

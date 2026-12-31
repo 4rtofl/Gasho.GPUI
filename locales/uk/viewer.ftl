@@ -27,6 +27,12 @@ viewer-not-text = Вміст не можна показати, бо він не 
 viewer-reader-stopped = Не вдалося відкрити файл. Процес, що читає вміст, зупинився на півдорозі.
 viewer-timed-out = Не вдалося відкрити файл. За 30 секунд вміст не прочитано, тож читання зупинено.
 viewer-given-up = Читання файлу зупинено.
+
+viewer-frames-play = Відтворити
+viewer-frames-stop = Зупинити
+viewer-frame-previous = Попередній кадр
+viewer-frame-next = Наступний кадр
+
 viewer-play = Відтворити
 viewer-pause = Призупинити
 viewer-sound-not-played = Не вдається відтворити звук. { $why }

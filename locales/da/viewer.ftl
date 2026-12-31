@@ -27,6 +27,12 @@ viewer-not-text = Kan ikke vise indholdet, fordi det ikke kan læses som UTF-8-t
 viewer-reader-stopped = Kunne ikke åbne filen. Processen, der læser indholdet, stoppede undervejs.
 viewer-timed-out = Kunne ikke åbne filen. Indholdet var ikke læst efter 30 sekunder, så læsningen blev stoppet.
 viewer-given-up = Læsningen af filen blev stoppet.
+
+viewer-frames-play = Afspil
+viewer-frames-stop = Stop
+viewer-frame-previous = Forrige billede
+viewer-frame-next = Næste billede
+
 viewer-play = Afspil
 viewer-pause = Pause
 viewer-sound-not-played = Kan ikke afspille lyden. { $why }
