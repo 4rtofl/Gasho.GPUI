@@ -101,6 +101,7 @@ pub fn render(
     } else {
         (!detail.near_end(), Root::scroll_to_latest)
     };
+    detail.to_latest_drawn.set(away);
     let up = if paged && live.before_latest_page() {
         session_pages::PILL_ROOM + session_pages::PILL_GAP
     } else {

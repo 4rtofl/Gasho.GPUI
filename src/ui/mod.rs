@@ -1238,6 +1238,8 @@ struct Detail {
     scrolled: u64,
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
+    /// Whether the message box was last drawn with the button to the latest message.
+    to_latest_drawn: Cell<bool>,
     working_rows: u8,
     /// Whether the working server was connected as `working_rows` was last told.
     working_online: bool,
@@ -1426,6 +1428,7 @@ impl Detail {
             scroll: ScrollHandle::new(),
             scrolled: 0,
             glide: Rc::default(),
+            to_latest_drawn: Cell::default(),
             working_rows: 0,
             working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),

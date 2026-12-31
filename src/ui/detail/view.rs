@@ -20,8 +20,8 @@ use gasho_gpui::store::conversation;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, App, Context, Empty, MouseButton, Pixels, Render, RenderImage, RenderOnce, Task, WeakEntity, Window,
-    div, prelude::*, px,
+    AnyElement, App, Canvas, Context, Empty, MouseButton, Pixels, Render, RenderImage, RenderOnce, Task, WeakEntity,
+    Window, canvas, div, prelude::*, px,
 };
 
 use super::super::clock::Clock;
@@ -159,6 +159,27 @@ impl<T> PartialEq for Kept<T> {
     }
 }
 
+/// Goes after the conversation shown whole, which is laid out by then: the message box is drawn again as its button to
+/// the latest message comes or goes, and not as the conversation is scrolled.
+fn follow_to_latest(cx: &Context<Root>) -> Canvas<()> {
+    let root = cx.entity().downgrade();
+    canvas(
+        move |_, _, cx| {
+            let stale = root.read_with(cx, |root, _| {
+                (root.detail_ref()).is_some_and(|detail| detail.to_latest_drawn.get() == detail.near_end())
+            });
+            if stale.unwrap_or(false) {
+                cx.defer(move |cx| {
+                    root.update(cx, |root, cx| root.composer_shows(cx)).ok();
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Root {
     fn conversation_key(&self) -> Option<ConversationKey> {
         let Screen::Connected(live) = &self.screen else {
@@ -284,7 +305,8 @@ impl Root {
             .on_mouse_down(MouseButton::Left, cx.listener(Root::press_text))
             .on_mouse_up(MouseButton::Left, cx.listener(Root::release_text))
             .on_mouse_down_out(cx.listener(Root::press_out_of_text))
-            .child(area);
+            .child(area)
+            .when(live.shown_turns().is_none(), |b| b.child(follow_to_latest(cx)));
         // The pages go on under the message box's top corners, which takes the pointer there.
         let under = under_composer(live);
         self.parts.conversation_ends_under(px(under));
