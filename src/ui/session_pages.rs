@@ -1284,6 +1284,11 @@ pub(super) fn render(
         .flex_col()
         // Before the page: its prepaint scrolls the page before the page is placed in the frame.
         .child(detail.text_picks.autoscroll_frames(paging.scroll.clone()))
+        .children(super::trial::hold_under_videos(
+            detail,
+            Some(turns.get(cur).map_or_else(String::new, |turn| turn.uuid.clone())),
+            &paging.scroll,
+        ))
         .child(
             div()
                 .id("session-page")

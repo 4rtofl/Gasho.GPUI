@@ -57,6 +57,7 @@ macro_rules! language {
                 include_str!(concat!("../../../locales/", $tag, "/graph.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/home.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/http.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/images.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/language.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/number.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/orchestration.ftl")),
@@ -313,6 +314,21 @@ pub fn text(id: &str) -> Cow<'static, str> {
 /// The text `id` with `args` in the language the screens are in ([`Language::text_with`]).
 pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentValue<'a>)>) -> String {
     in_use().text_with(id, args)
+}
+
+/// A USD amount formatted to two decimal places using the current language's decimal mark.
+pub fn cost_number(cost: f64) -> String {
+    decimal(&format!("{cost:.2}"))
+}
+
+/// A USD amount formatted for the current language (e.g. `$1.23`, `1,23\u{00A0}$`, `US$\u{00A0}1,23`).
+pub fn cost_usd(cost: f64) -> String {
+    text_with("home-cost", [("cost", cost_number(cost).into())])
+}
+
+/// A labeled USD amount formatted for the current language (e.g. `Cost $1.23`, `Kosten: 1,23\u{00A0}$`).
+pub fn cost_label(cost: f64) -> String {
+    text_with("tabs-cost", [("cost", cost_number(cost).into())])
 }
 
 /// Whether the screens are in a language read from right to left.

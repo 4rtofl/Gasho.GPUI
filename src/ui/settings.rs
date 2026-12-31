@@ -506,7 +506,7 @@ impl Root {
         self.settings.read(cx).fields[field].clone()
     }
 
-    fn settings_field_focus(&self, field: SettingsField, cx: &App) -> FocusHandle {
+    pub(super) fn settings_field_focus(&self, field: SettingsField, cx: &App) -> FocusHandle {
         self.settings.read(cx).fields[field].read(cx).focus_handle(cx)
     }
 

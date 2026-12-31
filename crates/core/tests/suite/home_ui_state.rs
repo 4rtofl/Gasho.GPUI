@@ -847,3 +847,79 @@ fn the_grid_has_as_many_columns_as_fit_and_no_tile_takes_more() {
     assert_eq!(spans(TileSize::Large), [2, 2, 3, 4]);
     assert_eq!([511., 512., 895., 896.].map(cards_per_row), [1, 2, 2, 3]);
 }
+
+#[test]
+fn redraw_at_is_the_earliest_relative_time_change_or_infinity_without_any() {
+    use gasho_gpui_core::usage::relative_time_changes_in;
+
+    // No sessions, notifications, operations, or offline machines with last_seen.
+    Home::of(vec![machine("m1", vec![])]).read(|state| {
+        assert_eq!(state.redraw_at, f64::INFINITY);
+    });
+
+    let soon = NOW - 40_000.;
+    let later = NOW - 5. * 60_000.;
+    let expected_soon = relative_time_changes_in(soon, NOW, JST);
+
+    // 1. Session card alone drives redraw_at.
+    let mut s = idle("a");
+    s.last_activity_at = Some(soon);
+    Home::of(vec![machine("m1", vec![s])]).read(|state| {
+        assert_eq!(state.redraw_at, expected_soon);
+    });
+
+    // 2. Notification alone drives redraw_at.
+    let mut home = Home::of(vec![machine("m1", vec![])]);
+    home.machines.notifications.push(GashoNotification {
+        id: "n1".into(),
+        kind: "done".into(),
+        title: "完了".into(),
+        at: soon,
+        machine: "m1".into(),
+        session_id: "a".into(),
+        ..GashoNotification::default()
+    });
+    home.read(|state| {
+        assert_eq!(state.redraw_at, expected_soon);
+    });
+
+    // 3. Operation alone drives redraw_at.
+    let mut home = Home::of(vec![machine("m1", vec![])]);
+    home.machines.operations.push(MachineHookEvent {
+        machine: "m1".into(),
+        session_id: "a".into(),
+        event: "Gasho:session.launch".into(),
+        at: soon,
+        ..Default::default()
+    });
+    home.read(|state| {
+        assert_eq!(state.redraw_at, expected_soon);
+    });
+
+    // 4. Offline server alone drives redraw_at, and minimum across all four wins.
+    let mut offline = machine("m2", vec![]);
+    offline.connected = false;
+    offline.last_seen = Some(soon);
+    let mut s_later = idle("a");
+    s_later.last_activity_at = Some(later);
+    let mut home = Home::of(vec![machine("m1", vec![s_later]), offline]);
+    home.machines.notifications.push(GashoNotification {
+        id: "n2".into(),
+        kind: "done".into(),
+        title: "完了".into(),
+        at: later,
+        machine: "m1".into(),
+        session_id: "a".into(),
+        ..GashoNotification::default()
+    });
+    home.machines.operations.push(MachineHookEvent {
+        machine: "m1".into(),
+        session_id: "a".into(),
+        event: "Gasho:session.launch".into(),
+        at: later,
+        ..Default::default()
+    });
+    home.read(|state| {
+        assert_eq!(state.redraw_at, expected_soon);
+    });
+}

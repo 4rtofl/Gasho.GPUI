@@ -73,6 +73,8 @@ mod machines_tests;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
+#[cfg(feature = "canary")]
+mod more_images;
 #[cfg(target_family = "wasm")]
 mod on_web;
 mod overlay_host;
@@ -117,10 +119,14 @@ mod sheet;
 #[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
+#[cfg(feature = "canary")]
+mod simplify;
 mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
 mod sortable;
+#[cfg(feature = "canary")]
+mod sound_output;
 mod split_button;
 mod spotlight_card;
 mod stat_card;
@@ -259,7 +265,7 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    QuestionAnswer, SentImage as _, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
     result_lost,
 };
@@ -669,9 +675,20 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
         _ => &[],
     };
+    files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
+}
+
+/// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
+/// and those offered as files that are offered to be saved where they could not be read, which are not to be opened, nor
+/// offered so, by what they were.
+fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let (files, offered) = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
+        _ => (&[][..], false),
+    };
     files
         .iter()
-        .filter(|f| f.kind == SentFileKind::Image)
+        .filter(move |f| f.is_image() && (!offered || trial::saved_unread(f)))
         .map(|f| f.path.as_str())
 }
 
@@ -720,8 +737,12 @@ pub enum Popover {
     /// The effort level on a slider, in a chat's message box.
     EffortSlider,
     SentPrompts,
-    /// The usage details, over the footer.
+    /// The usage limits details, over the footer.
     Usage,
+    /// The context window details, over the footer.
+    Context,
+    /// The connection and machine memory details, over a phone's footer.
+    Memory,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
@@ -735,6 +756,11 @@ pub enum Popover {
 }
 
 impl Popover {
+    /// Whether it is one of the details opened from the session footer.
+    pub(super) fn is_footer(self) -> bool {
+        matches!(self, Self::Usage | Self::Context | Self::Memory)
+    }
+
     /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
@@ -743,15 +769,15 @@ impl Popover {
             Self::PanelGroup => true,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
-            Self::History | Self::Usage | Self::Repos => false,
+            Self::History | Self::Usage | Self::Context | Self::Memory | Self::Repos => false,
         }
     }
 
-    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
-    /// goes through.
+    /// Whether Tab stays in it while it is open. The footer details only show, and what the header gathers is buttons
+    /// Tab goes through.
     fn holds_tab(self) -> bool {
         match self {
-            Self::Usage => false,
+            Self::Usage | Self::Context | Self::Memory => false,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
             _ => true,
@@ -781,11 +807,13 @@ pub struct Picks {
     ultracode: Option<bool>,
     /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
-    /// These three Gasho Canary alone offers ([`trial::agent_tools`]).
+    /// These four Gasho Canary alone offers ([`trial::agent_tools`]).
     plan: Option<bool>,
     /// Of the next message alone: gone as it is sent.
     goal: Option<bool>,
     orchestration: Option<bool>,
+    /// 「回答を簡略化」.
+    simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -815,6 +843,9 @@ impl Picks {
         }
         if self.orchestration == Some(session.orchestration) {
             self.orchestration = None;
+        }
+        if self.simplify == Some(session.simplify) {
+            self.simplify = None;
         }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
@@ -1215,8 +1246,8 @@ struct Detail {
     sent_highlight: Option<usize>,
     /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
     sent_center: Rc<Cell<bool>>,
-    /// The transcript glides to a message picked from the list of those sent.
-    jumping: bool,
+    /// The row of the message picked from the list of those sent that the transcript glides to.
+    jumping: Option<usize>,
     /// How tall the message box over the end of the conversation is, without what says that the working server is offline
     /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
@@ -1231,6 +1262,9 @@ struct Detail {
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
     /// pictures, by that path or their address on the web.
     media: media::Images,
+    /// The paths whose files were read to be of another format than the one of their names, which this app draws none of
+    /// ([`trial::never_drawn`]). It is not said of them as they are read again either.
+    misnamed: HashSet<String>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
     /// The GitHub repositories the numbers in its replies are of, as the list of sessions says: the session's, which
@@ -1401,12 +1435,13 @@ impl Detail {
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
-            jumping: false,
+            jumping: None,
             composer_height: px(0.),
             composer_online: true,
             offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: media::Images::of(machine, session_id),
+            misnamed: HashSet::new(),
             cwd: None,
             reading: Reading::default(),
             github_refs: Rc::default(),
@@ -1493,7 +1528,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
     /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
     fn glide_to_end(&mut self, now: Instant, reduced: bool) {
-        self.jumping = false;
+        self.jumping = None;
         if reduced {
             self.glide.set(None);
             self.scroll_to_bottom();
@@ -1523,7 +1558,7 @@ impl Detail {
             self.scroll.set_offset(gpui::point(offset.x, to));
         } else {
             self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
-            self.jumping = true;
+            self.jumping = Some(row);
         }
     }
 
@@ -1531,7 +1566,7 @@ impl Detail {
     fn near_end(&self) -> bool {
         // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
         // comes would take it back.
-        if self.jumping && self.glide.get().is_some() {
+        if self.jumping.is_some() && self.glide.get().is_some() {
             return false;
         }
         let scroll = &self.scroll;
@@ -1684,8 +1719,9 @@ impl Live {
         self.machines.list.iter().any(|m| m.id == *machine && m.connected)
     }
 
-    /// The images already read that new entries of `message` send again, perhaps changed under the same path.
-    fn resent_images(&self, message: &HubToClient) -> Vec<String> {
+    /// The images and the videos already read that new entries of `message` send again, perhaps changed under the same
+    /// path.
+    fn resent_files(&self, message: &HubToClient) -> Vec<String> {
         let (
             Some(detail),
             HubToClient::TranscriptAppend {
@@ -1702,8 +1738,10 @@ impl Live {
         }
         let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
-            .filter(|path| detail.media.get(path).is_some())
+            .flat_map(move |block| {
+                let images = images_read_again(block).filter(move |path| detail.media.get(path).is_some());
+                images.chain(trial::read_videos(detail, block))
+            })
             .map(str::to_owned)
             .collect()
     }
@@ -2346,6 +2384,8 @@ pub struct Root {
     edge_focus: resize_edge::EdgeFocus,
     /// The buttons of the screens before the connection Tab comes to, with their fields.
     auth_stops: tab_stops::Stops,
+    /// The buttons and close controls of the warning banners shown above the page.
+    banner_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     home: Entity<home::HomeView>,
@@ -2669,6 +2709,7 @@ impl Root {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             home,
             launch,
@@ -3229,7 +3270,7 @@ impl Root {
                     }
                     _ => None,
                 };
-                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let resent = message.as_ref().map(|m| live.resent_files(m)).unwrap_or_default();
                 let taken = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
                         Some(request_id.clone())
@@ -3327,8 +3368,12 @@ impl Root {
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
                             detail.media.forget(&path);
+                            trial::forget_cover(detail, &path);
                         }
                     }
+                    // Only Gasho Canary reads those offered as files again, which are not read with those shown.
+                    #[cfg(feature = "canary")]
+                    self.read_viewed_image(cx);
                 }
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
@@ -3920,10 +3965,11 @@ impl Root {
         let tools = trial::agent_tools(machine, session, picks);
         let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
         let fast = fast.or(switched(tools.fast));
-        let (plan, goal, orchestration) = (
+        let (plan, goal, orchestration, simplify) = (
             switched(tools.plan),
             switched(tools.goal),
             switched(tools.orchestration),
+            switched(tools.simplify),
         );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
@@ -3948,6 +3994,7 @@ impl Root {
             plan,
             goal,
             orchestration,
+            simplify,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -4105,6 +4152,10 @@ impl Root {
             }
         });
         if !text.is_empty() {
+            let empty = {
+                let input = self.message_box(cx).read(cx);
+                input.text().is_empty() && !input.is_composing()
+            };
             let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
@@ -4114,7 +4165,8 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
-            if let Some(detail) = self.detail_mut() {
+            if empty && let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal (matches `handle_input_result`).
                 detail.picks.goal = goal.or(detail.picks.goal);
             }
         }
@@ -5290,7 +5342,7 @@ impl Render for Root {
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
-        let room = touch::room(window);
+        let room = self.laid_out_in(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
@@ -5357,6 +5409,7 @@ impl Render for Root {
             && !self.home.read(cx).notifications.focused(window, cx)
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
+            && !self.undo_toast_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
@@ -5526,8 +5579,8 @@ impl Render for Root {
             (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => self.parts.screen(),
         };
-        let chat_stopped =
-            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        let chat_stopped = just_chat::stopped(live)
+            .map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, &self.banner_stops, cx));
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -5541,18 +5594,17 @@ impl Render for Root {
             .h_full()
             .flex()
             .flex_col()
-            .children(
-                live.protocol
-                    .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
-            )
+            .children(live.protocol.map(|mismatch| {
+                pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, &self.banner_stops, cx)
+            }))
             .children(
                 live.list_unread
-                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(
                 self.notice
                     .clone()
-                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
+                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(chat_stopped)
             // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
@@ -5584,8 +5636,17 @@ impl Render for Root {
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu).children(trial::update_lock_panel(self, cx))
+        // Its size is the one the window is laid out in, behind a video over the whole screen too.
+        let beside = div()
+            .flex_none()
+            .w(room.width)
+            .h(room.height)
+            .flex()
+            .child(self.parts.sidebar(self.sidebar.drawn_width))
+            .child(main);
+        page.child(beside)
+            .children(menu)
+            .children(trial::update_lock_panel(self, cx))
     }
 }
 
@@ -6638,6 +6699,17 @@ impl Root {
                 }
             }
             _ => sidebar::TopBar::Logo,
+        }
+    }
+
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
+    fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
         }
     }
 
@@ -7767,7 +7839,9 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model
+                Popover::Context
+                | Popover::Memory
+                | Popover::Model
                 | Popover::Effort
                 | Popover::Tools
                 | Popover::EffortSlider
@@ -8168,6 +8242,7 @@ impl Root {
                 pickers::Tool::Plan => &mut detail.picks.plan,
                 pickers::Tool::Goal => &mut detail.picks.goal,
                 pickers::Tool::Orchestration => &mut detail.picks.orchestration,
+                pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
         }
@@ -9092,6 +9167,7 @@ mod tests {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             launch,
             home: {
@@ -11783,6 +11859,41 @@ mod tests {
                 root.detail_mut().unwrap().media = media::Images::of("m1", "s1");
                 root.ws_events_for_test(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    /// A TIFF, or an AVIF, which gasho-daemon lists as an image, offered as a file and opened, then sent again under its
+    /// name: it is not opened as it was.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_reads_again_a_tiff_or_an_avif_offered_as_a_file_that_is_sent_again() {
+        use serde_json::json;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let offered = |uuid: &str| {
+                    hub_event(json!({
+                        "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                        "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                            "type": "tool_use", "id": uuid, "name": "SendUserFile",
+                            "sent": {"files": [
+                                {"path": "/a.tiff", "kind": "file"}, {"path": "/b.avif", "kind": "image"}
+                            ], "attach": true}
+                        }]}]
+                    }))
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(offered("a"), cx);
+                assert!(media_asked(root).is_empty(), "neither is opened yet");
+                for (path, mime) in [("/a.tiff", "image/tiff"), ("/b.avif", "image/avif")] {
+                    let broken = Outcome::Unsupported(mime.into());
+                    root.detail_mut().unwrap().media.put(path, broken);
+                }
+                root.ws_event(offered("b"), cx);
+                assert!(media_asked(root).is_empty(), "neither is kept as it was");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

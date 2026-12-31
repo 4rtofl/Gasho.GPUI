@@ -44,6 +44,71 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = Couldn’t open the file, because it’s damaged.
+viewer-model-empty = Can’t show this file, because it has no 3D surfaces in it.
+viewer-model-too-fine = Can’t show this model, because it’s too detailed.
+viewer-model-too-complex = Can’t show this model, because it’s too complex.
+viewer-model-version = Can’t show glTF { $version } files. Only version 2 is supported.
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = Can’t show this file, because it uses { $name }, which isn’t supported.
+viewer-model-elsewhere = Can’t show this file, because part of its contents is in another file.
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = Depth { $depth } × width { $width } × height { $height }
+viewer-model-size-meters = Depth { $depth } × width { $width } × height { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = This file doesn’t say what unit its lengths are in, or which way is up. Most 3D printing software reads them as mm. The model is shown with { $up } up.
+viewer-model-size-meters-tip = Lengths are read as meters, as glTF specifies. Some software exports them in mm without converting.
+viewer-model-triangles = { $count ->
+    [one] { $count } triangle
+   *[other] { $count } triangles
+}
+viewer-model-pictures-missing = Textures that can’t be read are shown as plain colors.
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = Front
+viewer-model-front-tip = View from the front, and fit the whole model in view
+viewer-model-top = Top
+viewer-model-top-tip = View from above, and fit the whole model in view
+viewer-model-side = Side
+viewer-model-side-tip = View from the right, and fit the whole model in view
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
+
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = No name given
+viewer-font-weight = Weight
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }–{ $max } (shown in { $shown })
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Made by
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = License
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = Not given
+# In the empty field of the text it is shown with.
+viewer-font-field = Type text to preview
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = Not in this font: { $kinds }.
+viewer-font-separator = { ", " }
+# Of the alphabet, from A to Z.
+viewer-font-letters = Latin letters
+viewer-font-digits = digits
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marks a character this font doesn’t have.
+viewer-font-colored = Characters drawn in color or as images can’t be shown correctly.
+viewer-font-broken = Couldn’t open the file. It’s damaged, or isn’t a font file.
+viewer-font-only-images = Can’t show fonts whose characters are images.
+viewer-font-too-detailed = Can’t show this font, because its characters are too detailed.
+# Of the text typed in the field.
+viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
+
 ## Of an electronic book
 
 viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
@@ -169,6 +234,44 @@ viewer-image-too-large = This image is too large, so it isn’t shown.
 viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
 viewer-inner-save-stopped = The process that extracts the file stopped partway.
 
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name } (press to play)
+viewer-full-screen = Full screen
+viewer-full-screen-leave = Exit full screen
+viewer-video-broken = Can’t play this video. The file is damaged, or its format isn’t supported.
+viewer-video-no-picture = This file has no video in it.
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = Can’t play this video. { $what } video isn’t supported.
+viewer-video-codec-in-webm = Can’t play this video. { $what } video in a webm file isn’t supported.
+# On Linux.
+viewer-video-h264-not-here = Can’t play this video. H.264 video can’t be played on this OS. Another app may be able to open it.
+viewer-video-h264-no-media-foundation = Can’t play this video. This Windows doesn’t have the feature that plays H.264 video (Media Foundation).
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = Can’t play this video. macOS can’t play its H.264 video ({ $what }).
+viewer-video-timed-out = The video still wasn’t read after 30 seconds, so reading was stopped.
+viewer-video-reader-stopped = The process that reads the video stopped partway.
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = Can’t play the sound. { $why }
+viewer-video-sound-codec = There’s no sound. { $what } audio isn’t supported.
+viewer-video-sound-unknown = There’s no sound. Audio in this format isn’t supported.
+viewer-video-sound-aac = There’s no sound. This kind of AAC audio isn’t supported.
+viewer-video-sound-aac-channels = There’s no sound. AAC audio with 3 or more channels isn’t supported.
+viewer-video-sound-not-aac = There’s no sound. Audio other than AAC isn’t supported.
+viewer-video-sound-opus = There’s no sound. This Opus audio isn’t supported.
+viewer-video-sound-opus-channels = There’s no sound. Opus audio with 3 or more channels isn’t supported.
+viewer-video-sound-vorbis = There’s no sound. This Vorbis audio isn’t supported.
+viewer-video-sound-in-webm = There’s no sound. Audio other than Opus and Vorbis isn’t supported.
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = The Gasho server didn’t allow reading the file from partway.
+viewer-part-changed = The file changed while it was being read.
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
@@ -193,6 +296,33 @@ viewer-word-95 = Couldn’t open the file. Text can’t be read from files made 
 # Under the pages of a .doc.
 viewer-word-doc-note = This file is in an old Word format, so only its body text and tables are shown. It looks different from the original.
 
+## The slides of a PowerPoint file, and why they are not shown
+
+viewer-powerpoint-broken = Couldn’t open the file. It can’t be read as a PowerPoint file, and may be damaged or in another format.
+viewer-powerpoint-empty = This file has no slides.
+# Under the slides of a .ppt.
+viewer-powerpoint-ppt-note = This file is in an old PowerPoint format, so only the text of its slides is shown. It looks different from the original.
+
+## On a chart of a slide: what PowerPoint itself puts there in this language, where the file does not say it
+
+# In place of a chart.
+viewer-chart-not-shown = Can’t show this chart.
+# In the place of a title that is not written yet, of a chart and of an axis.
+viewer-chart-title = Chart Title
+viewer-chart-axis-title = Axis Title
+# { $number }: which of the series of a chart it is, from 1, for one without a name.
+viewer-chart-series = Series{ $number }
+# By an axis: what the numbers along it are counted in.
+viewer-chart-hundreds = Hundreds
+viewer-chart-thousands = Thousands
+viewer-chart-ten-thousands = Ten thousands
+viewer-chart-hundred-thousands = Hundred thousands
+viewer-chart-millions = Millions
+viewer-chart-ten-millions = Ten millions
+viewer-chart-hundred-millions = Hundred millions
+viewer-chart-billions = Billions
+viewer-chart-trillions = Trillions
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = Zoom level
@@ -200,6 +330,13 @@ viewer-zoom-in = Zoom in
 viewer-zoom-out = Zoom out
 viewer-zoom-width = Fit width
 viewer-zoom-width-tip = Fit the width of the pages to the box
+viewer-zoom-whole = Fit slide
+viewer-zoom-whole-tip = Fit the whole slide in the box
+
+## Under the box, to the slide beside the one shown
+
+viewer-slide-previous = Previous slide
+viewer-slide-next = Next slide
 
 ## Of an Excel file, and the table of a sheet of it
 

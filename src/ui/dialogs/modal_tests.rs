@@ -293,10 +293,9 @@ fn window_heard<'a>(
     root.update(cx, |root, cx| connect_for_test(root, &url, cx));
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1200.), px(1000.)));
-    settle(&root, cx);
     let message = message_box(&root, cx);
     cx.update(|window, cx| window.focus(&message, cx));
-    settle(&root, cx);
+    confirm_tests::settle_until(&root, cx, "message box focused", on_message);
     (root, cx, next)
 }
 
@@ -305,21 +304,16 @@ fn message_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> FocusHandle {
 }
 
 fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    root.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    confirm_tests::draw(root, cx);
 }
 
-/// Drawn until what comes in has come in.
-fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    draw(root, cx);
-    cx.executor().advance_clock(Duration::from_secs(1));
-    draw(root, cx);
-    draw(root, cx);
+fn settle_motion(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    confirm_tests::settle_motion(root, cx);
 }
 
 fn open(root: &Entity<Root>, cx: &mut VisualTestContext, kind: &Kind) {
     cx.update(|window, cx| root.update(cx, |root, cx| (kind.open)(root, window, cx)));
-    settle(root, cx);
+    settle_motion(root, cx);
 }
 
 fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -328,7 +322,12 @@ fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
 
 fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
     cx.simulate_keystrokes(keys);
-    settle(root, cx);
+    settle_motion(root, cx);
+}
+
+fn press_key(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
+    cx.simulate_keystrokes(keys);
+    draw(root, cx);
 }
 
 /// What of the dialog has the focus.
@@ -362,7 +361,7 @@ fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
 /// Tab (Shift+Tab, `back`), told by the field that has the focus where the tests' window does not hear it.
 fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Option<Stop> {
     let was = at(root, cx);
-    press(root, cx, if back { "shift-tab" } else { "tab" });
+    press_key(root, cx, if back { "shift-tab" } else { "tab" });
     if at(root, cx) == was {
         let event = InputEvent::Tab { back };
         cx.update(|window, cx| {
@@ -373,7 +372,7 @@ fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Option<St
                 _ => {}
             })
         });
-        settle(root, cx);
+        draw(root, cx);
     }
     at(root, cx)
 }
@@ -414,7 +413,7 @@ fn waits(root: &Entity<Root>, cx: &mut VisualTestContext) {
         });
         cx.notify();
     });
-    settle(root, cx);
+    draw(root, cx);
 }
 
 /// What it waits for has failed.
@@ -429,12 +428,12 @@ fn fails(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.change_launcher(cx, |launcher| launcher.flow = LaunchFlow::Idle);
         cx.notify();
     });
-    settle(root, cx);
+    draw(root, cx);
 }
 
 fn beside(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.simulate_click(point(px(30.), px(990.)), Modifiers::none());
-    settle(root, cx);
+    settle_motion(root, cx);
 }
 
 fn on_message(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -515,7 +514,7 @@ fn esc_and_a_press_beside_each_close_it_and_the_focus_goes_back() {
         let first = at(root, cx);
         let bounds = panel(cx).expect("it is drawn");
         cx.simulate_click(bounds.origin + point(px(6.), px(6.)), Modifiers::none());
-        settle(root, cx);
+        draw(root, cx);
         assert!(is_open(root, cx), "{}: pressed in it", kind.id);
         assert_eq!(at(root, cx), first, "{}: pressed in it", kind.id);
         beside(root, cx);
@@ -543,6 +542,7 @@ fn each_opened_over_a_button_takes_the_focus_and_gives_it_back() {
             for key in keys {
                 match *key {
                     "beside" => beside(root, cx),
+                    "tab" => press_key(root, cx, "tab"),
                     key => press(root, cx, key),
                 }
             }
@@ -564,7 +564,7 @@ fn assert_keys_come(root: &Entity<Root>, cx: &mut VisualTestContext, of: &str) {
     if on_message(root, cx) {
         let box_ = root.read_with(cx, |root, cx| root.field(INPUT, cx).clone());
         box_.update(cx, |field, cx| field.set_text("", cx));
-        press(root, cx, "x");
+        press_key(root, cx, "x");
         assert_eq!(box_.read_with(cx, |field, _| field.text().to_owned()), "x", "{of}");
         box_.update(cx, |field, cx| field.set_text("", cx));
     }
@@ -591,14 +591,14 @@ fn a_field_focused_as_its_dialog_opens_is_not_what_gets_the_focus_back() {
                     focus.is_some()
                 })
             });
-            settle(root, cx);
+            settle_motion(root, cx);
             if focused {
                 assert!(at(root, cx).is_some_and(|stop| is_field(&stop)), "{of}");
             }
             for key in keys.split(' ') {
                 match key {
                     "beside" => beside(root, cx),
-                    "tab" => press(root, cx, "tab"),
+                    "tab" => press_key(root, cx, "tab"),
                     _ => press(root, cx, "escape"),
                 }
             }
@@ -626,7 +626,7 @@ fn what_opened_the_first_gets_the_focus_back_from_the_one_in_its_place() {
             tab(&root, cx, true);
             let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
             open(&root, cx, first);
-            press(&root, cx, "tab");
+            press_key(&root, cx, "tab");
             assert!(at(&root, cx).is_some(), "{of}: in the first");
             open(&root, cx, then);
             press(&root, cx, "escape");
@@ -658,8 +658,9 @@ fn each_stays_while_it_waits_and_has_the_focus_again_once_it_failed() {
         waits(root, cx);
         let kept = first.clone().filter(|first| left.contains(first));
         assert_eq!(at(root, cx), kept, "{}", kind.id);
-        press(root, cx, "escape");
-        beside(root, cx);
+        press_key(root, cx, "escape");
+        cx.simulate_click(point(px(30.), px(990.)), Modifiers::none());
+        draw(root, cx);
         assert!(is_open(root, cx), "{}", kind.id);
         assert_eq!(at(root, cx), kept, "{}", kind.id);
 
@@ -695,7 +696,7 @@ fn esc_closes_the_palette_over_each_before_it() {
         open(root, cx, kind);
         let first = at(root, cx);
         cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
-        settle(root, cx);
+        settle_motion(root, cx);
         assert!(palette_open(root, cx), "{}", kind.id);
         assert_eq!(confirm_tests::backdrops(cx).len(), 2, "{}", kind.id);
 
@@ -709,12 +710,10 @@ fn esc_closes_the_palette_over_each_before_it() {
     });
 }
 
-// The launch form too, which is none of the dialogs [`OverlayHost`] keeps.
-#[test]
-fn each_takes_the_place_of_the_one_open() {
+fn each_in_slice_takes_the_place_of_the_one_open(firsts: &[Kind]) {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    for first in KINDS {
+    for first in firsts {
         for then in KINDS {
             if std::ptr::eq(first, then) {
                 continue;
@@ -723,11 +722,13 @@ fn each_takes_the_place_of_the_one_open() {
             open(&root, cx, first);
             assert_eq!(shown(&root, cx), Some(first.id), "{of}");
             cx.update(|window, cx| root.update(cx, |root, cx| (then.open)(root, window, cx)));
-            for _ in 0..3 {
-                draw(&root, cx);
-                assert!(confirm_tests::backdrops(cx).len() <= 1, "{of}");
-            }
-            settle(&root, cx);
+            draw(&root, cx);
+            assert!(confirm_tests::backdrops(cx).len() <= 1, "{of}");
+            cx.executor().advance_clock(Duration::from_millis(75));
+            draw(&root, cx);
+            assert!(confirm_tests::backdrops(cx).len() <= 1, "{of}");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            draw(&root, cx);
             assert_eq!(confirm_tests::backdrops(cx).len(), 1, "{of}");
             assert_eq!(shown(&root, cx), Some(then.id), "{of}");
             press(&root, cx, "escape");
@@ -736,6 +737,17 @@ fn each_takes_the_place_of_the_one_open() {
         }
     }
     leave(&root, cx);
+}
+
+// The launch form too, which is none of the dialogs [`OverlayHost`] keeps.
+#[test]
+fn each_of_first_half_takes_the_place_of_the_one_open() {
+    each_in_slice_takes_the_place_of_the_one_open(&KINDS[..KINDS.len() / 2]);
+}
+
+#[test]
+fn each_of_second_half_takes_the_place_of_the_one_open() {
+    each_in_slice_takes_the_place_of_the_one_open(&KINDS[KINDS.len() / 2..]);
 }
 
 #[test]
@@ -751,12 +763,13 @@ fn the_bubble_of_an_i_closes_before_its_dialog() {
         let mark = cx.debug_bounds(mark).expect("its 「i」 is drawn").center();
         for by_key in [true, false] {
             cx.simulate_click(mark, Modifiers::none());
-            settle(root, cx);
+            draw(root, cx);
             assert!(cx.debug_bounds(bubble).is_some(), "{}", kind.id);
             if by_key {
-                press(root, cx, "escape");
+                press_key(root, cx, "escape");
             } else {
-                beside(root, cx);
+                cx.simulate_click(point(px(30.), px(990.)), Modifiers::none());
+                draw(root, cx);
             }
             assert!(cx.debug_bounds(bubble).is_none(), "{}", kind.id);
             assert!(is_open(root, cx), "{}: the bubble alone", kind.id);
@@ -780,19 +793,19 @@ fn a_list_open_in_a_dialog_closes_before_it() {
         while at(root, cx) != Some(Stop::Control(control.clone())) {
             tab(root, cx, false);
         }
-        press(root, cx, "enter");
+        press_key(root, cx, "enter");
         assert!(cx.debug_bounds(list).is_some(), "{}", kind.id);
-        press(root, cx, "escape");
+        press_key(root, cx, "escape");
         assert!(cx.debug_bounds(list).is_none(), "{}", kind.id);
         assert!(is_open(root, cx), "{}: the list alone", kind.id);
         assert_eq!(at(root, cx), Some(Stop::Control(control.clone())), "{}", kind.id);
 
         // Tab closes it and goes on.
-        press(root, cx, "enter");
+        press_key(root, cx, "enter");
         assert!(cx.debug_bounds(list).is_some(), "{}", kind.id);
         let goes = (kind.goes)();
         let after = goes.iter().position(|stop| *stop == Stop::Control(control.clone()));
-        press(root, cx, "tab");
+        press_key(root, cx, "tab");
         assert!(cx.debug_bounds(list).is_none(), "{}: Tab", kind.id);
         assert_eq!(at(root, cx).as_ref(), after.map(|i| &goes[i + 1]), "{}: Tab", kind.id);
         press(root, cx, "escape");
@@ -820,7 +833,7 @@ fn converts(root: &Entity<Root>, cx: &mut VisualTestContext, field: &Entity<Text
             field.replace_and_mark_text_in_range(None, "へんかん", None, window, cx);
         })
     });
-    settle(root, cx);
+    draw(root, cx);
 }
 
 // Enter and Esc are the IME's while it converts: nothing is sent, and neither the dialog nor the focus goes.
@@ -843,7 +856,7 @@ fn enter_and_esc_are_the_ime_s_while_a_field_of_each_converts() {
         });
         converts(root, cx, &field);
         for key in ["enter", "escape"] {
-            press(root, cx, key);
+            press_key(root, cx, key);
             assert!(is_open(root, cx), "{}: {key}", kind.id);
             assert_eq!(at(root, cx), first, "{}: {key}", kind.id);
             assert_eq!(sent.get(), 0, "{}: {key}", kind.id);
@@ -876,7 +889,7 @@ fn tab_is_the_ime_s_while_a_field_of_each_converts() {
             assert_eq!((text.as_str(), composing), ("へんかん", true), "{}", kind.id);
         }
         cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
-        settle(root, cx);
+        draw(root, cx);
         assert_ne!(tab(root, cx, false), first, "{}: once it is done", kind.id);
         assert_eq!(
             field.read_with(cx, |field, _| field.text().to_owned()),
@@ -908,12 +921,12 @@ fn esc_in_the_search_of_the_repositories_offered_closes_the_dialog_unless_the_im
             search.replace_and_mark_text_in_range(None, "おt", None, window, cx);
         })
     });
-    settle(&root, cx);
-    press(&root, cx, "escape");
+    draw(&root, cx);
+    press_key(&root, cx, "escape");
     assert!(is_open(&root, cx), "the IME's");
     assert!(matches!(at(&root, cx), Some(Stop::Search(_))));
     cx.update(|window, cx| search.update(cx, |search, cx| search.unmark_text(window, cx)));
-    settle(&root, cx);
+    draw(&root, cx);
     press(&root, cx, "escape");
     assert!(!is_open(&root, cx), "with what is written in it");
     assert!(on_message(&root, cx));
@@ -955,7 +968,7 @@ fn the_arrows_bring_each_radio_button_into_view_in_a_low_window() {
     }
     let mut rows = Vec::new();
     for _ in 0..40 {
-        press(&root, cx, "right");
+        press_key(&root, cx, "right");
         let picked = root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
             Some(Dialog::Reaction(d)) => {
                 (d.emoji.as_ref()).and_then(|emoji| d.choices().iter().position(|e| e == emoji))
@@ -993,14 +1006,14 @@ fn one_closed_from_outside_leaves_nothing_to_the_next() {
                 root.live_mut().expect("it is connected").drop_dialog(cx);
                 cx.notify();
             });
-            settle(&root, cx);
+            settle_motion(&root, cx);
         } else {
             press(&root, cx, "escape");
         }
         assert!(!is_open(&root, cx));
 
         cx.update(|window, cx| window.focus(&message, cx));
-        settle(&root, cx);
+        draw(&root, cx);
         open(&root, cx, launcher);
         tab(&root, cx, false);
         press(&root, cx, "escape");
@@ -1052,7 +1065,7 @@ fn on_send_again(root: &Entity<Root>, cx: &mut VisualTestContext) {
         .expect("the entries");
         transcript.revision += 1;
     });
-    settle(root, cx);
+    draw(root, cx);
     for _ in 0..20 {
         if sends_again(root, cx) {
             return;
@@ -1084,7 +1097,7 @@ fn inputs_after(root: &Entity<Root>, cx: &mut VisualTestContext, key: &'static s
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse(key).expect("a key"),
     });
-    settle(root, cx);
+    draw(root, cx);
     root.read_with(cx, |root, _| root.pending_inputs.values().flatten().count())
 }
 
@@ -1147,14 +1160,14 @@ fn enter_as_the_trust_is_asked_for_over_another_session_sends_nothing() {
         // Nothing answers what it asks to read.
         root.live_mut().expect("it is connected").detail = Some(crate::ui::Detail::new("m1", "s2", false));
     });
-    settle(&root, cx);
+    draw(&root, cx);
     on_send_again(&root, cx);
 
     let answer = json!({
         "type": "command.result", "requestId": "r1", "machine": "m1", "result": {"ok": false, "needsTrust": true}
     });
     root.update(cx, |root, cx| root.ws_event(hub_event(answer), cx));
-    settle(&root, cx);
+    settle_motion(&root, cx);
     let asked = |cx: &mut VisualTestContext| {
         root.read_with(cx, |root, cx| {
             root.launcher(cx)
@@ -1203,11 +1216,11 @@ fn a_page_gone_to_over_the_launch_form_does_not_give_the_focus_back_to_what_open
     let (root, cx) = window(&mut app);
     let home = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).stops.get("nav-home", cx));
     cx.update(|window, cx| window.focus(&home, cx));
-    settle(&root, cx);
+    draw(&root, cx);
     open(&root, cx, launcher);
     assert!(at(&root, cx).is_some());
     root.update(cx, |root, cx| root.go(Route::Plugins, cx));
-    settle(&root, cx);
+    settle_motion(&root, cx);
     assert!(!is_open(&root, cx));
     assert!(!cx.update(|window, _| home.is_focused(window)));
     leave(&root, cx);
@@ -1221,7 +1234,7 @@ fn a_session_the_launch_form_started_has_the_focus_in_its_message_box() {
     let (root, cx) = window(&mut app);
     let attach = root.read_with(cx, |root, cx| root.composer.read(cx).toolbar_focus.attach.clone());
     cx.update(|window, cx| window.focus(&attach, cx));
-    settle(&root, cx);
+    draw(&root, cx);
     open(&root, cx, launcher);
     tab(&root, cx, false);
     waits(&root, cx);
@@ -1239,7 +1252,7 @@ fn a_session_the_launch_form_started_has_the_focus_in_its_message_box() {
         live.machines.list = machines.into();
         root.ws_event(hub_event(answer), cx);
     });
-    settle(&root, cx);
+    settle_motion(&root, cx);
     assert!(!is_open(&root, cx));
     let shown = root.read_with(cx, |root, _| {
         root.detail_ref().map(|detail| detail.transcript().session_id.clone())

@@ -4,7 +4,11 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, SharedString, Size, Window};
+use gasho_gpui::state::TranscriptBlock;
+use gpui::{
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size,
+    Window,
+};
 
 use super::super::input::TextInput;
 use super::super::tab_stops::Stop;
@@ -29,7 +33,8 @@ pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
     viewer::is_mail(detail)
 }
 
-/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+/// The field of what the file open is drawn as, as the search of a JSON's tree and the text of a font are, which the
+/// window leaves the keys to.
 pub(in crate::ui) fn file_field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
     viewer::field(root, cx)
 }
@@ -44,8 +49,8 @@ pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window, cx: &App) -
 }
 
 /// The keys that scroll the text, the book, the list, the pages or the mail open in the Viewer, and pick all of a text or
-/// of a book's chapter, those that scroll what it is drawn as, go from cell to cell of its table, and those that play its
-/// sound and take it elsewhere: whether `keystroke` was one.
+/// of a book's chapter, those that go through its slides, scroll what it is drawn as, go from cell to cell of its table,
+/// and those that play its sound or its video and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
@@ -60,6 +65,7 @@ pub(in crate::ui) fn viewed_file_key(
         || root.viewed_mail_key(keystroke, window, cx)
         || root.viewed_pages_key(keystroke, window, cx)
         || root.viewed_sound_key(keystroke, cx)
+        || root.viewed_video_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
@@ -74,6 +80,64 @@ pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
+}
+
+/// A video of the Viewer goes back in it from the whole screen: whether it was over it.
+pub(in crate::ui) fn leave_full_screen(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.leave_viewed_full_screen(cx)
+}
+
+/// Whether a video of the Viewer takes the whole screen, over the window's own buttons too.
+pub(in crate::ui) fn takes_full_screen(root: &Root, cx: &App) -> bool {
+    root.viewer_shown(cx) && root.detail_ref().is_some_and(viewer::takes_full_screen)
+}
+
+/// Whether one has the window be the whole screen, or it is on its way there or back.
+pub(in crate::ui) fn video_has_window() -> bool {
+    viewer::has_window()
+}
+
+/// The first pictures of the videos Claude sent (4rtofl/Gasho.Epic#1268) are read with the images it sent…
+pub(in crate::ui) fn read_covers(root: &mut Root, cx: &mut Context<Root>) {
+    root.read_covers(cx);
+}
+
+/// …those that could not be, once more after this…
+pub(in crate::ui) fn forget_failed_covers(detail: &mut Detail) {
+    viewer::forget_failed_covers(detail);
+}
+
+/// …those read already of what `block` sends, again as Claude sends them again…
+pub(in crate::ui) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    viewer::read_videos(detail, block)
+}
+
+pub(in crate::ui) fn forget_cover(detail: &mut Detail, path: &str) {
+    viewer::forget_cover(detail, path);
+}
+
+/// …and open them in the Viewer from the conversation, `height` high in it. One that is not played, or with no `height` as
+/// the working server is away, is `named` in its place. None of a file the Viewer plays no video of, which is listed with
+/// the other files.
+pub(in crate::ui) fn sent_video(
+    detail: &Detail,
+    id: &str,
+    path: &str,
+    height: Option<f32>,
+    scale: f32,
+    named: impl FnOnce() -> AnyElement,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::sent_video(detail, id, path, height, scale, named, cx)
+}
+
+/// What is read under one stays where it is as it takes more room or less: this goes before the box `scroll` scrolls.
+pub(in crate::ui) fn hold_under_videos(
+    detail: &Detail,
+    page: Option<String>,
+    scroll: &ScrollHandle,
+) -> Option<Canvas<()>> {
+    Some(viewer::hold_under_videos(detail, page, scroll))
 }
 
 /// Closes a file or an image opened from an archive or a mail in the Viewer, which is then shown again: false when none

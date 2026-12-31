@@ -48,7 +48,7 @@ tabs-header-account = Konto: { $account }
 tabs-files = Dateien
 tabs-files-tip = Dateien im Ordner dieser Sitzung öffnen
 tabs-last-active = Zuletzt aktiv: { $ago }
-tabs-cost = Kosten: { $cost } $
+tabs-cost = Kosten: { $cost } $
 
 ## The session's repositories and branches, in the header
 

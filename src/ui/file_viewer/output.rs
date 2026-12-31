@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
 
@@ -70,6 +71,39 @@ impl Output {
                 && !stopped.load(Ordering::Relaxed)
             {
                 lock(&playback).fail(why);
+            }
+        });
+        Self { stop }
+    }
+
+    /// Has `playback` go on as a device would, and plays none of it: a video goes by it with no sound, or no device.
+    pub(super) fn silent(playback: Shared) -> Self {
+        /// The frames a second taken of it, and how often.
+        const RATE: u32 = 1000;
+        const EVERY: Duration = Duration::from_millis(5);
+        const LONGEST: Duration = Duration::from_secs(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        #[cfg(test)]
+        if let Some(device) = DEVICE.get() {
+            // It has the time go by for this too, where it plays nothing.
+            let _ = device(playback, stopped);
+            return Self { stop };
+        }
+        std::thread::spawn(move || {
+            let mut last = Instant::now();
+            let mut due = 0_f64;
+            let mut out = Vec::new();
+            while !stopped.load(Ordering::Relaxed) {
+                std::thread::sleep(EVERY);
+                // As many as the time that went by has, however long it slept, but none for the time the computer did,
+                // which the clock of Windows counts.
+                let now = Instant::now();
+                due += now.duration_since(last).min(LONGEST).as_secs_f64() * f64::from(RATE);
+                last = now;
+                out.resize(due as usize, 0.);
+                due -= out.len() as f64;
+                lock(&playback).fill(&mut out, 1, RATE, 0);
             }
         });
         Self { stop }

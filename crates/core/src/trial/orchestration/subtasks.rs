@@ -75,10 +75,20 @@ pub fn in_tabs(machine: &MachineInfo, session: &SessionInfo) -> bool {
 /// The subtasks on `machine`, but those another took over: the ones that ask first, then in the order they started.
 /// `hooks`: the hook events, for what each does.
 pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) -> Vec<Row> {
-    let mut sessions: Vec<(&SessionInfo, &Subtask)> = (machine.sessions.iter())
-        .filter_map(|session| Some((session, session.subtask.as_ref()?)))
-        .filter(|(_, subtask)| subtask.replaced_by.is_none())
-        .collect();
+    let mut by_first: HashMap<&str, Vec<&String>> = HashMap::new();
+    let mut sessions: Vec<(&SessionInfo, &Subtask)> = Vec::new();
+    for session in &machine.sessions {
+        let Some(subtask) = session.subtask.as_ref() else {
+            continue;
+        };
+        by_first
+            .entry(subtask.first_session_id.as_str())
+            .or_default()
+            .push(&session.session_id);
+        if subtask.replaced_by.is_none() {
+            sessions.push((session, subtask));
+        }
+    }
     sessions.sort_by(|(a, _), (b, _)| {
         let started = |s: &SessionInfo| s.started_at.unwrap_or(0.);
         (asks(b).cmp(&asks(a)))
@@ -96,9 +106,7 @@ pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) ->
             };
             let work = working::shown(machine, session, hooks, &[]);
             let first = &subtask.first_session_id;
-            let had = (machine.sessions.iter())
-                .filter(|s| s.subtask.as_ref().is_some_and(|s| s.first_session_id == *first))
-                .map(|s| &s.session_id);
+            let had = by_first.get(first.as_str()).into_iter().flatten().copied();
             Row {
                 session_id: session.session_id.clone(),
                 sessions: std::iter::once(first).chain(had).cloned().collect(),
@@ -292,14 +300,19 @@ fn listed<T: DeserializeOwned>(result: &str, key: &str) -> Vec<T> {
 }
 
 /// A subtask as `orchestration_collect` answered.
-#[derive(Deserialize)]
-struct Collected {
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Collected {
     /// None when it was not started, or not yet.
     session: Option<String>,
     name: Option<String>,
     agent: Option<String>,
     status: String,
     error: Option<String>,
+}
+
+/// The subtasks in `result`, what a call of `orchestration_collect` answered; none in one that failed.
+pub fn collected(result: &str) -> Vec<Collected> {
+    listed(result, "\"subtasks\"")
 }
 
 /// A subtask a turn used: what a call answered of it, and the row it is now, if its session is there still.
@@ -339,15 +352,25 @@ impl Used<'_> {
 /// (`handed_out`), and those whose results its calls of `orchestration_collect` answered with (`taken`), as they are now
 /// among `rows`.
 pub fn used<'a>(handed_out: &[&str], taken: &[&str], rows: &'a [Row]) -> Vec<Used<'a>> {
+    used_from(
+        handed_out.iter().flat_map(|result| tasks(result)),
+        taken.iter().flat_map(|result| collected(result)),
+        rows,
+    )
+}
+
+/// Resolves already-parsed `orchestration_delegate` tasks and `orchestration_collect` entries against current `rows`.
+pub fn used_from<'a>(
+    handed_out: impl IntoIterator<Item = Task>,
+    taken: impl IntoIterator<Item = Collected>,
+    rows: &'a [Row],
+) -> Vec<Used<'a>> {
     let now = |task: Task| Used {
         row: task.row(rows),
         task,
     };
-    let mut all: Vec<Used<'a>> = (handed_out.iter()).flat_map(|result| tasks(result)).map(now).collect();
-    for one in taken
-        .iter()
-        .flat_map(|result| listed::<Collected>(result, "\"subtasks\""))
-    {
+    let mut all: Vec<Used<'a>> = handed_out.into_iter().map(now).collect();
+    for one in taken {
         let over = matches!(one.status.as_str(), "done" | "failed");
         let one = now(Task {
             name: one.name.unwrap_or_default(),
@@ -669,6 +692,40 @@ mod tests {
             let [handed_out, taken] =
                 [&handed_out, &taken].map(|all| all.iter().map(String::as_str).collect::<Vec<_>>());
             assert_eq!(told(&used(&handed_out, &taken, &[])), expected);
+            assert_eq!(
+                told(&used_from(
+                    handed_out.iter().flat_map(|r| tasks(r)),
+                    taken.iter().flat_map(|r| collected(r)),
+                    &[],
+                )),
+                expected
+            );
         }
+    }
+
+    #[test]
+    fn rows_indexes_handover_chains_preserving_all_predecessor_sessions() {
+        let chain_a = [
+            session("a1", json!({"subtask": {"firstSessionId": "a1", "replacedBy": "a2"}})),
+            session("a2", json!({"subtask": {"firstSessionId": "a1", "replacedBy": "a3"}})),
+            session("a3", json!({"startedAt": 10, "subtask": {"firstSessionId": "a1"}})),
+        ];
+        let chain_b = [
+            session("b1", json!({"subtask": {"firstSessionId": "b1", "replacedBy": "b2"}})),
+            session(
+                "b2",
+                json!({"startedAt": 5, "subtask": {"firstSessionId": "b1", "outcome": "done"}}),
+            ),
+        ];
+        let mut all = vec![orchestrator()];
+        all.extend(chain_a);
+        all.extend(chain_b);
+        let list = machines(all);
+        let rows = rows(&list[0], &[], &Stops::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].session_id, "b2");
+        assert_eq!(rows[0].sessions, ["b1", "b1", "b2"]);
+        assert_eq!(rows[1].session_id, "a3");
+        assert_eq!(rows[1].sessions, ["a1", "a1", "a2", "a3"]);
     }
 }

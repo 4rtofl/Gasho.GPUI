@@ -8,6 +8,7 @@
 //! are in (`i18n`).
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::bulk_update::daemon_update_to;
@@ -23,7 +24,7 @@ use crate::notify;
 use crate::plugin::TileSize;
 use crate::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use crate::state::{GashoNotification, MachineHookEvent, MachineInfo, Machines, SessionInfo, TokenDay};
-use crate::usage::relative_time_in;
+use crate::usage::{relative_time_changes_in, relative_time_in};
 use crate::worktree::basename;
 
 const HOUR: f64 = 3_600_000.;
@@ -163,6 +164,8 @@ pub struct HomeUiState<'a> {
     pub operations: Vec<OperationLine>,
     pub servers: Listed<ServerLine<'a>>,
     pub memory: Listed<MemoryLine<'a>>,
+    /// When the earliest relative time shown on the home first reads otherwise (`f64::INFINITY` if none).
+    pub redraw_at: f64,
 }
 
 /// Why a tile has nothing to list.
@@ -414,7 +417,11 @@ impl<'a> HomeUiState<'a> {
             open_screens,
             features,
         } = input;
-        let time = Time { now, offset };
+        let time = Time {
+            now,
+            offset,
+            changes: Cell::new(f64::INFINITY),
+        };
         let none = |says| {
             if list_unknown {
                 Nothing::Unread
@@ -452,7 +459,7 @@ impl<'a> HomeUiState<'a> {
                 SessionsTile::Cards {
                     cards: sessions
                         .take(if all_sessions { count } else { SESSIONS_SHOWN })
-                        .map(|(machine, session)| session_card(machine, session, time, features))
+                        .map(|(machine, session)| session_card(machine, session, &time, features))
                         .collect(),
                     toggle: (count > SESSIONS_SHOWN).then(|| {
                         if all_sessions {
@@ -464,7 +471,7 @@ impl<'a> HomeUiState<'a> {
                 }
             },
             notifications: unread_notifications(machines)
-                .map(|n| notification_card(n, time))
+                .map(|n| notification_card(n, &time))
                 .collect(),
             tokens: TrendTile {
                 total: tokens.total,
@@ -477,18 +484,19 @@ impl<'a> HomeUiState<'a> {
             heatmap: heatmap(machines, now),
             operations: recent_operations(&machines.operations, OPERATIONS_SHOWN, features.screens)
                 .iter()
-                .map(|row| operation_line(machines, row, open_screens, time))
+                .map(|row| operation_line(machines, row, open_screens, &time))
                 .collect(),
             servers: if machines.list.is_empty() {
                 Listed::Nothing(none(NO_SERVERS))
             } else {
-                Listed::Lines(machines.list.iter().map(|m| server_line(machines, m, time)).collect())
+                Listed::Lines(machines.list.iter().map(|m| server_line(machines, m, &time)).collect())
             },
             memory: if machines.list.is_empty() {
                 Listed::Nothing(none(NO_SERVERS))
             } else {
                 Listed::Lines(machines.list.iter().map(|m| memory_line(machines, m)).collect())
             },
+            redraw_at: time.changes.get(),
         }
     }
 }
@@ -496,19 +504,21 @@ impl<'a> HomeUiState<'a> {
 const NO_SERVERS: &str = "home-machines-none";
 
 /// The time the home is shown at.
-#[derive(Clone, Copy)]
 struct Time {
     now: f64,
     offset: i64,
+    changes: Cell<f64>,
 }
 
 impl Time {
-    fn ago(self, at: f64) -> String {
+    fn ago(&self, at: f64) -> String {
+        let next = relative_time_changes_in(at, self.now, self.offset);
+        self.changes.set(self.changes.get().min(next));
         relative_time_in(at, self.now, self.offset)
     }
 
     /// Each 2 hours of the last 24, to the minute.
-    fn sent_labels(self, steps: usize) -> Vec<String> {
+    fn sent_labels(&self, steps: usize) -> Vec<String> {
         let from = self.now - 24. * HOUR;
         let at = |i: usize| clock_time(from + i as f64 * 2. * HOUR, self.offset);
         (0..steps)
@@ -517,7 +527,7 @@ impl Time {
     }
 
     /// Each 2 hours from the hour 23 hours before this one.
-    fn token_labels(self, steps: usize) -> Vec<String> {
+    fn token_labels(&self, steps: usize) -> Vec<String> {
         let from = (self.now / HOUR).floor() * HOUR - 23. * HOUR;
         let at = |i: usize| local_hour(from + i as f64 * 2. * HOUR, self.offset);
         (0..steps)
@@ -545,7 +555,7 @@ fn effort_name(effort: &str) -> Option<&'static str> {
 fn session_card<'a>(
     machine: &'a MachineInfo,
     session: &'a SessionInfo,
-    time: Time,
+    time: &Time,
     features: HomeFeatures,
 ) -> SessionCard<'a> {
     let repo = session.github.as_ref().map_or_else(
@@ -593,8 +603,7 @@ fn session_card<'a>(
             amount: i18n::text_with("home-session-tokens", [("total", compact(t).into())]),
             tip: session_tokens_title(session),
         }),
-        cost: (session.cost_usd)
-            .map(|cost| i18n::text_with("home-cost", [("cost", i18n::decimal(&format!("{cost:.2}")).into())])),
+        cost: session.cost_usd.map(i18n::cost_usd),
     }
 }
 
@@ -609,7 +618,7 @@ pub fn collapse_spaces(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn notification_card(n: &GashoNotification, time: Time) -> NotificationCard<'_> {
+fn notification_card<'a>(n: &'a GashoNotification, time: &Time) -> NotificationCard<'a> {
     NotificationCard {
         id: &n.id,
         kind: match n.kind.as_str() {
@@ -695,7 +704,7 @@ fn operation_place(machines: &Machines, e: &MachineHookEvent) -> (String, Option
     (place, opens)
 }
 
-fn operation_line(machines: &Machines, row: &OperationRow, open: &HashSet<String>, time: Time) -> OperationLine {
+fn operation_line(machines: &Machines, row: &OperationRow, open: &HashSet<String>, time: &Time) -> OperationLine {
     let latest = row.latest();
     let (place, opens) = operation_place(machines, latest);
     let calls = match row {
@@ -725,7 +734,7 @@ fn operation_line(machines: &Machines, row: &OperationRow, open: &HashSet<String
     }
 }
 
-fn server_line<'a>(machines: &Machines, m: &'a MachineInfo, time: Time) -> ServerLine<'a> {
+fn server_line<'a>(machines: &Machines, m: &'a MachineInfo, time: &Time) -> ServerLine<'a> {
     let facts = if m.connected {
         let shown = m.sessions.iter().filter(|s| s.managed && m.lists(s)).count();
         let facts = i18n::dotted(

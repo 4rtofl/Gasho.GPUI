@@ -235,7 +235,7 @@ pub(super) struct Parts {
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
     /// What lies over the whole window: the viewer of the images, the accounts.
-    overlays: Entity<Part>,
+    pub(super) overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
     /// viewers and the accounts.
     over_overlays: Entity<Layer>,
@@ -855,6 +855,7 @@ impl Shell {
         let parts = &root.parts;
         // On macOS: where the window's three buttons lie over it, and where it is dragged by.
         let lights = traffic_lights::lay(root, window);
+        let controls = window_controls::shown() && !super::trial::takes_full_screen(root, cx);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -926,7 +927,7 @@ impl Shell {
                 })
                 .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
             })
-            .when(window_controls::shown(), |b| {
+            .when(controls, |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
                 let narrow = connected && sidebar::is_narrow(f32::from(touch::room(window).width));

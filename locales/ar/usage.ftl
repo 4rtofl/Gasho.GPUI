@@ -79,11 +79,6 @@ usage-memory-of = ذاكرة { $machine }
 usage-context-tokens = { $used } من { $size } رمز
 # Where the values above are from: { $when } is how long ago, such as time-minutes-ago.
 usage-from-reply = حتى آخر رد ({ $when })
-usage-from-claude = قُرئ من Claude.ai ({ $when })
-usage-from-agy = قُرئ من agy usage ({ $when })
-usage-from-codex = ورد من Codex ({ $when })
-# { $plan }: the plan's name, such as Plus.
-usage-from-codex-plan = ورد من Codex، خطة { $plan } ({ $when })
 usage-offline = خادم العمل غير متصل. تظهر آخر القيم الواردة.
 usage-reading = جارٍ قراءة حدود الاستخدام…
 usage-reading-models = جارٍ قراءة الحد الأسبوعي لكل نموذج…

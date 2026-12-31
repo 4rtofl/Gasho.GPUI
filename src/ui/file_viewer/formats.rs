@@ -12,10 +12,12 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
+use super::model::{self, Model, read_glb, read_obj, read_stl};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, sqlite, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, powerpoint, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -25,6 +27,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
     Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
@@ -44,6 +47,9 @@ pub(super) enum Contents {
     /// The files an archive holds.
     Archive(Listing),
     Mail(Mail),
+    Model(Box<Model>),
+    /// Why a 3D model cannot be read: it is broken, or has nothing to show.
+    Declined(model::Why),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
@@ -59,8 +65,8 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
     /// A JSON that breaks its grammar, too large to be shown as a text.
     Broken(Why),
@@ -95,9 +101,11 @@ pub(super) enum Reads {
     /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
     /// this number, from 0.
     Whole(fn(Vec<u8>, usize) -> Contents),
-    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
-    /// process that reads it does not know the language of the screens.
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+    /// As it is played, whatever its size: by a process that asks for the parts it needs (`video/serve.rs`), and is not
+    /// given the whole.
+    Video,
 }
 
 pub(super) struct Format {
@@ -118,6 +126,34 @@ const JSON_TOO_LARGE: &str = "viewer-json-too-large";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "stl",
+        takes: |name| has_extension(name, &["stl"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_stl(bytes)),
+    },
+    Format {
+        id: "obj",
+        takes: |name| has_extension(name, &["obj"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_obj(bytes)),
+    },
+    Format {
+        id: "glb",
+        takes: |name| has_extension(name, &["glb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_glb(bytes)),
+    },
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
+    },
     Format {
         id: "epub",
         takes: |name| has_extension(name, &["epub"]),
@@ -171,6 +207,20 @@ static FORMATS: &[Format] = &[
         reads: Reads::Pages(word::pdf_of_doc),
     },
     Format {
+        id: "pptx",
+        takes: |name| has_extension(name, &["pptx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_pptx),
+    },
+    Format {
+        id: "ppt",
+        takes: |name| has_extension(name, &["ppt"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_ppt),
+    },
+    Format {
         id: "audio",
         takes: |name| has_extension(name, &["mp3", "wav", "m4a", "flac"]),
         max_bytes: MAX_BYTES,
@@ -183,6 +233,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(excel::read),
+    },
+    Format {
+        id: "video",
+        takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
+        max_bytes: u64::MAX,
+        too_large: TOO_LARGE,
+        reads: Reads::Video,
     },
     Format {
         id: "csv",
@@ -254,8 +311,9 @@ impl Format {
 
     /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
     /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    /// A 3D model may be a text too, and shows nothing of its shape as one.
     pub(super) fn opens_over_text(name: &str) -> bool {
-        has_extension(name, &["eml"])
+        has_extension(name, &["eml"]) || is_model(name)
     }
 
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
@@ -267,9 +325,23 @@ impl Format {
         FORMATS.iter().find(|format| format.id == id)
     }
 
+    /// Whether its files are played as they are read ([`Reads::Video`]).
+    pub(super) fn is_video(&self) -> bool {
+        matches!(self.reads, Reads::Video)
+    }
+
     /// The id of what is said under the pages of a file that do not look as in the app that made it.
     pub(super) fn note(&self) -> Option<&'static str> {
-        (self.id == "doc").then_some("viewer-word-doc-note")
+        match self.id {
+            "doc" => Some("viewer-word-doc-note"),
+            "ppt" => Some("viewer-powerpoint-ppt-note"),
+            _ => None,
+        }
+    }
+
+    /// Whether its pages are slides, which are shown one at a time.
+    pub(super) fn has_slides(&self) -> bool {
+        matches!(self.id, "pptx" | "ppt")
     }
 }
 
@@ -299,6 +371,11 @@ pub(super) fn extension(name: &str) -> Option<&str> {
 /// Whether the extension of the file `name` is one of `extensions`, whatever its case.
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
     extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
+}
+
+/// Whether the file `name` is a 3D model, which is seen in the Viewer also when what is in it is a text.
+pub(super) fn is_model(name: &str) -> bool {
+    has_extension(name, &["stl", "obj", "glb"])
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.

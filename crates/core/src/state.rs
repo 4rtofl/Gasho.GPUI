@@ -17,6 +17,7 @@ use serde::Deserialize;
 use web_time::Instant;
 
 use crate::i18n;
+use crate::image_view::is_more_image;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::version::version_key;
 use crate::worktree::{self, WorktreeEntry};
@@ -104,6 +105,22 @@ pub struct AgentStateLine {
     pub state: String,
     /// What to run on the working server to log in, when the agent needs it.
     pub login: Option<&'static str>,
+}
+
+/// What of a file Claude sent asks more than what gasho-daemon tells: the images this app shows.
+pub trait SentImage {
+    /// Whether it is shown as an image. gasho-daemon lists as files those not every screen draws.
+    fn is_image(&self) -> bool;
+}
+
+impl SentImage for SentFile {
+    fn is_image(&self) -> bool {
+        match self.kind {
+            SentFileKind::Image => true,
+            SentFileKind::Video => false,
+            SentFileKind::File => is_more_image(&self.path),
+        }
+    }
 }
 
 /// What of a working server's agents asks more than what it tells: which this app offers, the versions, the texts.

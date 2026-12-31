@@ -52,6 +52,14 @@ g2rusl-pr-missing = PR が見つかりません。
 g2rusl-pr-unread = PR の今の状態を読めません。{ $why }
 g2rusl-pr-failed = PR の今の状態を読めませんでした。1 分後にもう一度読みます。
 
+## A sound of a card that is not heard (src/ui/g2rusl/sound.rs)
+
+# Under its button. { $why }: a sentence, the next text or one of viewer-sound-… (viewer.ftl), such as that there is no
+# device.
+g2rusl-unheard = 鳴らせませんでした。{ $why }
+# The audio output device: opened, it takes nothing.
+g2rusl-sound-no-answer = 音を出す機器が応えません。
+
 ## Why a card cannot go on with a value, after g2rusl-stopped (src/ui/g2rusl/says.rs)
 
 # The names in the texts, such as range( ), are of the language the card is written in.

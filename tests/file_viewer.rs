@@ -229,6 +229,101 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
     }
 }
 
+/// The app, started to read `video` as the app that shows it does, a message at a time (`video/messages.rs`).
+struct Player {
+    app: Child,
+    video: &'static [u8],
+}
+
+impl Player {
+    fn start(video: &'static [u8]) -> Self {
+        let app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+            .args(["--read-file", "video", GIB, &video.len().to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Self { app, video }
+    }
+
+    fn ask(&mut self, message: &Value, bytes: &[u8]) {
+        let json = message.to_string();
+        let mut input = self.app.stdin.as_ref().unwrap();
+        for length in [json.len(), bytes.len()] {
+            input.write_all(&(length as u32).to_be_bytes()).unwrap();
+        }
+        input.write_all(json.as_bytes()).unwrap();
+        input.write_all(bytes).unwrap();
+    }
+
+    /// Its next answer and the bytes that go with it, once it has those of the file it asks for before.
+    fn answer(&mut self) -> (Value, Vec<u8>) {
+        loop {
+            let output = self.app.stdout.as_mut().unwrap();
+            let [json, bytes] = [(); 2].map(|()| {
+                let mut length = [0; 4];
+                output.read_exact(&mut length).unwrap();
+                vec![0; u32::from_be_bytes(length) as usize]
+            });
+            let [json, bytes] = [json, bytes].map(|mut part| {
+                output.read_exact(&mut part).unwrap();
+                part
+            });
+            let answer: Value = serde_json::from_slice(&json).unwrap();
+            let Some(asked) = answer.get("read") else {
+                return (answer, bytes);
+            };
+            let [from, length] = ["from", "length"].map(|key| asked[key].as_u64().unwrap() as usize);
+            let part = &self.video[from..from + length];
+            self.ask(&json!("bytes"), part);
+        }
+    }
+
+    /// The Viewer closes: it ends by itself.
+    fn close(mut self) {
+        drop(self.app.stdin.take());
+        assert!(self.app.wait().unwrap().success());
+    }
+}
+
+// Conditions 1, 2 and 6 of 4rtofl/Gasho.GPUI#742; what is read is tried in `src/ui/file_viewer/video/tests.rs`.
+#[test]
+fn answers_the_pictures_and_the_sound_asked_for_of_a_video_and_that_a_broken_one_is_refused() {
+    let webm = include_bytes!("fixtures/video/opus.webm");
+    for video in [&webm[..], include_bytes!("fixtures/video/colors.mp4")] {
+        let mut player = Player::start(video);
+        let (facts, _) = player.answer();
+        // Where nothing decodes H.264, which is then said.
+        if video.len() != webm.len() && !cfg!(target_os = "macos") && facts.get("refused").is_some() {
+            assert!(facts["refused"]["id"].as_str().unwrap().contains("h264"), "{facts}");
+            player.close();
+            continue;
+        }
+        assert_eq!(facts["facts"]["rate"], 48_000, "{facts}");
+        for (go_to, at) in [(json!(1.5), 1.5), (json!(null), 1.6)] {
+            player.ask(
+                &json!({"picture": {"goTo": go_to, "late": 0., "within": [160, 120]}}),
+                &[],
+            );
+            let (shown, planes) = player.answer();
+            let told = shown["picture"]["at"].as_f64().unwrap();
+            assert!((told - at).abs() < 0.01, "{shown}");
+            assert_eq!(planes.len(), 160 * 120 * 3 / 2, "{shown}");
+        }
+        player.ask(&json!({"sound": 0}), &[]);
+        let (answer, sound) = player.answer();
+        assert_eq!(answer, "sound");
+        assert_eq!(sound.len(), 65_536 * 4);
+        assert!(sound.iter().any(|&byte| byte != 0));
+        player.close();
+    }
+
+    let mut player = Player::start(&webm[..60]);
+    let (answer, _) = player.answer();
+    assert!(answer["refused"]["id"].is_string(), "{answer}");
+    player.close();
+}
+
 #[test]
 fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
     for (format, text, answer) in [
@@ -251,6 +346,34 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
         let read = read(&[format, GIB, "0"], text.as_bytes());
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+#[test]
+fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
+    for file in [
+        &include_bytes!("fixtures/font/sample.ttf")[..],
+        include_bytes!("fixtures/font/sample.otf"),
+        include_bytes!("fixtures/font/sample.woff2"),
+    ] {
+        for (typed, lines) in [("", 5), ("B漢", 1)] {
+            let read = read(
+                &["font", GIB, &typed.len().to_string()],
+                &[file, typed.as_bytes()].concat(),
+            );
+            assert!(read.status.success(), "{read:?}");
+            let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+            assert_eq!(answer["font"]["name"], "ガショー見本 Bold");
+            assert_eq!(answer["font"]["english"], "Gasho Sample Bold");
+            assert_eq!(answer["font"]["specimen"]["lines"].as_array().unwrap().len(), lines);
+        }
+        let read = read(&["font", GIB, "0"], &file[..file.len() / 2]);
+        assert!(read.status.success(), "{read:?}");
+        assert!(
+            String::from_utf8(read.stdout)
+                .unwrap()
+                .starts_with(r#"{"refused":"viewer-font-"#)
+        );
     }
 }
 
@@ -345,6 +468,40 @@ fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
+}
+
+// 4rtofl/Gasho.GPUI#732, condition 5: the largest model there is to be, whose triangles have no corner in common.
+#[test]
+fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_may() {
+    let mut stl = vec![0; 80];
+    stl.extend(1_000_000u32.to_le_bytes());
+    for at in 0..1_000_000 {
+        let (x, y) = ((at % 1000) as f32, (at / 1000) as f32);
+        let corners = [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 1.]];
+        stl.extend([0; 12]);
+        stl.extend(corners.iter().flatten().flat_map(|side| side.to_le_bytes()));
+        stl.extend([0; 2]);
+    }
+    let read = read(&["stl", GIB, "0"], &stl);
+    assert!(read.status.success(), "{:?}", read.status);
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let model = &answer["model"];
+    // Each of its 3,000,000 corners and of its triangles is 12 bytes, 16 as base64.
+    for (list, count) in [("points", 3_000_000), ("triangles", 1_000_000)] {
+        assert_eq!(model[list].as_str().map(str::len), Some(count * 16), "{list}");
+    }
+    // What is taken of it (`MAX_ANSWER`).
+    assert!(read.stdout.len() <= 64 * 1024 * 1024, "{}", read.stdout.len());
+}
+
+// #732, condition 6.
+#[test]
+fn answers_why_a_broken_model_is_not_read() {
+    for format in ["stl", "glb"] {
+        let read = read(&[format, GIB, "0"], b"glTF");
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"declined":"broken"}"#);
+    }
 }
 
 #[test]
@@ -945,6 +1102,118 @@ fn a_word_file_that_does_not_open_is_told_why() {
         ("doc", &of_word_95, word_95),
         ("doc", &of_word_95[..18_000], broken),
         ("doc", &locked_of_word_2, locked),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
+        drawer.close();
+    }
+}
+
+// Conditions 1 and 7 of 4rtofl/Gasho.GPUI#747. On a machine that has no Japanese font, as Linux in CI, the text is drawn
+// in the app's own.
+#[test]
+fn what_is_on_the_slides_of_a_pptx_is_drawn_where_it_is_on_them() {
+    let (mut drawer, opened) = Drawer::open_as("pptx", include_bytes!("fixtures/slides/deck.pptx"));
+    let size = json!({"width": 960., "height": 540.});
+    assert_eq!(opened, json!({"Made": vec![size; 5]}));
+    drawer.answer();
+    let first = drawer.pixels(0, 2., [0, 0, 1920, 1080]);
+    // Each is in a color of its own, given by its blue, green and red: its left, top, right and bottom, in points.
+    let sides = |what: &str, color: [u8; 3]| -> [f32; 4] {
+        let on = |pixel: &[u8; 4]| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40);
+        let rows = |row: &Vec<[u8; 4]>| row.iter().any(on);
+        let lefts = first.iter().filter_map(|row| row.iter().position(on));
+        let rights = first.iter().filter_map(|row| row.iter().rposition(on));
+        [
+            lefts.min().unwrap_or_else(|| panic!("no {what}")),
+            first.iter().position(rows).unwrap(),
+            rights.max().unwrap() + 1,
+            first.iter().rposition(rows).unwrap() + 1,
+        ]
+        .map(|pixels| pixels as f32 / 2.)
+    };
+    for (what, color, its) in [
+        ("picture", [255, 0, 255], [60., 60., 300., 180.]),
+        ("shape", [255, 0, 0], [480., 60., 600., 180.]),
+        ("table", [0, 192, 0], [60., 300., 300., 420.]),
+    ] {
+        let drawn = sides(what, color);
+        assert!(
+            drawn
+                .iter()
+                .zip(its)
+                .all(|(is, its): (&f32, f32)| (is - its).abs() <= 2.),
+            "{what}: {drawn:?}"
+        );
+    }
+    // Three characters of 40 points, from the top left corner of their box.
+    let [left, top, right, bottom] = sides("text", [0, 0, 255]);
+    assert!(
+        (480. ..490.).contains(&left) && (570. ..602.).contains(&right) && top >= 300. && bottom <= 365.,
+        "text: {left} {top} {right} {bottom}"
+    );
+
+    // 日, 本, 中 and 語, each on a slide at the same place: not the same box in place of each.
+    let slides = [1, 2, 3, 4].map(|slide| drawer.draw(slide, 1., [0, 0, 960, 540]).concat());
+    for (at, slide) in slides.iter().enumerate() {
+        assert!(slide.iter().filter(|dark| **dark > 128).count() > 1000, "{at}");
+        assert!(slides[..at].iter().all(|other| other != slide), "{at}");
+    }
+    drawer.close();
+}
+
+// Condition 2.
+#[test]
+fn the_text_of_each_slide_of_a_ppt_is_drawn_on_a_page_of_its_own() {
+    let (mut drawer, opened) = Drawer::open_as("ppt", include_bytes!("fixtures/slides/plain.ppt"));
+    let size = json!({"width": 720., "height": 540.});
+    assert_eq!(opened, json!({"Made": vec![size; 5]}));
+    drawer.answer();
+    let slides = [0, 1, 2, 3, 4].map(|slide| drawer.draw(slide, 2., [0, 0, 1440, 1080]).concat());
+    drawer.close();
+    let dark = |slide: &Vec<u8>| slide.iter().filter(|dark| **dark > 128).count();
+    // The third has no text; the last two are 日 and 本.
+    assert_eq!(
+        slides.each_ref().map(|slide| dark(slide) > 100),
+        [true, true, false, true, true]
+    );
+    assert_eq!(dark(&slides[2]), 0);
+    assert!(slides[3] != slides[4], "the same in place of each");
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_powerpoint_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+    let empty = "空のファイルです。";
+    let locked = "パスワードが付いているので、開けません。";
+    let pptx = include_bytes!("fixtures/slides/deck.pptx");
+    let ppt = include_bytes!("fixtures/slides/plain.ppt");
+    // What tells one with a password, in its stream 「Current User」 (MS-PPT 2.3.2).
+    let locked_ppt = {
+        let token = |token: u32| token.to_le_bytes();
+        let at = ppt.windows(4).position(|four| four == token(0xE391_C05F)).unwrap();
+        let mut file = ppt.to_vec();
+        file[at..at + 4].copy_from_slice(&token(0xF3D1_C4DF));
+        file
+    };
+    let locked_pptx = include_bytes!("fixtures/slides/locked.pptx");
+    let files: [(&str, &[u8], &str); 12] = [
+        ("pptx", locked_pptx, locked),
+        ("ppt", &locked_ppt, locked),
+        ("ppt", locked_pptx, locked),
+        ("pptx", b"", empty),
+        ("pptx", b"PK\x03\x04\x00\x00", broken),
+        ("pptx", &pptx[..pptx.len() / 2], broken),
+        // The one named as the other, and those of Word.
+        ("pptx", ppt, broken),
+        ("ppt", pptx, broken),
+        ("pptx", include_bytes!("fixtures/word/plain.docx"), broken),
+        ("ppt", include_bytes!("fixtures/word/plain.doc"), broken),
+        ("ppt", b"", empty),
+        ("ppt", &ppt[..ppt.len() / 2], broken),
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
