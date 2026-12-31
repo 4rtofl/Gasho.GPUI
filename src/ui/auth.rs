@@ -102,7 +102,11 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 filled.update(cx, |this, cx| this.code_filled(window, cx)).ok();
             })
             .on_submit(move |_, _, cx| {
-                root.update(cx, |this, cx| this.pair(cx)).ok();
+                // Not at once: `pair` reads the code, which cannot be read while the boxes handle the key.
+                let root = root.clone();
+                cx.defer(move |cx| {
+                    root.update(cx, |this, cx| this.pair(cx)).ok();
+                });
             })
     })
 }
