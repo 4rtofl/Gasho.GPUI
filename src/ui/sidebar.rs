@@ -4234,6 +4234,9 @@ pub(super) mod tests {
                     "kept": {"worktrees": [row("/another"), row("/gone"), row("/there")]}
                 });
                 std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+                // Kept here alone: writing it failed.
+                let unwritten = serde_json::from_value(row("/unwritten")).unwrap();
+                root.sidebar_view.as_mut(cx).kept.worktrees.insert(0, unwritten);
 
                 root.forget_worktrees(&[worktree::key("m1", "/gone")], cx);
                 let now = saved(&path);
@@ -4243,7 +4246,12 @@ pub(super) mod tests {
                 );
                 assert_eq!(now.folded, ["m1:/there"]);
                 let kept = &root.sidebar_view.read(cx).kept.worktrees;
-                assert_eq!(kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["/there"]);
+                assert_eq!(
+                    kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/unwritten", "/there"]
+                );
+                root.write_sidebar(cx).unwrap();
+                assert!(saved(&path).kept.worktrees.iter().any(|r| r.path == "/unwritten"));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

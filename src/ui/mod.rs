@@ -6161,7 +6161,7 @@ impl Root {
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
-        self.sidebar_view.as_mut(cx).kept = kept.clone();
+        self.sidebar_view.as_mut(cx).kept = kept;
         // Those alone are taken off the settings as they are now, which another window may have written to since.
         let Ok(path) = &self.path else {
             return;
@@ -6175,8 +6175,11 @@ impl Root {
                 return;
             }
         }
-        if let Some(written) = &mut self.kept_sidebar {
-            written.kept = kept;
+        // What could not be written before is still to be.
+        if let Some(written) = &mut self.kept_sidebar
+            && let Some(others) = written.kept.without(keys)
+        {
+            written.kept = others;
         }
     }
 
