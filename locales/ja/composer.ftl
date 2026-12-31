@@ -29,6 +29,9 @@ composer-effort-max = いちばんじっくり考える
 composer-effort-and-ultracode = Effort と Ultracode
 composer-tools-heading = ツール
 composer-tools-both = Ultracode と Fast
+# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+composer-tools-goal = ゴール
+composer-tools-goal-about = 次のメッセージをゴールにする
 
 ## The message box
 

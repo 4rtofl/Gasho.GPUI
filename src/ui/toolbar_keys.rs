@@ -616,7 +616,8 @@ impl Root {
                 let Some(letter) = typed(keystroke) else {
                     return false;
                 };
-                let names = rows.iter().map(|(tool, _)| tool.name());
+                let names: Vec<_> = rows.iter().map(|(tool, _)| tool.name()).collect();
+                let names = names.iter().map(|name| &**name);
                 match self.update_composer(cx, |composer| {
                     composer.list_keys.typeahead(letter, names, MENU_TYPEAHEAD)
                 }) {

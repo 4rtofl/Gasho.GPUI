@@ -29,6 +29,8 @@ composer-effort-max = يفكّر بأقصى قدر من التأنّي
 composer-effort-and-ultracode = { "\u200F" }Effort وUltracode
 composer-tools-heading = الأدوات
 composer-tools-both = { "\u200F" }Ultracode وFast
+composer-tools-goal = الهدف
+composer-tools-goal-about = تصبح الرسالة التالية هي الهدف
 
 ## The message box
 

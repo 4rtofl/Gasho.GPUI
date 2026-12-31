@@ -316,7 +316,7 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
         ["", "status canLaunch", "status"],
     );
     reads::<AgentModel>(
-        r#"{"id": "id", "name": "name", "efforts": ["efforts"], "defaultEffort": "defaultEffort"}"#,
+        r#"{"id": "id", "name": "name", "efforts": ["efforts"], "defaultEffort": "defaultEffort", "fast": true}"#,
         ["id name efforts", "", ""],
     );
     reads::<RegisteredRepo>(
@@ -499,6 +499,7 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "managed": true, "permissionRequests": [{"id": "id", "toolName": "toolName", "input": "input"}],
             "worktree": {"path": "path"}, "github": {"owner": "owner", "name": "name"},
             "prLinks": [{"number": 7}], "model": "model", "effort": "effort", "ultracode": true, "fast": true,
+            "plan": true, "orchestration": true,
             "cvp": {"enabled": true}, "agentEffort": "agentEffort", "costUSD": 1.5, "tokens": {"input": 7},
             "work": {"startedAt": 1.5}, "tokenHours": [[5, {"input": 1}]], "context": {"used": 7},
             "limits": {"fiveHour": {"percent": 1.5}}, "codexLimits": {"primary": {"percent": 1.5}},
@@ -943,6 +944,9 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             effort: Some("effort".into()),
             ultracode: Some(true),
             fast: Some(true),
+            plan: Some(true),
+            goal: Some(true),
+            orchestration: Some(true),
             agent_model: Some("agentModel".into()),
             agent_effort: Some("agentEffort".into()),
             files: Some(vec![InputFile {
@@ -954,6 +958,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
         concat!(
             r#"{"type":"session.input","requestId":"requestId","machine":"machine","sessionId":"sessionId","#,
             r#""text":"text","model":"model","effort":"effort","ultracode":true,"fast":true,"#,
+            r#""plan":true,"goal":true,"orchestration":true,"#,
             r#""agentModel":"agentModel","agentEffort":"agentEffort","files":[{"name":"name","data":"data"}],"#,
             r#""via":"via"}"#
         ),
@@ -968,6 +973,9 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             effort: None,
             ultracode: None,
             fast: None,
+            plan: None,
+            goal: None,
+            orchestration: None,
             agent_model: None,
             agent_effort: None,
             files: None,

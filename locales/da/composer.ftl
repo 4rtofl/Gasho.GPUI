@@ -28,6 +28,8 @@ composer-effort-max = Tænker så grundigt som muligt
 composer-effort-and-ultracode = Effort og Ultracode
 composer-tools-heading = Værktøjer
 composer-tools-both = Ultracode og Fast
+composer-tools-goal = Mål
+composer-tools-goal-about = Gør den næste besked til målet
 
 ## The message box
 

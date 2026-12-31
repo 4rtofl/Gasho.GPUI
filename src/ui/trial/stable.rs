@@ -30,12 +30,13 @@ use super::super::input::TextInput;
 use super::super::launcher::Drawn;
 use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pick_text::PickText;
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Picks, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
 
 /// The header over a session, as gasho-web's.
 pub(in crate::ui) fn session_header(
@@ -375,6 +376,11 @@ pub(in crate::ui) fn card_answered(
     _error: Option<&NotSent>,
     _: &mut Context<Root>,
 ) {
+}
+
+/// The message box has none of the tools of every agent, whatever the session's takes.
+pub(in crate::ui) fn agent_tools(_: &MachineInfo, _: &SessionInfo, _: &Picks) -> Tools {
+    Tools::default()
 }
 
 /// The launch form offers no orchestration, whatever the working server takes (no orchestration)…

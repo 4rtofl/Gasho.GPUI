@@ -29,6 +29,8 @@ composer-effort-max = החשיבה המעמיקה ביותר
 composer-effort-and-ultracode = { "\u200F" }Effort ו-Ultracode
 composer-tools-heading = כלים
 composer-tools-both = { "\u200F" }Ultracode ו-Fast
+composer-tools-goal = יעד
+composer-tools-goal-about = ההודעה הבאה תהיה היעד
 
 ## The message box
 

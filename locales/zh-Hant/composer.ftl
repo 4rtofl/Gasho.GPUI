@@ -28,6 +28,8 @@ composer-effort-max = 盡可能仔細地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
+composer-tools-goal = 目標
+composer-tools-goal-about = 將下一則訊息設為目標
 
 ## The message box
 

@@ -29,6 +29,9 @@ composer-effort-max = Thinks as carefully as it can
 composer-effort-and-ultracode = Effort and Ultracode
 composer-tools-heading = Tools
 composer-tools-both = Ultracode and Fast
+# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+composer-tools-goal = Goal
+composer-tools-goal-about = Makes your next message the goal
 
 ## The message box
 

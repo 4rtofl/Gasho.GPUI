@@ -717,6 +717,8 @@ composer-terminal-unanswerable 39eee9e7 9492863d
 composer-terminal-undelivered caa9341c 146ced8d
 composer-too-long 4ee4f16c 41b0a70c
 composer-tools-both 83eaa657 c54df18e
+composer-tools-goal 3ee7099e 4e322303
+composer-tools-goal-about 81801bb7 91cb1bbd
 composer-tools-heading 76389aaa 5d2c4dde
 composer-unsent a063c2a6 6ca83d53
 composer-unsent-put-back c8b2b428 fe1908fc

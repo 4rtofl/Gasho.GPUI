@@ -28,6 +28,8 @@ composer-effort-max = Suy nghĩ kỹ nhất có thể
 composer-effort-and-ultracode = Effort và Ultracode
 composer-tools-heading = Công cụ
 composer-tools-both = Ultracode và Fast
+composer-tools-goal = Mục tiêu
+composer-tools-goal-about = Đặt tin nhắn tiếp theo làm mục tiêu
 
 ## The message box
 

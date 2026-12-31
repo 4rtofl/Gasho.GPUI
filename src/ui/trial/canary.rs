@@ -30,14 +30,15 @@ use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::markdown_view::{Md, Paragraph, Reply};
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
+    Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, question_bubble,
+    rerouted as rerouted_note, scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
 };
 
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
@@ -430,6 +431,12 @@ pub(in crate::ui) fn card_answered(
     cx: &mut Context<Root>,
 ) {
     g2rusl::sent(root, session, card, error, cx);
+}
+
+/// The tools of the message box for the sessions of every agent (4rtofl/Gasho.Epic#2100): those `session` has, with what
+/// is picked for its next message.
+pub(in crate::ui) fn agent_tools(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Tools {
+    agent_tools::offered(machine, session, picks)
 }
 
 /// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is
