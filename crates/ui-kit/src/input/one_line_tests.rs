@@ -93,23 +93,36 @@ fn selected(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> Range<usiz
 
 /// Where the IME is told, in the window, that `range` of the text shows, in UTF-16.
 fn told(field: &Entity<TextInput>, cx: &mut VisualTestContext, range: Range<usize>) -> Bounds<Pixels> {
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            let map = field.last_paint.as_ref().expect("the field is drawn").flow.map;
-            let bounds = field.bounds_for_range(range, Bounds::default(), window, cx);
-            map.bounds_in(HorizontalMap::default(), bounds.expect("it is told"))
-        })
-    })
+    cx.update(|window, cx| field.update(cx, |field, cx| told_in(field, range, window, cx)))
 }
 
-/// Composes `text` in place of what is composed, or at the cursor, the cursor at its end. It is not drawn yet.
-fn compose(field: &Entity<TextInput>, cx: &mut VisualTestContext, text: &str) {
+fn told_in(
+    field: &mut TextInput,
+    range: Range<usize>,
+    window: &mut Window,
+    cx: &mut Context<TextInput>,
+) -> Bounds<Pixels> {
+    let map = field.last_paint.as_ref().expect("the field is drawn").flow.map;
+    let bounds = field.bounds_for_range(range, Bounds::default(), window, cx);
+    map.bounds_in(HorizontalMap::default(), bounds.expect("it is told"))
+}
+
+/// Composes `text` in place of what is composed, or at the cursor, the cursor at its end, and where the IME is told
+/// then that each of `asked` shows. The window draws the field again once it is asked, not before.
+fn compose<const N: usize>(
+    field: &Entity<TextInput>,
+    cx: &mut VisualTestContext,
+    text: &str,
+    asked: [Range<usize>; N],
+) -> [Bounds<Pixels>; N] {
     let end = text.encode_utf16().count();
-    cx.update(|_, cx| {
+    cx.update(|window, cx| {
         field.update(cx, |field, cx| {
-            field.apply_replace_and_mark_text(None, text, Some(end..end), cx)
+            field.apply_replace_and_mark_text(None, text, Some(end..end), cx);
+            assert!(field.layout.is_none(), "it is not drawn yet");
+            asked.map(|range| told_in(field, range, window, cx))
         })
-    });
+    })
 }
 
 /// The cursor, at the text's end, shows, and the text leaves no more room free than it has to.
@@ -237,7 +250,7 @@ fn the_ime_finds_what_it_converts_in_a_text_that_went_sideways() {
         let start = text.encode_utf16().count();
         let before = told(&field, cx, start..start);
         assert!((before.left() - shown_at(&field, cx, text.len()).x).abs() < px(2.1));
-        compose(&field, cx, "にほんご");
+        compose(&field, cx, "にほんご", []);
         redraw(&field, cx);
         let converted = told(&field, cx, start..start + 4);
         let room = room(&field, cx);
@@ -259,10 +272,9 @@ fn the_ime_is_told_a_place_in_the_field_before_it_is_drawn_and_for_a_long_compos
             put(&field, cx, &before, before.len());
             let start = before.encode_utf16().count();
             for composed in ["に", "にほんご", &"にほんご".repeat(30), "に"] {
-                compose(&field, cx, composed);
                 let end = start + composed.encode_utf16().count();
                 let asked = [start..start, end..end, start..end, start..start + 1];
-                let undrawn = asked.clone().map(|range| told(&field, cx, range));
+                let undrawn = compose(&field, cx, composed, asked.clone());
                 redraw(&field, cx);
                 let room = room(&field, cx);
                 for (range, undrawn) in asked.into_iter().zip(undrawn) {
