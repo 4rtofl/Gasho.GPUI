@@ -317,7 +317,7 @@ pub(super) struct LeftOut {
 impl LeftOut {
     /// The row, with what is known of the heights of the conversation's, and where its text is drawn.
     fn make(&self, cx: &mut App) -> Option<(AnyElement, RowHeights, TextPicks)> {
-        let Makes { root, look } = &*self.makes;
+        let Makes { root, look, .. } = &*self.makes;
         root.update(cx, |root, cx| {
             let detail = root.detail_ref()?;
             let row = make_row(detail, look, None, &look.clock, self.row, cx);

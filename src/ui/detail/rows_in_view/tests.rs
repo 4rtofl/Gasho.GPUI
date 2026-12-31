@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+use gasho_gpui::i18n::ARABIC;
 use gpui::{
     ClipboardItem, Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
 };
