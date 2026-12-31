@@ -142,7 +142,9 @@ fn the_run_shown_is_picked_in_the_row_under_the_tabs() {
         assert_eq!(reaction_tab::height(live), f32::from(runs.bottom() - bar.top()));
     });
 
+    assert!(has(cx, "reaction-run-dot-s2".into()) && !has(cx, "reaction-run-dot-s4".into()));
     click(&root, cx, "reaction-run-field");
+    assert!(has(cx, "reaction-run-dot-s4".into()), "each with its state");
     assert!(has(cx, "reaction-run-option-1".into()) && !has(cx, "reaction-run-option-2".into()));
     click(&root, cx, "reaction-run-option-0");
     assert_eq!(opened(&root, cx), "s4");

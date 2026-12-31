@@ -16,16 +16,18 @@ use gasho_gpui::session_ui_state::dot_status;
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
 use gasho_gpui::worktree;
 use gpui::{
-    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 
 use super::super::anim::{HoverColors, HoverColorsExt, Hovered, Slots};
 use super::super::dialogs::Menu;
+use super::super::icons::icon;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::theme::{FOREGROUND, MUTED_FG, StatusDot, TwText, border, rgb, status_dot};
+use super::super::theme::{FOREGROUND, MUTED_FG, Ping, StatusDot, TwText, border, rgb, status_dot};
 use super::super::{Live, Root, Route, Screen, tooltip, touch};
-use super::{ROW, TabSort, Unread, session_status_dot, tab_before, worktree_sessions};
+use super::{ROW, TabSort, Unread, mark_of, session_status_dot, tab_before, worktree_sessions};
 
 /// How high the row that picks the run is, with its line.
 const RUNS_ROW: f32 = 41.;
@@ -128,6 +130,7 @@ pub(super) fn render(
                     }
                 }))
                 .children(dot(machine, runs, unread).map(|dot| status_dot("tab-ping-reaction", dot, 10., Some(over))))
+                .child(icon("smile", 14., color))
                 .child(
                     div()
                         .debug_selector(|| "tab-label-reaction".into())
@@ -164,9 +167,30 @@ pub(super) fn render_runs(live: &Live, sort: &TabSort, narrow: bool, cx: &Contex
     let (_, sessions) = worktree_sessions(machine, open);
     let runs: Vec<&SessionInfo> = sessions.into_iter().rev().filter(|s| is_run(s)).collect();
     let selected = runs.iter().position(|s| s.session_id == open.session_id);
+    let unread = Unread::of(&live.machines);
     let options = runs.iter().map(|s| {
         let offset = local_time::offset_seconds((s.started_at.unwrap_or(0.) / 1000.) as i64);
-        SelectOption::new(run_name(s, offset))
+        // Its state and agent, by which to tell the run that waits; the tab's dot alone pings.
+        let dot = match session_status_dot(machine, s, &unread) {
+            StatusDot::Dot { color, .. } => StatusDot::Dot {
+                color,
+                ping: Ping::Still,
+            },
+            told => told,
+        };
+        let (id, agent) = (s.session_id.clone(), s.agent().to_owned());
+        SelectOption::new(run_name(s, offset)).marked(move || {
+            let selector = format!("reaction-run-dot-{id}");
+            div()
+                .debug_selector(|| selector.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(status_dot(SharedString::from(selector), dot, 10., None))
+                .children(mark_of(&agent, 14.))
+                .into_any_element()
+        })
     });
     let ids: Vec<String> = runs.iter().map(|s| s.session_id.clone()).collect();
     let machine = machine.id.clone();
