@@ -122,6 +122,10 @@ pub enum ClientToHub {
         /// Whether the session is an orchestrator, which hands work to other sessions, from this input on.
         #[serde(skip_serializing_if = "Option::is_none")]
         orchestration: Option<bool>,
+        /// Whether the agent is told, from this input on, to simplify its replies (4rtofl/Gasho.Epic#1460): as it was
+        /// when absent. Sent only to an agent whose [`AgentInfo::operations`] has "simplify".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        simplify: Option<bool>,
         /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
         /// that model's `efforts`, for this reply and the next ones.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1166,7 +1170,7 @@ pub struct MachineInfo {
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files", "plan",
-    /// "goal", "orchestration").
+    /// "goal", "orchestration", "simplify").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1407,7 +1411,7 @@ pub struct AgentInfo {
     #[serde(default)]
     pub can_launch: bool,
     /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
-    /// "shell", "plan", "goal", "orchestration").
+    /// "shell", "plan", "goal", "orchestration", "simplify").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
@@ -2206,6 +2210,9 @@ pub struct SessionInfo {
     /// The session is an orchestrator (`session.input`'s and `session.launch`'s `orchestration`).
     #[serde(default, deserialize_with = "null_as_default")]
     pub orchestration: bool,
+    /// The agent is told to simplify its replies (`session.input`'s `simplify`). Absent while it is not.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub simplify: bool,
     /// Whether the session runs in the Cyber Verification Program: absent where its account is not in it and
     /// Claude Code has not said (4rtofl/Gasho.Epic#1069).
     #[serde(default)]

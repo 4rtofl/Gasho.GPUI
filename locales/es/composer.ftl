@@ -19,6 +19,7 @@ composer-model-api-note = El modelo de la conexión de API (no se puede cambiar)
 
 composer-model-others = Otros modelos
 composer-switches-on-send = Cambia al enviar
+composer-switches-on-send-simplify = Cambia al enviar (Simplificar respuestas: sí)
 composer-switches-on-send-to = Cambia a { $names } al enviar
 composer-effort-low = Prioriza la velocidad
 composer-effort-medium = Estándar
@@ -28,6 +29,8 @@ composer-effort-max = Piensa con el máximo detenimiento
 composer-effort-and-ultracode = Effort y Ultracode
 composer-tools-heading = Herramientas
 composer-tools-both = Ultracode y Fast
+composer-tools-simplify = Simplificar respuestas
+composer-tools-simplify-on = Simplificar respuestas (sí)
 composer-tools-goal = Objetivo
 composer-tools-goal-about = Convierte el próximo mensaje en el objetivo
 

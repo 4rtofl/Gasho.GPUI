@@ -60,7 +60,7 @@ impl<'a> Command<'a> {
             )),
             Self::Tool(Tool::Fast, _) => Some(("fast", ["composer-session-no-fast", "composer-model-no-fast"])),
             // No command of Gasho's switches these: they have their rows in the menu of the tools alone.
-            Self::Tool(Tool::Plan | Tool::Goal | Tool::Orchestration, _) | Self::Usage => None,
+            Self::Tool(Tool::Plan | Tool::Goal | Tool::Orchestration | Tool::Simplify, _) | Self::Usage => None,
         }
     }
 }

@@ -9,8 +9,8 @@
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF, or a file a PDF is made of
-//! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
-//! both.
+//! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
+//! the Viewer stops both.
 //!
 //! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file
 //! panel too (`views.rs`).
@@ -44,6 +44,8 @@ mod pages;
 mod pdf;
 mod playback;
 mod player_controls;
+mod powerpoint;
+mod ppt;
 mod reader;
 mod sheets;
 mod sort;
@@ -699,7 +701,9 @@ impl Root {
             }
             Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
             Ok(ReadFile::Whole(Contents::Broken(why), _)) => Stage::Said(why.said().into()),
-            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
+            Ok(ReadFile::Pages(pages, sizes)) => {
+                Stage::Pages(Box::new(PagePane::new(pages, sizes, format.has_slides(), cx)))
+            }
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -1021,8 +1025,8 @@ impl Root {
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     // A PDF that is all text, or an eml, can be opened on what was written of it before.
                     && this.panel_file_input(cx).is_none()
-                    // The usage details only show, and close as it opens.
-                    && this.popover.is_none_or(|popover| popover == Popover::Usage)
+                    // Footer details only show, and close as it opens.
+                    && this.popover.is_none_or(Popover::is_footer)
                     && !(this.modal_open(cx) || trial::plugin_dialog_open(this) || this.keys_beside_popover(cx))
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)

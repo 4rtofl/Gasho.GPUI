@@ -64,7 +64,7 @@ tabs-files-tip = فتح الملفات في مجلد هذه الجلسة
 # { $ago }: how long ago, such as 3 hours ago.
 tabs-last-active = آخر نشاط { $ago }
 # { $cost }: in US dollars, such as 1.25.
-tabs-cost = التكلفة { $cost }$
+tabs-cost = التكلفة { "\u200F" }{ "\u2066" }${ $cost }{ "\u2069" }
 
 ## The session's repositories and branches, in the header
 

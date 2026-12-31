@@ -211,6 +211,33 @@ viewer-word-95 = ファイルを開けませんでした。Word 95 で作られ�
 # Under the pages of a .doc.
 viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
 
+## The slides of a PowerPoint file, and why they are not shown
+
+viewer-powerpoint-broken = ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-powerpoint-empty = スライドが 1 枚もありません。
+# Under the slides of a .ppt.
+viewer-powerpoint-ppt-note = 古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。
+
+## On a chart of a slide: what PowerPoint itself puts there in this language, where the file does not say it
+
+# In place of a chart.
+viewer-chart-not-shown = このグラフは表示できません。
+# In the place of a title that is not written yet, of a chart and of an axis.
+viewer-chart-title = グラフ タイトル
+viewer-chart-axis-title = 軸ラベル
+# { $number }: which of the series of a chart it is, from 1, for one without a name.
+viewer-chart-series = 系列{ $number }
+# By an axis: what the numbers along it are counted in.
+viewer-chart-hundreds = 百
+viewer-chart-thousands = 千
+viewer-chart-ten-thousands = 万
+viewer-chart-hundred-thousands = 十万
+viewer-chart-millions = 百万
+viewer-chart-ten-millions = 千万
+viewer-chart-hundred-millions = 億
+viewer-chart-billions = 十億
+viewer-chart-trillions = 兆
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = 倍率
@@ -218,6 +245,13 @@ viewer-zoom-in = 拡大
 viewer-zoom-out = 縮小
 viewer-zoom-width = 幅に合わせる
 viewer-zoom-width-tip = ページの幅を、枠の幅に合わせる
+viewer-zoom-whole = 全体を表示
+viewer-zoom-whole-tip = スライドの全体を、枠に入る大きさにする
+
+## Under the box, to the slide beside the one shown
+
+viewer-slide-previous = 前のスライド
+viewer-slide-next = 次のスライド
 
 ## Of an Excel file, and the table of a sheet of it
 

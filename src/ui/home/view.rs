@@ -6,16 +6,20 @@
 //! and what its notifications have, and is drawn from gpui's cache where [`Root`] lays it out. Its launch form is a view
 //! of its own in it ([`super::super::launcher::LaunchFormView`]).
 
-use gpui::{AnyElement, App, Context, Empty, Render, ScrollHandle, WeakEntity, Window, prelude::*};
+use std::time::Duration;
+
+use gpui::{AnyElement, App, Context, Empty, Render, ScrollHandle, Task, WeakEntity, Window, prelude::*};
 
 use super::super::{Root, Screen, parts::Parts, window_controls};
-use super::{Notifications, TileOrder};
+use super::{Notifications, TileOrder, current_now};
 
 pub(in crate::ui) struct HomeView {
     root: WeakEntity<Root>,
     pub(in crate::ui) tiles: TileOrder,
     pub(in crate::ui) notifications: Notifications,
     pub(in crate::ui) scroll: ScrollHandle,
+    /// When the home is next scheduled to redraw for a relative time change, and its timer task.
+    clock: Option<(f64, Task<()>)>,
 }
 
 impl HomeView {
@@ -25,6 +29,7 @@ impl HomeView {
             tiles,
             notifications: Notifications::new(cx),
             scroll: ScrollHandle::new(),
+            clock: None,
         }
     }
 
@@ -36,9 +41,36 @@ impl HomeView {
         self.tiles.sort.drawing();
     }
 
-    /// The home is not drawn: the tile dragged in it is let go where it was.
+    /// Schedules a redraw of this view alone at `at` (ms since the epoch), rescheduling only when the deadline changes.
+    fn redraw_at(&mut self, at: f64, now: f64, cx: &mut Context<Self>) {
+        if !at.is_finite() {
+            self.clock = None;
+            return;
+        }
+        if self.clock.as_ref().is_some_and(|(scheduled, _)| *scheduled == at) {
+            return;
+        }
+        let wait = Duration::from_millis((at - now).max(1.) as u64);
+        let task = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(wait).await;
+            view.update(cx, |view, cx| {
+                view.clock = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.clock = Some((at, task));
+    }
+
+    /// The home is not drawn: the tile dragged in it is let go where it was, and its relative-time timer stops.
     pub(in crate::ui) fn not_drawn(&mut self) {
         self.tiles.sort.cancel();
+        self.clock = None;
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn has_clock(&self) -> bool {
+        self.clock.is_some()
     }
 }
 
@@ -48,19 +80,24 @@ impl Render for HomeView {
         super::super::parts::drawn::count(cx.entity_id());
         window_controls::new_page(cx);
         self.sorting_frame(window, cx);
+        let now = current_now();
         let view = &*self;
-        self.root
-            .update(cx, |root, cx| draw(root, view, window, cx))
-            .unwrap_or_else(|_| Empty.into_any_element())
+        let (element, redraw_at) = self
+            .root
+            .update(cx, |root, cx| draw(root, view, now, window, cx))
+            .unwrap_or_else(|_| (Empty.into_any_element(), f64::INFINITY));
+        self.redraw_at(redraw_at, now, cx);
+        element
     }
 }
 
-fn draw(root: &Root, view: &HomeView, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+fn draw(root: &Root, view: &HomeView, now: f64, window: &mut Window, cx: &mut Context<Root>) -> (AnyElement, f64) {
     let Screen::Connected(live) = &root.screen else {
-        return Empty.into_any_element();
+        return (Empty.into_any_element(), f64::INFINITY);
     };
     root.parts.screen_drawn();
-    Parts::dragged_by_its_top(super::render_home(live, root, view, window, cx))
+    let (body, redraw_at) = super::render_home(live, root, view, now, window, cx);
+    (Parts::dragged_by_its_top(body), redraw_at)
 }
 
 impl Root {

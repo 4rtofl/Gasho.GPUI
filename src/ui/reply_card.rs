@@ -392,24 +392,98 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// What the calls in it answered that are of the tool `is` tells by its name and by what is said of the call, but
-    /// those that failed.
-    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
-    pub(super) fn answers_of(&self, is: fn(&str, Option<&str>) -> bool) -> Vec<&'a str> {
-        let is = |call: &Call| {
-            let call = call_of(call, self.entries);
-            is(call.name, call.summary)
+    #[cfg(feature = "canary")]
+    fn has_subtask_calls(&self, include_collect: bool) -> bool {
+        use gasho_gpui::trial::orchestration::subtasks;
+        let matches_name = |name: &str| {
+            name == "call_mcp_tool"
+                || subtasks::is_delegate(name, None)
+                || (include_collect && subtasks::is_collect(name, None))
         };
-        (self.steps(true).iter())
-            .filter_map(|step| match step {
-                TurnStep::Call(call) if !call.is_error && is(call) => call.result,
-                _ => None,
+        let entry_has = |entry: &TranscriptEntry| {
+            entry.blocks.iter().any(|block| match block {
+                TranscriptBlock::ToolUse { name, .. } => matches_name(name),
+                _ => false,
             })
-            .filter_map(|at| match &self.entries[at.entry].blocks[at.block] {
-                TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
-                _ => None,
-            })
-            .collect()
+        };
+        match self.of {
+            Of::Items(items) => items.iter().any(|item| match item {
+                Item::Entry { entry, .. } => entry_has(&self.entries[*entry]),
+                Item::ToolRun {
+                    calls,
+                    is_sidechain: false,
+                    ..
+                } => calls.iter().any(|call| {
+                    let shown = call_of(call, self.entries);
+                    matches_name(shown.name)
+                }),
+                _ => false,
+            }),
+            Of::Page { .. } => self.entries.iter().any(entry_has),
+        }
+    }
+
+    /// Results of non-error `orchestration_delegate` calls in this turn.
+    #[cfg(feature = "canary")]
+    pub(super) fn delegated_answers(&self) -> Vec<&'a str> {
+        use gasho_gpui::trial::orchestration::subtasks;
+        if !self.has_subtask_calls(false) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for step in self.steps(true) {
+            let TurnStep::Call(call) = step else {
+                continue;
+            };
+            if call.is_error {
+                continue;
+            }
+            let shown = call_of(&call, self.entries);
+            if !subtasks::is_delegate(shown.name, shown.summary) {
+                continue;
+            }
+            if let Some(at) = call.result
+                && let TranscriptBlock::ToolResult { content, .. } = &self.entries[at.entry].blocks[at.block]
+            {
+                out.push(content.as_str());
+            }
+        }
+        out
+    }
+
+    /// Results of non-error `orchestration_delegate` and `orchestration_collect` calls in a single `steps(true)` pass.
+    #[cfg(feature = "canary")]
+    pub(super) fn subtask_answers(&self) -> (Vec<&'a str>, Vec<&'a str>) {
+        use gasho_gpui::trial::orchestration::subtasks;
+        if !self.has_subtask_calls(true) {
+            return (Vec::new(), Vec::new());
+        }
+        let mut handed_out = Vec::new();
+        let mut taken = Vec::new();
+        for step in self.steps(true) {
+            let TurnStep::Call(call) = step else {
+                continue;
+            };
+            if call.is_error {
+                continue;
+            }
+            let shown = call_of(&call, self.entries);
+            let delegate = subtasks::is_delegate(shown.name, shown.summary);
+            let collect = !delegate && subtasks::is_collect(shown.name, shown.summary);
+            if !delegate && !collect {
+                continue;
+            }
+            if let Some(at) = call.result
+                && let TranscriptBlock::ToolResult { content, .. } = &self.entries[at.entry].blocks[at.block]
+            {
+                if delegate {
+                    handed_out.push(content.as_str());
+                } else {
+                    taken.push(content.as_str());
+                }
+            }
+        }
+        (handed_out, taken)
     }
 
     /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once
@@ -1113,6 +1187,7 @@ impl Root {
             plan: None,
             goal: None,
             orchestration: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: None,

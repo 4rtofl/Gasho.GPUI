@@ -229,6 +229,33 @@ viewer-word-95 = Couldn’t open the file. Text can’t be read from files made 
 # Under the pages of a .doc.
 viewer-word-doc-note = This file is in an old Word format, so only its body text and tables are shown. It looks different from the original.
 
+## The slides of a PowerPoint file, and why they are not shown
+
+viewer-powerpoint-broken = Couldn’t open the file. It can’t be read as a PowerPoint file, and may be damaged or in another format.
+viewer-powerpoint-empty = This file has no slides.
+# Under the slides of a .ppt.
+viewer-powerpoint-ppt-note = This file is in an old PowerPoint format, so only the text of its slides is shown. It looks different from the original.
+
+## On a chart of a slide: what PowerPoint itself puts there in this language, where the file does not say it
+
+# In place of a chart.
+viewer-chart-not-shown = Can’t show this chart.
+# In the place of a title that is not written yet, of a chart and of an axis.
+viewer-chart-title = Chart Title
+viewer-chart-axis-title = Axis Title
+# { $number }: which of the series of a chart it is, from 1, for one without a name.
+viewer-chart-series = Series{ $number }
+# By an axis: what the numbers along it are counted in.
+viewer-chart-hundreds = Hundreds
+viewer-chart-thousands = Thousands
+viewer-chart-ten-thousands = Ten thousands
+viewer-chart-hundred-thousands = Hundred thousands
+viewer-chart-millions = Millions
+viewer-chart-ten-millions = Ten millions
+viewer-chart-hundred-millions = Hundred millions
+viewer-chart-billions = Billions
+viewer-chart-trillions = Trillions
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = Zoom level
@@ -236,6 +263,13 @@ viewer-zoom-in = Zoom in
 viewer-zoom-out = Zoom out
 viewer-zoom-width = Fit width
 viewer-zoom-width-tip = Fit the width of the pages to the box
+viewer-zoom-whole = Fit slide
+viewer-zoom-whole-tip = Fit the whole slide in the box
+
+## Under the box, to the slide beside the one shown
+
+viewer-slide-previous = Previous slide
+viewer-slide-next = Next slide
 
 ## Of an Excel file, and the table of a sheet of it
 

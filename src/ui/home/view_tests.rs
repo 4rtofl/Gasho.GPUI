@@ -413,41 +413,67 @@ fn the_home_shows_what_the_window_s_state_comes_to(app: &mut TestAppContext) {
     at(cx, "home-card-new");
 }
 
-// How long ago a session last did something is counted as the home is drawn: an update of another session's from
-// gasho-hub is enough to have it said anew.
+// How long ago a session last did something updates on its own at the next relative-time boundary without redrawing
+// `Root`, and its timer stops once the user leaves the home screen.
 #[test]
-fn an_update_from_the_hub_says_the_home_s_times_anew() {
+fn the_home_s_times_update_on_their_own_and_stop_once_left() {
+    struct ResetNow;
+    impl Drop for ResetNow {
+        fn drop(&mut self) {
+            TEST_NOW.set(None);
+        }
+    }
+    let _reset = ResetNow;
+    let base = 1_765_000_000_000.;
+    let last = base - 42_000.;
+    TEST_NOW.set(Some(base));
+
     let written = std::sync::Arc::new(Written::default());
     let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
     let (root, cx) = home(&mut app);
-    // Told of 3 seconds before what is said of it changes.
-    let last = now() - 42_000.;
-    let update = |status: &str| {
-        hub_event(json!({"type": "machine", "machine": {
-            "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "0.11.0",
-            "folders": ["/a", "/b"], "sessions": [
-                {"sessionId": "s0", "cwd": "/repo", "managed": true, "status": "idle", "lastActivityAt": last},
-                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": status}
-            ]
-        }}))
-    };
-    let first = relative_time(last, now());
-    root.update(cx, |root, cx| root.ws_event(update("idle"), cx));
+    let update = hub_event(json!({"type": "machine", "machine": {
+        "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "0.11.0",
+        "folders": ["/a", "/b"], "sessions": [
+            {"sessionId": "s0", "cwd": "/repo", "managed": true, "status": "idle", "lastActivityAt": last},
+            {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}
+        ]
+    }}));
+    let first = relative_time(last, base);
+    root.update(cx, |root, cx| root.ws_event(update, cx));
     cx.run_until_parked();
     assert!(written.drew(&first), "{first} is said");
 
-    let later = loop {
-        let said = relative_time(last, now());
-        if said != first {
-            break said;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    let next = base + 3_500.;
+    let later = relative_time(last, next);
+    assert_ne!(later, first);
+    let root_before = drawn::times(root.entity_id());
+    let home_id = root.read_with(cx, |root, _| root.home.entity_id());
+    let home_before = drawn::times(home_id);
+
+    TEST_NOW.set(Some(next));
+    cx.executor().advance_clock(std::time::Duration::from_millis(3_500));
     cx.run_until_parked();
-    assert!(!written.drew(&later), "nothing had the home drawn again yet");
-    root.update(cx, |root, cx| root.ws_event(update("waiting"), cx));
+    assert!(written.drew(&later), "{later} is said without hub update");
+    assert_eq!(drawn::times(root.entity_id()), root_before, "Root is not redrawn");
+    assert!(drawn::times(home_id) > home_before, "HomeView is redrawn");
+
+    // Leaving the home screen drops its relative-time timer task.
+    assert!(root.read_with(cx, |root, cx| root.home.read(cx).has_clock()));
+    root.update(cx, |root, cx| root.go(Route::Plugins, cx));
     cx.run_until_parked();
-    assert!(written.drew(&later), "{later} is said");
+    assert!(
+        !root.read_with(cx, |root, cx| root.home.read(cx).has_clock()),
+        "timer task dropped after leaving home"
+    );
+    let home_after_leave = drawn::times(home_id);
+    TEST_NOW.set(Some(next + 120_000.));
+    cx.executor().advance_clock(std::time::Duration::from_secs(120));
+    cx.run_until_parked();
+    assert_eq!(
+        drawn::times(home_id),
+        home_after_leave,
+        "timer stopped after leaving home"
+    );
 }
 
 // The connection lost, the home stays as it is, with its form.
