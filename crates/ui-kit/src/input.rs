@@ -1484,6 +1484,16 @@ impl TextInput {
         self.editor_wrap.unwrap_or(self.buffer.is_multiline())
     }
 
+    /// What is being written at the cursor: the text being composed, or the word at the text's end.
+    fn being_written(&self) -> Range<usize> {
+        let cursor = self.buffer.cursor();
+        match self.buffer.marked_range() {
+            Some(marked) => marked,
+            None if cursor == self.buffer.text().len() => self.buffer.word_at(cursor),
+            None => cursor..cursor,
+        }
+    }
+
     /// The text shaped as it is painted, wrapped to `wrap_width`: shaped again by `shape` only once the text, the
     /// selection, the text being composed or the font has changed since.
     fn shaped_with(
@@ -2733,6 +2743,10 @@ impl Element for TextElement {
         // From its start away from the field, as in a browser, and while the place pressed is yet to be found in it.
         let across = if sideways && input.pressed.is_none() && input.focus.is_focused(window) {
             let was = input.last_paint.as_ref().map_or(px(0.), |metrics| metrics.across);
+            // What is being written shows too where there is room: its other end is past the cursor where it reads the
+            // other way than the text, as a word of English at the end of Arabic does.
+            let written = layout.position(input.being_written().start).x;
+            let was = sent_across(was, written, shaped.width, room);
             sent_across(was, at.x, shaped.width, room)
         } else {
             px(0.)

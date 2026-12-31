@@ -218,6 +218,24 @@ fn the_ime_finds_what_it_converts_in_a_text_that_went_sideways() {
     }
 }
 
+// A word typed at the text's end shows whole, whichever way it reads.
+#[test]
+fn a_word_typed_at_the_end_shows_whole() {
+    let mut app = app();
+    for (text, from_right) in TEXTS {
+        let text = long(text);
+        let (field, cx) = field(&mut app, 390., false, &text, from_right);
+        put(&field, cx, &text, text.len());
+        for word in ["Codex", "سلام"] {
+            let typed = format!("{text} {word}");
+            put(&field, cx, &typed, typed.len());
+            for offset in [text.len() + 1, typed.len()] {
+                is_shown(&field, cx, offset, &format!("{from_right}, {text:.20}, {word}"));
+            }
+        }
+    }
+}
+
 // Away from the field, its text shows from its start; one that fits stays where it is wherever the cursor goes.
 #[test]
 fn a_text_shows_from_its_start_away_from_the_field_or_where_it_fits() {
