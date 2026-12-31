@@ -51,6 +51,23 @@ viewer-font-only-images = Kan geen lettertypen tonen waarvan de tekens afbeeldin
 viewer-font-too-detailed = Kan dit lettertype niet tonen, omdat de tekens te gedetailleerd zijn.
 viewer-font-text-too-long = Kan zo’n lange tekst niet tonen, omdat de tekens van het lettertype gedetailleerd zijn. Probeer een kortere tekst.
 
+viewer-book-broken = Kon het bestand niet openen. Het is beschadigd of geen EPUB-bestand.
+viewer-book-drm = Kan dit e-book niet openen, omdat het is beveiligd met DRM, dat kopiëren voorkomt.
+viewer-book-no-chapter = Kan de tekst niet tonen, omdat het bestand van dit hoofdstuk niet te lezen is.
+viewer-book-empty-chapter = Dit hoofdstuk heeft geen tekst om te tonen.
+viewer-book-broken-chapter = Het bestand van dit hoofdstuk is beschadigd, dus alleen het leesbare deel wordt getoond.
+viewer-book-long-chapter = Dit hoofdstuk is lang, dus alleen het eerste deel wordt getoond.
+viewer-book-many-pictures = Sommige afbeeldingen worden niet getoond, omdat dit hoofdstuk er veel heeft of het tekenen te lang duurt.
+viewer-book-no-picture = Kan afbeelding niet tonen
+viewer-book-no-picture-named = Kan afbeelding niet tonen: { $name }
+viewer-book-chapter = Hoofdstuk { $number }
+viewer-book-contents = Inhoud
+viewer-book-text = Tekst
+viewer-book-previous = Vorig hoofdstuk
+viewer-book-next = Volgend hoofdstuk
+viewer-book-smaller = Tekst verkleinen
+viewer-book-larger = Tekst vergroten
+
 viewer-json-search = Zoeken in namen en waarden
 viewer-json-not-found = Niet gevonden
 viewer-json-previous = Vorige

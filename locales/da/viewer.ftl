@@ -51,6 +51,23 @@ viewer-font-only-images = Kan ikke vise skrifttyper, hvis tegn er billeder.
 viewer-font-too-detailed = Kan ikke vise skrifttypen, fordi dens tegn er for detaljerede.
 viewer-font-text-too-long = Kan ikke vise så lang en tekst, fordi skrifttypens tegn er detaljerede. Prøv en kortere tekst.
 
+viewer-book-broken = Kunne ikke åbne filen. Den er beskadiget eller er ikke en EPUB-fil.
+viewer-book-drm = E-bogen kan ikke åbnes, fordi den er beskyttet med DRM, som forhindrer kopiering.
+viewer-book-no-chapter = Kan ikke vise teksten, fordi kapitlets fil ikke kan læses.
+viewer-book-empty-chapter = Dette kapitel har ingen tekst at vise.
+viewer-book-broken-chapter = Kapitlets fil er beskadiget, så kun den del, der kunne læses, vises.
+viewer-book-long-chapter = Kapitlet er langt, så kun den første del vises.
+viewer-book-many-pictures = Nogle billeder vises ikke, fordi kapitlet har mange, eller fordi de tager for lang tid at tegne.
+viewer-book-no-picture = Billedet kan ikke vises
+viewer-book-no-picture-named = Billedet kan ikke vises: { $name }
+viewer-book-chapter = Kapitel { $number }
+viewer-book-contents = Indhold
+viewer-book-text = Tekst
+viewer-book-previous = Forrige kapitel
+viewer-book-next = Næste kapitel
+viewer-book-smaller = Gør teksten mindre
+viewer-book-larger = Gør teksten større
+
 viewer-json-search = Søg i navne og værdier
 viewer-json-not-found = Ikke fundet
 viewer-json-previous = Forrige

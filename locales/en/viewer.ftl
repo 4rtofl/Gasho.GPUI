@@ -77,6 +77,30 @@ viewer-font-too-detailed = Can’t show this font, because its characters are to
 # Of the text typed in the field.
 viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
 
+## Of an electronic book
+
+viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
+viewer-book-drm = Can’t open this e-book, because it’s protected by DRM, which prevents copying.
+viewer-book-no-chapter = Can’t show the text, because this chapter’s file can’t be read.
+viewer-book-empty-chapter = This chapter has no text to show.
+# The three below are under the text of the chapter.
+viewer-book-broken-chapter = This chapter’s file is damaged, so only the part that could be read is shown.
+viewer-book-long-chapter = This chapter is long, so only the first part is shown.
+viewer-book-many-pictures = Some images aren’t shown, because this chapter has many or they take too long to draw.
+# In place of a picture in the text.
+viewer-book-no-picture = Image can’t be shown
+# { $name }: what the book says is in the picture.
+viewer-book-no-picture-named = Image can’t be shown: { $name }
+# A chapter without a name, in the table of contents.
+viewer-book-chapter = Chapter { $number }
+# The button that shows the table of contents in place of the text, in a narrow window, and the one back to the text.
+viewer-book-contents = Contents
+viewer-book-text = Text
+viewer-book-previous = Previous chapter
+viewer-book-next = Next chapter
+viewer-book-smaller = Make text smaller
+viewer-book-larger = Make text larger
+
 ## A JSON or a JSONL drawn as a tree (json_pane.rs)
 
 # In the search field, while nothing is typed: it looks through the names and the values.

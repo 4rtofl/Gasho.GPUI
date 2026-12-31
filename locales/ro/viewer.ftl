@@ -51,6 +51,23 @@ viewer-font-only-images = Fonturile ale căror caractere sunt imagini nu pot fi 
 viewer-font-too-detailed = Fontul nu poate fi afișat, pentru că are caractere prea detaliate.
 viewer-font-text-too-long = Un text atât de lung nu poate fi afișat, pentru că fontul are caractere detaliate. Încercați un text mai scurt.
 
+viewer-book-broken = Nu s-a putut deschide fișierul. Este deteriorat sau nu este un fișier EPUB.
+viewer-book-drm = Această carte electronică nu se poate deschide, pentru că este protejată prin DRM, care împiedică copierea.
+viewer-book-no-chapter = Textul nu poate fi afișat, pentru că fișierul acestui capitol nu poate fi citit.
+viewer-book-empty-chapter = Acest capitol nu are text de afișat.
+viewer-book-broken-chapter = Fișierul acestui capitol este deteriorat, așa că este afișată doar partea care a putut fi citită.
+viewer-book-long-chapter = Acest capitol este lung, așa că este afișată doar prima parte.
+viewer-book-many-pictures = Unele imagini nu sunt afișate, pentru că acest capitol are multe sau desenarea lor durează prea mult.
+viewer-book-no-picture = Imaginea nu poate fi afișată
+viewer-book-no-picture-named = Imaginea nu poate fi afișată: { $name }
+viewer-book-chapter = Capitolul { $number }
+viewer-book-contents = Cuprins
+viewer-book-text = Text
+viewer-book-previous = Capitolul anterior
+viewer-book-next = Capitolul următor
+viewer-book-smaller = Micșorează textul
+viewer-book-larger = Mărește textul
+
 viewer-json-search = Caută în nume și valori
 viewer-json-not-found = Nu s-a găsit
 viewer-json-previous = Anterior

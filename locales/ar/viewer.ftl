@@ -51,6 +51,23 @@ viewer-font-only-images = لا يمكن عرض الخطوط التي حروفه�
 viewer-font-too-detailed = لا يمكن عرض هذا الخط لأن أشكال حروفه شديدة التفصيل.
 viewer-font-text-too-long = لا يمكن عرض نص بهذا الطول لأن أشكال حروف الخط كثيرة التفاصيل. جرّب نصًا أقصر.
 
+viewer-book-broken = تعذّر فتح الملف. الملف تالف، أو أنه ليس ملف EPUB.
+viewer-book-drm = لا يمكن فتح هذا الكتاب الإلكتروني لأنه محمي بنظام DRM الذي يمنع النسخ.
+viewer-book-no-chapter = لا يمكن عرض النص، لأن ملف هذا الفصل لا يُقرأ.
+viewer-book-empty-chapter = لا يوجد في هذا الفصل نص لعرضه.
+viewer-book-broken-chapter = ملف هذا الفصل تالف، ولذلك يُعرض ما أمكنت قراءته فقط.
+viewer-book-long-chapter = هذا الفصل طويل، ولذلك يُعرض الجزء الأول منه فقط.
+viewer-book-many-pictures = بعض الصور غير معروضة، لأن صور هذا الفصل كثيرة أو يستغرق رسمها وقتًا طويلًا.
+viewer-book-no-picture = صورة لا يمكن عرضها
+viewer-book-no-picture-named = صورة لا يمكن عرضها: { $name }
+viewer-book-chapter = الفصل { $number }
+viewer-book-contents = المحتويات
+viewer-book-text = النص
+viewer-book-previous = الفصل السابق
+viewer-book-next = الفصل التالي
+viewer-book-smaller = تصغير النص
+viewer-book-larger = تكبير النص
+
 viewer-json-search = البحث في الأسماء والقيم
 viewer-json-not-found = لم يُعثر على شيء
 viewer-json-previous = السابق

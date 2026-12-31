@@ -51,6 +51,23 @@ viewer-font-only-images = Písma, jejichž znaky jsou obrázky, nelze zobrazit.
 viewer-font-too-detailed = Toto písmo nelze zobrazit, protože tvary jeho znaků jsou příliš podrobné.
 viewer-font-text-too-long = Takto dlouhý text nelze zobrazit, protože tvary znaků písma jsou podrobné. Zkuste kratší text.
 
+viewer-book-broken = Soubor se nepodařilo otevřít. Je poškozený, nebo to není soubor EPUB.
+viewer-book-drm = Tuto e-knihu nelze otevřít, protože je chráněna pomocí DRM, které brání kopírování.
+viewer-book-no-chapter = Text nelze zobrazit, protože soubor této kapitoly nelze přečíst.
+viewer-book-empty-chapter = V této kapitole není žádný text k zobrazení.
+viewer-book-broken-chapter = Soubor této kapitoly je poškozený, proto se zobrazuje jen část, kterou se podařilo přečíst.
+viewer-book-long-chapter = Tato kapitola je dlouhá, proto se zobrazuje jen její první část.
+viewer-book-many-pictures = Některé obrázky se nezobrazují, protože jich je v této kapitole mnoho nebo jejich vykreslení trvá příliš dlouho.
+viewer-book-no-picture = Obrázek nelze zobrazit
+viewer-book-no-picture-named = Obrázek nelze zobrazit: { $name }
+viewer-book-chapter = Kapitola { $number }
+viewer-book-contents = Obsah
+viewer-book-text = Text
+viewer-book-previous = Předchozí kapitola
+viewer-book-next = Další kapitola
+viewer-book-smaller = Zmenšit text
+viewer-book-larger = Zvětšit text
+
 viewer-json-search = Hledat v názvech a hodnotách
 viewer-json-not-found = Nenalezeno
 viewer-json-previous = Předchozí

@@ -51,6 +51,23 @@ viewer-font-only-images = Não é possível mostrar fontes cujos caracteres são
 viewer-font-too-detailed = Não é possível mostrar esta fonte porque os caracteres dela são detalhados demais.
 viewer-font-text-too-long = Não é possível mostrar um texto tão longo porque os caracteres da fonte são detalhados. Tente um texto mais curto.
 
+viewer-book-broken = Não foi possível abrir o arquivo. Ele está corrompido ou não é um arquivo EPUB.
+viewer-book-drm = Não é possível abrir este e-book porque ele está protegido por DRM, que impede a cópia.
+viewer-book-no-chapter = Não é possível mostrar o texto porque não dá para ler o arquivo deste capítulo.
+viewer-book-empty-chapter = Este capítulo não tem texto para mostrar.
+viewer-book-broken-chapter = O arquivo deste capítulo está corrompido, então só a parte que pôde ser lida é mostrada.
+viewer-book-long-chapter = Este capítulo é longo, então só a primeira parte é mostrada.
+viewer-book-many-pictures = Algumas imagens não são mostradas porque este capítulo tem muitas ou elas demoram demais para ser desenhadas.
+viewer-book-no-picture = Não é possível mostrar a imagem
+viewer-book-no-picture-named = Não é possível mostrar a imagem: { $name }
+viewer-book-chapter = Capítulo { $number }
+viewer-book-contents = Sumário
+viewer-book-text = Texto
+viewer-book-previous = Capítulo anterior
+viewer-book-next = Próximo capítulo
+viewer-book-smaller = Diminuir o texto
+viewer-book-larger = Aumentar o texto
+
 viewer-json-search = Pesquisar nomes e valores
 viewer-json-not-found = Não encontrado
 viewer-json-previous = Anterior

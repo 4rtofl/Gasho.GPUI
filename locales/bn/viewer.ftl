@@ -51,6 +51,23 @@ viewer-font-only-images = যেসব ফন্টের অক্ষর ছব
 viewer-font-too-detailed = অক্ষরগুলোর আকৃতি খুব বেশি সূক্ষ্ম, তাই এই ফন্ট দেখানো যায় না।
 viewer-font-text-too-long = ফন্টের অক্ষরগুলোর আকৃতি সূক্ষ্ম, তাই এত লম্বা টেক্সট দেখানো যায় না। আরও ছোট টেক্সট লিখে দেখুন।
 
+viewer-book-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, অথবা EPUB ফাইল নয়।
+viewer-book-drm = এই ই-বুকটি DRM দিয়ে সুরক্ষিত, তাই খোলা যায় না। DRM কপি করা আটকায়।
+viewer-book-no-chapter = এই অধ্যায়ের ফাইল পড়া যায় না, তাই লেখা দেখানো যাচ্ছে না।
+viewer-book-empty-chapter = এই অধ্যায়ে দেখানোর মতো কোনো লেখা নেই।
+viewer-book-broken-chapter = এই অধ্যায়ের ফাইল নষ্ট, তাই যতটুকু পড়া গেছে শুধু ততটুকু দেখানো হচ্ছে।
+viewer-book-long-chapter = অধ্যায়টি বড়, তাই শুধু প্রথম অংশ দেখানো হচ্ছে।
+viewer-book-many-pictures = এই অধ্যায়ে ছবি বেশি বা আঁকতে বেশি সময় লাগে, তাই কিছু ছবি দেখানো হচ্ছে না।
+viewer-book-no-picture = ছবিটি দেখানো যায় না
+viewer-book-no-picture-named = ছবিটি দেখানো যায় না: { $name }
+viewer-book-chapter = অধ্যায় { $number }
+viewer-book-contents = সূচিপত্র
+viewer-book-text = লেখা
+viewer-book-previous = আগের অধ্যায়
+viewer-book-next = পরের অধ্যায়
+viewer-book-smaller = লেখা ছোট করুন
+viewer-book-larger = লেখা বড় করুন
+
 viewer-json-search = নাম ও মান খুঁজুন
 viewer-json-not-found = পাওয়া যায়নি
 viewer-json-previous = আগেরটি

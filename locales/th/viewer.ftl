@@ -51,6 +51,23 @@ viewer-font-only-images = แสดงฟอนต์ที่อักขระ
 viewer-font-too-detailed = แสดงฟอนต์นี้ไม่ได้ เพราะรูปอักขระละเอียดเกินไป
 viewer-font-text-too-long = แสดงข้อความที่ยาวขนาดนี้ไม่ได้ เพราะรูปอักขระของฟอนต์ละเอียดมาก โปรดลองข้อความที่สั้นลง
 
+viewer-book-broken = เปิดไฟล์ไม่ได้ ไฟล์เสียหาย หรือไม่ใช่ไฟล์ EPUB
+viewer-book-drm = เปิดอีบุ๊กนี้ไม่ได้ เพราะถูกป้องกันด้วย DRM ซึ่งป้องกันการคัดลอก
+viewer-book-no-chapter = แสดงเนื้อหาไม่ได้ เพราะอ่านไฟล์ของบทนี้ไม่ได้
+viewer-book-empty-chapter = บทนี้ไม่มีเนื้อหาให้แสดง
+viewer-book-broken-chapter = ไฟล์ของบทนี้เสียหาย จึงแสดงเฉพาะส่วนที่อ่านได้
+viewer-book-long-chapter = บทนี้ยาว จึงแสดงเฉพาะส่วนแรก
+viewer-book-many-pictures = ไม่ได้แสดงรูปภาพบางรูป เพราะบทนี้มีรูปภาพมากหรือใช้เวลาวาดนานเกินไป
+viewer-book-no-picture = แสดงรูปภาพไม่ได้
+viewer-book-no-picture-named = แสดงรูปภาพไม่ได้: { $name }
+viewer-book-chapter = บทที่ { $number }
+viewer-book-contents = สารบัญ
+viewer-book-text = เนื้อหา
+viewer-book-previous = บทก่อนหน้า
+viewer-book-next = บทถัดไป
+viewer-book-smaller = ลดขนาดตัวอักษร
+viewer-book-larger = เพิ่มขนาดตัวอักษร
+
 viewer-json-search = ค้นหาชื่อและค่า
 viewer-json-not-found = ไม่พบ
 viewer-json-previous = ก่อนหน้า

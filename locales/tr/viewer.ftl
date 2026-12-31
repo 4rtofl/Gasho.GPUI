@@ -51,6 +51,23 @@ viewer-font-only-images = Karakterleri görüntü olan yazı tipleri gösterilem
 viewer-font-too-detailed = Karakterleri çok ayrıntılı olduğundan bu yazı tipi gösterilemiyor.
 viewer-font-text-too-long = Yazı tipinin karakterleri ayrıntılı olduğundan bu uzunlukta bir metin gösterilemiyor. Daha kısa bir metin deneyin.
 
+viewer-book-broken = Dosya açılamadı. Dosya bozuk ya da bir EPUB dosyası değil.
+viewer-book-drm = Bu e-kitap, kopyalamayı engelleyen DRM ile korunduğundan açılamıyor.
+viewer-book-no-chapter = Bu bölümün dosyası okunamadığından metin gösterilemiyor.
+viewer-book-empty-chapter = Bu bölümde gösterilecek metin yok.
+viewer-book-broken-chapter = Bu bölümün dosyası bozuk olduğundan yalnızca okunabilen kısmı gösteriliyor.
+viewer-book-long-chapter = Bu bölüm uzun olduğundan yalnızca ilk kısmı gösteriliyor.
+viewer-book-many-pictures = Bu bölümde çok görsel olduğundan ya da çizilmeleri çok uzun sürdüğünden bazı görseller gösterilmiyor.
+viewer-book-no-picture = Görsel gösterilemiyor
+viewer-book-no-picture-named = Görsel gösterilemiyor: { $name }
+viewer-book-chapter = Bölüm { $number }
+viewer-book-contents = İçindekiler
+viewer-book-text = Metin
+viewer-book-previous = Önceki bölüm
+viewer-book-next = Sonraki bölüm
+viewer-book-smaller = Metni küçült
+viewer-book-larger = Metni büyüt
+
 viewer-json-search = Adlarda ve değerlerde ara
 viewer-json-not-found = Bulunamadı
 viewer-json-previous = Önceki

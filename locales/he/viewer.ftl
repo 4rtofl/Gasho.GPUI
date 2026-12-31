@@ -51,6 +51,23 @@ viewer-font-only-images = אי אפשר להציג גופנים שהתווים �
 viewer-font-too-detailed = אי אפשר להציג את הגופן, כי צורות התווים שלו מפורטות מדי.
 viewer-font-text-too-long = אי אפשר להציג טקסט ארוך כל כך, כי צורות התווים של הגופן מפורטות. אפשר לנסות טקסט קצר יותר.
 
+viewer-book-broken = פתיחת הקובץ נכשלה. הוא פגום, או שהוא לא קובץ EPUB.
+viewer-book-drm = אי אפשר לפתוח את הספר האלקטרוני הזה, כי הוא מוגן ב-DRM, שמונע העתקה.
+viewer-book-no-chapter = אי אפשר להציג את הטקסט, כי אי אפשר לקרוא את הקובץ של הפרק הזה.
+viewer-book-empty-chapter = אין בפרק הזה טקסט להצגה.
+viewer-book-broken-chapter = הקובץ של הפרק הזה פגום, ולכן מוצג רק החלק שהיה אפשר לקרוא.
+viewer-book-long-chapter = הפרק הזה ארוך, ולכן מוצג רק החלק הראשון שלו.
+viewer-book-many-pictures = חלק מהתמונות לא מוצגות, כי יש בפרק הזה הרבה תמונות או שהציור שלהן נמשך יותר מדי זמן.
+viewer-book-no-picture = אי אפשר להציג את התמונה
+viewer-book-no-picture-named = אי אפשר להציג את התמונה: { $name }
+viewer-book-chapter = פרק { $number }
+viewer-book-contents = תוכן העניינים
+viewer-book-text = טקסט
+viewer-book-previous = הפרק הקודם
+viewer-book-next = הפרק הבא
+viewer-book-smaller = הקטנת הטקסט
+viewer-book-larger = הגדלת הטקסט
+
 viewer-json-search = חיפוש בשמות ובערכים
 viewer-json-not-found = לא נמצא
 viewer-json-previous = הקודם

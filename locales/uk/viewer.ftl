@@ -51,6 +51,23 @@ viewer-font-only-images = Шрифти, символи яких є зображ�
 viewer-font-too-detailed = Цей шрифт не можна показати, бо його символи надто деталізовані.
 viewer-font-text-too-long = Такий довгий текст не можна показати, бо символи шрифту дуже деталізовані. Спробуйте коротший текст.
 
+viewer-book-broken = Не вдалося відкрити файл. Він пошкоджений, або це не файл EPUB.
+viewer-book-drm = Ця електронна книга не відкривається: її захищено DRM — технологією, яка не дає копіювати.
+viewer-book-no-chapter = Не вдається показати текст: файл цього розділу не читається.
+viewer-book-empty-chapter = У цьому розділі немає тексту для показу.
+viewer-book-broken-chapter = Файл цього розділу пошкоджений, тому показано лише ту частину, яку вдалося прочитати.
+viewer-book-long-chapter = Цей розділ довгий, тому показано лише першу частину.
+viewer-book-many-pictures = Деякі зображення не показано: у цьому розділі їх багато або вони надто довго малюються.
+viewer-book-no-picture = Зображення не можна показати
+viewer-book-no-picture-named = Зображення не можна показати: { $name }
+viewer-book-chapter = Розділ { $number }
+viewer-book-contents = Зміст
+viewer-book-text = Текст
+viewer-book-previous = Попередній розділ
+viewer-book-next = Наступний розділ
+viewer-book-smaller = Зменшити текст
+viewer-book-larger = Збільшити текст
+
 viewer-json-search = Пошук за назвами та значеннями
 viewer-json-not-found = Не знайдено
 viewer-json-previous = Назад

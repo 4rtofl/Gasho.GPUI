@@ -16,7 +16,7 @@ use super::font::{self, Font};
 use super::mail::{self, Mail};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, json, sqlite, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -27,6 +27,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 pub(super) enum Contents {
     Text(String),
     Font(Box<Font>),
+    Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
         text: String,
@@ -125,6 +126,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(font::read),
+    },
+    Format {
+        id: "epub",
+        takes: |name| has_extension(name, &["epub"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(epub::read),
     },
     Format {
         id: "json",
