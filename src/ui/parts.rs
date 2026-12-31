@@ -15,6 +15,8 @@
 //! [`Root`] again on each of its frames. GPUI draws a cached view drawn again with every cached view in it drawn
 //! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
+//! Not so what a cached view defers: a cached view in it is not drawn again, but from a place in the scene it may have
+//! left. A view that defers a cached one is therefore not cached itself (the detail of a plugin, in [`Shell::layers`]).
 //! The message box ([`ComposerView`]) is laid out after [`Root`], and the conversation after the box, which says where it
 //! goes, as the box's height decides it. They are painted the other way round, the conversation first: what the box
 //! draws over it (the button to the latest) and what [`Root`] draws lie over it. What lies over the conversation and
@@ -890,7 +892,11 @@ impl Shell {
             .child(parts.moving_in_sidebar())
             .child(parts.moving_in_tabs(&parts.over_tabs))
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
-            .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            // Not from gpui's cache, as the others are: its dialog is deferred, and the view of the plugin's settings in it
+            // is drawn from the cache. gpui 0.3.0 would not draw that view again with the detail, but from where it was in
+            // the scene as it was last drawn itself, and not in the last frame: what is there now may open a layer and not
+            // close it, which ends a debug build (4rtofl/Gasho.GPUI#1181).
+            .child(div().absolute().inset_0().child(parts.plugin_detail.clone()))
             .children(super::trial::header_layer(root))
             .child(parts.dock_over_root(root.dock.clone()))
             .children(super::trial::plugin_layer(root))
