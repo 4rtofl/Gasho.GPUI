@@ -44,6 +44,26 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = 名前と値を検索
+viewer-json-not-found = 見つかりません
+# To the one found before or after.
+viewer-json-previous = 前へ
+viewer-json-next = 次へ
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = 道をコピー
+viewer-json-copy-value = 値をコピー
+viewer-json-copied = コピーしました
+# In the row of a line of a JSONL.
+viewer-json-line-broken = JSON として読めません
+# Over its text.
+viewer-json-broken = JSON の文法が間違っています（{ $line } 行目）。テキストで表示しています。
+viewer-json-broken-large = JSON の文法が間違っています（{ $line } 行目）。テキストで表示できるのは、1MB までです。
+viewer-json-too-many = 項目が 60 万個を超えるので、中身は表示しません。
+viewer-json-too-large = 大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。
+
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
 

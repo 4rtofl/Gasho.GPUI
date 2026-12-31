@@ -6693,6 +6693,11 @@ impl Root {
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
             .chain(
+                (!self.palette_open(cx) && !self.dialog_open(cx) && !settings_over)
+                    .then(|| trial::file_field(self, cx))
+                    .flatten(),
+            )
+            .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins_page(cx).inputs())
                     .into_iter()

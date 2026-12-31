@@ -44,6 +44,26 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = Search names and values
+viewer-json-not-found = Not found
+# To the one found before or after.
+viewer-json-previous = Previous
+viewer-json-next = Next
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = Copy path
+viewer-json-copy-value = Copy value
+viewer-json-copied = Copied
+# In the row of a line of a JSONL.
+viewer-json-line-broken = Can’t be read as JSON
+# Over its text.
+viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is shown as text.
+viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
+viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
+viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
 

@@ -12,7 +12,7 @@
 //! (`word.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops
 //! both.
 //!
-//! A text that is also drawn as what it says, as a CSV is as a table, is drawn so in the file panel too (`views.rs`).
+//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file panel too (`views.rs`).
 
 mod archive;
 mod archive_pane;
@@ -24,6 +24,8 @@ mod excel;
 mod formats;
 mod grid;
 mod inner;
+mod json;
+mod json_pane;
 mod local;
 mod mail;
 mod mail_pane;
@@ -71,17 +73,19 @@ use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name,
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
+use self::json_pane::Place;
 use self::mail_pane::MailPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
 use self::sound::SoundPane;
-use self::text::{TextPane, draws_markdown};
-use self::views::View;
+use self::text::{TextPane, draws_markdown, scroll_by_keystroke};
+use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
 use super::focus_ring::{Acts, acted, button_pressed, kept_down, watch_pointer};
+use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
@@ -203,6 +207,8 @@ type Outcome = Result<SharedString, SharedString>;
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    /// A text shown only as one, and why.
+    OnlyText(SharedString, Box<TextPane>),
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
     Sound(Box<SoundPane>),
@@ -219,7 +225,7 @@ impl Stage {
     /// The text it shows: of one drawn as what it says, while the text is asked for (`source`).
     fn text(&self, source: bool) -> Option<&TextPane> {
         match self {
-            Stage::Text(pane) => Some(pane),
+            Stage::Text(pane) | Stage::OnlyText(_, pane) => Some(pane),
             Stage::Drawn(_, pane) if source => pane.as_deref(),
             _ => None,
         }
@@ -238,7 +244,7 @@ impl Stage {
         match self {
             Stage::Sheets(pane) => pane.table(),
             Stage::Database(pane) => pane.table(),
-            _ => self.view(source).map(View::as_table),
+            _ => self.view(source).and_then(View::as_table),
         }
     }
 }
@@ -413,6 +419,24 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
                 && files.view.has_keys(&files.stops, window)
         }
     }
+}
+
+/// The field of what a file is drawn as: in the Viewer, or in the file panel while nothing is open over the window.
+pub(super) fn field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+    let detail = root.detail_ref()?;
+    let files = &root.dock.read(cx).files;
+    let source = files.source;
+    let view = match &detail.file_viewing.open {
+        Some(viewer) => viewer.stage.view(source),
+        None => files.view.view().filter(|_| {
+            !source
+                && !detail.viewing()
+                && matches!(root.panel, SidePanel::File { .. })
+                // Nor while the text is edited.
+                && root.panel_file_input(cx).is_none()
+        }),
+    };
+    view?.field()
 }
 
 /// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
@@ -600,6 +624,18 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Sound { rate, frames, peaks }, bytes)) => {
                 Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks)))
             }
+            Ok(ReadFile::Whole(Contents::OnlyText { text, why }, _)) => {
+                Stage::OnlyText(why.said().into(), Box::new(TextPane::new(&text, cx)))
+            }
+            Ok(ReadFile::Whole(Contents::Json(document), _)) => {
+                let text = document.text();
+                let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
+                let place = Place {
+                    stops: keys.stops.clone(),
+                    within: None,
+                };
+                Stage::Drawn(View::json(document, place, cx), text)
+            }
             Ok(ReadFile::Whole(Contents::Archive(listing), _)) if listing.rows.is_empty() => {
                 Stage::Said(i18n::text("viewer-archive-empty").into())
             }
@@ -632,6 +668,7 @@ impl Root {
                 Stage::Said(i18n::text(NOT_SHOWN).into())
             }
             Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
+            Ok(ReadFile::Whole(Contents::Broken(why), _)) => Stage::Said(why.said().into()),
             Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
             Err(why) => Stage::Said(why.into()),
         };
@@ -642,7 +679,7 @@ impl Root {
     fn viewed_text(&mut self, cx: &App) -> Option<&mut TextPane> {
         let source = self.dock.read(cx).files.source;
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
-            Stage::Text(pane) => Some(pane.as_mut()),
+            Stage::Text(pane) | Stage::OnlyText(_, pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             Stage::Mail(pane) => pane.text_mut(),
             _ => None,
@@ -668,6 +705,21 @@ impl Root {
             Stage::Mail(pane) => Some(pane.as_mut()),
             _ => None,
         }
+    }
+
+    /// The keys that scroll the text of a file scroll what it is drawn as too, while no part of that takes them: whether
+    /// `keystroke` was one of them.
+    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        let on_button = self.presses_in_viewer("space", window);
+        let source = self.dock.read(cx).files.source;
+        let taken = self
+            .detail_ref()
+            .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(source)?.scroll())
+            .is_some_and(|scroll| scroll_by_keystroke(scroll, keystroke, on_button));
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
@@ -1124,7 +1176,14 @@ fn render_stage(
         return stage.bg(SURFACE()).child(view.drawn());
     }
     if let Some(pane) = viewer.stage.text(source) {
-        return stage.bg(SURFACE()).child(pane.render(&viewer.name, files, detail, cx));
+        let why = match &viewer.stage {
+            Stage::OnlyText(why, _) => Some(only_text(why)),
+            _ => None,
+        };
+        return stage
+            .bg(SURFACE())
+            .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
+            .child(pane.render(&viewer.name, files, detail, cx));
     }
     let said = match &viewer.stage {
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
@@ -1198,7 +1257,7 @@ fn render_info(
         view_options_on_viewer(&root.dock.read(cx).files, drawn, &detail.viewer_stops, cx).into_any_element()
     };
     let options = match &viewer.stage {
-        Stage::Text(_) => Some(text_options(is_markdown(&viewer.name))),
+        Stage::Text(_) | Stage::OnlyText(..) => Some(text_options(is_markdown(&viewer.name))),
         Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),
         Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,

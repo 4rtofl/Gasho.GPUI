@@ -171,6 +171,23 @@ impl Stops {
         stop.clone()
     }
 
+    /// The field `id`, which has a focus of its own, `focus`, is one of the controls, which `within` scrolls into view.
+    /// Only what the Viewer of files draws has such a field, in Gasho Canary and not on the web.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub fn keep(
+        &self,
+        id: impl Into<SharedString>,
+        focus: FocusHandle,
+        within: Option<&ScrollHandle>,
+        cx: &App,
+    ) -> Stop {
+        let mut stops = self.0.borrow_mut();
+        let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
+        stop.focus = focus;
+        stop.within = within.into_iter().cloned().collect();
+        stop.clone()
+    }
+
     /// Whether one of the controls has the focus.
     pub fn focused(&self, window: &Window) -> bool {
         self.focused_stop(window).is_some()

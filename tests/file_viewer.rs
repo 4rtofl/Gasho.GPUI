@@ -230,6 +230,31 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
 }
 
 #[test]
+fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
+    for (format, text, answer) in [
+        (
+            "json",
+            r#"{"a":[1]}"#,
+            r#"{"json":{"text":"{\"a\":[1]}","values":[[0,0,0,9],[0,1,5,8],[1,0,6,7]],"broken":[],"lines":false}}"#,
+        ),
+        (
+            "jsonl",
+            "[1]\n{\n",
+            r#"{"json":{"text":"[1]\n{\n","values":[[0,0,0,3],[0,0,1,2],[2,0,4,5]],"broken":[2],"lines":true}}"#,
+        ),
+        (
+            "json",
+            "[1",
+            r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
+        ),
+    ] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+#[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
         &include_bytes!("fixtures/excel/book.xlsx")[..],
