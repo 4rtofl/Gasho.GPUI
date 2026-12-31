@@ -7,6 +7,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Align, FieldKind, MenuEntry, Part, Press, SelectOption};
 use gpui::{
     Animation, AnyElement, App, BoxShadow, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Stateful, Window, div,
@@ -15,6 +16,7 @@ use gpui::{
 
 use super::super::anim::{self, HoverColorsExt, Motion};
 use super::super::icons::icon;
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, pressable_itself};
 use super::super::theme::*;
@@ -327,13 +329,13 @@ impl Drawing {
                 {
                     // Nowhere this app goes.
                     return words(div().id(self.id("link", id)))
-                        .tw_text_sm()
+                        .tw_text_sm_by(self.scale)
                         .text_color(FOREGROUND())
                         .into_any_element();
                 }
                 let waits = self.waits(id) && matches!(press, Press::Action(_));
                 let link = words(div().id(self.id("link", id)))
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(FOREGROUND())
                     .underline()
                     .when_else(waits, |b| b.opacity(0.5), |b| b.cursor_pointer());
@@ -342,7 +344,12 @@ impl Drawing {
                 let copied = self.kept.copied.borrow().as_deref() == Some(press_key(self.tree.state_key(id)).as_str());
                 hugged(link)
                     .when(copied, |b| {
-                        b.child(div().tw_text_xs().text_color(MUTED_FG()).child("コピーしました"))
+                        b.child(
+                            div()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(i18n::text("conversation-copied")),
+                        )
                     })
                     .into_any_element()
             }
@@ -361,7 +368,7 @@ impl Drawing {
                     icon: icon.as_deref(),
                     style: *style,
                     tooltip: tooltip.as_deref(),
-                    fallback: "メニュー",
+                    fallback: "plugins-view-menu",
                     usable,
                     slow: self.slow.contains(key),
                     open: false,
@@ -424,7 +431,7 @@ impl Drawing {
                     let Some(at) = at.filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform) else {
                         return;
                     };
-                    let to = match event.keystroke.key.as_str() {
+                    let to = match reading::along(&event.keystroke.key) {
                         "right" => (at + 1) % ids.len(),
                         "left" => (at + ids.len() - 1) % ids.len(),
                         "home" => 0,
@@ -492,7 +499,7 @@ impl Drawing {
                     .items_center()
                     .gap(px(4.))
                     .cursor_pointer()
-                    .tw_text_sm()
+                    .tw_text_sm_by(self.scale)
                     .text_color(MUTED_FG())
                     .hover_now(|s| s.text_color(FOREGROUND()))
                     .child(icon(
@@ -632,10 +639,13 @@ impl Drawing {
                 let shown = options.iter().find(|option| option.value == value);
                 let says = match shown {
                     Some(option) => match option.hint.as_ref().filter(|_| newer) {
-                        Some(hint) => format!("{}（{hint}）", option.label),
+                        Some(hint) => i18n::text_with(
+                            "plugins-view-option",
+                            [("option", option.label.as_str().into()), ("hint", hint.as_str().into())],
+                        ),
                         None => option.label.clone(),
                     },
-                    None if newer => "選んでください".to_owned(),
+                    None if newer => i18n::text("plugins-view-choose").into(),
                     None => String::new(),
                 };
                 let in_row = (self.tree.holding(id).next())

@@ -16,6 +16,7 @@ use egpui::SidebarLook;
 use egpui::motion::{Easing, Tween};
 use egpui::{AvatarStack, AvatarStackItem, AvatarStackOverlap, AvatarStackSize, AvatarStackTooltipMotion};
 use gasho_gpui::automation::{glyph, month_day_time};
+use gasho_gpui::i18n;
 use gasho_gpui::local_time;
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -33,7 +34,8 @@ use super::super::theme::{
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
     border, rgb, shadow,
 };
-use super::super::{Live, Root, SidebarState, tooltip, touch};
+use super::super::{Live, Root, tooltip, touch};
+use super::view::SidebarView;
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -51,7 +53,8 @@ pub(in crate::ui) fn section(
     live: &Live,
     reactions: &Reactions,
     open: bool,
-    state: &SidebarState,
+    state: &SidebarView,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let folded = state.reactions_folded;
@@ -92,13 +95,13 @@ pub(in crate::ui) fn section(
             .pb_1()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .child("Reaction はまだありません")
+            .child(i18n::text("sidebar-reactions-none"))
             .into_any_element();
         Some(none)
     } else {
         let stack = stack(&list, reactions, cx);
         // The name of the one touched; the drawer goes as one is, for the Reaction to be seen.
-        Some(if state.narrow { stack } else { touch::stays(stack) }.into_any_element())
+        Some(if narrow { stack } else { touch::stays(stack) }.into_any_element())
     };
     div().flex().flex_col().child(heading).children(body).into_any_element()
 }
@@ -115,7 +118,11 @@ fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElemen
         .size(px(20.))
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .tooltip(tooltip::text(if folded { "開く" } else { "畳む" }))
+        .tooltip(tooltip::text(i18n::text(if folded {
+            "sidebar-reactions-unfold"
+        } else {
+            "sidebar-reactions-fold"
+        })))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
         .hover_group(FOLD)
         .hover_now(|b| b.bg(SECONDARY()))
@@ -304,7 +311,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
         let selector = format!("reactions-more-{key}");
         let note = match r.automation.last_run_at.filter(|at| *at > 0.) {
             Some(at) => month_day_time(at, offset),
-            None => "まだ動いていません".into(),
+            None => i18n::text("sidebar-reactions-not-run").into(),
         };
         div()
             .id(SharedString::from(selector.clone()))
@@ -387,7 +394,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                         .tw_text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
-                        .child("動いた順"),
+                        .child(i18n::text("sidebar-reactions-by-run")),
                 )
                 .child(
                     div()

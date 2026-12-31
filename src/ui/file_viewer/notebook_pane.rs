@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 
-use gasho_gpui::attachment::{first_gif_frame, image_dimensions, webp_frames};
+use gasho_gpui::attachment::{MAX_THUMBNAIL_PIXELS, decoded_pixels, first_gif_frame, image_dimensions};
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::i18n;
 use gasho_gpui::markdown::{Block, Html, parse};
@@ -32,11 +32,12 @@ use gpui::{
 
 use super::super::conversation_pick::TextPicks;
 use super::super::detail::markdown_body_among;
-use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, follow_pick, sideways};
+use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, WithPick, follow_pick, sideways};
 use super::super::focus_ring::watch_pointer;
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
+use super::super::reading;
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::theme::{
@@ -44,7 +45,7 @@ use super::super::theme::{
     MUTED_FG, RADIUS_MD, RED_300, RED_400, RED_500, SURFACE, TwText, VIOLET_300, VIOLET_400, rgb, soft,
 };
 use super::super::touch::ScrollsDown as _;
-use super::super::{Detail, Root, terminal};
+use super::super::{Detail, Root, read_gif, terminal};
 use super::ansi::{Color, Mark, Style, Written};
 use super::json_pane::Place;
 use super::notebook::{self, CellKind, Notebook, Output, Picture, Said, Tone};
@@ -496,11 +497,15 @@ impl NotebookPane {
         }
     }
 
-    /// The pick of the lines pressed, and what scrolls them, for a drag to go on.
-    fn picked_lines(&mut self) -> Option<(&mut Pick, &ScrollHandle)> {
-        match &mut self.parts.get_mut(self.picking?)?.shown {
-            Shown::Lines(lines) => Some((&mut lines.pick, &self.scroll)),
-            _ => None,
+    /// Does `with` to the pick of the lines pressed, and to what scrolls them, for a drag to go on.
+    fn with_picked_lines(&mut self, _: &mut Context<Self>, with: WithPick<'_>) -> bool {
+        match self
+            .picking
+            .and_then(|i| self.parts.get_mut(i))
+            .map(|part| &mut part.shown)
+        {
+            Some(Shown::Lines(lines)) => with(&mut lines.pick, &self.scroll),
+            _ => false,
         }
     }
 
@@ -510,7 +515,7 @@ impl NotebookPane {
         self.root
             .update(cx, |root, cx| {
                 root.let_go_of_text(cx);
-                if !in_viewer && root.terminal_focused(window) {
+                if !in_viewer && root.terminal_focused(window, cx) {
                     window.focus(&root.focus, cx);
                 }
             })
@@ -585,7 +590,7 @@ impl NotebookPane {
     /// The parts to draw for the pick of the Markdown and the code: those it goes through, or, of all with its text kept,
     /// those it starts and ends in.
     fn held(&self) -> Vec<Range<usize>> {
-        let held: Vec<_> = (self.picks.held().iter())
+        let held: Vec<_> = (self.picks.goes_by().iter())
             .filter_map(|key| self.place_of(key))
             .collect();
         match (held.iter().min(), held.iter().max()) {
@@ -783,7 +788,7 @@ impl NotebookPane {
             let made = pane.read_with(cx, |pane, _| pane.lines(i).map(|lines| lines.rows(rows)));
             made.ok().flatten().unwrap_or_default()
         };
-        sideways("notebook-lines")
+        let lines = sideways("notebook-lines")
             .track_scroll(&lines.across)
             .relative()
             .py(px(6.))
@@ -800,8 +805,8 @@ impl NotebookPane {
             .whitespace_nowrap()
             .cursor(CursorStyle::IBeam)
             .child(lines.pick.frame(count))
-            .child(lazy_rows(count, rows).width_from(move |window, _| longest.widest(window)))
-            .into_any_element()
+            .child(lazy_rows(count, rows).width_from(move |window, _| longest.widest(window)));
+        reading::left_to_right(lines)
     }
 }
 
@@ -972,7 +977,7 @@ impl Render for NotebookPane {
                             }))
                             .child(self.picks.over(self.scroll.clone()))
                             .child(held.absolute())
-                            .child(follow_pick(Self::picked_lines, cx)),
+                            .child(follow_pick(Self::with_picked_lines, cx)),
                     )
                     .scrollbars()
                     .handle(&self.scroll)
@@ -1502,7 +1507,15 @@ async fn decode(
     // Before it is decoded, which would take the memory for as large a picture as its first bytes say it is.
     let pixels = match image_dimensions(Some(format.mime_type()), &bytes) {
         Some((width, height)) if width.max(height) > MAX_SIDE => return Err(TOO_LARGE),
-        Some((width, height)) => u64::from(width) * u64::from(height) * webp_frames(&bytes),
+        // Of a GIF, its first frame alone is decoded, and none as large as this.
+        Some((width, height)) if format == ImageFormat::Gif => {
+            let pixels = u64::from(width) * u64::from(height);
+            if pixels > MAX_THUMBNAIL_PIXELS {
+                return Err(TOO_LARGE);
+            }
+            pixels
+        }
+        Some(_) => decoded_pixels(format.mime_type(), &bytes).ok_or(NOT_READ)?,
         // An SVG's is known once it is drawn.
         None => MAX_SVG_PIXELS,
     };
@@ -1532,7 +1545,9 @@ async fn decode(
 fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded {
     let image = match format {
         // The first frame is the one drawn.
-        ImageFormat::Gif => Arc::new(RenderImage::new(vec![first_gif_frame(&bytes).ok_or(NOT_READ)?])),
+        ImageFormat::Gif => first_gif_frame(&bytes)
+            .and_then(|frame| read_gif(frame).ok())
+            .ok_or(NOT_READ)?,
         _ => (Image::from_bytes(format, bytes).to_image_data(svg)).map_err(|_| NOT_READ)?,
     };
     let size = image.size(0);

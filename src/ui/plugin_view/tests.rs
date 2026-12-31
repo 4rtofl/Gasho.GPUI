@@ -16,6 +16,7 @@ use gpui::{
 use serde_json::json;
 
 use super::super::detail::layer_tests::Written;
+use super::super::file_viewer::tests::window::hub_answered;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
@@ -39,12 +40,16 @@ mod ends;
 mod fills;
 /// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
 mod fingers;
+/// The buttons of the panels in the header over a session, and those of a group (4rtofl/Gasho.GPUI#1070).
+mod header;
 /// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod heads;
 /// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
 mod here;
 /// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
 mod in_app;
+/// The header over a session as an island (4rtofl/Gasho.GPUI#1071).
+mod island;
 /// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
 mod keys;
 /// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
@@ -53,6 +58,8 @@ mod leaving;
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
 mod list;
+/// How long the notices and the toasts show, how many, and where (4rtofl/Gasho.GPUI#1128).
+mod notices;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
@@ -65,10 +72,14 @@ mod questions;
 mod settings;
 /// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
 mod shells;
+/// The texts of the views in the size set for the conversation's (4rtofl/Gasho.GPUI#1042).
+mod text_size;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
 mod told;
+/// A terminal beside the conversation and one in a view, open at once (4rtofl/Gasho.Epic#2030).
+mod two_terminals;
 
 const KINDS: [&str; 5] = [
     "plugin.view.render",
@@ -278,7 +289,7 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
     place(&root, &q, cx);
     assert!(written.drew("p の木") && written.drew("q の木"));
 
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         [root.entity_id(), conversation, q.entity_id(), p.entity_id()].map(drawn::times)
@@ -329,7 +340,7 @@ fn what_is_typed_in_a_view_s_field_goes_to_it_alone(app: &mut TestAppContext) {
     let texts = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let typed = input.read(cx).text().to_owned();
-            (typed, root.read(cx).inputs[INPUT].read(cx).text().to_owned())
+            (typed, root.read(cx).message_box(cx).read(cx).text().to_owned())
         })
     };
     // The agent goes on meanwhile, which draws the window again.
@@ -759,7 +770,7 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
 #[gpui::test]
 fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
     fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
-        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.connection.move_for_test(hub.url.clone());
         root.open_file("a.zip".into(), cx);
         let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
         root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
@@ -772,6 +783,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
         pressed(root, &hub, cx);
     });
+    hub_answered(&root, cx);
     redraw(&root, cx);
     assert!(cx.debug_bounds("file-viewer").is_some());
     let menu_open = root.update(cx, |root, cx| {
@@ -797,6 +809,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
         });
         cx.run_until_parked();
         root.update(cx, |root, cx| pressed(root, &hub, cx));
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
         assert_eq!(bubble_open(&root, cx), written, "written: {written}");
@@ -824,6 +837,7 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
                 }
             });
         });
+        hub_answered(&root, cx);
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
     }
@@ -948,6 +962,45 @@ fn a_view_is_opened_once_for_what_it_is_for(app: &mut TestAppContext) {
     assert_eq!(sent().unwrap()["view"]["params"], json!({"n": "1"}));
 }
 
+// The same question answered by the keys (4rtofl/Gasho.GPUI#1130): Esc leaves it, and so does Enter as it opens, on its
+// 「やめる」. Its yes is taken once it has shown for a while, and closes it.
+#[gpui::test]
+fn the_question_of_a_button_is_answered_by_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": "消す", "style": "danger", "icon": null,
+        "disabled": false, "action": "remove", "confirm": "本当に消しますか？"}}});
+    shows(&root, &view, &sent, tree("p", &[shown]), cx);
+    let asks = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginButton(_)))
+        })
+    };
+    for left in ["escape", "enter"] {
+        click(&root, control(&view, "button", "b1", cx), cx);
+        redraw(&root, cx);
+        assert!(asks(cx));
+        cx.simulate_keystrokes(left);
+        redraw(&root, cx);
+        assert!(!asks(cx), "{left}");
+        assert_eq!(sent(), None, "{left}");
+    }
+    click(&root, control(&view, "button", "b1", cx), cx);
+    redraw(&root, cx);
+    cx.simulate_keystrokes("tab enter");
+    redraw(&root, cx);
+    assert!(asks(cx), "it takes no yes yet");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert!(!asks(cx));
+    assert_eq!(
+        sent().expect("sent as the person says yes")["event"]["action"],
+        "remove"
+    );
+}
+
 /// What a handler asks of the screen is done on it, and its view is drawn again.
 #[test]
 fn a_handler_s_toast_shows_for_a_while() {
@@ -997,8 +1050,8 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         written.clear();
         click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
-            root.update(cx, |root, _| matches!(
-                root.live_mut().unwrap().dialog,
+            root.update(cx, |root, cx| matches!(
+                root.live_mut().unwrap().dialog(cx),
                 Some(Dialog::PluginButton(_))
             )),
             "it asks first"
@@ -1030,7 +1083,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
-        root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
+        root.update(cx, |root, cx| root.live_mut().unwrap().dialog(cx).is_none()),
         "the dialog closes"
     );
     let wire = sent().expect("sent as the person says yes");
@@ -1108,7 +1161,7 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let app = (self.agent.clone(), cx.weak_entity());
+                let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
                 let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let heads = cx.observe(&view, |_, _, _| {});

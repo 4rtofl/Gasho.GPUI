@@ -627,7 +627,7 @@ fn what_is_no_notebook_is_its_text_and_why() {
         );
     }
     for large in [format!("{{{}", " ".repeat(MAX_TEXT)), " ".repeat(MAX_TEXT + 1)] {
-        assert_eq!(read(large.into()), Contents::Refused(Why::BrokenLargeJson { line: 1 }));
+        assert_eq!(read(large.into()), Contents::Broken(Why::BrokenLargeJson { line: 1 }));
     }
     assert_eq!(read(Vec::new()), Contents::Text(String::new()));
     assert_eq!(read(b"PK\x03\x04\x00".to_vec()), Contents::Unknown);

@@ -12,26 +12,30 @@ use gasho_gpui::i18n::{self, ENGLISH, JAPANESE, Language, resolve};
 use gasho_gpui::trial::LANGUAGES;
 use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, Window, div,
-    point, prelude::*, px,
+    point, prelude::*, px, relative,
 };
 use std::cell::OnceCell;
 
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::focus_ring::FocusRingExt;
+use super::super::fonts::{self, sans, sans_of};
 use super::super::icons::icon;
-use super::super::input::{InputEvent, TextInput};
+use super::super::input::{InputEvent, Placeholder, TextInput};
+use super::super::reading;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::{BarShape, shaped_search_bar};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     BACKGROUND, EMERALD_300, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
-    SURFACE, TwText, alpha, border, input_border, rgb,
+    SURFACE, TwText, alpha, border, input_border, rgb, set_egpui_theme,
 };
 use super::super::touch::ScrollsDown as _;
 use super::super::{Root, Screen, trial};
 use super::nav::{Category, categories, matches_query};
 use super::{Page, card, error, modal, notes};
 
+#[cfg(test)]
+mod font_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
@@ -67,7 +71,7 @@ impl Picker {
     /// With the language the settings kept, on an OS set to `os`.
     pub(in crate::ui) fn new(saved: Option<&Config>, os: Option<String>, cx: &mut Context<Root>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(false, "", i18n::text("language-search"), cx)
+            TextInput::new(false, "", Placeholder::Text("language-search"), cx)
                 .search()
                 .pass_tab()
         });
@@ -234,6 +238,7 @@ fn language_row(
     let tag = row.map_or("os", |language| language.tag);
     let name = row.map_or_else(|| i18n::text("language-of-os"), |language| language.name.into());
     let name = SharedString::from(name);
+    let family = row.map_or_else(sans, |language| sans_of(language.tag));
     let lit = alpha(FOREGROUND(), 0x12);
     div()
         .id(SharedString::from(format!("language-{tag}")))
@@ -253,7 +258,7 @@ fn language_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().tw_text_sm().truncate().child(name))
+                .child(div().font_family(family).tw_text_sm().truncate().child(name))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -324,6 +329,7 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
                 .flex_none()
                 .child(
                     div()
+                        .font_family(sans_of(language.tag))
                         .text_size(px(30.))
                         .line_height(px(42.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -343,17 +349,19 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
             stop.drawn(button),
             &stop.focus,
             BUTTON_KEYS,
-            (!set).then(|| act(cx, |this, _, cx| this.use_looked_language(cx))),
+            (!set).then(|| act(cx, |this, window, cx| this.use_looked_language(window, cx))),
         ))
 }
 
-/// A small picture of the home screen in `language`: the sidebar, and beside it two sessions over the message box.
+/// A small picture of the home screen in `language`: the sidebar, and beside it two sessions over the message box. They
+/// start from the side `language` is read from, whichever side the screens now start from.
 fn picture(language: &'static Language) -> Div {
     let text = |id: &str| SharedString::from(language.text(id));
     let tag = language.tag;
+    let turned = language.reads_right_to_left() != i18n::reads_right_to_left();
+    let row = || div().flex().when(turned, |row| row.flex_row_reverse());
     let item = |glyph: &'static str, name: SharedString| {
-        div()
-            .flex()
+        row()
             .items_center()
             .gap_2()
             .h(px(30.))
@@ -363,9 +371,8 @@ fn picture(language: &'static Language) -> Div {
             .child(div().min_w_0().truncate().child(name))
     };
     let session = |name: &'static str| {
-        div()
+        row()
             .flex_none()
-            .flex()
             .items_center()
             .gap_2()
             .h(px(40.))
@@ -382,9 +389,10 @@ fn picture(language: &'static Language) -> Div {
                     .child(text("language-sample-done")),
             )
     };
-    div()
+    row()
         .debug_selector(move || format!("language-sample-{tag}"))
-        .flex()
+        .font_family(sans_of(language.tag))
+        .when(turned, |b| b.text_right())
         .rounded(px(12.))
         .border_1()
         .border_color(input_border())
@@ -393,15 +401,17 @@ fn picture(language: &'static Language) -> Div {
         .line_height(px(18.))
         .child(
             div()
+                .debug_selector(|| "language-sample-sidebar".into())
                 .flex_none()
-                .w(px(124.))
+                .min_w(px(124.))
+                .max_w(relative(0.5))
                 .h_full()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .px_2()
                 .py(px(10.))
-                .border_r_1()
+                .map(|b| if turned { b.border_l_1() } else { b.border_r_1() })
                 .border_color(border())
                 .child(item("home", text("language-sample-home")).bg(alpha(FOREGROUND(), 0x12)))
                 .child(item("puzzle", text("language-sample-plugins")))
@@ -432,7 +442,7 @@ fn picture(language: &'static Language) -> Div {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .justify_end()
+                        .map(|b| if turned { b.justify_start() } else { b.justify_end() })
                         .h(px(44.))
                         .px_2()
                         .rounded(px(12.))
@@ -440,6 +450,7 @@ fn picture(language: &'static Language) -> Div {
                         .border_color(input_border())
                         .child(
                             div()
+                                .debug_selector(|| "language-sample-send".into())
                                 .px_3()
                                 .py_1()
                                 .rounded(px(RADIUS_MD))
@@ -453,7 +464,7 @@ fn picture(language: &'static Language) -> Div {
 }
 
 /// The field that searches the languages, while the card is shown.
-pub(in crate::ui) fn field(root: &Root) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
@@ -461,7 +472,8 @@ pub(in crate::ui) fn field(root: &Root) -> Option<&Entity<TextInput>> {
         return None;
     }
     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-    let shown = root.settings.nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
+    let nav = &root.settings_page(cx).nav;
+    let shown = nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
     (shown.id == Category::Display).then_some(&root.language.search)
 }
 
@@ -506,18 +518,18 @@ impl Root {
     }
 
     /// Puts the screens in the language looked at from now on, and keeps it for the next run.
-    fn use_looked_language(&mut self, cx: &mut Context<Self>) {
+    fn use_looked_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
         }
         let picked = self.language.looked;
         self.language.picked = picked;
         put_in(self.language.language_of(picked));
-        // Made in the language before: the field's placeholder and the sample of a conversation.
-        self.language.search.update(cx, |input, cx| {
-            input.set_placeholder(i18n::text("language-search"), cx);
-        });
-        self.settings.sample = OnceCell::new();
+        fonts::set_in(i18n::in_use().tag);
+        set_egpui_theme(cx);
+        reading::turn(window, cx);
+        // Made in the language before: the sample of a conversation.
+        self.change_settings(cx, |settings| settings.sample = OnceCell::new());
         self.language.error = self
             .save_config(|saved| saved.language = picked.map(|language| language.tag.to_owned()))
             .err()

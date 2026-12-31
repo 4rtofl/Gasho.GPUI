@@ -202,7 +202,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
         }
     };
     if large {
-        Contents::Refused(why)
+        Contents::Broken(why)
     } else {
         Contents::OnlyText { text, why }
     }

@@ -12,17 +12,12 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    ScrollHandle, SharedString, Styled, TextLayout, Window, fill, point, px, size,
+    ScrollHandle, SharedString, Styled, TextAlign, TextLayout, Window, fill, point, px, size,
 };
 
-use super::conversation_pick::{Laid, Unit, autoscrolled_to, boundary, word_in};
+use super::conversation_pick::{LINE_BREAK, Laid, PICKED, Unit, autoscrolled_to, boundary, word_in};
 use super::fonts::{MonoText, mono_text};
 use super::theme::overlay;
-
-/// The ground of what is picked, as the text fields draw it (white at 20%).
-pub(super) const PICKED: u8 = 0x33;
-/// How far a picked line break reaches past its line's end, as a browser marks it.
-pub(super) const LINE_BREAK: f32 = 6.;
 
 /// A place in the text: a byte of one piece.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,7 +230,7 @@ impl Pick {
     }
 
     /// The piece `piece`, `text`, with what is picked of it on its ground.
-    pub(super) fn piece(&self, piece: usize, text: SharedString) -> PickText<MonoText> {
+    pub(super) fn piece(&self, piece: usize, text: SharedString) -> PickText {
         self.drawn_piece(piece, text.clone(), mono_text(text))
     }
 
@@ -262,12 +257,23 @@ fn distance(bounds: Bounds<Pixels>, y: Pixels) -> f32 {
 }
 
 /// A piece of a text that is picked, with the ground of what is picked of it drawn under it.
-pub(super) struct PickText<E> {
+pub(super) struct PickText<E = MonoText> {
     text: SharedString,
     drawn: E,
     piece: usize,
     picked: Option<(usize, usize, bool)>,
     seen: Rc<RefCell<Seen>>,
+}
+
+impl PickText {
+    /// See [`MonoText::colored`].
+    #[cfg(feature = "canary")]
+    pub(super) fn colored(self, colors: super::fonts::LineColors) -> Self {
+        Self {
+            drawn: self.drawn.colored(colors),
+            ..self
+        }
+    }
 }
 
 impl<E: Laid> Element for PickText<E> {
@@ -339,6 +345,17 @@ fn picked_quads(
     let (Some(start), Some(end)) = (layout.position_for_index(from), layout.position_for_index(to)) else {
         return Vec::new();
     };
+    if !layout.is_left_to_right() {
+        let mut quads = layout.bounds_for_range(from..to, TextAlign::Left);
+        if line_break {
+            // After the last row, whichever way its words go.
+            let row = (layout.bounds_for_range(0..layout.len(), TextAlign::Left).into_iter())
+                .filter(|place| place.top() == end.y);
+            let right = row.map(|place| place.right()).fold(end.x, Pixels::max);
+            quads.push(Bounds::new(point(right, end.y), size(px(LINE_BREAK), height)));
+        }
+        return quads;
+    }
     let tail = if line_break { px(LINE_BREAK) } else { px(0.) };
     let mut quads = Vec::new();
     if start.y == end.y {
