@@ -949,7 +949,7 @@ impl Md<'_> {
                 })
                 .collect()
         };
-        div()
+        let table = div()
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
             .flex()
@@ -977,7 +977,11 @@ impl Md<'_> {
                 path: path.inside(key.to_owned(), Kind::Block),
             })
             .scrollbars()
-            .when_some(across.as_ref(), |bars, across| bars.handle(across))
+            .when_some(across.as_ref(), |bars, across| bars.handle(across));
+        match self.picks.kept_scroll(key) {
+            Some(scroll) => table.handle(&scroll),
+            None => table,
+        }
     }
 }
 

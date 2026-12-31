@@ -103,6 +103,40 @@ viewer-json-broken = Chyba syntaxe JSON na řádku { $line }. Soubor se zobrazuj
 viewer-json-broken-large = Chyba syntaxe JSON na řádku { $line }. Jako text lze zobrazit jen soubory do 1 MB.
 viewer-json-too-many = Soubor má více než 600 000 položek, proto se jeho obsah nezobrazuje.
 viewer-json-too-large = Soubor je příliš velký, proto se jeho obsah nezobrazuje. JSON může mít nejvýše 10 MB.
+viewer-notebook-not-one = Toto není platný Jupyter Notebook. Soubor se zobrazuje jako text.
+viewer-notebook-not-one-large = Toto není platný Jupyter Notebook. Jako text lze zobrazit jen soubory do 1 MB.
+viewer-notebook-old = Tento Jupyter Notebook je ve starém formátu (nbformat 3 nebo starší), proto ho nelze zobrazit po buňkách. Soubor se zobrazuje jako text.
+viewer-notebook-old-large = Tento Jupyter Notebook je ve starém formátu (nbformat 3 nebo starší), proto ho nelze zobrazit po buňkách. Jako text lze zobrazit jen soubory do 1 MB.
+viewer-notebook-empty = Tento notebook nemá žádné buňky.
+viewer-notebook-more-cells = { $count ->
+    [one] Notebook je velký, proto se nezobrazuje ještě { $count } buňka.
+    [few] Notebook je velký, proto se nezobrazují ještě { $count } buňky.
+    [many] Notebook je velký, proto se nezobrazuje ještě { $count } buňky.
+   *[other] Notebook je velký, proto se nezobrazuje ještě { $count } buněk.
+}
+viewer-notebook-large-cell = Tato buňka je příliš velká, proto se nezobrazuje.
+viewer-notebook-more-results = { $count ->
+    [one] Výsledků je příliš mnoho, proto se nezobrazuje ještě { $count } výsledek.
+    [few] Výsledků je příliš mnoho, proto se nezobrazují ještě { $count } výsledky.
+    [many] Výsledků je příliš mnoho, proto se nezobrazuje ještě { $count } výsledku.
+   *[other] Výsledků je příliš mnoho, proto se nezobrazuje ještě { $count } výsledků.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Text je příliš dlouhý, proto se nezobrazuje ještě { $count } řádek.
+    [few] Text je příliš dlouhý, proto se nezobrazují ještě { $count } řádky.
+    [many] Text je příliš dlouhý, proto se nezobrazuje ještě { $count } řádku.
+   *[other] Text je příliš dlouhý, proto se nezobrazuje ještě { $count } řádků.
+}
+viewer-notebook-html-cell = Tato buňka je HTML, proto zde nejde zobrazit.
+viewer-notebook-html-cell-pictures = Tato buňka je HTML, proto se zde zobrazují jen obrázky.
+viewer-notebook-html-attachment = Tato příloha je HTML, proto zde nejde zobrazit.
+viewer-notebook-html-attachment-pictures = Tato příloha je HTML, proto se zde zobrazují jen obrázky.
+viewer-notebook-html-result = Tento výsledek je HTML, proto zde nejde zobrazit.
+viewer-notebook-html-result-pictures = Tento výsledek je HTML, proto se zde zobrazují jen obrázky.
+viewer-notebook-attachment-not-shown = Tato příloha ({ $type }) zde nejde zobrazit.
+viewer-notebook-result-not-shown = Tento výsledek ({ $type }) zde nejde zobrazit.
+viewer-notebook-picture-too-large = Obrázek je příliš velký, proto ho nelze zobrazit.
+viewer-notebook-picture-not-read = Obrázek se nepodařilo zobrazit.
 viewer-frames-play = Přehrát
 viewer-frames-stop = Zastavit
 viewer-frame-previous = Předchozí snímek

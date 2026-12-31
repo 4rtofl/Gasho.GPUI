@@ -11,7 +11,7 @@
 //! A scroller is a [`Stateful<Div>`] that scrolls on its own ([`ScrollbarsExt::scrollbars`]), or a list that makes only
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -71,6 +71,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
         beside: false,
+        moved: None,
         left_out: Default::default(),
         element: None,
         layout: Layout::default(),
@@ -96,6 +97,7 @@ pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListSc
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
         beside: false,
+        moved: None,
         left_out: Default::default(),
         element: None,
         layout: Layout::default(),
@@ -166,6 +168,8 @@ pub struct Scrollbars {
     handle: Option<ScrollHandle>,
     /// [`Scrollbars::beside_content`].
     beside: bool,
+    /// [`Scrollbars::moved_by`].
+    moved: Option<Rc<Cell<f32>>>,
     /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
     left_out: (Pixels, Pixels),
     element: Option<AnyElement>,
@@ -183,6 +187,13 @@ impl Scrollbars {
     /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
     pub fn beside_content(mut self) -> Self {
         self.beside = true;
+        self
+    }
+
+    /// What is in the scroller scrolls it down by `moved`, to leave what is seen where it is as what is over that grows:
+    /// a page being glided to is as much further down.
+    pub fn moved_by(mut self, moved: &Rc<Cell<f32>>) -> Self {
+        self.moved = Some(moved.clone());
         self
     }
 
@@ -231,6 +242,8 @@ struct State {
     grab: Option<Grab>,
     paging: Option<Paging>,
     glide: Option<Glide>,
+    /// [`Scrollbars::moved_by`].
+    moved: Option<Rc<Cell<f32>>>,
 }
 
 /// How large a scroller and its content were as the content fitted with a bar's room given up.
@@ -302,6 +315,12 @@ impl Glide {
             lasting: Duration::from_secs_f32(frames / 60.),
             put: from,
         }
+    }
+
+    fn move_by(&mut self, by: f32) {
+        self.from += by;
+        self.to += by;
+        self.put += by;
     }
 
     /// Where it is at `now`, and whether it is over.
@@ -428,6 +447,7 @@ impl Element for Scrollbars {
             let state: Rc<RefCell<State>> = state.unwrap_or_default();
             (state.clone(), state)
         });
+        state.borrow_mut().moved = self.moved.take();
         let gutter = state.borrow().gutter;
         let borders = |style: &StyleRefinement| Edges {
             top: style.border_widths.top.unwrap_or_default(),
@@ -494,6 +514,10 @@ impl Element for Scrollbars {
         let now = cx.background_executor().now();
         {
             let mut state = state.borrow_mut();
+            let moved = state.moved.as_ref().map_or(0., |moved| moved.take());
+            if let Some(glide) = state.glide.as_mut().filter(|glide| glide.axis == Axis::Vertical) {
+                glide.move_by(moved);
+            }
             // Before the scroller lays its content out at the offset they put.
             let gliding = glide(&mut state, source, now);
             if paging(&mut state, source, now, cx) || gliding {
@@ -662,6 +686,10 @@ fn step(state: &mut State, source: &Source, axis: Axis, to: f32, now: Instant, c
         state.glide = None;
         source.scroll_to(axis, to);
     } else {
+        // It starts from where that has moved it.
+        if let Some(moved) = &state.moved {
+            moved.set(0.);
+        }
         state.glide = Some(Glide::new(axis, source.scrolled(axis), to, now));
     }
 }
@@ -1055,6 +1083,23 @@ mod tests {
         let glide = Glide::new(Axis::Vertical, 0., 700., start);
         assert_eq!(glide.at(start + Duration::from_millis(50)), (350., false));
         assert_eq!(glide.at(start + Duration::from_millis(100)), (700., true));
+    }
+
+    #[test]
+    fn a_page_s_glide_goes_on_from_where_what_is_shown_moved_it() {
+        let start = Instant::now();
+        let source = Source::Handle(ScrollHandle::new());
+        source.scroll_to(Axis::Vertical, 1000.);
+        let mut state = State {
+            glide: Some(Glide::new(Axis::Vertical, 1000., 300., start)),
+            ..State::default()
+        };
+        assert!(glide(&mut state, &source, start + Duration::from_millis(50)));
+        assert_eq!(source.scrolled(Axis::Vertical), 650.);
+        source.scroll_to(Axis::Vertical, 656.);
+        state.glide.as_mut().expect("it goes on").move_by(6.);
+        assert!(!glide(&mut state, &source, start + Duration::from_millis(100)));
+        assert_eq!(source.scrolled(Axis::Vertical), 306.);
     }
 
     #[test]

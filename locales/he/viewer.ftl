@@ -103,6 +103,37 @@ viewer-json-broken = תחביר ה-JSON שגוי בשורה { $line }. הקוב�
 viewer-json-broken-large = תחביר ה-JSON שגוי בשורה { $line }. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
 viewer-json-too-many = בקובץ יש יותר מ-600,000 פריטים, ולכן התוכן שלו לא מוצג.
 viewer-json-too-large = הקובץ גדול מדי, ולכן התוכן שלו לא מוצג. גודל JSON יכול להיות עד 10 MB.
+viewer-notebook-not-one = זה לא Jupyter Notebook תקין. הקובץ מוצג כטקסט.
+viewer-notebook-not-one-large = זה לא Jupyter Notebook תקין. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
+viewer-notebook-old = ה-Jupyter Notebook הזה בפורמט ישן (nbformat 3 או מוקדם יותר), ולכן לא ניתן להציג אותו כתאים. הקובץ מוצג כטקסט.
+viewer-notebook-old-large = ה-Jupyter Notebook הזה בפורמט ישן (nbformat 3 או מוקדם יותר), ולכן לא ניתן להציג אותו כתאים. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
+viewer-notebook-empty = אין תאים במחברת הזו.
+viewer-notebook-more-cells = { $count ->
+    [one] המחברת גדולה, ולכן תא אחד נוסף לא מוצג.
+    [two] המחברת גדולה, ולכן שני תאים נוספים לא מוצגים.
+   *[other] המחברת גדולה, ולכן { $count } תאים נוספים לא מוצגים.
+}
+viewer-notebook-large-cell = התא הזה גדול מדי, ולכן הוא לא מוצג.
+viewer-notebook-more-results = { $count ->
+    [one] יש יותר מדי תוצאות, ולכן תוצאה אחת נוספת לא מוצגת.
+    [two] יש יותר מדי תוצאות, ולכן שתי תוצאות נוספות לא מוצגות.
+   *[other] יש יותר מדי תוצאות, ולכן { $count } תוצאות נוספות לא מוצגות.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] הטקסט ארוך מדי, ולכן שורה אחת נוספת לא מוצגת.
+    [two] הטקסט ארוך מדי, ולכן שתי שורות נוספות לא מוצגות.
+   *[other] הטקסט ארוך מדי, ולכן { $count } שורות נוספות לא מוצגות.
+}
+viewer-notebook-html-cell = התא הזה בפורמט HTML, ולכן לא ניתן להציג את התוכן כאן.
+viewer-notebook-html-cell-pictures = התא הזה בפורמט HTML, ולכן מוצגות כאן רק התמונות.
+viewer-notebook-html-attachment = הקובץ המצורף הזה בפורמט HTML, ולכן לא ניתן להציג את התוכן כאן.
+viewer-notebook-html-attachment-pictures = הקובץ המצורף הזה בפורמט HTML, ולכן מוצגות כאן רק התמונות.
+viewer-notebook-html-result = התוצאה הזו בפורמט HTML, ולכן לא ניתן להציג את התוכן כאן.
+viewer-notebook-html-result-pictures = התוצאה הזו בפורמט HTML, ולכן מוצגות כאן רק התמונות.
+viewer-notebook-attachment-not-shown = לא ניתן להציג כאן את הקובץ המצורף הזה ({ $type }).
+viewer-notebook-result-not-shown = לא ניתן להציג כאן את התוצאה הזו ({ $type }).
+viewer-notebook-picture-too-large = התמונה גדולה מדי, ולכן לא ניתן להציג אותה.
+viewer-notebook-picture-not-read = הצגת התמונה נכשלה.
 viewer-frames-play = הפעלה
 viewer-frames-stop = עצירה
 viewer-frame-previous = הפריים הקודם

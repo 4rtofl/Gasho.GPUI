@@ -103,6 +103,40 @@ viewer-json-broken = Помилка синтаксису JSON у рядку { $l
 viewer-json-broken-large = Помилка синтаксису JSON у рядку { $line }. Як текст можна показати лише файли до 1 МБ.
 viewer-json-too-many = У файлі понад 600 000 елементів, тому його вміст не показано.
 viewer-json-too-large = Файл завеликий, тому його вміст не показано. JSON може бути не більшим за 10 МБ.
+viewer-notebook-not-one = Це не Jupyter Notebook: структура файлу неправильна. Файл показано як текст.
+viewer-notebook-not-one-large = Це не Jupyter Notebook: структура файлу неправильна. Як текст можна показати лише файли до 1 МБ.
+viewer-notebook-old = Цей Jupyter Notebook у старому форматі (nbformat 3 або раніше), тож його не можна показати за комірками. Файл показано як текст.
+viewer-notebook-old-large = Цей Jupyter Notebook у старому форматі (nbformat 3 або раніше), тож його не можна показати за комірками. Як текст можна показати лише файли до 1 МБ.
+viewer-notebook-empty = У цьому блокноті немає комірок.
+viewer-notebook-more-cells = { $count ->
+    [one] Блокнот великий, тож не показано ще { $count } комірку.
+    [few] Блокнот великий, тож не показано ще { $count } комірки.
+    [many] Блокнот великий, тож не показано ще { $count } комірок.
+   *[other] Блокнот великий, тож не показано ще { $count } комірки.
+}
+viewer-notebook-large-cell = Ця комірка завелика, тож її не показано.
+viewer-notebook-more-results = { $count ->
+    [one] Результатів забагато, тож не показано ще { $count } результат.
+    [few] Результатів забагато, тож не показано ще { $count } результати.
+    [many] Результатів забагато, тож не показано ще { $count } результатів.
+   *[other] Результатів забагато, тож не показано ще { $count } результату.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Текст задовгий, тож не показано ще { $count } рядок.
+    [few] Текст задовгий, тож не показано ще { $count } рядки.
+    [many] Текст задовгий, тож не показано ще { $count } рядків.
+   *[other] Текст задовгий, тож не показано ще { $count } рядка.
+}
+viewer-notebook-html-cell = Ця комірка — HTML, тож тут не можна показати вміст.
+viewer-notebook-html-cell-pictures = Ця комірка — HTML, тож тут показано лише зображення.
+viewer-notebook-html-attachment = Це вкладення — HTML, тож тут не можна показати вміст.
+viewer-notebook-html-attachment-pictures = Це вкладення — HTML, тож тут показано лише зображення.
+viewer-notebook-html-result = Цей результат — HTML, тож тут не можна показати вміст.
+viewer-notebook-html-result-pictures = Цей результат — HTML, тож тут показано лише зображення.
+viewer-notebook-attachment-not-shown = Це вкладення ({ $type }) не можна показати тут.
+viewer-notebook-result-not-shown = Цей результат ({ $type }) не можна показати тут.
+viewer-notebook-picture-too-large = Зображення завелике, його не можна показати.
+viewer-notebook-picture-not-read = Не вдалося показати зображення.
 viewer-frames-play = Відтворити
 viewer-frames-stop = Зупинити
 viewer-frame-previous = Попередній кадр

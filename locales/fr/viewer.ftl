@@ -103,6 +103,34 @@ viewer-json-broken = La syntaxe JSON est incorrecte à la ligne { $line }. Le fi
 viewer-json-broken-large = La syntaxe JSON est incorrecte à la ligne { $line }. Seuls les fichiers de 1 Mo au plus peuvent être affichés en texte.
 viewer-json-too-many = Ce fichier compte plus de 600 000 éléments, son contenu n’est donc pas affiché.
 viewer-json-too-large = Ce fichier est trop volumineux, son contenu n’est donc pas affiché. Un JSON peut peser jusqu’à 10 Mo.
+viewer-notebook-not-one = Ce fichier n’est pas un Jupyter Notebook valide. Le fichier est affiché en texte.
+viewer-notebook-not-one-large = Ce fichier n’est pas un Jupyter Notebook valide. Seuls les fichiers de 1 Mo au plus peuvent être affichés en texte.
+viewer-notebook-old = Ce Jupyter Notebook est dans un ancien format (nbformat 3 ou antérieur), il ne peut donc pas être affiché en cellules. Le fichier est affiché en texte.
+viewer-notebook-old-large = Ce Jupyter Notebook est dans un ancien format (nbformat 3 ou antérieur), il ne peut donc pas être affiché en cellules. Seuls les fichiers de 1 Mo au plus peuvent être affichés en texte.
+viewer-notebook-empty = Ce notebook n’a aucune cellule.
+viewer-notebook-more-cells = { $count ->
+    [one] Ce notebook est volumineux : { $count } autre cellule n’est pas affichée.
+   *[other] Ce notebook est volumineux : { $count } autres cellules ne sont pas affichées.
+}
+viewer-notebook-large-cell = Cette cellule est trop volumineuse, elle n’est donc pas affichée.
+viewer-notebook-more-results = { $count ->
+    [one] Il y a trop de résultats : { $count } autre n’est pas affiché.
+   *[other] Il y a trop de résultats : { $count } autres ne sont pas affichés.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Le texte est trop long : { $count } autre ligne n’est pas affichée.
+   *[other] Le texte est trop long : { $count } autres lignes ne sont pas affichées.
+}
+viewer-notebook-html-cell = Cette cellule est en HTML : impossible de l’afficher ici.
+viewer-notebook-html-cell-pictures = Cette cellule est en HTML : seules ses images sont affichées ici.
+viewer-notebook-html-attachment = Cette pièce jointe est en HTML : impossible de l’afficher ici.
+viewer-notebook-html-attachment-pictures = Cette pièce jointe est en HTML : seules ses images sont affichées ici.
+viewer-notebook-html-result = Ce résultat est en HTML : impossible de l’afficher ici.
+viewer-notebook-html-result-pictures = Ce résultat est en HTML : seules ses images sont affichées ici.
+viewer-notebook-attachment-not-shown = Cette pièce jointe ({ $type }) ne peut pas s’afficher ici.
+viewer-notebook-result-not-shown = Ce résultat ({ $type }) ne peut pas s’afficher ici.
+viewer-notebook-picture-too-large = Cette image est trop grande pour être affichée.
+viewer-notebook-picture-not-read = Impossible d’afficher l’image.
 viewer-frames-play = Lire
 viewer-frames-stop = Arrêter
 viewer-frame-previous = Image précédente

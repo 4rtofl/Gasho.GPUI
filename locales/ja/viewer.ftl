@@ -150,6 +150,33 @@ viewer-json-broken-large = JSON の文法が間違っています（{ $line } �
 viewer-json-too-many = 項目が 60 万個を超えるので、中身は表示しません。
 viewer-json-too-large = 大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。
 
+## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
+
+# Over its text.
+viewer-notebook-not-one = Jupyter Notebook の形になっていません。テキストで表示しています。
+viewer-notebook-not-one-large = Jupyter Notebook の形になっていません。テキストで表示できるのは、1MB までです。
+viewer-notebook-old = 古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。テキストで表示しています。
+viewer-notebook-old-large = 古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。テキストで表示できるのは、1MB までです。
+viewer-notebook-empty = セルがありません。
+# Under the last cell drawn.
+viewer-notebook-more-cells = 大きいので、残りの { $count } 個のセルは表示していません。
+# In place of a cell, or of a result of its code.
+viewer-notebook-large-cell = 大きいので、このセルは表示していません。
+viewer-notebook-more-results = 多いので、残りの { $count } 個の結果は表示していません。
+viewer-notebook-more-lines = 長いので、残りの { $count } 行は表示していません。
+# Over its source. The same with “-pictures”: over its source too, with the pictures in it drawn under that.
+viewer-notebook-html-cell = このセルは HTML なので、ここでは表示できません。
+viewer-notebook-html-cell-pictures = このセルは HTML なので、ここでは画像だけを表示します。
+viewer-notebook-html-attachment = この添付は HTML なので、ここでは表示できません。
+viewer-notebook-html-attachment-pictures = この添付は HTML なので、ここでは画像だけを表示します。
+viewer-notebook-html-result = この結果は HTML なので、ここでは表示できません。
+viewer-notebook-html-result-pictures = この結果は HTML なので、ここでは画像だけを表示します。
+# { $type }: its MIME type, such as image/tiff.
+viewer-notebook-attachment-not-shown = この添付（{ $type }）は、ここでは表示できません。
+viewer-notebook-result-not-shown = この結果（{ $type }）は、ここでは表示できません。
+viewer-notebook-picture-too-large = 画像が大きすぎるので、表示できません。
+viewer-notebook-picture-not-read = 画像を表示できませんでした。
+
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
 

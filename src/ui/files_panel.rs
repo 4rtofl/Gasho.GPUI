@@ -36,7 +36,7 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
     FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
-    Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    Task, TextRun, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -137,14 +137,8 @@ impl Shown {
     pub(super) fn lines(&self) -> Rc<Lines> {
         self.lines
             .get_or_init(|| {
-                Rc::new(Lines {
-                    lines: self
-                        .text
-                        .split_terminator('\n')
-                        .map(|line| line.to_owned().into())
-                        .collect(),
-                    widest: RefCell::new(None),
-                })
+                let lines = self.text.split_terminator('\n');
+                Rc::new(Lines::new(lines.map(|line| line.to_owned().into()).collect()))
             })
             .clone()
     }
@@ -163,6 +157,13 @@ pub(super) struct Lines {
 }
 
 impl Lines {
+    pub(super) fn new(lines: Vec<SharedString>) -> Self {
+        Self {
+            lines,
+            widest: RefCell::new(None),
+        }
+    }
+
     /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
     pub(super) fn widest(&self, window: &mut Window) -> usize {
         let style = window.text_style();
@@ -293,10 +294,10 @@ impl Files {
     }
 
     /// Reads the text now shown for what it is drawn as.
-    fn read_view(&mut self, cx: &mut App) {
+    fn read_view(&mut self, root: &WeakEntity<Root>, cx: &mut App) {
         let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
         let text = self.shown.as_ref().map(|shown| &shown.text);
-        self.view.read(&path, text, &self.stops, &self.scroll, cx);
+        self.view.read(&path, text, &self.stops, &self.scroll, root, cx);
     }
 
     fn draft(&self) -> Option<Editing<'_>> {
@@ -749,6 +750,7 @@ impl Root {
     }
 
     pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| dock.files.view.let_go(cx));
         if self.dock.read(cx).files.picks.clear() {
             App::notify(cx, self.dock.entity_id());
         }
@@ -813,7 +815,7 @@ impl DockView {
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
         // The one before may be of the same path in another session.
         self.files.view = Default::default();
-        self.files.read_view(cx);
+        self.files.read_view(&self.root, cx);
         self.files.colors.pause();
         let image = file.as_ref().and_then(trial::panel_image);
         self.files.file = file;
@@ -851,7 +853,7 @@ impl DockView {
             });
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
-        self.files.read_view(cx);
+        self.files.read_view(&self.root, cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
         if !same {
@@ -2219,18 +2221,18 @@ pub(super) type WithPick<'a> = &'a mut dyn FnMut(&mut Pick, &ScrollHandle) -> bo
 /// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
 /// `with_pick` does what it is given to the pick, and to what scrolls the text, while it is shown: what that says, or else
 /// false.
-pub(super) fn follow_pick(
-    with_pick: fn(&mut Root, &mut Context<Root>, WithPick<'_>) -> bool,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let root = cx.weak_entity();
-    let (moving, letting_go) = (root.clone(), root.clone());
+pub(super) fn follow_pick<T: 'static>(
+    with_pick: fn(&mut T, &mut Context<T>, WithPick<'_>) -> bool,
+    cx: &Context<T>,
+) -> impl IntoElement + use<T> {
+    let view = cx.weak_entity();
+    let (moving, letting_go) = (view.clone(), view.clone());
     canvas(
         move |_, window, cx| {
             let follow =
-                |root: &mut Root, cx: &mut Context<Root>| with_pick(root, cx, &mut |pick, scroll| pick.follow(scroll));
+                |view: &mut T, cx: &mut Context<T>| with_pick(view, cx, &mut |pick, scroll| pick.follow(scroll));
             // The text is gone with the window: nothing to follow.
-            if root.update(cx, follow).unwrap_or(false) {
+            if view.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
             }
         },
@@ -2240,8 +2242,8 @@ pub(super) fn follow_pick(
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let moved = moving.update(cx, |root, cx| {
-                    with_pick(root, cx, &mut |pick, scroll| {
+                let moved = moving.update(cx, |text, cx| {
+                    with_pick(text, cx, &mut |pick, scroll| {
                         if event.pressed_button != Some(MouseButton::Left) {
                             pick.release();
                         }
@@ -2254,8 +2256,8 @@ pub(super) fn follow_pick(
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let release = |root: &mut Root, cx: &mut Context<Root>| {
-                        with_pick(root, cx, &mut |pick, _| {
+                    let release = |text: &mut T, cx: &mut Context<T>| {
+                        with_pick(text, cx, &mut |pick, _| {
                             pick.release();
                             true
                         })

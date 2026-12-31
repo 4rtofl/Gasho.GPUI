@@ -7,7 +7,7 @@
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
     AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size,
-    Window,
+    WeakEntity, Window,
 };
 
 use super::super::input::TextInput;
@@ -135,6 +135,7 @@ impl PanelView {
         _text: Option<&SharedString>,
         _: &Stops,
         _: &ScrollHandle,
+        _: &WeakEntity<Root>,
         _: &mut App,
     ) {
     }
@@ -150,4 +151,10 @@ impl PanelView {
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
         None
     }
+
+    pub(in crate::ui) fn picked_text(&self, _: &App) -> Option<String> {
+        None
+    }
+
+    pub(in crate::ui) fn let_go(&self, _: &mut App) {}
 }

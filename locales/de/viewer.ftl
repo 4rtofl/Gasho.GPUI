@@ -103,6 +103,34 @@ viewer-json-broken = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Die Date
 viewer-json-broken-large = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
 viewer-json-too-many = Die Datei hat mehr als 600.000 Einträge, daher wird ihr Inhalt nicht angezeigt.
 viewer-json-too-large = Die Datei ist zu groß, daher wird ihr Inhalt nicht angezeigt. JSON darf bis zu 10 MB groß sein.
+viewer-notebook-not-one = Dies ist kein gültiges Jupyter Notebook. Die Datei wird als Text angezeigt.
+viewer-notebook-not-one-large = Dies ist kein gültiges Jupyter Notebook. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
+viewer-notebook-old = Dieses Jupyter Notebook hat ein altes Format (nbformat 3 oder älter) und kann daher nicht in Zellen angezeigt werden. Die Datei wird als Text angezeigt.
+viewer-notebook-old-large = Dieses Jupyter Notebook hat ein altes Format (nbformat 3 oder älter) und kann daher nicht in Zellen angezeigt werden. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
+viewer-notebook-empty = Dieses Notebook hat keine Zellen.
+viewer-notebook-more-cells = { $count ->
+    [one] Das Notebook ist groß, daher wird { $count } weitere Zelle nicht angezeigt.
+   *[other] Das Notebook ist groß, daher werden { $count } weitere Zellen nicht angezeigt.
+}
+viewer-notebook-large-cell = Diese Zelle ist zu groß und wird daher nicht angezeigt.
+viewer-notebook-more-results = { $count ->
+    [one] Es gibt zu viele Ergebnisse, daher wird { $count } weiteres nicht angezeigt.
+   *[other] Es gibt zu viele Ergebnisse, daher werden { $count } weitere nicht angezeigt.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Der Text ist zu lang, daher wird { $count } weitere Zeile nicht angezeigt.
+   *[other] Der Text ist zu lang, daher werden { $count } weitere Zeilen nicht angezeigt.
+}
+viewer-notebook-html-cell = Diese Zelle ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-cell-pictures = Diese Zelle ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-html-attachment = Dieser Anhang ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-attachment-pictures = Dieser Anhang ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-html-result = Dieses Ergebnis ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-result-pictures = Dieses Ergebnis ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-attachment-not-shown = Dieser Anhang ({ $type }) kann hier nicht angezeigt werden.
+viewer-notebook-result-not-shown = Dieses Ergebnis ({ $type }) kann hier nicht angezeigt werden.
+viewer-notebook-picture-too-large = Das Bild ist zu groß und kann nicht angezeigt werden.
+viewer-notebook-picture-not-read = Das Bild konnte nicht angezeigt werden.
 viewer-frames-play = Abspielen
 viewer-frames-stop = Stoppen
 viewer-frame-previous = Vorheriges Bild

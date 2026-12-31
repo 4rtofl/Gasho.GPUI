@@ -103,6 +103,34 @@ viewer-json-broken = लाइन { $line } पर JSON का सिंटै�
 viewer-json-broken-large = लाइन { $line } पर JSON का सिंटैक्स गलत है। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
 viewer-json-too-many = इस फ़ाइल में 600,000 से ज़्यादा आइटम हैं, इसलिए इसकी सामग्री नहीं दिखाई जाती।
 viewer-json-too-large = यह फ़ाइल बहुत बड़ी है, इसलिए इसकी सामग्री नहीं दिखाई जाती। JSON 10 MB तक का हो सकता है।
+viewer-notebook-not-one = यह सही Jupyter Notebook नहीं है। फ़ाइल टेक्स्ट के रूप में दिखाई जा रही है।
+viewer-notebook-not-one-large = यह सही Jupyter Notebook नहीं है। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
+viewer-notebook-old = यह Jupyter Notebook पुराने फ़ॉर्मैट (nbformat 3 या उससे पहले) में है, इसलिए इसे सेल में बाँटकर नहीं दिखाया जा सकता। फ़ाइल टेक्स्ट के रूप में दिखाई जा रही है।
+viewer-notebook-old-large = यह Jupyter Notebook पुराने फ़ॉर्मैट (nbformat 3 या उससे पहले) में है, इसलिए इसे सेल में बाँटकर नहीं दिखाया जा सकता। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
+viewer-notebook-empty = इस नोटबुक में कोई सेल नहीं है।
+viewer-notebook-more-cells = { $count ->
+    [one] नोटबुक बड़ी है, इसलिए बाकी { $count } सेल नहीं दिखाए जा रहे।
+   *[other] नोटबुक बड़ी है, इसलिए बाकी { $count } सेल नहीं दिखाए जा रहे।
+}
+viewer-notebook-large-cell = यह सेल बहुत बड़ा है, इसलिए नहीं दिखाया जा रहा।
+viewer-notebook-more-results = { $count ->
+    [one] नतीजे बहुत ज़्यादा हैं, इसलिए बाकी { $count } नहीं दिखाए जा रहे।
+   *[other] नतीजे बहुत ज़्यादा हैं, इसलिए बाकी { $count } नहीं दिखाए जा रहे।
+}
+viewer-notebook-more-lines = { $count ->
+    [one] टेक्स्ट बहुत लंबा है, इसलिए बाकी { $count } लाइन नहीं दिखाई जा रही।
+   *[other] टेक्स्ट बहुत लंबा है, इसलिए बाकी { $count } लाइनें नहीं दिखाई जा रहीं।
+}
+viewer-notebook-html-cell = यह सेल HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-cell-pictures = यह सेल HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-html-attachment = यह अटैचमेंट HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-attachment-pictures = यह अटैचमेंट HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-html-result = यह नतीजा HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-result-pictures = यह नतीजा HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-attachment-not-shown = यह अटैचमेंट ({ $type }) यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-result-not-shown = यह नतीजा ({ $type }) यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-picture-too-large = यह इमेज दिखाने के लिए बहुत बड़ी है।
+viewer-notebook-picture-not-read = इमेज नहीं दिखाई जा सकी।
 viewer-frames-play = चलाएँ
 viewer-frames-stop = रोकें
 viewer-frame-previous = पिछला फ़्रेम

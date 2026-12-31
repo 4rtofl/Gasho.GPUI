@@ -350,6 +350,23 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
 }
 
 #[test]
+fn answers_the_cells_of_a_notebook() {
+    let text = r#"{"cells":[{"cell_type":"code","execution_count":3,"source":"1","outputs":[]}]}"#;
+    let read = read(&["notebook", GIB, "0"], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"notebook": {
+            "text": text,
+            "language": "text",
+            "cells": [{"kind": {"code": {"number": 3}}, "source": "1", "outputs": []}],
+            "leftOut": 0,
+        }})
+    );
+}
+
+#[test]
 fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
     for file in [
         &include_bytes!("fixtures/font/sample.ttf")[..],

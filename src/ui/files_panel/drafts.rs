@@ -217,6 +217,8 @@ impl Root {
                 && let Some(file) = &files.file
             {
                 files.drafts.controller.edit(key.clone(), file);
+                // It is no longer seen, and would be copied before what is picked in the editor.
+                files.view.let_go(cx);
                 dock.open_editor(key, cx);
             }
         });
@@ -392,7 +394,7 @@ impl DockView {
                 files.at = Some(now);
             }
         }
-        files.read_view(cx);
+        files.read_view(&self.root, cx);
         if stamp.is_none() {
             return Some(Written::Unread);
         }

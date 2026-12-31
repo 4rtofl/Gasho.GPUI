@@ -103,6 +103,34 @@ viewer-json-broken = Λάθος στη σύνταξη JSON στη γραμμή {
 viewer-json-broken-large = Λάθος στη σύνταξη JSON στη γραμμή { $line }. Ως κείμενο εμφανίζονται μόνο αρχεία έως 1 MB.
 viewer-json-too-many = Το αρχείο έχει πάνω από 600.000 στοιχεία, γι’ αυτό το περιεχόμενό του δεν εμφανίζεται.
 viewer-json-too-large = Το αρχείο είναι πολύ μεγάλο, γι’ αυτό το περιεχόμενό του δεν εμφανίζεται. Ένα JSON μπορεί να είναι έως 10 MB.
+viewer-notebook-not-one = Αυτό δεν είναι έγκυρο Jupyter Notebook. Το αρχείο εμφανίζεται ως κείμενο.
+viewer-notebook-not-one-large = Αυτό δεν είναι έγκυρο Jupyter Notebook. Ως κείμενο εμφανίζονται μόνο αρχεία έως 1 MB.
+viewer-notebook-old = Αυτό το Jupyter Notebook έχει παλιά μορφή (nbformat 3 ή παλαιότερη), οπότε δεν μπορεί να εμφανιστεί σε κελιά. Το αρχείο εμφανίζεται ως κείμενο.
+viewer-notebook-old-large = Αυτό το Jupyter Notebook έχει παλιά μορφή (nbformat 3 ή παλαιότερη), οπότε δεν μπορεί να εμφανιστεί σε κελιά. Ως κείμενο εμφανίζονται μόνο αρχεία έως 1 MB.
+viewer-notebook-empty = Αυτό το σημειωματάριο δεν έχει κελιά.
+viewer-notebook-more-cells = { $count ->
+    [one] Το σημειωματάριο είναι μεγάλο, οπότε δεν εμφανίζεται { $count } ακόμη κελί.
+   *[other] Το σημειωματάριο είναι μεγάλο, οπότε δεν εμφανίζονται { $count } ακόμη κελιά.
+}
+viewer-notebook-large-cell = Αυτό το κελί είναι πολύ μεγάλο, οπότε δεν εμφανίζεται.
+viewer-notebook-more-results = { $count ->
+    [one] Τα αποτελέσματα είναι πάρα πολλά, οπότε δεν εμφανίζεται { $count } ακόμη.
+   *[other] Τα αποτελέσματα είναι πάρα πολλά, οπότε δεν εμφανίζονται { $count } ακόμη.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Το κείμενο είναι πολύ μεγάλο, οπότε δεν εμφανίζεται { $count } ακόμη γραμμή.
+   *[other] Το κείμενο είναι πολύ μεγάλο, οπότε δεν εμφανίζονται { $count } ακόμη γραμμές.
+}
+viewer-notebook-html-cell = Αυτό το κελί είναι HTML, οπότε δεν μπορεί να εμφανιστεί εδώ.
+viewer-notebook-html-cell-pictures = Αυτό το κελί είναι HTML, οπότε εδώ εμφανίζονται μόνο οι εικόνες του.
+viewer-notebook-html-attachment = Αυτό το συνημμένο είναι HTML, οπότε δεν μπορεί να εμφανιστεί εδώ.
+viewer-notebook-html-attachment-pictures = Αυτό το συνημμένο είναι HTML, οπότε εδώ εμφανίζονται μόνο οι εικόνες του.
+viewer-notebook-html-result = Αυτό το αποτέλεσμα είναι HTML, οπότε δεν μπορεί να εμφανιστεί εδώ.
+viewer-notebook-html-result-pictures = Αυτό το αποτέλεσμα είναι HTML, οπότε εδώ εμφανίζονται μόνο οι εικόνες του.
+viewer-notebook-attachment-not-shown = Αυτό το συνημμένο ({ $type }) δεν μπορεί να εμφανιστεί εδώ.
+viewer-notebook-result-not-shown = Αυτό το αποτέλεσμα ({ $type }) δεν μπορεί να εμφανιστεί εδώ.
+viewer-notebook-picture-too-large = Η εικόνα είναι πολύ μεγάλη για να εμφανιστεί.
+viewer-notebook-picture-not-read = Δεν ήταν δυνατή η εμφάνιση της εικόνας.
 viewer-frames-play = Αναπαραγωγή
 viewer-frames-stop = Διακοπή
 viewer-frame-previous = Προηγούμενο καρέ

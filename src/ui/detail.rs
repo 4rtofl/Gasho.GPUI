@@ -3676,7 +3676,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, None, false, cx)
+    markdown_in(key, blocks, detail, scale, picks, (&detail.stops, None), false, cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3689,7 +3689,29 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, Some(within), false, cx)
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        1.,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        false,
+        cx,
+    )
+}
+
+/// As [`markdown_body`], its links and its code among `stops`, which what draws it brings into view.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_among(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, (stops, None), false, cx)
 }
 
 /// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
@@ -3703,7 +3725,16 @@ pub(super) fn book_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, Some(within), true, cx)
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        scale,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        true,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3713,7 +3744,7 @@ fn markdown_in(
     detail: &Detail,
     scale: f32,
     picks: &TextPicks,
-    on_viewer: Option<&ScrollHandle>,
+    (stops, within): (&Stops, Option<&ScrollHandle>),
     of_book: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -3724,7 +3755,7 @@ fn markdown_in(
         &Md {
             scale,
             look: Look::Text,
-            stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
+            stops,
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
@@ -3734,7 +3765,7 @@ fn markdown_in(
             pictures: None,
             layer: None,
             picks,
-            on_viewer,
+            on_viewer: within,
             of_book,
             plugin: None,
             cx,
