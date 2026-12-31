@@ -6683,12 +6683,12 @@ pub(in crate::ui) mod window {
 
     // The conditions of 4rtofl/Gasho.GPUI#748. What is read of a database is tried in `sqlite/tests.rs`.
 
-    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$PART` is the part asked for, 1
+    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$0` is the part asked for, 1
     /// the first rows of the first table and 2 those of the second. A cell starts with DEL, with U+0080 when it has a
     /// number, and with U+0081 when it says what is there in place of a value.
     fn two_tables() -> Command {
         sh(r#"cat > /dev/null
-            case "$PART" in
+            case "$0" in
             0)
                 printf '{"tables":{"tables":['
                 printf '{"name":"fruit","rows":4,"columns":[{"name":"id","kind":"INTEGER"},{"name":"name","kind":"TEXT"}]},'
@@ -6850,7 +6850,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = opened_database(&mut app, &hub, || {
             sh(r#"cat > /dev/null
-                if [ "$PART" = 0 ]; then
+                if [ "$0" = 0 ]; then
                     awk 'BEGIN {
                         printf "{\"tables\":{\"tables\":["
                         for (i = 1; i <= 100; i++)
@@ -6954,11 +6954,11 @@ pub(in crate::ui) mod window {
     /// `sqlite.rs` takes its number (`Ask`).
     fn orders() -> Command {
         sh(r#"cat > /dev/null
-            if [ "$PART" = 0 ]; then
+            if [ "$0" = 0 ]; then
                 printf '{"tables":{"tables":[{"name":"t","rows":1,'
                 printf '"columns":[{"name":"a","kind":""},{"name":"b","kind":""}]}],"wal":false}}'
             else
-                order=$(((PART - 1) / 65536 % 65536))
+                order=$((($0 - 1) / 65536 % 65536))
                 printf '{"rows":{"rows":["\177order %d\177b"],"widths":[400,60],"merged":[],"cut":false}}' "$order"
             fi"#)
     }
@@ -6989,12 +6989,12 @@ pub(in crate::ui) mod window {
     /// takes its number (`Ask`).
     fn million() -> Command {
         sh(r#"cat > /dev/null
-            if [ "$PART" = 0 ]; then
+            if [ "$0" = 0 ]; then
                 printf '{"tables":{"tables":[{"name":"log","rows":1000000,'
                 printf '"columns":[{"name":"n","kind":"INTEGER"}]}],"wal":false}}'
                 exit
             fi
-            awk -v asked="$PART" 'BEGIN {
+            awk -v asked="$0" 'BEGIN {
                 part = int((asked - 1) / 4294967296)
                 sort = int((asked - 1) / 65536) % 65536
                 printf "{\"rows\":{\"rows\":["
@@ -7119,7 +7119,7 @@ pub(in crate::ui) mod window {
             sh(r#"cat > /dev/null
                 table() { printf '{"name":"%s","rows":2,"broken":%s,"columns":[{"name":"v","kind":""}]}' "$1" "$2"; }
                 rows() { printf '{"rows":{"rows":[%s],"widths":[65],"merged":[],"cut":%s}}' "$1" "$2"; }
-                case "$PART" in
+                case "$0" in
                 0) printf '{"tables":{"tables":[%s,%s,%s,%s],"wal":false}}' \
                     "$(table all false)" "$(table large false)" "$(table fewer false)" "$(table broken true)" ;;
                 1 | 4) rows '"a","b"' false ;;
@@ -7150,7 +7150,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = opened_database(&mut app, &hub, || {
             sh(r#"cat > /dev/null
-                if [ "$PART" = 0 ]; then
+                if [ "$0" = 0 ]; then
                     printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
                     printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]},'
                     printf '{"name":"nameless","rows":3,"columns":[{"name":"","kind":"INTEGER"}]}],"wal":false}}'
