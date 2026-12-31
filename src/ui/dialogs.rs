@@ -5125,6 +5125,45 @@ mod root_tests {
         ));
     }
 
+    // 4rtofl/Gasho.Epic#1907.
+    #[gpui::test]
+    fn the_thumb_of_the_sessions_in_a_worktree_to_remove_stays_inside_their_box(app: &mut gpui::TestAppContext) {
+        use super::super::scrollbar::out_at_ends;
+        use super::super::theme::RADIUS_LG;
+
+        let (root, cx) = confirming_window(app);
+        cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let sessions: Vec<_> = (0..12)
+                .map(|i| {
+                    json!({"sessionId": format!("o{i}"), "cwd": "/repo-wt", "managed": false, "status": "idle", "pid": 100,
+                        "worktree": {"path": "/repo-wt", "repo": "/repo", "branch": "feat"}})
+                })
+                .collect();
+            live.machines.list = vec![machine(json!({
+                "id": "m1", "name": "box", "connected": true, "canRemoveWorktree": true, "canEnd": true,
+                "repos": [{"path": "/repo", "worktrees": [{"path": "/repo-wt", "branch": "feat"}]}],
+                "sessions": sessions
+            }))]
+            .into();
+            root.open_worktree_remove(&gasho_gpui::worktree::key("m1", "/repo-wt"), cx);
+            cx.notify();
+        });
+        for _ in 0..3 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(500));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let list = cx
+            .debug_bounds("worktree-remove-sessions")
+            .expect("the sessions are listed");
+        let out = out_at_ends(cx, "worktree-remove-sessions", list, RADIUS_LG);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {list:?}");
+    }
+
     // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.
     #[gpui::test]
     fn the_whole_name_of_a_session_to_end_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
