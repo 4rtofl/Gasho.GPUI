@@ -2281,7 +2281,8 @@ pub struct SessionInfo {
     #[serde(default, deserialize_with = "null_as_default")]
     pub pinned: bool,
     /// The automation (a Reaction) that started this session when it ran (4rtofl/Gasho.Epic#955), not the one whose
-    /// conversation it is ([`Self::automation_id`]): its tab's menu does not pin it.
+    /// conversation it is ([`Self::automation_id`]): it is in the one Reaction tab of its worktree
+    /// (4rtofl/Gasho.Epic#2135), not pinned.
     #[serde(default, deserialize_with = "empty_as_none")]
     pub reaction_id: Option<String>,
     /// The models a worker's work went on from as their usage limits were near or reached, the earliest first (the
