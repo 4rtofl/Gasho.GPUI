@@ -145,7 +145,41 @@ fn rest(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(SETTLES * 2);
     redraw(root, cx);
     redraw(root, cx);
-    assert!(in_part(root, cx), "it has come to rest");
+    if !in_part(root, cx) {
+        let told = read(root, cx, |detail| {
+            let mut state = detail.row_heights.0.borrow_mut();
+            let told = format!(
+                "DIAG since {:?} whole {} measures {} measured {} children {}",
+                state.since,
+                state.whole,
+                state.measures,
+                state.measured.is_some(),
+                detail.scroll.children_count()
+            );
+            (told, state.by.take())
+        });
+        redraw(root, cx);
+        let differs = read(root, cx, |detail| {
+            let state = detail.row_heights.0.borrow();
+            let (a, b) = (told.1.as_ref().expect("a key"), state.by.as_ref().expect("a key"));
+            [
+                a.version == b.version,
+                a.layout == b.layout,
+                a.toggled == b.toggled,
+                a.media == b.media,
+                a.reply_cards == b.reply_cards,
+                a.copied == b.copied,
+                a.files == b.files,
+                a.reading == b.reading,
+                a.github_refs == b.github_refs,
+                a.ref_avatars == b.ref_avatars,
+                a.cards == b.cards,
+                a.room == b.room,
+            ]
+        });
+        let now = cx.executor().now();
+        panic!("it has not come to rest: {} now {now:?} {differs:?}", told.0);
+    }
 }
 
 /// How many rows a turn of the wheel made.
@@ -427,15 +461,17 @@ fn a_table_and_code_scrolled_sideways_are_as_they_were_once_they_are_in_view_aga
         .expect("a turn's code and table in view");
     let before = at(cx, n).map(|place| place.expect("in view"));
     let rows = places(&root, cx);
-    for place in before {
+    for i in 0..before.len() {
+        // Turned sideways over a box in it, the wheel takes the conversation down too.
+        scroll_to(&root, cx, max * 0.5);
         cx.simulate_event(ScrollEvent {
-            position: place + point(px(20.), px(0.)),
+            position: before[i] + point(px(20.), px(0.)),
             delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
             ..Default::default()
         });
         cx.run_until_parked();
     }
-    redraw(&root, cx);
+    scroll_to(&root, cx, max * 0.5);
     let across = before.map(|place| Some(place - point(px(120.), px(0.))));
     assert_eq!(at(cx, n), across, "scrolled sideways");
     scroll_to(&root, cx, px(0.));
