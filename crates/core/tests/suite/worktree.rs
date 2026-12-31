@@ -10,9 +10,9 @@ use gasho_gpui_core::state::{
 };
 use gasho_gpui_core::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui_core::worktree::{
-    self, Kept, MAX_REMEMBERED, Remembered, Row, WorktreeStatus, arrange, arrange_tabs, basename, key, narrow,
-    narrowed, parents, remember_order, reorder_shown, repo_choices, rows, to_restore, unregister_plan,
-    unregister_problem, worktrees, worktrees_with,
+    self, Kept, Remembered, Row, WorktreeStatus, arrange, arrange_tabs, basename, key, narrow, narrowed, parents,
+    remember_order, reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees,
+    worktrees_with,
 };
 use serde_json::{Value, json};
 
@@ -1631,7 +1631,7 @@ impl Window {
         }
         list.keep(self.kept.clone());
         let mut asked = Vec::new();
-        for (machine, paths) in checks.to_ask(list, list.kept()) {
+        for (machine, paths) in checks.questions(list, list.kept()) {
             self.questions += 1;
             let request_id = format!("r{}", self.questions);
             checks.asked(&machine, request_id.clone(), paths.clone());
@@ -1860,9 +1860,7 @@ fn a_working_server_that_does_not_say_it_answers_is_never_asked() {
 #[test]
 fn the_sessions_and_the_word_of_a_removal_lead_to_the_same_whichever_comes_first() {
     let ended = json!({"type": "machine.sessions", "machine": "m1", "seq": 2, "ids": [], "sessions": []});
-    let messages = [ended, removed("m1")];
-    let [sessions_first, removal_first] = [messages.clone(), [messages[1].clone(), messages[0].clone()]];
-    for order in [sessions_first, removal_first] {
+    for order in [[ended.clone(), removed("m1")], [removed("m1"), ended]] {
         for together in [true, false] {
             let mut window = Window::keeping(&[("m1", "/there")]);
             let opened = window.takes(&[snapshot(&[server("m1", &["/removed"])])]);
@@ -1917,15 +1915,25 @@ fn a_worktree_of_a_registered_repository_is_left_to_git_s_list() {
     assert_eq!(window.rows(), ["m1 /a", "m1 /b"]);
 }
 
-// gasho-hub refuses the whole question when one of its paths is not absolute, or when they are more than 100.
+// gasho-hub refuses the whole question for one path that is not absolute or is over 1024 UTF-16 units, and for more than
+// 100 paths (`validateCommand`).
 #[test]
-fn only_what_gasho_hub_takes_is_asked() {
-    let mut window = Window::keeping(&[("m1", ""), ("m1", "loose"), ("m1", "/a")]);
+fn a_path_gasho_hub_does_not_take_is_left_out_of_the_question_and_stays_while_the_others_are_checked() {
+    let longest = format!("/{}", "あ".repeat(1023));
+    let too_long = format!("/{}😀", "a".repeat(1022));
+    let refused = ["", "loose", "~/w", too_long.as_str()];
+    let mut rows: Vec<(&str, &str)> = refused.iter().map(|&path| ("m1", path)).collect();
+    rows.extend([("m1", "/a"), ("m1", longest.as_str())]);
+    let mut window = Window::keeping(&rows);
     let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
-    assert_eq!(asked, [question("r1", "m1", &["/a"])]);
+    assert_eq!(asked, [question("r1", "m1", &["/a", &longest])]);
+    assert_eq!(window.takes(&[gone(&asked[0], &["/a", &longest])]), []);
+    assert_eq!(window.rows(), refused.map(|path| format!("m1 {path}")));
+    // None is left to ask about.
+    assert_eq!(window.takes(&[removed("m1")]), []);
 
-    let folders: Vec<String> = (0..=MAX_REMEMBERED).map(|i| format!("/{i}")).collect();
+    let folders: Vec<String> = (0..=100).map(|i| format!("/{i}")).collect();
     let rows: Vec<(&str, &str)> = folders.iter().map(|folder| ("m1", folder.as_str())).collect();
     let asked = Window::keeping(&rows).takes(&[snapshot(&[server("m1", &[])])]);
-    assert_eq!(asked[0].paths, folders[..MAX_REMEMBERED]);
+    assert_eq!(asked[0].paths, folders[..100]);
 }

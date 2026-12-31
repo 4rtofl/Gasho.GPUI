@@ -238,6 +238,8 @@ pub struct Machines {
     stale: Vec<String>,
     /// The working servers asked for again, until `machine` or a snapshot brings them: asked once.
     asked_again: HashSet<String>,
+    /// What the working servers are asked of the worktrees kept, by what [`Self::apply`] takes in.
+    pub checks: worktree::Checks,
     /// The tokens per day by machine id, once `token.days` has come.
     pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
     /// Whether a working server has told its days.
@@ -450,9 +452,25 @@ impl Machines {
             })
     }
 
+    /// The connection to gasho-hub is lost, or begins anew: the list stays until the next snapshot, and what was asked
+    /// has no answer to use.
+    pub fn connection_lost(&mut self) {
+        self.checks = worktree::Checks::default();
+    }
+
     /// Takes `message` in, when it tells of the machines or what gasho-hub tells besides them: the others are given
     /// back, to be read by what they are for.
     pub fn apply(&mut self, message: HubToClient) -> Option<HubToClient> {
+        if let HubToClient::CommandResult {
+            machine,
+            request_id,
+            result,
+        } = &message
+            && self.checks.answered(machine, request_id, result)
+        {
+            return None;
+        }
+        let version = self.list.version();
         match message {
             HubToClient::Snapshot {
                 machines,
@@ -497,6 +515,7 @@ impl Machines {
                 self.sent = sent_at;
                 self.trim_sent();
                 self.asked_again.clear();
+                self.checks = worktree::Checks::begin();
             }
             HubToClient::Senju { devices } => self.senju = Some(devices),
             HubToClient::Machine { machine } => {
@@ -520,6 +539,7 @@ impl Machines {
                     days.remove(&id);
                 }
             }
+            HubToClient::WorktreeRemoved { machine } => self.checks.removed(&machine),
             HubToClient::MachineMemory { machine, memory } => match memory {
                 Some(memory) => _ = self.memory.insert(machine, memory),
                 None => _ = self.memory.remove(&machine),
@@ -624,6 +644,9 @@ impl Machines {
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
+        }
+        if self.list.version() != version {
+            self.checks.follow(&self.list, self.list.kept());
         }
         None
     }

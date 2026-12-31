@@ -1741,6 +1741,7 @@ impl Live {
     }
 
     fn connection_lost(&mut self, cx: &mut App) {
+        self.machines.connection_lost();
         // The dialog open tells how it went.
         self.removing.clear();
         self.worktree_history.connection_lost();
@@ -2951,6 +2952,8 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
+        // Once those kept in the settings are in the list ([`Self::remember_worktrees`]).
+        self.check_worktrees(cx);
         self.chat_sync(cx);
         // Before the open session's, which may be such a subtask: each is sent once.
         if after.sync_notification_reads {
@@ -6122,9 +6125,41 @@ impl Root {
         self.write_sidebar(cx).ok();
     }
 
+    /// Forgets the worktrees kept whose working server says they are gone, and asks it about the others when something
+    /// came that may have removed one ([`worktree::Checks`]).
+    fn check_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        let gone = checks.take_gone(list, list.kept());
+        self.forget_worktrees(&gone, cx);
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        for (machine, paths) in checks.questions(list, list.kept()) {
+            let sent = self.send_command(|request_id| ClientToHub::WorktreeCheck {
+                request_id,
+                machine: machine.clone(),
+                paths: paths.clone(),
+            });
+            if let (Ok(request_id), Some(live)) = (sent, self.live_mut()) {
+                live.machines.checks.asked(&machine, request_id, paths);
+            }
+        }
+    }
+
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
     pub(super) fn forget_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.sidebar_view.read(cx).kept.without(key) else {
+        self.forget_worktrees(&[key.to_owned()], cx);
+    }
+
+    /// [`Self::forget_worktree`] of each of `keys`, the settings written once.
+    fn forget_worktrees(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let known = &self.sidebar_view.read(cx).kept;
+        let forgotten = keys.iter().fold(None, |kept: Option<worktree::Kept>, key| {
+            kept.as_ref().unwrap_or(known).without(key).or(kept)
+        });
+        let Some(kept) = forgotten else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {

@@ -4173,6 +4173,12 @@ pub(super) mod tests {
                 let hears = |root: &mut Root, message: serde_json::Value, cx: &mut Context<Root>| {
                     root.ws_event(ws::Event::Message(serde_json::from_value(message).unwrap()), cx);
                 };
+                let gone = |asked: &serde_json::Value, path: &str| {
+                    serde_json::json!({
+                        "type": "command.result", "requestId": asked["requestId"], "machine": asked["machine"],
+                        "result": {"ok": true, "gone": [path]}
+                    })
+                };
                 let rows = |root: &Root| -> Vec<String> {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
@@ -4185,15 +4191,11 @@ pub(super) mod tests {
                     {"id": "m1", "name": "box", "connected": true, "canCheckWorktrees": true, "sessions": []}
                 ]});
                 hears(root, snapshot, cx);
-                for (gone, left) in [("/closed", vec!["/there", "/open"]), ("/open", vec!["/there"])] {
+                for (removed, left) in [("/closed", vec!["/there", "/open"]), ("/open", vec!["/there"])] {
                     let asked = next();
                     assert_eq!(asked["machine"], "m1");
                     assert_eq!(asked["paths"].as_array().unwrap().len(), left.len() + 1);
-                    let answer = serde_json::json!({
-                        "type": "command.result", "requestId": asked["requestId"], "machine": "m1",
-                        "result": {"ok": true, "gone": [gone]}
-                    });
-                    hears(root, answer, cx);
+                    hears(root, gone(&asked, removed), cx);
                     assert_eq!(rows(root), left);
                     let kept = saved(&path).kept.worktrees;
                     assert_eq!(kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), left);
@@ -4204,7 +4206,12 @@ pub(super) mod tests {
                         cx,
                     );
                 }
-                assert_eq!(next()["paths"], serde_json::json!(["/there"]));
+                let asked = next();
+                assert_eq!(asked["paths"], serde_json::json!(["/there"]));
+                // The connection was lost before the answer came.
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                hears(root, gone(&asked, "/there"), cx);
+                assert_eq!(rows(root), ["/there"]);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
