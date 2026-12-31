@@ -47,18 +47,35 @@ pub fn left_to_right(child: impl IntoElement) -> AnyElement {
 /// `child`, which draws `text`, from the side `text` is read from, as a browser's `dir="auto"`: an English reply starts
 /// at the left on Arabic screens too. On screens read from left to right, every text does.
 pub fn as_it_reads(text: &str, child: impl IntoElement) -> AnyElement {
+    if !from_right() {
+        return child.into_any_element();
+    }
     match LayoutDirection::of_text(text) {
         Some(LayoutDirection::LeftToRight) => left_to_right(child),
         _ => child.into_any_element(),
     }
 }
 
+/// Fast superset check for Unicode code points that can have strong RTL bidi class (`R` or `AL`).
+/// Avoids UTF-8 re-encoding and bidi table lookup for ASCII, Latin, CJK, and emoji characters.
+#[inline]
+fn may_be_rtl(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0590}'..='\u{08FF}'
+            | '\u{200F}'
+            | '\u{FB1D}'..='\u{FEFF}'
+            | '\u{10800}'..='\u{10FFF}'
+            | '\u{1E800}'..='\u{1EFFF}'
+    )
+}
+
 /// Whether `text` has a letter that is read from right to left.
 pub fn has_right_to_left(text: &str) -> bool {
     !text.is_ascii()
-        && text
-            .chars()
-            .any(|c| LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) == Some(LayoutDirection::RightToLeft))
+        && text.chars().any(|c| {
+            may_be_rtl(c) && LayoutDirection::of_text(c.encode_utf8(&mut [0; 4])) == Some(LayoutDirection::RightToLeft)
+        })
 }
 
 /// The key that does on screens read from left to right what `key` does on these: → for ←, and ← for →, where they are
@@ -109,4 +126,40 @@ pub fn keys_along(child: impl IntoElement) -> AnyElement {
 /// Where `key`, ← or →, goes among what is side by side: -1 to the one before, 1 to the next.
 pub fn step(key: &str) -> isize {
     if along(key) == "left" { -1 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_right_to_left_matches_layout_direction_for_every_unicode_scalar() {
+        let mut buf = [0u8; 4];
+        for cp in 0..=0x10_FFFFu32 {
+            let Some(c) = char::from_u32(cp) else {
+                continue;
+            };
+            let s = c.encode_utf8(&mut buf);
+            let expected = LayoutDirection::of_text(s) == Some(LayoutDirection::RightToLeft);
+            assert_eq!(
+                has_right_to_left(s),
+                expected,
+                "mismatch at U+{cp:04X} ({c:?}): may_be_rtl={}",
+                may_be_rtl(c)
+            );
+        }
+    }
+
+    #[test]
+    fn has_right_to_left_handles_mixed_scripts_and_isolation_controls() {
+        assert!(!has_right_to_left(""));
+        assert!(!has_right_to_left("Hello, world! 123"));
+        assert!(!has_right_to_left("日本語のテキストと🚀絵文字"));
+        assert!(has_right_to_left("Hello مرحبا world"));
+        assert!(has_right_to_left("日本語 שלום"));
+        assert!(has_right_to_left("\u{200F}1. "));
+        // FSI/PDI isolate marks themselves are not strong RTL letters.
+        assert!(!has_right_to_left("\u{2068}abc\u{2069}"));
+        assert!(has_right_to_left("\u{2068}مرحبا\u{2069}"));
+    }
 }
