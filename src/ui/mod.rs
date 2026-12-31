@@ -3624,7 +3624,10 @@ impl Root {
         };
         live.tab_launch_error = None;
         live.drop_hidden_launch(&route);
-        live.leave_launcher(cx);
+        // The screen that comes has the focus, and not what opened the form.
+        if live.leave_launcher(cx) {
+            self.dialog_opener = None;
+        }
         if same {
             live.route = route;
             self.reload(cx);
@@ -6056,7 +6059,9 @@ impl Root {
         };
         // The home's own form goes with the home, as gasho-web's goes once another page shows in its place.
         if route != Route::Home || live.route != Route::Home {
-            live.leave_launcher(cx);
+            if live.leave_launcher(cx) {
+                self.dialog_opener = None;
+            }
         } else {
             live.close_launcher(cx);
         }
@@ -7002,7 +7007,6 @@ impl Root {
             detail.stop_viewing();
         }
         self.menu = None;
-        self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
         cx.notify();
     }
 
