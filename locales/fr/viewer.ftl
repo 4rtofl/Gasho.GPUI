@@ -28,6 +28,23 @@ viewer-reader-stopped = Impossible d’ouvrir le fichier. Le processus qui lit l
 viewer-timed-out = Impossible d’ouvrir le fichier. Le contenu n’était toujours pas lu au bout de 30 secondes : la lecture a été arrêtée.
 viewer-given-up = La lecture du fichier a été arrêtée.
 
+viewer-book-broken = Impossible d’ouvrir le fichier. Il est endommagé ou n’est pas un fichier EPUB.
+viewer-book-drm = Impossible d’ouvrir ce livre numérique, car il est protégé par des DRM, qui empêchent la copie.
+viewer-book-no-chapter = Impossible d’afficher le texte, car le fichier de ce chapitre est illisible.
+viewer-book-empty-chapter = Ce chapitre n’a aucun texte à afficher.
+viewer-book-broken-chapter = Le fichier de ce chapitre est endommagé : seule la partie lisible est affichée.
+viewer-book-long-chapter = Ce chapitre est long : seule la première partie est affichée.
+viewer-book-many-pictures = Certaines images ne sont pas affichées, car ce chapitre en contient beaucoup ou elles sont trop longues à dessiner.
+viewer-book-no-picture = Image impossible à afficher
+viewer-book-no-picture-named = Image impossible à afficher : { $name }
+viewer-book-chapter = Chapitre { $number }
+viewer-book-contents = Sommaire
+viewer-book-text = Texte
+viewer-book-previous = Chapitre précédent
+viewer-book-next = Chapitre suivant
+viewer-book-smaller = Réduire le texte
+viewer-book-larger = Agrandir le texte
+
 viewer-json-search = Rechercher dans les noms et les valeurs
 viewer-json-not-found = Introuvable
 viewer-json-previous = Précédent

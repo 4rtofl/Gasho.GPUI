@@ -28,6 +28,23 @@ viewer-reader-stopped = Не удалось открыть файл. Проце�
 viewer-timed-out = Не удалось открыть файл. За 30 секунд содержимое не прочиталось, поэтому чтение остановлено.
 viewer-given-up = Чтение файла остановлено.
 
+viewer-book-broken = Не удалось открыть файл. Он повреждён, или это не файл EPUB.
+viewer-book-drm = Эта электронная книга не открывается: она защищена DRM — технологией, которая не даёт копировать.
+viewer-book-no-chapter = Не удаётся показать текст: файл этой главы не читается.
+viewer-book-empty-chapter = В этой главе нет текста для показа.
+viewer-book-broken-chapter = Файл этой главы повреждён, поэтому показана только та часть, которую удалось прочитать.
+viewer-book-long-chapter = Эта глава длинная, поэтому показана только первая часть.
+viewer-book-many-pictures = Некоторые изображения не показаны: в этой главе их много или они слишком долго рисуются.
+viewer-book-no-picture = Изображение нельзя показать
+viewer-book-no-picture-named = Изображение нельзя показать: { $name }
+viewer-book-chapter = Глава { $number }
+viewer-book-contents = Содержание
+viewer-book-text = Текст
+viewer-book-previous = Предыдущая глава
+viewer-book-next = Следующая глава
+viewer-book-smaller = Уменьшить текст
+viewer-book-larger = Увеличить текст
+
 viewer-json-search = Поиск по именам и значениям
 viewer-json-not-found = Не найдено
 viewer-json-previous = Назад

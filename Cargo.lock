@@ -2569,6 +2569,7 @@ dependencies = [
  "oxml-layout",
  "oxml-media",
  "oxml-pdf",
+ "quick-xml 0.42.0",
  "raw-window-handle",
  "roxmltree",
  "rpptx",
