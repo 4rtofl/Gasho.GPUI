@@ -666,6 +666,11 @@ impl TextPicks {
         Some(*view)
     }
 
+    /// How many pieces were drawn since they were last forgotten.
+    pub fn count(&self) -> usize {
+        self.state.borrow().drawn.len()
+    }
+
     /// Whether something is picked, and not only pressed.
     pub fn picked(&self) -> bool {
         self.state.borrow().range().is_some()

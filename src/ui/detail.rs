@@ -1473,6 +1473,7 @@ fn render_transcript(
     let makes = Rc::new(rows_in_view::Makes {
         root: cx.weak_entity(),
         look,
+        text_after: Cell::new(false),
     });
     let prefetches = detail.can_load_older() && detail.not_read(Page::Older).is_none();
     let rows = div()

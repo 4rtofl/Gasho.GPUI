@@ -303,6 +303,8 @@ fn still_spans(spans: &[markdown::Inline]) -> bool {
 pub(super) struct Makes {
     pub(super) root: WeakEntity<Root>,
     pub(super) look: RowLook,
+    /// The text that comes after what is in view is drawn: a paragraph picked by a triple click goes on to its start.
+    pub(super) text_after: Cell<bool>,
 }
 
 /// A row left out in its place, `height` high: it is made where it is in view.
@@ -313,13 +315,17 @@ pub(super) struct LeftOut {
 }
 
 impl LeftOut {
-    /// The row, and what is known of the heights of the conversation's.
-    fn make(&self, cx: &mut App) -> Option<(AnyElement, RowHeights)> {
+    /// The row, with what is known of the heights of the conversation's, and where its text is drawn.
+    fn make(&self, cx: &mut App) -> Option<(AnyElement, RowHeights, TextPicks)> {
         let Makes { root, look } = &*self.makes;
         root.update(cx, |root, cx| {
             let detail = root.detail_ref()?;
             let row = make_row(detail, look, None, &look.clock, self.row, cx);
-            Some((row.into_any_element(), detail.row_heights.clone()))
+            Some((
+                row.into_any_element(),
+                detail.row_heights.clone(),
+                detail.text_picks.clone(),
+            ))
         })
         .ok()
         .flatten()
@@ -364,14 +370,19 @@ impl Element for LeftOut {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let view = window.content_mask().bounds;
-        if bounds.bottom() + AROUND <= view.top() || bounds.top() - AROUND >= view.bottom() {
+        let after = bounds.top() - AROUND >= view.bottom();
+        if bounds.bottom() + AROUND <= view.top() || (after && self.makes.text_after.get()) {
             return None;
         }
         // Laid out once the conversation's state is no longer being updated, as what is in a row may update it.
-        let (mut row, heights) = self.make(cx)?;
+        let (mut row, heights, picks) = self.make(cx)?;
+        let drawn = picks.count();
         let space = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent);
         let height = row.layout_as_root(space, window, cx).height;
         row.prepaint_at(bounds.origin, window, cx);
+        if after && picks.count() > drawn {
+            self.makes.text_after.set(true);
+        }
         // Both are rounded to the pixels of the screen, on their own.
         if (height - self.height).abs() >= px(1.6 / window.scale_factor()) {
             heights.turned_out(self.row);

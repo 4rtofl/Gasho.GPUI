@@ -2,12 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gpui::{ClipboardItem, Entity, Modifiers, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext};
+use gpui::{
+    ClipboardItem, Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+};
 use serde_json::{Value, json};
 
 use super::super::super::parts::window_for_test;
-use super::super::super::tab_stops::session_tests::{at, tab};
-use super::super::super::tests::root_for_test;
+use super::super::super::scrollbar::thumbs_on;
+use super::super::super::tab_stops::session_tests::{at, settle, tab};
+use super::super::super::tests::{hub_event, root_for_test};
 use super::super::super::{INPUT, Root, Screen};
 use super::*;
 
@@ -19,11 +22,11 @@ fn said(uuid: String, role: &str, text: String) -> Value {
     json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
 }
 
-/// `turns` messages, each with a reply of a paragraph, a list, a code block and a table too wide for the column.
-fn turns(turns: usize) -> Vec<Value> {
-    (0..turns)
+/// The messages `turns`, each with a reply of a paragraph, a list, a code block and a table too wide for the column.
+fn turns(turns: Range<usize>) -> Vec<Value> {
+    turns
         .flat_map(|n| {
-            let wide = "とても長い見出しの列".repeat(12);
+            let wide = "abcdefghij".repeat(30);
             let reply = format!(
                 "返答 {n}。\n\n- 一つめ\n- 二つめ\n\n```rust\nlet code_{n} = \"{}\";\n```\n\n| 名前 | {wide} |\n| --- | --- |\n| 値 {n} | b |\n\n終わり {n}。",
                 "x".repeat(200)
@@ -107,6 +110,43 @@ fn places(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<Bounds<Pixels
     })
 }
 
+/// That the text is drawn of each row in view and of the one after them, where a paragraph picked by a triple click ends.
+/// The conversation is `first` and the messages after it.
+#[track_caller]
+fn has_its_text(root: &Entity<Root>, cx: &mut VisualTestContext, first: usize, when: &str) {
+    let (bounds, _) = places(root, cx);
+    let (view, offset) = read(root, cx, |detail| (detail.scroll.bounds(), detail.scroll.offset().y));
+    let drawn = pieces(root, cx);
+    // The first is the one above them all, and a turn has two; the last are the ones after them.
+    let rows = &bounds[1..bounds.len() - 1];
+    let shown =
+        |bounds: &Bounds<Pixels>| bounds.top() + offset < view.bottom() && bounds.bottom() + offset > view.top();
+    let from = rows
+        .iter()
+        .position(shown)
+        .unwrap_or_else(|| panic!("no row is in view: {when}"));
+    let to = rows.iter().rposition(shown).expect("a row") + 1;
+    for row in from..=to.min(rows.len() - 1) {
+        let n = first + row / 2;
+        let text = if row % 2 == 0 {
+            format!("お願い {n}")
+        } else {
+            format!("終わり {n}。")
+        };
+        assert!(drawn.contains(&text), "{text} is not drawn: {when}");
+    }
+}
+
+/// Left alone until the conversation is drawn in part.
+#[track_caller]
+fn rest(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    redraw(root, cx);
+    cx.executor().advance_clock(SETTLES * 2);
+    redraw(root, cx);
+    redraw(root, cx);
+    assert!(in_part(root, cx), "it has come to rest");
+}
+
 /// How many rows a turn of the wheel made.
 fn made(cx: &mut VisualTestContext) -> usize {
     MADE.set(0);
@@ -118,7 +158,7 @@ fn made(cx: &mut VisualTestContext) -> usize {
 fn a_turn_of_the_wheel_makes_as_many_rows_of_a_long_conversation_as_of_a_short_one() {
     let made = [40, 200].map(|count| {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, turns(count));
+        let (root, cx) = window(&mut app, turns(0..count));
         wheel(cx, 200.);
         assert!(in_part(&root, cx), "{count} turns");
         let made = made(cx);
@@ -130,8 +170,18 @@ fn a_turn_of_the_wheel_makes_as_many_rows_of_a_long_conversation_as_of_a_short_o
 
 #[test]
 fn the_rows_lie_where_they_do_with_all_of_them_made_wherever_it_is_scrolled() {
+    the_rows_lie_as_they_do_with_all_of_them_made();
+}
+
+#[test]
+fn so_they_do_on_screens_read_from_right_to_left() {
+    i18n::use_language_on_this_thread(&ARABIC);
+    the_rows_lie_as_they_do_with_all_of_them_made();
+}
+
+fn the_rows_lie_as_they_do_with_all_of_them_made() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(60));
+    let (root, cx) = window(&mut app, turns(0..60));
     assert!(!in_part(&root, cx), "measured");
     let whole = places(&root, cx);
     for part in [1., 0.73, 0.5, 0.21, 0., 0.9] {
@@ -153,30 +203,126 @@ fn the_rows_lie_where_they_do_with_all_of_them_made_wherever_it_is_scrolled() {
 #[test]
 fn a_far_jump_shows_the_rows_it_comes_to_in_its_first_frame() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(60));
+    let (root, cx) = window(&mut app, turns(0..60));
     let max = places(&root, cx).1;
     wheel(cx, 200.);
     for part in [0.5, 0.1, 0.8] {
         scroll_to(&root, cx, max * part);
-        let (bounds, _) = places(&root, cx);
-        let view = read(&root, cx, |detail| detail.scroll.bounds());
-        let drawn = pieces(&root, cx);
-        for n in 0..60 {
-            // The first row is the one above them all, and a turn has two.
-            let message = bounds[1 + 2 * n];
-            let top = message.top() - max * part;
-            if top >= view.top() && top < view.bottom() {
-                let text = format!("お願い {n}");
-                assert!(drawn.contains(&text), "{text} at {part} is not drawn");
-            }
-        }
+        has_its_text(&root, cx, 0, &format!("at {part}"));
     }
+}
+
+#[test]
+fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(10..50));
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript_mut().start = 20;
+        detail.transcript_mut().total = 100;
+        detail.set_awaited(super::super::super::Page::Older);
+        detail.scroll.set_offset(point(px(0.), px(-3000.)));
+    });
+    rest(&root, cx);
+    has_its_text(&root, cx, 10, "before the older come");
+    let max = places(&root, cx).1;
+    let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": turns(0..10),
+        "start": 0, "total": 100, "before": 20});
+    root.update_in(cx, |root, _, cx| root.ws_event(hub_event(event), cx));
+    cx.run_until_parked();
+    rest(&root, cx);
+    has_its_text(&root, cx, 0, "after the older came");
+    let offset = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.scroll.offset().y);
+    let longer = places(&root, cx).1;
+    let moved = (px(-3000.) - offset(cx)) - (longer - max);
+    assert!(longer > max && moved.abs() < px(1.), "it moved by {moved:?}");
+
+    scroll_to(&root, cx, longer);
+    assert!(in_part(&root, cx));
+    let event = json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": turns(50..51)});
+    root.update_in(cx, |root, _, cx| root.ws_event(hub_event(event), cx));
+    cx.run_until_parked();
+    rest(&root, cx);
+    let longest = places(&root, cx).1;
+    assert!(longest > longer);
+    assert_eq!(offset(cx), -longest, "it follows its end");
+    has_its_text(&root, cx, 0, "at the new end");
+}
+
+#[test]
+fn each_frame_on_the_way_to_a_message_sent_has_the_rows_it_goes_by() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| super::super::super::anim::set_motion_reduced(cx, false));
+    let (root, cx) = window(&mut app, turns(0..40));
+    let max = places(&root, cx).1;
+    scroll_to(&root, cx, max);
+    // The third message: the first child is the row above them all.
+    root.update(cx, |root, cx| root.pick_sent_prompt(5, cx));
+    let mut on_the_way = 0;
+    for step in 0..40 {
+        cx.executor().advance_clock(Duration::from_millis(25));
+        redraw(&root, cx);
+        assert!(in_part(&root, cx), "at step {step}");
+        has_its_text(&root, cx, 0, &format!("at step {step}"));
+        let offset = read(&root, cx, |detail| detail.scroll.offset().y);
+        on_the_way += usize::from(offset > -max && offset < px(-3000.));
+    }
+    assert!(on_the_way > 1, "it glides there");
+    let (bounds, _) = places(&root, cx);
+    let (view, offset) = read(&root, cx, |detail| (detail.scroll.bounds(), detail.scroll.offset().y));
+    let there = bounds[5].top() + offset - view.top();
+    assert!(there >= px(0.) && there < px(100.), "{there:?}");
+}
+
+#[test]
+fn the_thumb_dragged_shows_the_rows_it_goes_to() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..60));
+    let max = places(&root, cx).1;
+    scroll_to(&root, cx, max);
+    let bars = thumbs_on("transcript").expect("its bars");
+    let from = bars[0].center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for up in [100., 400., 250.] {
+        let to = from - point(px(0.), px(up));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert!(in_part(&root, cx), "{up} up");
+        assert!(read(&root, cx, |detail| detail.scroll.offset().y) > -max, "{up} up");
+        has_its_text(&root, cx, 0, &format!("{up} up"));
+    }
+    cx.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
+}
+
+#[test]
+fn a_row_that_turns_out_otherwise_than_it_was_measured_puts_the_others_right() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..40));
+    let whole = places(&root, cx);
+    read(&root, cx, |detail| {
+        let mut state = detail.row_heights.0.borrow_mut();
+        let measured = state.measured.take().expect("measured");
+        let mut heights = measured.heights.clone();
+        heights[41] += px(50.);
+        state.measured = Some(Rc::new(Measured {
+            heights,
+            still: measured.still.clone(),
+            cards: measured.cards.clone(),
+        }));
+    });
+    scroll_to(&root, cx, whole.0[42].top() - whole.0[0].top() - px(100.));
+    redraw(&root, cx);
+    assert!(in_part(&root, cx));
+    let restless = read(&root, cx, |detail| detail.row_heights.0.borrow().restless.clone());
+    assert_eq!(restless, BTreeSet::from([41]));
+    assert_eq!(places(&root, cx).1, whole.1);
 }
 
 #[test]
 fn a_change_draws_all_of_the_rows_until_they_have_settled() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(40));
+    let (root, cx) = window(&mut app, turns(0..40));
     wheel(cx, 200.);
     assert!(in_part(&root, cx));
 
@@ -195,7 +341,7 @@ fn a_change_draws_all_of_the_rows_until_they_have_settled() {
 #[test]
 fn a_pick_from_a_row_far_out_of_view_has_the_rows_between_when_shift_ends_it() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(40));
+    let (root, cx) = window(&mut app, turns(0..40));
     let max = places(&root, cx).1;
     scroll_to(&root, cx, px(0.));
     let place = |root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, at: usize| -> Point<Pixels> {
@@ -224,7 +370,7 @@ fn a_pick_from_a_row_far_out_of_view_has_the_rows_between_when_shift_ends_it() {
 #[test]
 fn tab_goes_through_the_controls_out_of_view_as_it_does_with_all_of_the_rows_made() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(12));
+    let (root, cx) = window(&mut app, turns(0..12));
     let goes = |cx: &mut VisualTestContext, back: bool| -> Vec<String> {
         let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
         cx.update(|window, cx| window.focus(&message, cx));
@@ -245,6 +391,8 @@ fn tab_goes_through_the_controls_out_of_view_as_it_does_with_all_of_the_rows_mad
         for _ in 0..3 {
             wheel(cx, 100.);
         }
+        settle(&root, cx);
+        assert!(cx.debug_bounds("to-latest").is_some());
     };
     for back in [false, true] {
         // Measured anew: all of the rows are made meanwhile.
@@ -265,25 +413,36 @@ fn tab_goes_through_the_controls_out_of_view_as_it_does_with_all_of_the_rows_mad
 #[test]
 fn a_table_and_code_scrolled_sideways_are_as_they_were_once_they_are_in_view_again() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(40));
+    let (root, cx) = window(&mut app, turns(0..40));
     let max = places(&root, cx).1;
     scroll_to(&root, cx, max * 0.5);
-    scroll_to(&root, cx, max * 0.5);
-    let boxes = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        let code = cx.debug_bounds("code-scroll").expect("a code block");
-        (code, places(root, cx))
+    let texts = |n: usize| [format!("let code_{n} = \"{}\";", "x".repeat(200)), format!("値 {n}")];
+    let at = |cx: &mut VisualTestContext, n: usize| {
+        texts(n).map(|text| read(&root, cx, |detail| detail.text_picks.place_in(&text, 0)))
     };
-    let before = boxes(&root, cx);
-    cx.simulate_event(ScrollEvent {
-        position: before.0.center(),
-        delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
-        ..Default::default()
-    });
-    cx.run_until_parked();
+    let in_view = |place: &Option<Point<Pixels>>| place.is_some_and(|at| at.y > px(100.) && at.y < px(650.));
+    let n = (0..40)
+        .find(|&n| at(cx, n).iter().all(in_view))
+        .expect("a turn's code and table in view");
+    let before = at(cx, n).map(|place| place.expect("in view"));
+    let rows = places(&root, cx);
+    for place in before {
+        cx.simulate_event(ScrollEvent {
+            position: place + point(px(20.), px(0.)),
+            delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    redraw(&root, cx);
+    let across = before.map(|place| Some(place - point(px(120.), px(0.))));
+    assert_eq!(at(cx, n), across, "scrolled sideways");
     scroll_to(&root, cx, px(0.));
+    assert_eq!(at(cx, n), [None, None], "out of view");
     scroll_to(&root, cx, max * 0.5);
     // In the first frame it is in view again.
-    assert_eq!(boxes(&root, cx), before);
+    assert_eq!(at(cx, n), across);
+    assert_eq!(places(&root, cx), rows);
     let restless = read(&root, cx, |detail| detail.row_heights.0.borrow().restless.len());
     assert_eq!(restless, 0);
 }
@@ -298,7 +457,7 @@ fn a_figure_a_picture_and_what_is_open_are_drawn_out_of_view_too() {
     assert!(!still("> ```gasho-ui\n> {}\n> ```"));
 
     let mut app = TestAppContext::single();
-    let mut entries = turns(40);
+    let mut entries = turns(0..40);
     entries[41] = said("a20".into(), "assistant", "```gasho-ui\n{}\n```".into());
     let (root, cx) = window(&mut app, entries);
     wheel(cx, 200.);
