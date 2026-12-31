@@ -134,10 +134,8 @@ fn ends_in_view(field: &Entity<TextInput>, cx: &mut VisualTestContext, of: &str)
     let room = room(field, cx).size.width;
     let (across, width) = field.read_with(cx, |field, _| {
         let lines = &field.layout.as_ref().expect("the field is drawn").lines;
-        (
-            field.last_paint.as_ref().unwrap().across,
-            lines.iter().map(LayoutLine::width).max().unwrap_or_default(),
-        )
+        let width = lines.iter().map(LayoutLine::width).max().unwrap_or_default();
+        (field.last_paint.as_ref().unwrap().across, width)
     });
     let furthest = (width + CURSOR - room).max(px(0.));
     assert!(
@@ -260,41 +258,57 @@ fn the_ime_finds_what_it_converts_in_a_text_that_went_sideways() {
     }
 }
 
-// Whatever the platform asks of what is composed, the start (Wayland), the cursor (X11, Windows) or a range of it
-// (macOS), it is told a place in the field, for the candidates to show by it: as soon as it is composed, where it is
-// then drawn, and where it is longer than the field.
+/// Composes `composed` at the end of `before`. Whatever the platform asks of it, the start (Wayland), the cursor (X11,
+/// Windows) or a range of it (macOS), it is told a place in the field, for the candidates to show by it: before it is
+/// drawn, where it is then drawn.
+#[track_caller]
+fn told_in_view(field: &Entity<TextInput>, cx: &mut VisualTestContext, before: &str, composed: &str, of: &str) {
+    let start = before.encode_utf16().count();
+    let end = start + composed.encode_utf16().count();
+    let asked = [start..start, end..end, start..end, start..start + 1];
+    let undrawn = compose(field, cx, composed, asked.clone());
+    redraw(field, cx);
+    let room = room(field, cx);
+    for (range, undrawn) in asked.into_iter().zip(undrawn) {
+        let of = format!("{of}, {start}, {}, {range:?}", composed.len());
+        let drawn = told(field, cx, range);
+        for (when, told) in [("undrawn", undrawn), ("drawn", drawn)] {
+            let within = told.left() >= room.left() - px(0.1) && told.right() <= room.right() + px(0.1);
+            assert!(within, "{of}, {when}: {told:?} in {room:?}");
+        }
+        assert!(
+            (undrawn.left() - drawn.left()).abs() < px(0.1),
+            "{of}: {undrawn:?}, {drawn:?}"
+        );
+        assert!(
+            (undrawn.right() - drawn.right()).abs() < px(0.1),
+            "{of}: {undrawn:?}, {drawn:?}"
+        );
+    }
+}
+
 #[test]
-fn the_ime_is_told_a_place_in_the_field_before_it_is_drawn_and_for_a_long_composition() {
+fn the_ime_is_told_a_place_in_the_field_as_it_starts_at_the_end_of_a_long_text() {
+    let mut app = app();
+    for (text, from_right) in TEXTS {
+        let text = long(text);
+        let (field, cx) = field(&mut app, 390., false, &text, from_right);
+        put(&field, cx, &text, text.len());
+        for composed in ["に", "にほんご", "に"] {
+            told_in_view(&field, cx, &text, composed, &format!("{from_right}, {text:.20}"));
+        }
+    }
+}
+
+#[test]
+fn the_ime_is_told_a_place_in_the_field_for_what_is_longer_than_it() {
     let mut app = app();
     for (text, from_right) in TEXTS {
         for before in [String::new(), long(text)] {
             let (field, cx) = field(&mut app, 390., false, &before, from_right);
             put(&field, cx, &before, before.len());
-            let start = before.encode_utf16().count();
-            for composed in ["に", "にほんご", &"にほんご".repeat(30), "に"] {
-                let end = start + composed.encode_utf16().count();
-                let asked = [start..start, end..end, start..end, start..start + 1];
-                let undrawn = compose(&field, cx, composed, asked.clone());
-                redraw(&field, cx);
-                let room = room(&field, cx);
-                for (range, undrawn) in asked.into_iter().zip(undrawn) {
-                    let of = format!("{from_right}, {text:.20}, {start}, {}, {range:?}", composed.len());
-                    let drawn = told(&field, cx, range);
-                    for told in [undrawn, drawn] {
-                        assert!(
-                            told.left() >= room.left() - px(0.1) && told.right() <= room.right() + px(0.1),
-                            "{of}: {told:?} in {room:?}"
-                        );
-                    }
-                    assert!(
-                        (undrawn.left() - drawn.left()).abs() < px(0.1),
-                        "{of}: {undrawn:?}, {drawn:?}"
-                    );
-                    assert!(
-                        (undrawn.right() - drawn.right()).abs() < px(0.1),
-                        "{of}: {undrawn:?}, {drawn:?}"
-                    );
-                }
+            for composed in ["にほんご".repeat(30), "に".to_owned(), "にほんご".repeat(40)] {
+                told_in_view(&field, cx, &before, &composed, &format!("{from_right}, {text:.20}"));
             }
         }
     }
