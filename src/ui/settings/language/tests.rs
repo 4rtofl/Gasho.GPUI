@@ -82,7 +82,8 @@ fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 7] {
         let row = (rows.iter())
             .find(|row| row.id == Category::Display)
             .expect("「表示」 is listed");
-        let TranscriptBlock::Text { text: request } = &root.settings_page(cx).sample().transcript.entries[0].blocks[0]
+        let TranscriptBlock::Text { text: request, .. } =
+            &root.settings_page(cx).sample().transcript().entries[0].blocks[0]
         else {
             panic!("the sample begins with what a person asks");
         };

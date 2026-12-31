@@ -6,7 +6,8 @@
 //! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
 //! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
 //! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
-//! of #746, on a mail, with `mail/tests.rs`.
+//! of #746, on a mail, with `mail/tests.rs`; and those of
+//! 4rtofl/Gasho.GPUI#748, on a database.
 
 use std::path::Path;
 
@@ -292,6 +293,10 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+    // Logs are often larger than a text shown.
+    assert!(format_for("a.jsonl", 10 * 1024 * 1024).is_ok());
+    let why = format_for("a.json", 10 * 1024 * 1024 + 1).err().map(i18n::text);
+    assert!(why.as_ref().is_some_and(|why| why.contains("10MB まで")), "{why:?}");
     // A table may be longer than a text shown as one.
     assert!(format_for("a.csv", MAX_BYTES).is_ok());
     assert!(format_for("a.tsv", MAX_BYTES).is_ok());
@@ -302,7 +307,7 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
-    for name in ["notes.txt", "server.LOG", "data.json", "main.rs"] {
+    for name in ["notes.txt", "server.LOG", "data.xml", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
             assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
@@ -1795,9 +1800,9 @@ pub(in crate::ui) mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, point, px, size,
+        Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyDownEvent, KeyUpEvent,
+        Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -1807,20 +1812,20 @@ pub(in crate::ui) mod window {
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
-        at, press_and_let_go, session, settle, tab, tab_to, tab_until,
+        at, press_and_let_go, round_from_the_box, session, settle, tab, tab_to, tab_until,
     };
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{CLONE_QUERY, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::formats::Contents;
     use super::super::output::DEVICE;
     use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
     use super::super::sound::TICK;
-    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, text_focused};
+    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, field, json, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -1962,7 +1967,7 @@ pub(in crate::ui) mod window {
     /// The conversation has `entry` alone.
     fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![entry];
             transcript.revision += 1;
         });
@@ -1976,6 +1981,7 @@ pub(in crate::ui) mod window {
             role: TranscriptRole::User,
             blocks: [TranscriptBlock::Text {
                 text: format!("見て\n@{ATTACHED}{name}"),
+                cards: Vec::new(),
             }]
             .into(),
             ..TranscriptEntry::default()
@@ -3062,6 +3068,1046 @@ pub(in crate::ui) mod window {
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
     }
 
+    // The conditions of 4rtofl/Gasho.GPUI#730, whose values are tried in `json/tests.rs`.
+
+    const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
+
+    /// A process that answers what the app reads `text` into.
+    fn reads_json(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into())).unwrap());
+        command
+    }
+
+    /// More rows than are open at first, and in the last of them what is searched for.
+    fn long() -> String {
+        format!(
+            r#"{{"list":[{},{{"deep":{{"name":"needle"}}}}],"needles":0}}"#,
+            [r#"{"id":1}"#; 200].join(",")
+        )
+    }
+
+    fn point_at(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// The keys go to the search of the tree shown, and stay there as the window is drawn again.
+    fn search(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let field = root.read_with(cx, |root, cx| {
+            field(root, cx).expect("a tree is shown").read(cx).focus_handle(cx)
+        });
+        cx.update(|window, cx| window.focus(&field, cx));
+        redraw(root, cx);
+        assert!(cx.update(|window, _| field.is_focused(window)));
+    }
+
+    /// What was copied last.
+    fn on_clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    // Conditions 1 and 6.
+    #[test]
+    fn a_json_opens_as_a_tree_whose_rows_open_and_close_as_they_are_pressed() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-tree"));
+        let id = "json-row items[0].id = 12345678901234567890";
+        assert!(drawn(cx, id), "open at first, with all its digits");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id), "closed");
+        assert!(drawn(cx, "json-row items[1].id = 2"), "and no other");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(drawn(cx, id), "open again");
+    }
+
+    // Condition 2.
+    #[test]
+    fn a_jsonl_opens_as_its_lines_each_of_which_opens_as_it_is_pressed() {
+        const LOG: &str = "{\"level\":\"info\",\"at\":{\"line\":3}}\n{\"level\":\"warn\"}\n{\"lev";
+        let hub = hub(&[("a.jsonl", LOG)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read_lines, LOG));
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        for row in ["json-row 1: = {2}", "json-row 2: = {1}", "json-row 3: = {\"lev"] {
+            assert!(drawn(cx, row), "{row}");
+        }
+        assert!(!drawn(cx, "json-row 1:level = \"info\""));
+        click(&root, cx, "json-row 1: = {2}");
+        assert!(drawn(cx, "json-row 1:level = \"info\""));
+        assert!(drawn(cx, "json-row 1:at = {1}"));
+        assert!(!drawn(cx, "json-row 2:level = \"warn\""));
+        // The last, which is no JSON yet, does not open.
+        click(&root, cx, "json-row 3: = {\"lev");
+        assert!(drawn(cx, "json-row 3: = {\"lev"));
+    }
+
+    // Condition 3.
+    #[test]
+    fn what_is_searched_for_is_shown_from_inside_what_is_closed() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &long()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-row list = [201]"), "closed at first");
+        assert!(!drawn(cx, "json-row list[0] = {1}"));
+
+        search(&root, cx);
+        cx.simulate_input("NEEDLE");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 2"));
+        let row = cx
+            .debug_bounds("json-row list[200].deep.name = \"needle\"")
+            .expect("it is opened to");
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(stage.contains(&row.center()), "and scrolled to: {row:?} in {stage:?}");
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 2 / 2"));
+        assert!(drawn(cx, "json-row needles = 0"));
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 1 / 2"), "around");
+        click(&root, cx, "json-previous");
+        assert!(drawn(cx, "json-found 2 / 2"));
+        search(&root, cx);
+        cx.simulate_input("x");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-tree"), "Esc clears what was typed first");
+        assert!(!drawn(cx, "json-found 見つかりません"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "and then closes the Viewer");
+    }
+
+    // Condition 4.
+    #[test]
+    fn the_row_under_the_pointer_has_what_copies_its_way_and_its_value() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!drawn(cx, "json-copy-path items[0].name"));
+        point_at(&root, cx, "json-row items[0].name = \"佐藤\"");
+        assert!(!drawn(cx, "json-copy-path items[0].id"), "the one row alone");
+        click(&root, cx, "json-copy-path items[0].name");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("items[0].name"));
+        click(&root, cx, "json-copy-value items[0].name");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("佐藤"));
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert_eq!(on_clipboard(cx).as_deref(), Some(r#"{"id":2,"tags":["a b"]}"#));
+        assert!(drawn(cx, "json-row items[1].id = 2"), "the row is not pressed with it");
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_json_that_breaks_the_grammar_is_shown_as_its_text_under_the_line_it_breaks_it_on() {
+        const BROKEN: &str = "{\n  \"a\": 1,\n  \"b\":\n}\n";
+        const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
+        let hub = hub(&[("a.json", BROKEN)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, BROKEN));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, WHY));
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"), "there is no other way to show it");
+        close(&root, cx);
+
+        assert!(!drawn(cx, WHY));
+        read_in_panel(&root, cx, "a.json", BROKEN);
+        assert!(drawn(cx, WHY), "in the panel too");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Condition 7.
+    #[test]
+    fn a_json_in_the_file_panel_is_a_tree_or_the_text_as_it_was() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "json-row items = [2]");
+        assert!(!drawn(cx, "json-row items[0] = {2}"));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(
+            !drawn(cx, "json-row items[0] = {2}"),
+            "read again as it was, it is left as it is open"
+        );
+        search(&root, cx);
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row items[1].tags = [1]"));
+
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(root.read_with(cx, |root, cx| field(root, cx).is_none()
+            && root.panel_file_input(cx).is_none()));
+        // The same flag in the Viewer, whose text is there too.
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        root.update(cx, |root, cx| {
+            root.dock.update(cx, |dock, _| dock.files.source = false);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-text"));
+        assert!(drawn(cx, "json-tree"));
+        close(&root, cx);
+
+        read_in_panel(&root, cx, "notes.txt", JSON);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no JSON");
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Condition 7: a file opened after another is not drawn as that one while it is read.
+    #[test]
+    fn the_tree_of_a_file_goes_with_it_and_comes_back_with_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(drawn(cx, "json-row ok = true"));
+        root.update(cx, |root, cx| root.open_file("b.json".into(), cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "json-tree"), "b.json is being read");
+        root.update(cx, |root, cx| root.open_file("a.json".into(), cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row ok = true"), "as it was read before");
+    }
+
+    // A log is written on, and its working server connects again, while it is read in the panel.
+    #[test]
+    fn a_file_read_again_with_more_in_it_stays_open_and_searched_as_it_was() {
+        let line = |level: &str| format!("{{\"level\":\"{level}\",\"at\":{{\"line\":3}}}}\n");
+        let log = line("info") + &line("warn") + &line("info");
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.jsonl", &log);
+        assert!(drawn(cx, "json-row 2: = {2}"), "each line is a row in the panel too");
+        click(&root, cx, "json-row 2: = {2}");
+        click(&root, cx, "json-row 2:at = {1}");
+        search(&root, cx);
+        cx.simulate_input("info");
+        redraw(&root, cx);
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 2 / 2"));
+
+        read_in_panel(&root, cx, "a.jsonl", &(log + &line("info")));
+        assert!(drawn(cx, "json-row 4: = {2}"), "the line written since");
+        assert!(drawn(cx, "json-row 2:at.line = 3"), "what was opened stays open");
+        assert!(drawn(cx, "json-row 3:level = \"info\""), "and so does what was found");
+        assert!(drawn(cx, "json-found 2 / 3"));
+        cx.simulate_input("x");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"), "the search keeps the keys");
+    }
+
+    // The mouse presses what the last frame drew, and the file may be read again before the next.
+    #[test]
+    fn a_row_let_go_of_as_the_file_is_read_again_is_not_taken_for_another() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for part in ["json-row 3: = {1}", "json-copy-value 3:"] {
+            read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n");
+            point_at(&root, cx, "json-row 3: = {1}");
+            let position = cx.debug_bounds(part).expect("it is drawn").center();
+            cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+            let file = json!({"path": "a.jsonl", "size": 8, "mtime": 2, "text": "{\"a\":1}\n", "writable": true});
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                });
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-row 1: = {1}"), "{part}");
+            assert!(!drawn(cx, "json-row 1:a = 1"), "{part}");
+        }
+        assert_eq!(on_clipboard(cx), None);
+    }
+
+    // It may be written in parts, or saved with a mistake in it.
+    #[test]
+    fn a_tree_is_as_it_was_once_what_broke_its_grammar_is_mended() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":1}},"n":"needle"}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":"#);
+        assert!(!drawn(cx, "json-tree"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":2}},"n":"needle"}"#);
+        assert!(drawn(cx, "json-row a = {1}"));
+        assert!(!drawn(cx, "json-row a.b = {1}"), "it was closed");
+        assert!(drawn(cx, "json-found 1 / 1"));
+    }
+
+    #[test]
+    fn what_was_opened_to_show_what_was_found_for_less_closes_as_more_is_typed() {
+        const LOG: &str = "{\"level\":\"info\"}\n{\"level\":\"warn\"}\n{\"level\":\"error\"}\n";
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.jsonl", LOG);
+        click(&root, cx, "json-row 2: = {1}");
+        search(&root, cx);
+        cx.simulate_input("e");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row 1:level = \"info\""));
+        cx.simulate_input("rr");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row 3:level = \"error\""));
+        assert!(!drawn(cx, "json-row 1:level = \"info\""));
+        assert!(drawn(cx, "json-row 2:level = \"warn\""), "the person opened this one");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "json-row 3:level = \"error\""),
+            "what was found is there to be read"
+        );
+    }
+
+    // Condition 3, of what a row has no room for.
+    #[test]
+    fn what_is_found_far_in_a_long_value_is_seen_and_the_pointer_has_the_rest_of_it() {
+        let value = format!("{}needle{}", "x".repeat(700), "y".repeat(50));
+        let text = format!(r#"{{"message":"{value}","short":"needle"}}"#);
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text);
+        let row: &'static str = format!("json-row message = \"{}…\"", "x".repeat(600)).leak();
+        let said = tooltip::said_over(cx, row).map(|(said, _)| said);
+        assert_eq!(said, Some(format!("\"{value}\"")), "all of what is cut");
+        cx.simulate_resize(size(px(13_000.), px(900.)));
+        redraw(&root, cx);
+        assert!(
+            tooltip::said_over(cx, row).is_some(),
+            "with room left for more than a row has"
+        );
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert_eq!(tooltip::said_over(cx, "json-row short = \"needle\""), None);
+        let covered = "z".repeat(44);
+        read_in_panel(&root, cx, "b.json", &format!(r#"{{"a":"{covered}"}}"#));
+        let row: &'static str = format!("json-row a = \"{covered}\"").leak();
+        assert_eq!(
+            tooltip::said_over(cx, row).map(|(said, _)| said),
+            Some(format!("\"{covered}\"")),
+            "what copies the row is over the end of it"
+        );
+        read_in_panel(&root, cx, "a.json", &text);
+
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 2"));
+        let seen: &'static str = format!("json-shown …{}needle{}\"", "x".repeat(8), "y".repeat(50)).leak();
+        assert!(drawn(cx, seen));
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(!drawn(cx, seen), "the other is shown now");
+        assert!(!drawn(cx, "json-shown …needle\""), "and is seen as it is");
+
+        // As long as a picture written in a JSON, which is looked through away from the window.
+        let picture = format!(r#"{{"picture":"{}needle"}}"#, "x".repeat(300_000));
+        read_in_panel(&root, cx, "c.json", &picture);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let seen: &'static str = format!("json-shown …{}needle\"", "x".repeat(8)).leak();
+        assert!(drawn(cx, seen));
+    }
+
+    #[test]
+    fn the_pointer_has_the_number_that_what_copies_a_row_is_over() {
+        const DEEP: usize = 12;
+        let list = format!("[{}\"needle\"]", "0,".repeat(100));
+        let text = format!("{}{list}{}", r#"{"a":"#.repeat(DEEP), "}".repeat(DEEP));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let number: &'static str = format!("json-name {}[100]", ["a"; DEEP].join(".")).leak();
+        let said = tooltip::said_over(cx, number).map(|(said, _)| said);
+        assert_eq!(said.as_deref(), Some("100"));
+    }
+
+    // The tree is as high as its rows until there are more than it has room for.
+    #[test]
+    fn what_is_found_is_seen_in_a_low_window_as_the_tree_gets_higher_for_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(320.)));
+        let text = format!("{{\"a\":1}}\n{{\"list\":[{}\"needle\"]}}\n", "7,".repeat(30));
+        read_in_panel(&root, cx, "a.jsonl", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx
+            .debug_bounds("json-row 2:list[30] = \"needle\"")
+            .expect("it is opened to");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
+    }
+
+    // The panel is 560px wide in this window, and 380px in the narrower one.
+    #[test]
+    fn what_is_found_is_seen_however_it_is_written_and_however_narrow_its_row_is() {
+        let far = "x".repeat(80);
+        let text = json!({
+            "quotes": format!("{}needle", "\"".repeat(40)),
+            "apart": format!("{far}か\u{3099}"),
+            "break": format!("{far}\n"),
+            "one": format!("{far}㈱"),
+            "terminationMessagePath": format!("{}narrow", "あ".repeat(60)),
+        });
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text.to_string());
+        let shown = |cx: &mut VisualTestContext, said: String| drawn(cx, format!("json-shown {said}\"").leak());
+        let x = "x".repeat(8);
+        for (query, said) in [
+            ("needle", format!("…{}needle", r#"\""#.repeat(8))),
+            ("が", format!("…{x}か\u{3099}")),
+            (r"x\n", format!(r"…{x}x\n")),
+            ("株", format!("…{x}㈱")),
+        ] {
+            search(&root, cx);
+            cx.simulate_input(query);
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-found 1 / 1"), "{query}");
+            assert!(shown(cx, said), "{query}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        search(&root, cx);
+        cx.simulate_input("narrow");
+        redraw(&root, cx);
+        let before = (0..=8).find(|&before| shown(cx, format!("…{}narrow", "あ".repeat(before))));
+        assert!(before.is_some_and(|before| before < 8), "as many as leave room for it");
+    }
+
+    #[test]
+    fn what_is_found_stays_in_view_as_the_panel_gets_narrower() {
+        let text = format!(r#"{{"url":"{}needle{}"}}"#, "x".repeat(40), "y".repeat(20));
+        let moved: &'static str = format!("json-shown …{}needle{}\"", "x".repeat(8), "y".repeat(20)).leak();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "there is room for it from the start");
+        cx.simulate_resize(size(px(900.), px(900.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, moved));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "as it was");
+    }
+
+    #[test]
+    fn the_value_shown_of_those_found_stays_so_as_the_file_is_read_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":1}}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 2 / 2"), "the same one, with another before it");
+        assert!(!drawn(cx, "json-row a.y = \"needle\""), "which is closed");
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":1}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        assert!(
+            drawn(cx, "json-row a.y = \"needle\""),
+            "opened, the one shown being gone"
+        );
+    }
+
+    // As the buttons of the Viewer: Tab comes to each part of a tree, but of its rows, which may be many, to one.
+    #[test]
+    fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
+        let hub = hub(&[("a.json", JSON)]);
+        READER.set(Some(|| reads_json(json::read, JSON)));
+        let text = format!("見て\n@{ATTACHED}a.json");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "json-tree"));
+        assert_eq!(at(&root, cx), "viewer:close");
+        for stop in [
+            "json-search",
+            "json-row",
+            "json-copy-path",
+            "json-copy-value",
+            "show-drawn",
+            "show-text",
+            "wrap",
+            "open-elsewhere",
+            "save",
+            "close",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{stop}"));
+        }
+
+        tab_to(&root, cx, "viewer:json-row");
+        let rings = focus_ring::drawn::times();
+        redraw(&root, cx);
+        assert!(focus_ring::drawn::times() > rings, "the row is seen to have the keys");
+        let id = "json-row items[0].id = 12345678901234567890";
+        press_and_let_go(&root, cx, "enter");
+        assert!(!drawn(cx, "json-row items[0] = {2}"), "the first row is closed");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, id), "and open again");
+
+        press_and_let_go(&root, cx, "down");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:json-copy-path");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("items[0]"));
+        assert!(drawn(cx, id), "the row is not pressed with it");
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(
+            at(&root, cx),
+            "viewer:json-row",
+            "from what copies a row to the next row"
+        );
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("12345678901234567890"));
+
+        tab_to(&root, cx, "viewer:json-search");
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        tab_to(&root, cx, "viewer:json-next");
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "json-found 1 / 1"));
+        assert_eq!(
+            at(&root, cx),
+            "viewer:json-search",
+            "what goes through those found is gone"
+        );
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        for stop in ["json-previous", "json-next", "json-row", "json-copy-path"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{stop}"));
+        }
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(
+            on_clipboard(cx).as_deref(),
+            Some("items[1].tags"),
+            "the row found has the keys"
+        );
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // As the text's: opened by the keys, a tree is read by them, whatever of the Viewer has the focus.
+    #[test]
+    fn the_keys_scroll_a_tree_wherever_the_focus_is_in_the_viewer() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            let row = cx.debug_bounds("json-row list = [90]").expect("the first row is drawn");
+            f32::from(row.top()).round()
+        };
+        let top = press("up");
+        let line = press("down");
+        assert_eq!(line, top - 40.);
+        let page = press("pagedown");
+        assert!(page < line - 200., "{page} from {line}");
+        assert_eq!(press("pageup"), line);
+        let end = press("end");
+        assert!(end < page, "{end} from {page}");
+        assert_eq!(press("down"), end, "no further than its end");
+        assert_eq!(press("home"), top);
+        // Opened by the mouse, which pressed no button in it.
+        assert_eq!(press("space"), page + 40., "a page from its top");
+        assert_eq!(press("shift-space"), top);
+    }
+
+    // As in a page: the second of a double click would press another row.
+    #[test]
+    fn a_row_partly_in_view_stays_where_it_is_as_the_mouse_presses_it() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let row = row_cut_off(&root, cx, "file-viewer-stage");
+        let place = cx.debug_bounds(row);
+        for _ in 0..2 {
+            click(&root, cx, row);
+            assert_eq!(at(&root, cx), "viewer:json-row");
+            assert_eq!(cx.debug_bounds(row), place);
+        }
+        press_and_let_go(&root, cx, "down");
+        press_and_let_go(&root, cx, "up");
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        let row = cx.debug_bounds(row).expect("the keys bring it into view");
+        assert!(row.bottom() <= stage.bottom(), "{row:?} in {stage:?}");
+    }
+
+    // That panel keeps the mouse from the window's own, whose rings stay as a key left them.
+    #[test]
+    fn a_row_pressed_in_the_panel_over_the_conversation_after_a_key_is_the_mouse_s() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let row = row_cut_off(&root, cx, "panel-file-view");
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        cx.simulate_input("a");
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), format!("input {INPUT}"));
+
+        let place = cx.debug_bounds(row);
+        click(&root, cx, row);
+        assert_eq!(at(&root, cx), "files:json-row");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the row has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(!ringed);
+        assert_eq!(cx.debug_bounds(row), place, "it stays under the pointer");
+        let copy: &str = row.replace("json-row", "json-copy-value").replace(" = 7", "").leak();
+        assert!(copies_seen(cx, copy), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-source-1");
+        assert!(!copies_seen(cx, copy), "which goes with the pointer");
+    }
+
+    // Space, to go on in the tree, copies the value then.
+    #[test]
+    fn what_copies_a_row_is_seen_as_the_palette_closed_by_the_mouse_gives_it_the_keys_back() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        tab_to(&root, cx, "viewer:json-copy-value");
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        point_at(&root, cx, "file-viewer-close");
+        // Once the Viewer has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(copies_seen(cx, "json-copy-value items"));
+    }
+
+    // What is raised is as white in Light as the box the rows are in.
+    #[test]
+    fn in_light_the_row_under_the_pointer_is_told_from_the_others() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let row = "json-row items[1] = {2}";
+        point_at(&root, cx, row);
+        let row = cx.debug_bounds(row).expect("the row is drawn");
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            (b.bounds.top() - row.top()).abs() < px(1.)
+                && (b.bounds.size.height - row.size.height).abs() < px(1.)
+                && (b.bounds.size.width - row.size.width).abs() < px(1.)
+                && b.ground & 0xff != 0
+        });
+        let highlight = (theme::to_hex(theme::HIGHLIGHT()) << 8) | 0xff;
+        assert_eq!(ground.map(|b| b.ground), Some(highlight), "{row:?} in {boxes:?}");
+    }
+
+    // A press in the Viewer leaves the keys to the window: what is pressed takes them itself.
+    #[test]
+    fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let id = "json-row items[0].id = 12345678901234567890";
+        point_at(&root, cx, "json-row items[0] = {2}");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id));
+        assert_eq!(at(&root, cx), "viewer:json-row");
+        let copies = |cx: &mut VisualTestContext| copies_seen(cx, "json-copy-value items[0]");
+        assert!(copies(cx), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!copies(cx), "which goes with the pointer");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, id), "the row is pressed again");
+        assert!(copies(cx), "the keys are on the row now");
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert_eq!(at(&root, cx), "viewer:json-row", "the row pressed after it");
+        assert!(!drawn(cx, id));
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, id), "and not copied");
+
+        search(&root, cx);
+        cx.simulate_input("id");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-search", "the search keeps them");
+        click(&root, cx, "file-wrap");
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-next");
+        assert!(drawn(cx, "json-found 1 / 2"));
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 2 / 2"));
+    }
+
+    #[test]
+    fn tab_goes_through_a_tree_of_the_panel_too_and_the_keys_bring_its_rows_into_view() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let gone = round_from_the_box(&root, cx, false);
+        let tree: Vec<&str> = gone.iter().filter_map(|at| at.strip_prefix("files:json-")).collect();
+        assert_eq!(tree, ["search", "row", "copy-path", "copy-value"], "{gone:?}");
+
+        let last = "json-row list[89] = 7";
+        let in_view = |cx: &mut VisualTestContext, row: &'static str| {
+            let view = cx.debug_bounds("panel-file-view").expect("the tree is drawn");
+            let row = cx.debug_bounds(row).expect("the row is drawn");
+            row.top() >= view.top() && row.bottom() <= view.bottom()
+        };
+        tab_to(&root, cx, "files:json-row");
+        assert!(in_view(cx, "json-row list = [90]"));
+        press_and_let_go(&root, cx, "end");
+        assert!(in_view(cx, last));
+        assert_eq!(at(&root, cx), "files:json-row");
+        press_and_let_go(&root, cx, "home");
+        assert!(in_view(cx, "json-row list = [90]"));
+        press_and_let_go(&root, cx, "pagedown");
+        press_and_let_go(&root, cx, "pagedown");
+        assert!(!in_view(cx, "json-row list = [90]"));
+        assert!(!in_view(cx, last));
+
+        // The mouse leaves the keys where they are in the tree, which the panel would take.
+        search(&root, cx);
+        cx.simulate_input("7");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 2 / 90"));
+        assert_eq!(at(&root, cx), "files:json-search");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 3 / 90"));
+        press_and_let_go(&root, cx, "escape");
+        assert!(!drawn(cx, "json-found 3 / 90"));
+        assert!(drawn(cx, "json-tree"), "the panel stays open");
+
+        // A line has no way to it to be copied, which the value inside one has: gone as the file is read again, that
+        // leaves the keys to its line.
+        read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
+        click(&root, cx, "json-row 1: = {1}");
+        click(&root, cx, "json-row 1:a = 1");
+        tab_to(&root, cx, "files:json-copy-path");
+        read_in_panel(&root, cx, "a.jsonl", "{\"b\":1}\n{\"a\":2}\n");
+        assert!(drawn(cx, "json-row 1:b = 1"));
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "files:json-row");
+    }
+
+    // ← and → go through the pages of the conversation by the panel.
+    #[test]
+    fn the_arrows_across_in_a_tree_leave_the_conversation_where_it_is() {
+        let hub = hub(&[]);
+        let turn = |uuid: &str| json!({"uuid": uuid, "role": "user", "blocks": [{"type": "text", "text": uuid}]});
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([turn("u1"), turn("u2")]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "u1", "prompt": "u1"}, {"index": 1, "uuid": "u2", "prompt": "u2"}
+            ]))
+            .expect("the turns");
+            transcript.revision += 1;
+        });
+        let page = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                root.detail_ref().expect("the session is open").paging.current(2)
+            })
+        };
+        read_in_panel(&root, cx, "a.json", JSON);
+        tab_to(&root, cx, "files:json-row");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1);
+        search(&root, cx);
+        cx.simulate_input("name");
+        redraw(&root, cx);
+        tab_to(&root, cx, "files:json-next");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1, "nor from what goes through those found");
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 0, "it has a page before");
+    }
+
+    // In a low window the panel scrolls too, for the end of the tree to be seen.
+    #[test]
+    fn the_row_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        tab_to(&root, cx, "files:json-row");
+        for (key, row) in [("end", "json-row list[89] = 7"), ("home", "json-row list = [90]")] {
+            press_and_let_go(&root, cx, key);
+            let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+            let row = cx.debug_bounds(row).expect("the row is drawn");
+            assert!(
+                row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+                "{key}: {row:?} in {panel:?}"
+            );
+        }
+    }
+
+    /// A JSON all of whose rows are open at first, and are more than there is room for.
+    fn seven_rows() -> String {
+        format!(r#"{{"list":[{}]}}"#, ["7"; 90].join(","))
+    }
+
+    /// The row of [`seven_rows`] that the foot of the box `view` cuts off below its middle, once the wheel has brought one
+    /// there.
+    fn row_cut_off(root: &Entity<Root>, cx: &mut VisualTestContext, view: &'static str) -> &'static str {
+        let view = cx.debug_bounds(view).expect("the box is drawn");
+        for _ in 0..24 {
+            let cut_off = (0..90)
+                .map(|i| -> &'static str { format!("json-row list[{i}] = 7").leak() })
+                .find(|&row| {
+                    cx.debug_bounds(row)
+                        .is_some_and(|row| row.bottom() > view.bottom() && row.center().y < view.bottom() - px(2.))
+                });
+            if let Some(row) = cut_off {
+                return row;
+            }
+            cx.simulate_event(ScrollEvent {
+                position: view.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-1.))),
+                ..Default::default()
+            });
+            redraw(root, cx);
+        }
+        panic!("the foot of the box cuts one off");
+    }
+
+    /// Whether `copy`, of what copies the row the keys are on, is painted: it is there for Tab when it is not.
+    fn copies_seen(cx: &mut VisualTestContext, copy: &'static str) -> bool {
+        let copy = cx.debug_bounds(copy).expect("Tab goes on to it");
+        painted_boxes(cx).iter().any(|b| {
+            (b.bounds.left() - copy.left()).abs() < px(1.)
+                && (b.bounds.top() - copy.top()).abs() < px(1.)
+                && (b.bounds.size.width - copy.size.width).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        })
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_tree_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let first = "json-row list = [90]";
+        let tops = |cx: &mut VisualTestContext| {
+            ["panel-file-view", first]
+                .map(|selector| f32::from(cx.debug_bounds(selector).expect("it is drawn").top()).round())
+        };
+        let wheel = |cx: &mut VisualTestContext, by: f32| {
+            let position = cx.debug_bounds("panel-file-view").expect("the tree is drawn").center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            redraw(&root, cx);
+        };
+        let [panel, row] = tops(cx);
+        wheel(cx, -100.);
+        assert_eq!(tops(cx), [panel, row - 100.], "the tree alone");
+        wheel(cx, 100.);
+        assert_eq!(tops(cx), [panel, row]);
+        wheel(cx, -10_000.);
+        let [at, last] = tops(cx);
+        assert_eq!(at, panel, "the tree alone, to its end");
+        assert!(last < row - 100.);
+        wheel(cx, -100.);
+        let [at, last] = tops(cx);
+        assert!(at < panel, "from its end on, the panel");
+        wheel(cx, 100.);
+        assert_eq!(tops(cx), [at, last + 100.], "the tree alone, from its end up too");
+    }
+
+    #[test]
+    fn what_steps_through_what_is_found_says_so_wherever_the_tree_is() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let said = |cx: &mut VisualTestContext| {
+            ["json-previous", "json-next"].map(|button| tooltip::said_over(cx, button).map(|(said, _)| said))
+        };
+        let labels = ["前へ", "次へ"].map(|label| Some(label.to_owned()));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert_eq!(said(cx), labels);
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(said(cx), labels, "over the Viewer");
+    }
+
+    // What copies a row covers the end of it as the pointer is over it, but not what opens it.
+    #[test]
+    fn a_row_deep_in_a_narrow_panel_can_still_be_opened_by_its_mark() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &format!("{}1{}", "[".repeat(14), "]".repeat(14)));
+        let deepest = format!("json-row {} = [1]", "[0]".repeat(12));
+        point_at(&root, cx, deepest.leak());
+        let copies = format!("json-copy-path {}", "[0]".repeat(12));
+        let copies = cx.debug_bounds(copies.leak()).expect("the row is under the pointer");
+        let mark = format!("json-mark {}", "[0]".repeat(12));
+        let mark = cx.debug_bounds(mark.leak()).expect("it can be opened");
+        assert!(mark.right() <= copies.left(), "{mark:?} under {copies:?}");
+    }
+
+    // Past what is shown as a text, a JSON is a tree alone.
+    #[test]
+    fn a_json_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = hub(&[("a.jsonl", "[1]")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            // Longer than an argument of a process may be.
+            sh(
+                r#"cat > /dev/null; printf '{"json":{"text":"[1]'; head -c 1048576 /dev/zero | tr '\0' ' '
+                printf '","values":[[0,0,0,3],[0,0,1,2]],"broken":[],"lines":true}}'"#,
+            )
+        });
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "json-row 1: = [1]"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
     /// A process that reads a sound of ten seconds, as `audio.rs` answers one: 8,000 frames a second, all at a quarter
     /// of the loudest.
     fn ten_seconds() -> Command {
@@ -4123,6 +5169,29 @@ pub(in crate::ui) mod window {
         }
     }
 
+    // The Viewer covers the window until the image is closed, and what lies under it says nothing of itself.
+    #[test]
+    fn the_buttons_of_the_frames_of_a_gif_in_an_archive_say_what_they_do() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                picture='\054\000\000\000\000\001\000\001\000\000\002\002\104\001\000'
+                case "$1 $0" in
+                  "take 0") printf 'GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377'"$picture$picture"'\073' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":50,"cut":false,"rows":[
+                    {"name":"two.gif","depth":0,"modified":null,"file":{"part":0,"size":50}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry two.gif");
+        assert_eq!(
+            tooltip::said_over(cx, "frame-next").map(|(said, _)| said).as_deref(),
+            Some("次のコマ")
+        );
+    }
+
     // A picture saved from a page often has the extension of another format.
     #[test]
     fn an_image_opens_as_what_it_is_whatever_its_extension() {
@@ -4941,7 +6010,7 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         let place = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
@@ -6013,7 +7082,7 @@ pub(in crate::ui) mod window {
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
         ]}));
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = std::iter::once(entry(
                 json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
             ))
@@ -6118,7 +7187,7 @@ pub(in crate::ui) mod window {
                 unreachable!("the tests' window is connected")
             };
             // On its pages, a question's card over the message box takes the keys.
-            live.detail.as_mut().unwrap().transcript.turns =
+            live.detail.as_mut().unwrap().transcript_mut().turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
         });
         settle(&root, cx);
@@ -6626,7 +7695,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });
@@ -6654,6 +7723,509 @@ pub(in crate::ui) mod window {
             assert!(drawn(cx, said), "{path}");
             close(&root, cx);
         }
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#748. What is read of a database is tried in `sqlite/tests.rs`.
+
+    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$0` is the part asked for, 1
+    /// the first rows of the first table and 2 those of the second. A cell starts with DEL, with U+0080 when it has a
+    /// number, and with U+0081 when it says what is there in place of a value.
+    fn two_tables() -> Command {
+        sh(r#"cat > /dev/null
+            case "$0" in
+            0)
+                printf '{"tables":{"tables":['
+                printf '{"name":"fruit","rows":4,"columns":[{"name":"id","kind":"INTEGER"},{"name":"name","kind":"TEXT"}]},'
+                printf '{"name":"orders","rows":1,"columns":[{"name":"code","kind":""}]}],"wal":true}}' ;;
+            1)
+                printf '{"rows":{"rows":["\302\2001\177りんご","\302\2002\302\201NULL","\302\2003\177NULL","\302\2004"],'
+                printf '"widths":[65,291],"merged":[],"cut":false}}' ;;
+            2)
+                printf '{"rows":{"rows":["\302\201バイナリ 3 B"],"widths":[573],"merged":[],"cut":false}}' ;;
+            *) exit 1 ;;
+            esac"#)
+    }
+
+    fn opened_database<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Conditions 1, 4 and 5.
+    #[test]
+    fn a_database_shows_its_tables_and_the_rows_of_the_one_pressed() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for part in [
+            "file-viewer-database-table fruit 4 行",
+            "file-viewer-database-table orders 1 行",
+            "file-viewer-database-wal",
+            "file-viewer-heading id INTEGER",
+            "file-viewer-heading name TEXT",
+            "file-viewer-cell A1 1",
+            "file-viewer-cell B1 りんご",
+            // Nothing, a text of the same letters, and an empty one.
+            "file-viewer-cell-said B2 NULL",
+            "file-viewer-cell B3 NULL",
+            "file-viewer-row 4",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let column = cx.debug_bounds("file-viewer-heading name TEXT").unwrap();
+        let row = cx.debug_bounds("file-viewer-row 4").unwrap();
+        cx.simulate_click(point(column.center().x, row.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked 4 行め · name "));
+        click(&root, cx, "file-viewer-cell B1 りんご");
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("りんご")
+        );
+
+        click(&root, cx, "file-viewer-database-table orders 1 行");
+        assert!(drawn(cx, "file-viewer-heading code"));
+        assert!(drawn(cx, "file-viewer-cell-said A1 バイナリ 3 B"));
+        assert!(!drawn(cx, "file-viewer-cell B1 りんご"));
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        assert!(
+            drawn(cx, "file-viewer-picked 1 行め · name りんご"),
+            "it is as it was left"
+        );
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        assert_eq!(
+            tooltip::said_over(cx, "file-viewer-database-table fruit 4 行").map(|(said, _)| said),
+            Some("fruit".to_owned()),
+            "a name cut short is said whole, over the Viewer"
+        );
+        close(&root, cx);
+    }
+
+    // As the tabs of a workbook: Tab comes to the list of the tables once, and the arrows go along it.
+    #[test]
+    fn the_tables_are_come_to_and_picked_by_the_keys_alone() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for control in [
+            "viewer:close",
+            "viewer:tables",
+            "viewer:table",
+            "viewer:picked",
+            "viewer:heading",
+            "viewer:open-elsewhere",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        // A press of a table brings the keys to the list.
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        for (key, orders) in [
+            ("down", true),
+            ("down", true),
+            ("up", false),
+            ("end", true),
+            ("home", false),
+            ("pagedown", true),
+            ("pageup", false),
+            ("space", false),
+        ] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:tables", "{key}: it keeps the keys");
+            assert_eq!(drawn(cx, "file-viewer-heading code"), orders, "{key}");
+            assert_eq!(drawn(cx, "file-viewer-cell B1 りんご"), !orders, "{key}");
+        }
+        // The rings are within the round corners of the box, which has the list at its left and the rows at its right.
+        let ring = || {
+            let corners = focus_ring::drawn::last_corners().expect("what the keys come to is ringed");
+            [
+                corners.top_left,
+                corners.bottom_left,
+                corners.top_right,
+                corners.bottom_right,
+            ]
+        };
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(ring(), [round, round, square, square]);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · id 2"), "in the rows, to a cell");
+        assert_eq!(ring(), [square, square, round, round]);
+    }
+
+    /// How round what is drawn at `place` is at its left, at the top and at the bottom, in whole pixels: gpui rounds how
+    /// far a list is scrolled.
+    fn round_at_left(cx: &mut VisualTestContext, place: Bounds<Pixels>) -> [Pixels; 2] {
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let mut round = [px(0.); 2];
+        // gpui paints it in pieces, and the one in the middle has no round corners.
+        for quad in quads {
+            let bounds = quad.bounds.map(|at| px(at.0 / scale));
+            if near(bounds.top(), place.top())
+                && near(bounds.left(), place.left())
+                && near(bounds.size.width, place.size.width)
+                && near(bounds.size.height, place.size.height)
+            {
+                let corners = [quad.corner_radii.top_left, quad.corner_radii.bottom_left];
+                for (most, corner) in round.iter_mut().zip(corners) {
+                    *most = (*most).max(px((corner.0 / scale).round()));
+                }
+            }
+        }
+        round
+    }
+
+    #[test]
+    fn the_table_the_keys_go_to_is_scrolled_into_view() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    awk 'BEGIN {
+                        printf "{\"tables\":{\"tables\":["
+                        for (i = 1; i <= 100; i++)
+                            printf "%s{\"name\":\"t%d\",\"rows\":0,\"columns\":[]}", (i > 1 ? "," : ""), i
+                        printf "],\"wal\":false}}"
+                    }'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+        assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
+        tab_until(&root, cx, |at| at == "viewer:tables");
+        // The bar beside it keeps the press from it, and the Viewer took the focus off it before.
+        let thumb = thumbs_on("file-viewer-database-tables").expect("more of them than there is room for")[0];
+        cx.simulate_click(thumb.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:tables");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        let last = cx
+            .debug_bounds("file-viewer-database-table t100 0 行")
+            .expect("it is in view");
+        assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+        // Once it has faded in: its ground is within the round corners of the box, which gpui does not cut it to.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(round_at_left(cx, last), [square, round]);
+        // So is that of any other at the top or at the bottom of what is in view.
+        for (key, times, table, corners) in [
+            ("up", 40, "file-viewer-database-table t60 0 行", [round, square]),
+            ("down", 30, "file-viewer-database-table t90 0 行", [square, round]),
+        ] {
+            for _ in 0..times {
+                press_and_let_go(&root, cx, key);
+            }
+            settle(&root, cx);
+            let picked = cx.debug_bounds(table).expect("it is in view");
+            assert_eq!(round_at_left(cx, picked), corners, "{table}");
+        }
+        cx.simulate_resize(size(px(1400.), px(600.)));
+        settle(&root, cx);
+        let lower = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(
+            lower.bottom() < stage.bottom() - px(100.),
+            "{lower:?} in place of {stage:?}"
+        );
+        let picked = cx.debug_bounds("file-viewer-database-table t90 0 行");
+        let picked = picked.expect("it stays in view as the window is made lower");
+        assert!(picked.bottom() <= lower.bottom(), "{picked:?} in {lower:?}");
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-database-table t1 0 行")
+            .expect("it is in view");
+        assert_eq!(round_at_left(cx, first), [round, square]);
+        cx.simulate_event(ScrollEvent {
+            position: first.center(),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("file-viewer-database-table t1 0 行"),
+            Some(first),
+            "a move across does not scroll the list down"
+        );
+    }
+
+    // `--surface-raised` is white in Light, and so nearly is the list.
+    #[test]
+    fn in_light_the_table_picked_is_set_off_from_the_others() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_tables);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let picked = cx.debug_bounds("file-viewer-database-table fruit 4 行").unwrap();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            near(b.bounds.top(), picked.top())
+                && near(b.bounds.left(), picked.left())
+                && near(b.bounds.size.width, picked.size.width)
+                && near(b.bounds.size.height, picked.size.height)
+                && b.ground & 0xff != 0
+        });
+        let ground = ground.unwrap_or_else(|| panic!("{picked:?} is in {boxes:?}")).ground;
+        // The list is #fafafa.
+        assert!(ground >> 24 < 0xf6, "{ground:08x}");
+        assert_eq!(round_at_left(cx, picked), [px(theme::RADIUS_XL - 1.), px(0.)]);
+    }
+
+    /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
+    /// `sqlite.rs` takes its number (`Ask`).
+    fn orders() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"t","rows":1,'
+                printf '"columns":[{"name":"a","kind":""},{"name":"b","kind":""}]}],"wal":false}}'
+            else
+                order=$((($0 - 1) / 65536 % 65536))
+                printf '{"rows":{"rows":["\177order %d\177b"],"widths":[400,60],"merged":[],"cut":false}}' "$order"
+            fi"#)
+    }
+
+    // The keys come to the heading of the cell picked: they went back to that of the first column.
+    #[test]
+    fn a_heading_pressed_by_the_keys_keeps_them_as_the_rows_are_read_in_its_order() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, orders);
+        assert!(drawn(cx, "file-viewer-cell A1 order 0"));
+        tab_until(&root, cx, |at| at == "viewer:heading");
+        press_and_let_go(&root, cx, "right");
+        // Up, down, and as they are in the file.
+        for order in [
+            "file-viewer-cell A1 order 3",
+            "file-viewer-cell A1 order 4",
+            "file-viewer-cell A1 order 0",
+        ] {
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, order), "{order}");
+            assert!(drawn(cx, "file-viewer-picked 1 行め · b b"));
+        }
+    }
+
+    /// A process that reads a table of a million numbers, from 1 up: those of the part asked for alone, as `sqlite.rs`
+    /// takes its number (`Ask`).
+    fn million() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"log","rows":1000000,'
+                printf '"columns":[{"name":"n","kind":"INTEGER"}]}],"wal":false}}'
+                exit
+            fi
+            awk -v asked="$0" 'BEGIN {
+                part = int((asked - 1) / 4294967296)
+                sort = int((asked - 1) / 65536) % 65536
+                printf "{\"rows\":{\"rows\":["
+                for (i = 1; i <= 1000; i++) {
+                    n = part * 1000 + i
+                    printf "%s\"\302\200%d\"", (i > 1 ? "," : ""), (sort == 2 ? 1000001 - n : n)
+                }
+                printf "],\"widths\":[455],\"merged\":[],\"cut\":false}}"
+            }'"#)
+    }
+
+    fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, rows: f32) {
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * rows))),
+            ..ScrollEvent::default()
+        });
+        redraw(root, cx);
+    }
+
+    // Condition 2.
+    #[test]
+    fn of_a_table_of_a_million_rows_the_first_are_drawn_and_the_others_as_they_are_scrolled_to() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        assert!(drawn(cx, "file-viewer-database-table log 1,000,000 行"));
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+        assert!(!drawn(cx, "file-viewer-cell A1001 1001"));
+        let heading = cx.debug_bounds("file-viewer-heading n INTEGER").unwrap();
+
+        scroll(&root, cx, 990.);
+        assert!(drawn(cx, "file-viewer-cell A991 991"));
+        assert!(drawn(cx, "file-viewer-cell A1001 1001"), "the part after the first");
+        scroll(&root, cx, 500_000.);
+        assert!(drawn(cx, "file-viewer-cell A500991 500991"));
+        assert!(!drawn(cx, "file-viewer-cell A991 991"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n INTEGER").unwrap(), heading);
+    }
+
+    // Condition 3: the largest number is in the last part, which was not read.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_of_a_database_in_order_with_those_not_read_yet() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        scroll(&root, cx, 5_000.);
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "from the first of them");
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1000000"));
+        assert!(drawn(cx, "file-viewer-cell A2 999999"));
+        assert!(!drawn(cx, "file-viewer-cell A1 1"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 995000"));
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "as they are in the file");
+    }
+
+    // Conditions 7 and 8.
+    #[test]
+    fn a_database_that_is_refused_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-database-broken"}'"#)
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているので、読み取れません。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+        READER.set(Some(two_tables));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell B1 りんご"), "the next one opens");
+    }
+
+    // Condition 8, of a database broken in one of its tables.
+    #[test]
+    fn rows_that_cannot_be_read_are_said_so_and_the_others_are_shown() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        assert!(drawn(cx, "file-viewer-row 5001"));
+        scroll(&root, cx, -5_000.);
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+
+        // Pressed again in the list, it has them read again, as a sheet of Excel has.
+        READER.set(Some(million));
+        click(&root, cx, "file-viewer-database-table log 1,000,000 行");
+        assert!(!drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 5001"));
+
+        close(&root, cx);
+        READER.set(Some(|| {
+            sh(r#"cat > /dev/null
+                printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[{"name":"v","kind":""}]},'
+                printf '{"name":"b","rows":3,"columns":[]}],"wal":false}}'"#)
+        }));
+        click(&root, cx, "sent-file-chip");
+        for table in ["file-viewer-database-table a ", "file-viewer-database-table b 3 行"] {
+            click(&root, cx, table);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(
+                cx,
+                "file-viewer-database-said この表の行は、読み取れませんでした。"
+            ));
+        }
+    }
+
+    #[test]
+    fn it_is_said_that_some_of_the_rows_are_not_there_and_why() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                table() { printf '{"name":"%s","rows":2,"broken":%s,"columns":[{"name":"v","kind":""}]}' "$1" "$2"; }
+                rows() { printf '{"rows":{"rows":[%s],"widths":[65],"merged":[],"cut":%s}}' "$1" "$2"; }
+                case "$0" in
+                0) printf '{"tables":{"tables":[%s,%s,%s,%s],"wal":false}}' \
+                    "$(table all false)" "$(table large false)" "$(table fewer false)" "$(table broken true)" ;;
+                1 | 4) rows '"a","b"' false ;;
+                2) rows '"a"' true ;;
+                3) rows '"a"' false ;;
+                esac"#)
+        });
+        let large = "file-viewer-cut 大きい値があるので、表示していない行があります。";
+        let unread = "file-viewer-cut 読み取れなかった行があります。";
+        for (table, said) in [
+            ("file-viewer-database-table all 2 行", None),
+            ("file-viewer-database-table large 2 行", Some(large)),
+            ("file-viewer-database-table fewer 2 行", Some(unread)),
+            // There may be more after those that are read.
+            ("file-viewer-database-table broken 2 行以上", Some(unread)),
+        ] {
+            click(&root, cx, table);
+            for other in [large, unread] {
+                assert_eq!(drawn(cx, other), said == Some(other), "{table}: {other}");
+            }
+        }
+    }
+
+    // What made the table may have been written over lines, and have a type as long as a sentence.
+    #[test]
+    fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
+                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]},'
+                    printf '{"name":"nameless","rows":3,"columns":[{"name":"","kind":"INTEGER"}]}],"wal":false}}'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        for (part, whole) in [
+            ("file-viewer-database-table a b 0 行", "a b"),
+            (
+                "file-viewer-heading c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                "c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+            ),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert_eq!(said.as_deref(), Some(whole));
+        }
+        // SQLite takes a name of no letters too: the app crashed as it drew the table.
+        click(&root, cx, "file-viewer-database-table nameless 3 行");
+        assert!(drawn(cx, "file-viewer-heading A INTEGER"));
+    }
+
+    #[test]
+    fn a_database_without_tables_says_so() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[],"wal":true}}'"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-said 表がありません。"));
+        assert!(drawn(cx, "file-viewer-database-wal"));
     }
 
     /// The conditions of 4rtofl/Gasho.GPUI#708, with a process that draws pages of nothing.

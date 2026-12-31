@@ -27,6 +27,24 @@ viewer-not-text = לא ניתן להציג את התוכן, כי אי אפשר �
 viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקורא את התוכן נעצר באמצע.
 viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
 viewer-given-up = קריאת הקובץ הופסקה.
+
+viewer-json-search = חיפוש בשמות ובערכים
+viewer-json-not-found = לא נמצא
+viewer-json-previous = הקודם
+viewer-json-next = הבא
+viewer-json-copy-path = העתקת הנתיב
+viewer-json-copy-value = העתקת הערך
+viewer-json-copied = הועתק
+viewer-json-line-broken = לא ניתן לקרוא כ-JSON
+viewer-json-broken = תחביר ה-JSON שגוי בשורה { $line }. הקובץ מוצג כטקסט.
+viewer-json-broken-large = תחביר ה-JSON שגוי בשורה { $line }. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
+viewer-json-too-many = בקובץ יש יותר מ-600,000 פריטים, ולכן התוכן שלו לא מוצג.
+viewer-json-too-large = הקובץ גדול מדי, ולכן התוכן שלו לא מוצג. גודל JSON יכול להיות עד 10 MB.
+viewer-frames-play = הפעלה
+viewer-frames-stop = עצירה
+viewer-frame-previous = הפריים הקודם
+viewer-frame-next = הפריים הבא
+
 viewer-play = הפעלה
 viewer-pause = השהיה
 viewer-sound-not-played = אי אפשר להפעיל את הצליל. { $why }
@@ -110,3 +128,24 @@ viewer-sheet-timed-out = קריאת הגיליון הזה לא הסתיימה ת
 viewer-table-cut = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }.
 viewer-table-cut-in-row = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }, והאחרונה מוצגת חלקית.
 viewer-table-cell = שורה { $row } · { $column }
+
+viewer-database-not-sqlite = לא ניתן היה לפתוח את הקובץ. הוא מוצפן, או שאינו מסד נתונים של SQLite.
+viewer-database-broken = לא ניתן היה לפתוח את הקובץ. הוא פגום, ולכן לא ניתן לקרוא אותו.
+viewer-database-no-tables = אין טבלאות במסד הנתונים הזה.
+viewer-database-table-unread = לא ניתן היה לקרוא את השורות של הטבלה הזו.
+viewer-database-wal = מסד הנתונים הזה במצב WAL. ייתכן ששורות שנכתבו זה עתה עדיין לא יופיעו.
+viewer-database-rows = { $count ->
+    [one] שורה אחת
+    [two] שתי שורות
+   *[other] { $count } שורות
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ שורות
+    [two] { $count }+ שורות
+   *[other] { $count }+ שורות
+}
+viewer-database-rows-cut = חלק מהשורות אינן מוצגות, כי יש בהן ערכים גדולים.
+viewer-database-rows-unread = לא ניתן היה לקרוא חלק מהשורות.
+viewer-database-cell-unread = לא ניתן לקריאה
+viewer-database-cell-text = טקסט, { $size }
+viewer-database-cell-binary = בינארי, { $size }

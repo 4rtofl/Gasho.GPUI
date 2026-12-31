@@ -13,9 +13,15 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-/// What each cell of a row starts with, by whether it is a number: characters no cell has, which JSON does not escape.
+/// What each cell of a row starts with, by what it has: characters no cell has, which JSON does not escape.
 const TEXT: char = '\u{7f}';
 const NUMBER: char = '\u{80}';
+/// What is said in place of a value.
+const SAID: char = '\u{81}';
+const MARKS: [char; 3] = [TEXT, NUMBER, SAID];
+
+/// How many rows are read at a time of a table that is read as its rows come into view (`grid/parts.rs`).
+pub(super) const PART: usize = 1000;
 
 /// The most of a table's rows, in bytes of JSON: with what is said beside them, the answer is within the 64 MiB
 /// `reader.rs` takes.
@@ -73,13 +79,26 @@ pub(super) struct Cell<'a> {
     pub(super) text: &'a str,
     /// Drawn at the right of its cell, as Excel draws a number.
     pub(super) number: bool,
+    /// It is no value of the file, but says what is there: nothing, or bytes that are no text.
+    pub(super) said: bool,
 }
 
-/// Where the text of a cell is in its row, and whether it is a number.
+impl Cell<'_> {
+    fn mark(&self) -> char {
+        match self {
+            Cell { said: true, .. } => SAID,
+            Cell { number: true, .. } => NUMBER,
+            _ => TEXT,
+        }
+    }
+}
+
+/// Where the text of a cell is in its row, and what it is, as a [`Cell`] says.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Span {
     text: Range<usize>,
     pub(super) number: bool,
+    said: bool,
 }
 
 impl Span {
@@ -153,6 +172,7 @@ impl Table {
         Cell {
             text: self.row(row).get(span.text.clone()).unwrap_or_default(),
             number: span.number,
+            said: span.said,
         }
     }
 
@@ -164,14 +184,46 @@ impl Table {
     pub(super) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         cells(self.row(row)).nth(column).unwrap_or_default()
     }
+
+    /// Has `columns` columns at least, and its heading: the last of them may have no names, or all.
+    pub(super) fn with_columns(mut self, columns: usize) -> Self {
+        self.widths.resize(self.widths.len().max(columns), 0);
+        let first_row = self.first_row();
+        self.with_rows(first_row)
+    }
+
+    /// Has `rows` rows at least: the last ones may have no text.
+    pub(super) fn with_rows(mut self, rows: usize) -> Self {
+        self.rows.resize(self.rows.len().max(rows), String::new());
+        self
+    }
+
+    /// Puts the rows of `part`, which has neither a heading nor merged cells, after its own: which of its rows they are.
+    pub(super) fn append(&mut self, part: Table) -> Range<usize> {
+        let first = self.rows.len();
+        self.rows.extend(part.rows);
+        if self.widths.len() < part.widths.len() {
+            self.widths.resize(part.widths.len(), 0);
+        }
+        for (width, other) in self.widths.iter_mut().zip(part.widths) {
+            *width = (*width).max(other);
+        }
+        first..self.rows.len()
+    }
+
+    /// Lets go of the rows after its heading. Its columns stay as wide as they are.
+    pub(super) fn keep_heading(&mut self) {
+        self.rows.truncate(self.first_row());
+    }
 }
 
 fn spans(row: &str) -> impl Iterator<Item = Span> {
-    let marks = row.match_indices([TEXT, NUMBER]);
-    let ends = row.match_indices([TEXT, NUMBER]).skip(1).map(|(at, _)| at);
+    let marks = row.match_indices(MARKS);
+    let ends = row.match_indices(MARKS).skip(1).map(|(at, _)| at);
     marks.zip(ends.chain([row.len()])).map(|((at, mark), end)| Span {
         text: at + mark.len()..end,
         number: mark.starts_with(NUMBER),
+        said: mark.starts_with(SAID),
     })
 }
 
@@ -179,17 +231,20 @@ fn cells(row: &str) -> impl Iterator<Item = Cell<'_>> {
     spans(row).map(move |span| Cell {
         text: &row[span.text],
         number: span.number,
+        said: span.said,
     })
 }
 
-fn push(row: &mut String, text: &str, number: bool) {
-    row.push(if number { NUMBER } else { TEXT });
-    row.extend(text.chars().filter(|c| ![TEXT, NUMBER].contains(c)));
+fn push(row: &mut String, text: &str, mark: char) {
+    row.push(mark);
+    row.extend(text.chars().filter(|c| !MARKS.contains(c)));
 }
 
 /// Makes a [`Table`] of its cells, given a row after another.
 pub(super) struct TableBuilder {
     table: Table,
+    /// Its columns have names, in its heading or in that of the table it is a part of: each text is under its own.
+    named: bool,
     /// How many cells the last row has.
     columns: usize,
     /// How many columns there is room for the widths of.
@@ -208,9 +263,17 @@ impl Default for TableBuilder {
 impl TableBuilder {
     /// Of a table whose first row is its heading.
     pub(super) fn headed() -> Self {
-        let mut made = Self::default();
+        let mut made = Self::under_heading();
         made.table.headed = true;
         made
+    }
+
+    /// Of some of the rows of a table, without its heading ([`Table::append`]).
+    pub(super) fn under_heading() -> Self {
+        Self {
+            named: true,
+            ..Self::default()
+        }
     }
 
     pub(super) fn new(merged: impl IntoIterator<Item = Merged>) -> Self {
@@ -219,6 +282,7 @@ impl TableBuilder {
                 merged: merged.into_iter().take(MAX_MERGED).collect(),
                 ..Table::default()
             },
+            named: false,
             columns: 0,
             widest: COLUMNS,
             size: 0,
@@ -228,19 +292,28 @@ impl TableBuilder {
 
     /// Puts `text` in a cell. False once the table is as large as one may be: no more is taken.
     pub(super) fn put(&mut self, row: usize, column: usize, text: &str, number: bool) -> bool {
+        self.put_marked(row, column, text, if number { NUMBER } else { TEXT })
+    }
+
+    /// [`Self::put`] of what is said in place of a cell's value.
+    pub(super) fn say(&mut self, row: usize, column: usize, said: &str) -> bool {
+        self.put_marked(row, column, said, SAID)
+    }
+
+    fn put_marked(&mut self, row: usize, column: usize, text: &str, mark: char) -> bool {
         if self.table.cut {
             return false;
         }
         // Nothing is left of one of the marks alone ([`push`]).
-        if text.chars().all(|c| [TEXT, NUMBER].contains(&c)) {
+        if text.chars().all(|c| MARKS.contains(&c)) {
             return true;
         }
         let first_row = self.table.first_row();
         let rows = &mut self.table.rows;
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
-        // `"…",` around a row, and a mark before each cell, that of a number longer than the other.
-        let cells = (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        // `"…",` around a row, and a mark before each cell, that of a text shorter than the others.
+        let cells = (column + 1).saturating_sub(first) + mark.len_utf8() - 1 + json_len(text);
         // `4000,` of a column.
         let more = new_rows * 3 + cells + (column + 1).saturating_sub(self.widest) * 5;
         if self.size + more > self.max_size {
@@ -264,11 +337,11 @@ impl TableBuilder {
         if row + 1 == rows.len() && column >= self.columns {
             let last = &mut rows[row];
             last.extend(std::iter::repeat_n(TEXT, column - self.columns));
-            push(last, text, number);
+            push(last, text, mark);
             self.columns = column + 1;
         } else {
             // Files seldom have their cells out of order.
-            rows[row] = with_texts(&rows[row], [(column, text, number)]);
+            rows[row] = with_texts(&rows[row], [(column, text, mark)]);
         }
         true
     }
@@ -291,7 +364,7 @@ impl TableBuilder {
             return;
         }
         let made = {
-            let texts = texts.iter().map(|(column, text)| (*column, text.as_str(), false));
+            let texts = texts.iter().map(|(column, text)| (*column, text.as_str(), TEXT));
             with_texts(self.table.row(row), texts)
         };
         let new_rows = (row + 1).saturating_sub(self.table.rows.len());
@@ -308,7 +381,7 @@ impl TableBuilder {
 
     pub(super) fn done(self) -> Table {
         let mut table = self.table;
-        table.widths = widths(&table.rows, &table.merged, table.headed);
+        table.widths = widths(&table.rows, &table.merged, self.named);
         // The rows with a cell may all have been too large.
         if table.widths.is_empty() {
             table.rows.clear();
@@ -325,8 +398,8 @@ impl TableBuilder {
 }
 
 /// How wide the texts of each column of `rows` are, and of as many empty columns after them as the texts drawn over more
-/// columns than their own take: none where the columns have names (`headed`), as each text is under its own.
-fn widths(rows: &[String], merged: &[Merged], headed: bool) -> Vec<usize> {
+/// columns than their own take: none where the columns have names (`named`), as each text is under its own.
+fn widths(rows: &[String], merged: &[Merged], named: bool) -> Vec<usize> {
     let mut merged = merged.to_vec();
     merged.sort_by_key(|merged| merged.top);
     let mut merged = merged.into_iter().peekable();
@@ -357,7 +430,7 @@ fn widths(rows: &[String], merged: &[Merged], headed: bool) -> Vec<usize> {
                 Some(merged) if merged.right > column => {
                     over_merged.push((column, merged.right, width, cell.number));
                 }
-                None if !headed && first && next > column + 1 && !cell.number && width > MAX_FIRST => {
+                None if !named && first && next > column + 1 && !cell.number && width > MAX_FIRST => {
                     let widest = over.entry((column, next)).or_default();
                     *widest = (*widest).max(width);
                 }
@@ -430,21 +503,21 @@ pub(super) fn around(width: usize) -> usize {
 }
 
 /// `row` with `texts`, each after its column and in their order, in place of what these cells had.
-fn with_texts<'a>(row: &str, texts: impl IntoIterator<Item = (usize, &'a str, bool)>) -> String {
+fn with_texts<'a>(row: &str, texts: impl IntoIterator<Item = (usize, &'a str, char)>) -> String {
     let mut made = String::with_capacity(row.len());
     let mut old = cells(row);
     let mut at = 0;
-    for (column, text, number) in texts {
+    for (column, text, mark) in texts {
         for _ in at..column {
             let cell = old.next().unwrap_or_default();
-            push(&mut made, cell.text, cell.number);
+            push(&mut made, cell.text, cell.mark());
         }
         old.next();
-        push(&mut made, text, number);
+        push(&mut made, text, mark);
         at = column + 1;
     }
     for cell in old {
-        push(&mut made, cell.text, cell.number);
+        push(&mut made, cell.text, cell.mark());
     }
     made
 }

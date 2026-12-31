@@ -12,7 +12,9 @@ pub use crate::calendar::civil_from_days;
 
 use crate::calendar::iso_date;
 use crate::i18n::{self, grouped, number_units, plain};
-use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
+use crate::state::{
+    CODEX, MachineAgents as _, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage,
+};
 use crate::usage::{memory_amount, memory_percent};
 use crate::worktree::{basename, shown_status};
 
@@ -706,9 +708,19 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             let mut rest = summary;
             while let Some(open) = rest.find('[') {
                 let mark = &rest[open + 1..];
-                let kind = ["model: ", "effort: ", "ultracode: ", "fast: ", "file: ", "via: "]
-                    .iter()
-                    .find(|k| mark.starts_with(**k));
+                let kind = [
+                    "model: ",
+                    "effort: ",
+                    "ultracode: ",
+                    "fast: ",
+                    "plan: ",
+                    "goal: ",
+                    "orchestration: ",
+                    "file: ",
+                    "via: ",
+                ]
+                .iter()
+                .find(|k| mark.starts_with(**k));
                 match (kind, mark.find(']')) {
                     (Some(kind), Some(close)) => {
                         files += usize::from(*kind == "file: ");

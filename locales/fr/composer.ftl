@@ -28,6 +28,8 @@ composer-effort-max = Réfléchit avec le plus grand soin
 composer-effort-and-ultracode = Effort et Ultracode
 composer-tools-heading = Outils
 composer-tools-both = Ultracode et Fast
+composer-tools-goal = Objectif
+composer-tools-goal-about = Fait du prochain message l’objectif
 
 ## The message box
 
@@ -128,6 +130,7 @@ composer-schedule-change = Modifier
 composer-schedule-cancel = Annuler
 composer-schedule-dismiss = Effacer
 composer-schedule-no-files = Impossible de programmer un message avec des pièces jointes. Retirez-les, ou ne programmez pas le message.
+composer-schedule-no-goal = Impossible de programmer un objectif. Désactivez Objectif, ou ne programmez pas le message.
 composer-schedule-past = L’heure d’envoi est passée. Choisissez-en une autre.
 composer-schedule-not-kept = Échec de la programmation.
 composer-schedule-not-canceled = Échec de l’annulation.

@@ -12,12 +12,23 @@ pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
     true
 }
 
+/// …and none goes right after another's.
+pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo) -> Option<&'a SessionInfo> {
+    None
+}
+
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 
 /// Sessions are started without asking gasho-daemon to have tables written as `gasho-ui` `data-table` blocks
 /// (`session.launch`'s `tables`), whatever the working server takes.
 pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// Sessions are started without asking gasho-daemon to tell the agent of the cards of a reply (`session.launch`'s
+/// `g2rusl`), whatever the working server takes: a ticket in a reply stays a line of it.
+pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
     false
 }
 

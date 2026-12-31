@@ -103,11 +103,3 @@ pub fn matches(item: &PaletteItem, query: &str) -> bool {
 pub fn shown(items: &[PaletteItem], query: &str) -> Vec<usize> {
     PaletteIndex::new(items).shown(query)
 }
-
-/// The row `step` rows from `active` among `len`, going round at the ends.
-pub fn step(active: usize, len: usize, step: isize) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    (active as isize + step).rem_euclid(len as isize) as usize
-}

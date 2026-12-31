@@ -3173,6 +3173,7 @@ pub(super) mod tile_sort_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            sent_cards: Vec::new(),
             island_header: false,
             language: None,
             plugin_kept: Default::default(),

@@ -106,3 +106,7 @@ conversation-subtask-stopped = 止めました
 # It failed, or was stopped.
 conversation-subtask-unfinished = 完了せず
 conversation-subtask-not-started = 起動できませんでした：{ $error }
+# Before those a turn handed out or took the results of, under its reply, as the skills it used are listed.
+conversation-subtasks-used = 任せたエージェント
+# The button at the end of them that lists the others too.
+conversation-subtasks-more = ほか { $count } 件

@@ -27,6 +27,24 @@ viewer-not-text = Kan ikke vise indholdet, fordi det ikke kan læses som UTF-8-t
 viewer-reader-stopped = Kunne ikke åbne filen. Processen, der læser indholdet, stoppede undervejs.
 viewer-timed-out = Kunne ikke åbne filen. Indholdet var ikke læst efter 30 sekunder, så læsningen blev stoppet.
 viewer-given-up = Læsningen af filen blev stoppet.
+
+viewer-json-search = Søg i navne og værdier
+viewer-json-not-found = Ikke fundet
+viewer-json-previous = Forrige
+viewer-json-next = Næste
+viewer-json-copy-path = Kopiér sti
+viewer-json-copy-value = Kopiér værdi
+viewer-json-copied = Kopieret
+viewer-json-line-broken = Kan ikke læses som JSON
+viewer-json-broken = JSON-syntaksen er forkert på linje { $line }. Filen vises som tekst.
+viewer-json-broken-large = JSON-syntaksen er forkert på linje { $line }. Kun filer på op til 1 MB kan vises som tekst.
+viewer-json-too-many = Filen har mere end 600.000 elementer, så indholdet vises ikke.
+viewer-json-too-large = Filen er for stor, så indholdet vises ikke. JSON må højst fylde 10 MB.
+viewer-frames-play = Afspil
+viewer-frames-stop = Stop
+viewer-frame-previous = Forrige billede
+viewer-frame-next = Næste billede
+
 viewer-play = Afspil
 viewer-pause = Pause
 viewer-sound-not-played = Kan ikke afspille lyden. { $why }
@@ -94,3 +112,22 @@ viewer-sheet-timed-out = Dette ark var ikke læst efter 30 sekunder, så læsnin
 viewer-table-cut = Tabellen er stor, så kun række 1–{ $count } vises.
 viewer-table-cut-in-row = Tabellen er stor, så kun række 1–{ $count } vises, den sidste kun delvist.
 viewer-table-cell = Række { $row } · { $column }
+
+viewer-database-not-sqlite = Filen kunne ikke åbnes. Den er krypteret eller er ikke en SQLite-database.
+viewer-database-broken = Filen kunne ikke åbnes. Den er beskadiget og kan derfor ikke læses.
+viewer-database-no-tables = Denne database har ingen tabeller.
+viewer-database-table-unread = Rækkerne i denne tabel kunne ikke læses.
+viewer-database-wal = Denne database er i WAL-tilstand. Nyligt skrevne rækker vises måske ikke endnu.
+viewer-database-rows = { $count ->
+    [one] { $count } række
+   *[other] { $count } rækker
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ række
+   *[other] { $count }+ rækker
+}
+viewer-database-rows-cut = Nogle rækker vises ikke, fordi de har store værdier.
+viewer-database-rows-unread = Nogle rækker kunne ikke læses.
+viewer-database-cell-unread = Kan ikke læses
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Binær, { $size }

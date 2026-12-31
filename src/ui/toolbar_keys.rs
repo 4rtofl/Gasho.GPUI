@@ -22,8 +22,7 @@
 
 use std::time::Duration;
 
-use gasho_gpui::attachment;
-use gasho_gpui::transcript_group::is_shell_input;
+use gasho_gpui::session_ui_state::{MessageBoxInput, MessageBoxUiState};
 use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
 use web_time::Instant;
 
@@ -87,8 +86,8 @@ impl Root {
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
-            None => (self.dock.read(cx).files.stops.focused(window))
-                .then(|| self.dock.read(cx).focus.clone())
+            None => (self.panel_image_of_button(window, cx))
+                .or_else(|| (self.dock.read(cx).files.stops.focused(window)).then(|| self.dock.read(cx).focus.clone()))
                 .or_else(|| self.around_actions(window, cx))
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {
@@ -208,19 +207,25 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
             return Vec::new();
         };
-        let enabled = session.managed && machine.connected;
-        let text = self.message_box(cx).read(cx).text();
-        let shell = session.allows_shell(machine) && is_shell_input(text);
+        // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
+        let offers = super::composer::offers_background(live, live.shown_turns().is_some());
+        let shown = MessageBoxUiState::new(&MessageBoxInput {
+            machine,
+            session,
+            text: self.message_box(cx).read(cx).text(),
+            attachments: detail.attachments.len(),
+            narrow: self.sidebar.narrow,
+            scheduled: super::trial::sends_later(detail),
+            offers_background: offers,
+            subtasks: super::trial::subtasks_at_work(live),
+        });
         let mut stops = Vec::new();
         // The "＋" button in the attach button's place can be pressed while the attach item in it cannot.
         let plus = !self.plus_items().is_empty();
-        let can_attach = attachment::allows_attachments(machine, session)
-            && !shell
-            && detail.attachments.len() < attachment::MAX_FILES;
-        if enabled && (plus || can_attach) {
+        if shown.enabled && (plus || shown.can_attach) {
             stops.push(Stop::Attach);
         }
-        if let Some(pickers) = self.box_pickers().filter(|_| enabled) {
+        if let Some(pickers) = self.box_pickers().filter(|_| shown.enabled) {
             if !pickers.models.is_empty() {
                 stops.push(Stop::Model);
             }
@@ -231,14 +236,10 @@ impl Root {
                 stops.push(Stop::Tools);
             }
         }
-        // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
-        let offers = super::composer::offers_background(live, live.shown_turns().is_some());
-        let subtasks = super::trial::subtasks_at_work(live);
-        if super::composer::background_toggle(machine, session, subtasks, offers) {
+        if shown.background.is_some() {
             stops.push(Stop::Background);
         }
-        let (stop, ready) = super::composer::send_ready(machine, session, detail, text);
-        if stop || ready {
+        if shown.send.stop || shown.send.ready {
             stops.push(Stop::Send);
         }
         stops
@@ -615,7 +616,8 @@ impl Root {
                 let Some(letter) = typed(keystroke) else {
                     return false;
                 };
-                let names = rows.iter().map(|(tool, _)| tool.name());
+                let names: Vec<_> = rows.iter().map(|(tool, _)| tool.name()).collect();
+                let names = names.iter().map(|name| &**name);
                 match self.update_composer(cx, |composer| {
                     composer.list_keys.typeahead(letter, names, MENU_TYPEAHEAD)
                 }) {

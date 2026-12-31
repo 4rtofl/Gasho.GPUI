@@ -77,9 +77,11 @@ struct Named {
     least: Pixels,
 }
 
-/// The row: a plain one, but on a device used by touch.
+/// The row: a plain one, but on a device used by touch, and where it is [`Row::fitted`].
 #[derive(IntoElement, Default)]
 pub(in crate::ui) struct Row {
+    /// How high it is, where it is fitted.
+    height: Option<Pixels>,
     buttons: Vec<(Option<Named>, AnyElement)>,
 }
 
@@ -90,6 +92,12 @@ impl ParentElement for Row {
 }
 
 impl Row {
+    /// The names are cut on any device where there is no room for them, in a row as high as its buttons are.
+    pub(in crate::ui) fn fitted(mut self, height: f32) -> Self {
+        self.height = Some(px(height));
+        self
+    }
+
     /// `button`, `beside` wide but for its `name`, of which `least` is to be left where there is room for that. Of two,
     /// the one of which none is to be left is cut after the other.
     pub(in crate::ui) fn named(mut self, button: impl IntoElement, name: &Name, beside: f32, least: f32) -> Self {
@@ -105,8 +113,9 @@ impl Row {
 
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        if super::on() {
+        if let Some(height) = self.height.or(super::on().then_some(HEIGHT)) {
             return Fitted {
+                height,
                 buttons: self.buttons,
                 beyond: false,
             }
@@ -125,6 +134,7 @@ impl RenderOnce for Row {
 
 /// The row where the names are cut.
 struct Fitted {
+    height: Pixels,
     buttons: Vec<(Option<Named>, AnyElement)>,
     /// Even so, it is wider than its place.
     beyond: bool,
@@ -154,7 +164,7 @@ impl Element for Fitted {
             flex_shrink: 1.,
             flex_basis: relative(0.).into(),
             min_size: size(px(0.).into(), px(0.).into()),
-            size: size(gpui::Length::Auto, HEIGHT.into()),
+            size: size(gpui::Length::Auto, self.height.into()),
             ..Default::default()
         };
         (window.request_layout(style, [], cx), ())

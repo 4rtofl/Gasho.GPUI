@@ -440,7 +440,7 @@ impl ChatPage {
                 let open = live
                     .detail
                     .as_ref()
-                    .is_none_or(|d| !d.transcript.is_for(&key.machine, &id));
+                    .is_none_or(|d| !d.transcript().is_for(&key.machine, &id));
                 Step::Show { key, id, open, attach }
             }
             Next::Resume(id) => Step::Resume(key, id.to_owned()),
@@ -606,8 +606,9 @@ fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> Pl
     call
 }
 
-/// The launch of `chat`; `tables`: [`gasho_gpui::trial::asks_for_tables`] of its working server.
-fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> ClientToHub {
+/// The launch of `chat`; `tables` and `g2rusl`: [`gasho_gpui::trial::asks_for_tables`] and
+/// [`gasho_gpui::trial::asks_for_g2rusl`] of its working server.
+fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool, g2rusl: bool) -> ClientToHub {
     ClientToHub::SessionLaunch {
         request_id,
         machine: key.machine.clone(),
@@ -620,6 +621,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        g2rusl,
         orchestration: false,
     }
 }
@@ -944,7 +946,7 @@ impl Root {
     }
 
     fn chat_launch(&mut self, key: Key, chat: Chat, cx: &mut Context<Self>) {
-        let tables = self.change_chat(cx, |live, page| {
+        let asks = self.change_chat(cx, |live, page| {
             let machine = machine(live, &key.machine).filter(|m| {
                 matches!(live.link, Link::Online)
                     && machine_problem(live, m).is_none()
@@ -956,12 +958,15 @@ impl Root {
                 return None;
             }
             page.opened(&key).conversation.phase = Phase::Starting;
-            Some(gasho_gpui::trial::asks_for_tables(machine))
+            let tables = gasho_gpui::trial::asks_for_tables(machine);
+            Some((tables, gasho_gpui::trial::asks_for_g2rusl(machine)))
         });
-        let Some(tables) = tables.flatten() else { return };
+        let Some((tables, g2rusl)) = asks.flatten() else {
+            return;
+        };
         self.chat_command(
             Operation::Launch(key.clone()),
-            |id| launch_command(id, &key, &chat, tables),
+            |id| launch_command(id, &key, &chat, tables, g2rusl),
             cx,
         );
     }
@@ -2009,7 +2014,7 @@ mod tests {
                     matches!(root.chat_page_kept(cx).phase(&key), Phase::StartFailed(reason) if !reason.is_empty())
                 );
                 assert_eq!(
-                    serde_json::to_value(launch_command("retry".into(), &key, retained, false)).unwrap(),
+                    serde_json::to_value(launch_command("retry".into(), &key, retained, false, false)).unwrap(),
                     json!({
                         "type": "session.launch", "requestId": "retry", "machine": "machine",
                         "cwd": "/just-chat/chats/chat", "agent": "codex", "effort": "high",
@@ -2139,7 +2144,7 @@ mod tests {
         assert!(drawn(cx, "chat-rename"), "the chat's header");
         assert!(drawn(cx, "composer-column"), "its conversation's box");
         root.read_with(cx, |root, _| {
-            assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+            assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
         });
 
         // The list is pressed all the same, as gasho-web's.
@@ -2170,7 +2175,7 @@ mod tests {
                     let key = Key::new("machine", "chat");
                     let detail = root.detail_ref().expect("the conversation is open");
                     assert_eq!(
-                        (detail.transcript.session_id.as_str(), detail.background_open),
+                        (detail.transcript().session_id.as_str(), detail.background_open),
                         ("session", false)
                     );
                     let (live, page) = root.chat_shown(cx).unwrap();
@@ -2223,7 +2228,7 @@ mod tests {
                 super::super::tests::connect_for_test(root, &url, cx);
                 let (running, ended) = with_an_ended_chat(root, cx);
                 let shows_running = |root: &Root, cx: &App| {
-                    assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                    assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
                     let chat = root.chat_page_kept(cx);
                     assert!(chat.page == Page::Chat(running.clone()));
                     assert_eq!(*chat.phase(&running), Phase::Open);
@@ -2312,7 +2317,7 @@ mod tests {
             root.update(cx, |root, cx| {
                 let (running, _) = with_an_ended_chat(root, cx);
                 root.chat_select(running.clone(), cx);
-                assert_eq!(root.detail_ref().unwrap().transcript.session_id, "session");
+                assert_eq!(root.detail_ref().unwrap().transcript().session_id, "session");
                 let chat = root.chat_page_kept(cx);
                 assert_eq!(*chat.phase(&running), Phase::Open);
                 assert!(chat.pending.is_empty());

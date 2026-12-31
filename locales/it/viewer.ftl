@@ -27,6 +27,24 @@ viewer-not-text = Impossibile mostrare il contenuto perché non è leggibile com
 viewer-reader-stopped = Impossibile aprire il file. Il processo che ne legge il contenuto si è interrotto a metà.
 viewer-timed-out = Impossibile aprire il file. Dopo 30 secondi il contenuto non era ancora stato letto, quindi la lettura è stata interrotta.
 viewer-given-up = La lettura del file è stata interrotta.
+
+viewer-json-search = Cerca nomi e valori
+viewer-json-not-found = Nessun risultato
+viewer-json-previous = Precedente
+viewer-json-next = Successivo
+viewer-json-copy-path = Copia percorso
+viewer-json-copy-value = Copia valore
+viewer-json-copied = Copiato
+viewer-json-line-broken = Impossibile leggerlo come JSON
+viewer-json-broken = La sintassi JSON è errata alla riga { $line }. Il file è mostrato come testo.
+viewer-json-broken-large = La sintassi JSON è errata alla riga { $line }. Come testo si possono mostrare solo file fino a 1 MB.
+viewer-json-too-many = Il file ha più di 600.000 elementi, quindi il contenuto non viene mostrato.
+viewer-json-too-large = Il file è troppo grande, quindi il contenuto non viene mostrato. Un JSON può arrivare a 10 MB.
+viewer-frames-play = Riproduci
+viewer-frames-stop = Ferma
+viewer-frame-previous = Fotogramma precedente
+viewer-frame-next = Fotogramma successivo
+
 viewer-play = Riproduci
 viewer-pause = Metti in pausa
 viewer-sound-not-played = Impossibile riprodurre l’audio. { $why }
@@ -94,3 +112,22 @@ viewer-sheet-timed-out = Dopo 30 secondi questo foglio non era ancora stato lett
 viewer-table-cut = La tabella è grande, quindi vengono mostrate solo le righe 1–{ $count }.
 viewer-table-cut-in-row = La tabella è grande, quindi vengono mostrate solo le righe 1–{ $count }, l’ultima solo in parte.
 viewer-table-cell = Riga { $row } · { $column }
+
+viewer-database-not-sqlite = Impossibile aprire il file. È crittografato o non è un database SQLite.
+viewer-database-broken = Impossibile aprire il file. È danneggiato e non può essere letto.
+viewer-database-no-tables = Questo database non ha tabelle.
+viewer-database-table-unread = Impossibile leggere le righe di questa tabella.
+viewer-database-wal = Questo database è in modalità WAL. Le righe appena scritte potrebbero non comparire ancora.
+viewer-database-rows = { $count ->
+    [one] { $count } riga
+   *[other] { $count } righe
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ riga
+   *[other] { $count }+ righe
+}
+viewer-database-rows-cut = Alcune righe non sono mostrate perché contengono valori grandi.
+viewer-database-rows-unread = Impossibile leggere alcune righe.
+viewer-database-cell-unread = Illeggibile
+viewer-database-cell-text = Testo, { $size }
+viewer-database-cell-binary = Binario, { $size }

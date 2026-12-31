@@ -27,6 +27,24 @@ viewer-not-text = Conținutul nu poate fi afișat, pentru că nu poate fi citit 
 viewer-reader-stopped = Nu s-a putut deschide fișierul. Procesul care citește conținutul s-a oprit pe parcurs.
 viewer-timed-out = Nu s-a putut deschide fișierul. Conținutul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
 viewer-given-up = Citirea fișierului a fost oprită.
+
+viewer-json-search = Caută în nume și valori
+viewer-json-not-found = Nu s-a găsit
+viewer-json-previous = Anterior
+viewer-json-next = Următor
+viewer-json-copy-path = Copiază calea
+viewer-json-copy-value = Copiază valoarea
+viewer-json-copied = Copiat
+viewer-json-line-broken = Nu poate fi citit ca JSON
+viewer-json-broken = Sintaxa JSON e greșită la linia { $line }. Fișierul este afișat ca text.
+viewer-json-broken-large = Sintaxa JSON e greșită la linia { $line }. Doar fișierele de până la 1 MB pot fi afișate ca text.
+viewer-json-too-many = Fișierul are peste 600.000 de elemente, așa că nu i se afișează conținutul.
+viewer-json-too-large = Fișierul este prea mare, așa că nu i se afișează conținutul. Un JSON poate avea cel mult 10 MB.
+viewer-frames-play = Redă
+viewer-frames-stop = Oprește
+viewer-frame-previous = Cadrul anterior
+viewer-frame-next = Cadrul următor
+
 viewer-play = Redă
 viewer-pause = Pune pe pauză
 viewer-sound-not-played = Sunetul nu poate fi redat. { $why }
@@ -94,3 +112,24 @@ viewer-sheet-timed-out = Această foaie nu a fost citită nici după 30 de secun
 viewer-table-cut = Tabelul este mare, așa că sunt afișate doar rândurile 1–{ $count }.
 viewer-table-cut-in-row = Tabelul este mare, așa că sunt afișate doar rândurile 1–{ $count }, ultimul parțial.
 viewer-table-cell = Rândul { $row } · { $column }
+
+viewer-database-not-sqlite = Fișierul nu a putut fi deschis. Este criptat sau nu este o bază de date SQLite.
+viewer-database-broken = Fișierul nu a putut fi deschis. Este deteriorat și nu poate fi citit.
+viewer-database-no-tables = Această bază de date nu are tabele.
+viewer-database-table-unread = Rândurile acestui tabel nu au putut fi citite.
+viewer-database-wal = Această bază de date este în modul WAL. Rândurile abia scrise pot să nu apară încă.
+viewer-database-rows = { $count ->
+    [one] { $count } rând
+    [few] { $count } rânduri
+   *[other] { $count } de rânduri
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rând
+    [few] { $count }+ rânduri
+   *[other] { $count }+ de rânduri
+}
+viewer-database-rows-cut = Unele rânduri nu sunt afișate, deoarece au valori mari.
+viewer-database-rows-unread = Unele rânduri nu au putut fi citite.
+viewer-database-cell-unread = Nu se poate citi
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binar, { $size }

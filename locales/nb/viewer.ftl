@@ -27,6 +27,24 @@ viewer-not-text = Kan ikke vise innholdet fordi det ikke kan leses som UTF-8-tek
 viewer-reader-stopped = Kunne ikke åpne filen. Prosessen som leser innholdet, stoppet underveis.
 viewer-timed-out = Kunne ikke åpne filen. Innholdet var ikke lest etter 30 sekunder, så lesingen ble stoppet.
 viewer-given-up = Lesingen av filen ble stoppet.
+
+viewer-json-search = Søk i navn og verdier
+viewer-json-not-found = Ikke funnet
+viewer-json-previous = Forrige
+viewer-json-next = Neste
+viewer-json-copy-path = Kopier sti
+viewer-json-copy-value = Kopier verdi
+viewer-json-copied = Kopiert
+viewer-json-line-broken = Kan ikke leses som JSON
+viewer-json-broken = JSON-syntaksen er feil på linje { $line }. Filen vises som tekst.
+viewer-json-broken-large = JSON-syntaksen er feil på linje { $line }. Bare filer på opptil 1 MB kan vises som tekst.
+viewer-json-too-many = Filen har mer enn 600 000 elementer, så innholdet vises ikke.
+viewer-json-too-large = Filen er for stor, så innholdet vises ikke. JSON kan være opptil 10 MB.
+viewer-frames-play = Spill av
+viewer-frames-stop = Stopp
+viewer-frame-previous = Forrige bilde
+viewer-frame-next = Neste bilde
+
 viewer-play = Spill av
 viewer-pause = Pause
 viewer-sound-not-played = Kan ikke spille av lyden. { $why }
@@ -94,3 +112,22 @@ viewer-sheet-timed-out = Dette arket var ikke lest etter 30 sekunder, så lesing
 viewer-table-cut = Tabellen er stor, så bare rad 1–{ $count } vises.
 viewer-table-cut-in-row = Tabellen er stor, så bare rad 1–{ $count } vises, den siste bare delvis.
 viewer-table-cell = Rad { $row } · { $column }
+
+viewer-database-not-sqlite = Kunne ikke åpne filen. Den er kryptert, eller er ikke en SQLite-database.
+viewer-database-broken = Kunne ikke åpne filen. Den er skadet og kan ikke leses.
+viewer-database-no-tables = Denne databasen har ingen tabeller.
+viewer-database-table-unread = Kunne ikke lese radene i denne tabellen.
+viewer-database-wal = Denne databasen er i WAL-modus. Rader som nettopp er skrevet, vises kanskje ikke ennå.
+viewer-database-rows = { $count ->
+    [one] { $count } rad
+   *[other] { $count } rader
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rad
+   *[other] { $count }+ rader
+}
+viewer-database-rows-cut = Noen rader vises ikke fordi de har store verdier.
+viewer-database-rows-unread = Noen rader kunne ikke leses.
+viewer-database-cell-unread = Kan ikke leses
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Binær, { $size }

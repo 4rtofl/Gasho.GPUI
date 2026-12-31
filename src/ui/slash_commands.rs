@@ -59,7 +59,8 @@ impl<'a> Command<'a> {
                 ["composer-session-no-ultracode", "composer-model-no-ultracode"],
             )),
             Self::Tool(Tool::Fast, _) => Some(("fast", ["composer-session-no-fast", "composer-model-no-fast"])),
-            Self::Usage => None,
+            // No command of Gasho's switches these: they have their rows in the menu of the tools alone.
+            Self::Tool(Tool::Plan | Tool::Goal | Tool::Orchestration, _) | Self::Usage => None,
         }
     }
 }

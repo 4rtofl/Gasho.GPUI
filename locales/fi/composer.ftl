@@ -28,6 +28,8 @@ composer-effort-max = Harkitsee niin huolellisesti kuin voi
 composer-effort-and-ultracode = Effort ja Ultracode
 composer-tools-heading = Työkalut
 composer-tools-both = Ultracode ja Fast
+composer-tools-goal = Tavoite
+composer-tools-goal-about = Seuraavasta viestistä tulee tavoite
 
 ## The message box
 
@@ -122,6 +124,7 @@ composer-schedule-change = Muuta
 composer-schedule-cancel = Peruuta
 composer-schedule-dismiss = Ohita
 composer-schedule-no-files = Viestiä, jossa on liitteitä, ei voi ajastaa. Poista liitteet tai älä ajasta.
+composer-schedule-no-goal = Tavoitetta ei voi ajastaa. Poista Tavoite käytöstä tai älä ajasta.
 composer-schedule-past = Lähetysaika on jo mennyt. Valitse toinen aika.
 composer-schedule-not-kept = Ajastus ei onnistunut.
 composer-schedule-not-canceled = Peruutus ei onnistunut.

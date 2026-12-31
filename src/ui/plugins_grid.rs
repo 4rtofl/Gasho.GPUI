@@ -20,15 +20,16 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, RunsOn, Tone};
 use gasho_gpui::state::{ClientToHub, MachineInfo};
+use gasho_gpui_ui_kit::modal;
 use gpui::Focusable;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, MouseButton, SharedString, Stateful, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
-use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk, modal_at};
+use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk};
 use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
@@ -983,7 +984,17 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
     };
     // At the priority of the menu of its split button, which holds 「外す」.
     if desktop {
-        modal_at("plugin-detail", 560., body, None, PLUGIN_DETAIL_PRIORITY, cx)
+        let around = |overlay: Stateful<Div>| {
+            overlay.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if !super::info_tip::pressed_away(cx) {
+                        this.close_modal(cx);
+                    }
+                }),
+            )
+        };
+        modal::frame("plugin-detail", px(560.), None, PLUGIN_DETAIL_PRIORITY, around, body)
     } else {
         let close = cx.weak_entity();
         sheet(

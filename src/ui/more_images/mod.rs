@@ -141,7 +141,8 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
     match kind {
         Kind::Own(format) => {
             let bytes = image_size::to_decode(format, bytes.to_vec());
-            by_gpui(format, bytes.ok_or("it is too large, or does not say how large it is")?)
+            let bytes = bytes.ok_or("it is too large, or does not say how large it is")?;
+            super::read_image(format, bytes, svg.clone())
         }
         Kind::Ico => match ico::largest(bytes).ok_or("it has no picture")? {
             ico::Picture::Ico(ico) => by_gpui(ImageFormat::Ico, ico),

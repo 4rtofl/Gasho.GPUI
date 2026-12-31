@@ -29,6 +29,8 @@ composer-effort-max = يفكّر بأقصى قدر من التأنّي
 composer-effort-and-ultracode = { "\u200F" }Effort وUltracode
 composer-tools-heading = الأدوات
 composer-tools-both = { "\u200F" }Ultracode وFast
+composer-tools-goal = الهدف
+composer-tools-goal-about = تصبح الرسالة التالية هي الهدف
 
 ## The message box
 
@@ -162,6 +164,7 @@ composer-schedule-cancel = إلغاء
 composer-schedule-dismiss = إزالة
 # The message being written is to be sent at once again.
 composer-schedule-no-files = لا يمكن جدولة رسالة معها مرفقات. أزل المرفقات أو ألغِ الجدولة.
+composer-schedule-no-goal = لا يمكن جدولة هدف. أوقف «الهدف» أو ألغِ الجدولة.
 composer-schedule-past = فات وقت الإرسال. اختر وقتًا آخر.
 composer-schedule-not-kept = تعذّرت الجدولة.
 composer-schedule-not-canceled = تعذّر الإلغاء.

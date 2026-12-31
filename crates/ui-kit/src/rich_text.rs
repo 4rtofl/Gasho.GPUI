@@ -9,14 +9,13 @@
 //! request opens its card, as gasho-web's Peek Card opens, once the pointer rests on it or the keys bring the focus to
 //! it ([`RichText::peeks`], 4rtofl/Gasho.Epic#1156).
 
-use crate::ui::theme::{HIGHLIGHT, rgb, shadow};
+use crate::theme::{HIGHLIGHT, rgb, shadow};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use egpui::motion::{self, Easing, Spring};
-use gasho_gpui::state::GitHubRefKey;
 use gpui::{
     Anchor, AnyElement, AnyTooltip, AnyView, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase,
     Element, ElementId, EntityId, FocusHandle, Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
@@ -33,9 +32,9 @@ use super::fonts::cjk_in_sans;
 use super::tab_stops::{LINK_KEYS, Stop};
 use super::theme::{FOREGROUND, MONO, MUTED_FG, RADIUS_MD, RADIUS_XL, SUBTLE_FG, SURFACE_RAISED, border, css_shadow};
 use super::tooltip;
-#[cfg(test)]
-pub use gasho_gpui_ui_kit::md_input::{CODE_CLOSE, CODE_ROOM};
-pub use gasho_gpui_ui_kit::md_input::{CODE_OPEN, code_rooms};
+
+/// The room on each side of inline code (`px-1.5`), 6px at 14px: the message box's.
+pub use super::md_input::{CODE_CLOSE, CODE_OPEN, CODE_ROOM, code_rooms};
 
 /// The room above and under inline code (`py-0.5`).
 const CODE_ROOM_Y: f32 = 2.;
@@ -80,13 +79,21 @@ pub struct Link {
     /// Underlined in the text's own color while the pointer is over it (`hover:decoration-current`).
     pub hover_underline: bool,
     /// The issue or pull request it is to: its card opens once the pointer rests on it ([`RichText::peeks`]).
-    pub peek: Option<GitHubRefKey>,
+    pub peek: Option<PeekKey>,
+}
+
+/// The issue or pull request a link's card is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeekKey {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
 }
 
 /// What the card of a number holds now: its skeleton until it is read.
-pub type PeekContent = Rc<dyn Fn(&GitHubRefKey, &mut Window, &mut App) -> AnyElement>;
+pub type PeekContent = Rc<dyn Fn(&PeekKey, &mut Window, &mut App) -> AnyElement>;
 /// A card opened: the numbers to read, its own first, then the others of the text.
-pub type PeekOpened = Rc<dyn Fn(Vec<GitHubRefKey>, &mut App)>;
+pub type PeekOpened = Rc<dyn Fn(Vec<PeekKey>, &mut App)>;
 
 /// Takes a link pressed, by its `href`, in place of its URL being opened: whether it does.
 pub type Follow = Rc<dyn Fn(&str, &mut App) -> bool>;
@@ -176,7 +183,7 @@ struct OpenCard(Option<(Weak<RefCell<PeekState>>, EntityId)>);
 impl Global for OpenCard {}
 
 /// Closes the card of a number open in the window: whether there was one (Esc closes it before what else it does).
-pub(super) fn close_card(cx: &mut App) -> bool {
+pub fn close_card(cx: &mut App) -> bool {
     let Some((state, view)) = cx.try_global::<OpenCard>().and_then(|open| open.0.clone()) else {
         return false;
     };
@@ -195,8 +202,8 @@ pub(super) fn close_card(cx: &mut App) -> bool {
 }
 
 /// Its own number first, then the text's others, each once.
-fn peek_keys(inlines: &Inlines, first: usize) -> Vec<GitHubRefKey> {
-    let mut keys: Vec<GitHubRefKey> = inlines
+fn peek_keys(inlines: &Inlines, first: usize) -> Vec<PeekKey> {
+    let mut keys: Vec<PeekKey> = inlines
         .links
         .get(first)
         .and_then(|l| l.peek.clone())
@@ -304,13 +311,13 @@ impl RichText {
     /// The cards of its links to issues and pull requests ([`Link::peek`]): each opens 0.2 s after the pointer comes
     /// over its link, or as the keys bring the focus to it, and stays while the pointer is on it or its link (with
     /// 0.12 s to go from one to the other). Esc and a scroll close it.
-    pub(super) fn peeks(mut self, peeks: Peeks) -> Self {
+    pub fn peeks(mut self, peeks: Peeks) -> Self {
         self.peeks = Some(peeks);
         self
     }
 
     /// Where its text was laid out, once it is prepainted.
-    pub(super) fn layout(&self) -> &TextLayout {
+    pub fn layout(&self) -> &TextLayout {
         self.styled.layout()
     }
 
@@ -318,14 +325,14 @@ impl RichText {
     /// brings the focus to them in the order of the text, and a click on one gives it the focus; Enter opens it, Space
     /// does not; it is ringed ([`paint_link_ring`]) while the keys brought it there, as Chromium rings an `<a>` with
     /// `outline`.
-    pub(super) fn keys(mut self, stops: Vec<Stop>, outline: bool) -> Self {
+    pub fn keys(mut self, stops: Vec<Stop>, outline: bool) -> Self {
         self.stops = stops;
         self.outline = outline;
         self
     }
 
     /// Its links go to `follow` first.
-    pub(super) fn follow(mut self, follow: Option<Follow>) -> Self {
+    pub fn follow(mut self, follow: Option<Follow>) -> Self {
         self.follow = follow;
         self
     }
@@ -625,8 +632,8 @@ impl RichText {
 /// No cards: what a wait to close is given, which opens none.
 fn peeks_none() -> Peeks {
     Peeks {
-        content: Rc::new(|_: &GitHubRefKey, _: &mut Window, _: &mut App| div().into_any_element()),
-        opened: Rc::new(|_: Vec<GitHubRefKey>, _: &mut App| {}),
+        content: Rc::new(|_: &PeekKey, _: &mut Window, _: &mut App| div().into_any_element()),
+        opened: Rc::new(|_: Vec<PeekKey>, _: &mut App| {}),
     }
 }
 
@@ -967,11 +974,11 @@ impl Element for RichText {
 }
 
 /// A stretch of a laid out text on one of its lines.
-pub(super) struct LineStretch {
-    pub(super) left: Pixels,
-    pub(super) right: Pixels,
+pub struct LineStretch {
+    pub left: Pixels,
+    pub right: Pixels,
     /// The top of its line, as high as the text's line height.
-    pub(super) top: Pixels,
+    pub top: Pixels,
     baseline: Pixels,
     /// The line's descent, under its baseline.
     descent: Pixels,
@@ -979,7 +986,7 @@ pub(super) struct LineStretch {
 
 /// Where `range` of `text` is drawn: a stretch for each line it is on, as GPUI's text paints its lines, or more where
 /// the text has words read from right to left among others.
-pub(super) fn lines_of(
+pub fn lines_of(
     layout: &TextLayout,
     text: &str,
     range: Range<usize>,
@@ -1060,7 +1067,7 @@ fn shift(align: TextAlign, room: Pixels, width: Pixels) -> Pixels {
 /// The place in `text`, laid out in `bounds` as `layout`, nearest to `position`: on the line at its height, or on the
 /// first or last line above or under them, the nearest across, as GPUI's text paints its lines. With it, whether it is
 /// the end of a line that wraps, before the start of the next (where a browser's caret is upstream).
-pub(super) fn index_at(
+pub fn index_at(
     layout: &TextLayout,
     align: TextAlign,
     bounds: Bounds<Pixels>,

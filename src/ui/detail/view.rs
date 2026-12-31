@@ -16,16 +16,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gasho_gpui::github_refs::{Reading, RefCache};
+use gasho_gpui::store::conversation;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::working::Working;
 use gpui::{
-    AnyElement, App, Context, Empty, MouseButton, Pixels, Render, RenderImage, RenderOnce, SharedString, Task,
-    WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, Context, Empty, MouseButton, Pixels, Render, RenderImage, RenderOnce, Task, WeakEntity, Window,
+    div, prelude::*, px,
 };
 
 use super::super::clock::Clock;
 use super::super::session_pages::PageKey;
-use super::super::{Loading, PendingState, Popover, Root, Route, Screen, reply_card, touch, trial};
+use super::super::{PendingState, Popover, Root, Route, Screen, reply_card, touch, trial};
 use super::{Files, TranscriptLook, hit_above, render_transcript_area, under_composer};
 
 pub(in crate::ui) struct TranscriptView {
@@ -115,9 +116,8 @@ pub(in crate::ui) struct ConversationKey {
     start: u64,
     entries: usize,
     loaded: bool,
-    loading: Option<Loading>,
-    older_error: Option<SharedString>,
-    transcript_error: Option<SharedString>,
+    /// Which page is awaited, or why one could not be read.
+    loading: conversation::Reading,
     toggled: u64,
     media: u64,
     copied: Option<String>,
@@ -168,7 +168,7 @@ impl Root {
             .detail
             .as_ref()
             .filter(|_| matches!(live.route, Route::Session { .. }))?;
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let pending = self
             .pending_inputs
             .iter()
@@ -184,9 +184,7 @@ impl Root {
             start: transcript.start,
             entries: transcript.entries.len(),
             loaded: transcript.loaded,
-            loading: detail.loading,
-            older_error: detail.older_error.clone(),
-            transcript_error: detail.transcript_error.clone(),
+            loading: detail.conversation.reading().clone(),
             toggled: detail.toggled.version(),
             media: detail.media.version(),
             copied: detail.copied.clone(),
@@ -219,6 +217,10 @@ impl Root {
     /// Has the conversation drawn again if what it is drawn from changed, and not [`Root`].
     pub(in crate::ui) fn conversation_changed(&mut self, cx: &mut App) {
         let key = self.conversation_key();
+        if key.is_none() {
+            // No conversation is drawn: its images are not kept for the layer.
+            self.parts.conversation_drawn();
+        }
         if key.as_ref().is_some_and(|key| key.page.is_some()) {
             self.pages_view.update(cx, |view, cx| view.follow(key, cx));
         } else {
@@ -249,7 +251,10 @@ impl Root {
         };
         detail.transcript_cache.hold();
         detail.text_picks.forget_drawn();
-        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         let look = TranscriptLook {
             popover: self.popover,
             chat_text_size: self.chat_text_size,
@@ -281,7 +286,9 @@ impl Root {
             .on_mouse_down_out(cx.listener(Root::press_out_of_text))
             .child(area);
         // The pages go on under the message box's top corners, which takes the pointer there.
-        let drawn = hit_above(conversation.into_any_element(), under_composer(live));
+        let under = under_composer(live);
+        self.parts.conversation_ends_under(px(under));
+        let drawn = hit_above(conversation.into_any_element(), under);
         let at = clock.changes.get();
         if live.shown_turns().is_some() {
             self.pages_view.update(cx, |view, cx| view.redraw_at(at, cx));

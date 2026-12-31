@@ -22,8 +22,10 @@ use gasho_gpui::notify;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::state::{
     ANTIGRAVITY, AgentDefault, AgentDefaultField, AgentModel, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult,
-    MAX_HEADING_TITLE, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading, agent_name, result_lost,
+    MAX_HEADING_TITLE, MachineAgents as _, MachineInfo, OTHER_AGENTS, QWEN, TranscriptEntry, WorktreeHeading,
+    agent_name, result_lost,
 };
+use gasho_gpui::store::conversation::Conversation;
 use gasho_gpui::transcript_group;
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -335,10 +337,10 @@ impl Settings {
         self.sample.get_or_init(|| {
             let entries = sample_entries();
             let total = entries.len() as u64;
+            let mut transcript = gasho_gpui::state::Transcript::new("", "sample");
+            transcript.apply_page("", "sample", entries, 0, total, None, false);
             let mut detail = Detail::new("", "sample", false);
-            detail
-                .transcript
-                .apply_page("", "sample", entries, 0, total, None, false);
+            detail.conversation = Conversation::new(transcript);
             Box::new(detail)
         })
     }
@@ -2585,7 +2587,7 @@ fn sample_entries() -> Vec<TranscriptEntry> {
 /// The sample's transcript, at `size`, drawn as the session screen draws its conversation (gasho-web's
 /// `TranscriptSample`: `chat-text flex flex-col gap-4`). It is not a session's: what it shows reads nothing.
 fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
-    let entries = &detail.transcript.entries;
+    let entries = &detail.transcript().entries;
     let files = Files {
         online: false,
         thumbnails: false,
@@ -2599,6 +2601,7 @@ fn sample(detail: &Detail, size: u16, cx: &Context<Root>) -> Div {
         data_table: false,
         github_refs: false,
         visual_turn: super::detail::VisualTurn::Past,
+        turning: false,
     };
     let clock = Clock::new(now_ms());
     let scale = chat_scale(size);
@@ -4357,7 +4360,9 @@ mod screen_tests {
             sample.contains(&fold.center()),
             "the tools are in one fold of the sample"
         );
-        let entries = root.update(cx, |root, cx| root.settings_page(cx).sample().transcript.entries.len());
+        let entries = root.update(cx, |root, cx| {
+            root.settings_page(cx).sample().transcript().entries.len()
+        });
         assert_eq!(entries, 4);
         assert_eq!(
             transcript_group::group(&sample_entries()).len(),

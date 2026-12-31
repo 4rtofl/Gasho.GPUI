@@ -7,7 +7,7 @@ name = "gasho-gpui-ui-kit"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "What every screen of Gasho's native app looks like and moves with: its theme, fonts, icons and moving parts, and its text field"
+description = "What every screen of Gasho's native app looks like and moves with: its theme, fonts, icons and moving parts, its text field, and its Markdown"
 license = "MPL-2.0"
 
 # Not gasho-gpui-core: what needs it stays in gasho-gpui (4rtofl/Gasho.Epic#1876).
@@ -16,6 +16,9 @@ license = "MPL-2.0"
 egpui = "0.3.10"
 gasho-gpui-primitives = { path = "../primitives" }
 gpui = "0.3.0"
+# The words a double click picks (src/text_picks.rs), by ICU's dictionary in Chinese and Japanese as Chromium's: the version
+# and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The tree of the text in the message box, kept while it does not change (src/input.rs), at gasho-gpui-primitives' version.
 markdown = "1.0.0"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
@@ -25,7 +28,7 @@ web-time = "1.1"
 # What Gasho Canary alone draws with: a light theme, and code in colors. The root passes its own on.
 canary = []
 # What the screens' tests read of what was drawn, and a theme of each test's own: for dev-dependencies alone.
-test-support = ["egpui/test-support"]
+test-support = ["egpui/test-support", "gpui/test-support"]
 
 [dev-dependencies]
 egpui = { version = "0.3.10", features = ["test-support"] }

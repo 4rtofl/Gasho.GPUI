@@ -27,6 +27,24 @@ viewer-not-text = A tartalom nem jeleníthető meg, mert nem olvasható UTF-8 sz
 viewer-reader-stopped = Nem sikerült megnyitni a fájlt. A tartalmat beolvasó folyamat félúton leállt.
 viewer-timed-out = Nem sikerült megnyitni a fájlt. A beolvasás 30 másodperc alatt sem fejeződött be, ezért leállt.
 viewer-given-up = A fájl beolvasása leállt.
+
+viewer-json-search = Keresés a nevekben és értékekben
+viewer-json-not-found = Nincs találat
+viewer-json-previous = Előző
+viewer-json-next = Következő
+viewer-json-copy-path = Útvonal másolása
+viewer-json-copy-value = Érték másolása
+viewer-json-copied = Másolva
+viewer-json-line-broken = Nem olvasható JSON-ként
+viewer-json-broken = Hibás a JSON szintaxisa a(z) { $line }. sorban. A fájl szövegként jelenik meg.
+viewer-json-broken-large = Hibás a JSON szintaxisa a(z) { $line }. sorban. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
+viewer-json-too-many = A fájlban több mint 600 000 elem van, ezért a tartalma nem jelenik meg.
+viewer-json-too-large = A fájl túl nagy, ezért a tartalma nem jelenik meg. A JSON legfeljebb 10 MB lehet.
+viewer-frames-play = Lejátszás
+viewer-frames-stop = Leállítás
+viewer-frame-previous = Előző képkocka
+viewer-frame-next = Következő képkocka
+
 viewer-play = Lejátszás
 viewer-pause = Szüneteltetés
 viewer-sound-not-played = A hang nem játszható le. { $why }
@@ -94,3 +112,22 @@ viewer-sheet-timed-out = A munkalap beolvasása 30 másodperc alatt sem fejeződ
 viewer-table-cut = A táblázat nagy, ezért csak az 1–{ $count }. sor látható.
 viewer-table-cut-in-row = A táblázat nagy, ezért csak az 1–{ $count }. sor látható, az utolsó csak részben.
 viewer-table-cell = { $row }. sor · { $column }
+
+viewer-database-not-sqlite = Nem sikerült megnyitni a fájlt. Titkosítva van, vagy nem SQLite-adatbázis.
+viewer-database-broken = Nem sikerült megnyitni a fájlt. Sérült, ezért nem olvasható.
+viewer-database-no-tables = Ebben az adatbázisban nincsenek táblák.
+viewer-database-table-unread = Nem sikerült beolvasni a tábla sorait.
+viewer-database-wal = Ez az adatbázis WAL módban van. Az imént beírt sorok még nem biztos, hogy megjelennek.
+viewer-database-rows = { $count ->
+    [one] { $count } sor
+   *[other] { $count } sor
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ sor
+   *[other] { $count }+ sor
+}
+viewer-database-rows-cut = Néhány sor nem látható, mert nagy értékeket tartalmaz.
+viewer-database-rows-unread = Néhány sort nem sikerült beolvasni.
+viewer-database-cell-unread = Nem olvasható
+viewer-database-cell-text = Szöveg, { $size }
+viewer-database-cell-binary = Bináris, { $size }

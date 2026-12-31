@@ -27,6 +27,24 @@ viewer-not-text = No se puede mostrar el contenido porque no se puede leer como 
 viewer-reader-stopped = No se pudo abrir el archivo. El proceso que lee el contenido se detuvo a medias.
 viewer-timed-out = No se pudo abrir el archivo. Tras 30 segundos aún no se había leído el contenido, así que se detuvo la lectura.
 viewer-given-up = Se detuvo la lectura del archivo.
+
+viewer-json-search = Buscar nombres y valores
+viewer-json-not-found = No se encontró
+viewer-json-previous = Anterior
+viewer-json-next = Siguiente
+viewer-json-copy-path = Copiar ruta
+viewer-json-copy-value = Copiar valor
+viewer-json-copied = Copiado
+viewer-json-line-broken = No se puede leer como JSON
+viewer-json-broken = La sintaxis JSON es incorrecta en la línea { $line }. El archivo se muestra como texto.
+viewer-json-broken-large = La sintaxis JSON es incorrecta en la línea { $line }. Solo los archivos de hasta 1 MB pueden mostrarse como texto.
+viewer-json-too-many = Este archivo tiene más de 600.000 elementos, así que no se muestra su contenido.
+viewer-json-too-large = Este archivo es demasiado grande, así que no se muestra su contenido. Un JSON puede tener hasta 10 MB.
+viewer-frames-play = Reproducir
+viewer-frames-stop = Detener
+viewer-frame-previous = Fotograma anterior
+viewer-frame-next = Fotograma siguiente
+
 viewer-play = Reproducir
 viewer-pause = Pausar
 viewer-sound-not-played = No se puede reproducir el sonido. { $why }
@@ -94,3 +112,22 @@ viewer-sheet-timed-out = Tras 30 segundos aún no se había leído esta hoja, as
 viewer-table-cut = La tabla es grande, así que solo se muestran las filas 1–{ $count }.
 viewer-table-cut-in-row = La tabla es grande, así que solo se muestran las filas 1–{ $count }, la última en parte.
 viewer-table-cell = Fila { $row } · { $column }
+
+viewer-database-not-sqlite = No se pudo abrir el archivo. Está cifrado o no es una base de datos SQLite.
+viewer-database-broken = No se pudo abrir el archivo. Está dañado y no se puede leer.
+viewer-database-no-tables = Esta base de datos no tiene tablas.
+viewer-database-table-unread = No se pudieron leer las filas de esta tabla.
+viewer-database-wal = Esta base de datos está en modo WAL. Es posible que las filas recién escritas aún no aparezcan.
+viewer-database-rows = { $count ->
+    [one] { $count } fila
+   *[other] { $count } filas
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ fila
+   *[other] { $count }+ filas
+}
+viewer-database-rows-cut = Algunas filas no se muestran porque tienen valores grandes.
+viewer-database-rows-unread = No se pudieron leer algunas filas.
+viewer-database-cell-unread = No se puede leer
+viewer-database-cell-text = Texto, { $size }
+viewer-database-cell-binary = Binario, { $size }

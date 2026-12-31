@@ -78,3 +78,5 @@ conversation-subtask-done = Ferdig
 conversation-subtask-stopped = Stoppet
 conversation-subtask-unfinished = Ikke fullført
 conversation-subtask-not-started = Kunne ikke starte: { $error }
+conversation-subtasks-used = Agenter som fikk oppgaver
+conversation-subtasks-more = { $count } til

@@ -11,6 +11,12 @@
 /// Whether this crate is built as Gasho Canary's (the feature `canary`).
 pub const CANARY: bool = cfg!(feature = "canary");
 
+// gasho-gpui-protocol takes its features from this crate's (Cargo.toml).
+const _: () = assert!(
+    gasho_gpui_protocol::CANARY == CANARY,
+    "gasho-gpui-core and gasho-gpui-protocol differ in the feature canary: pass it on in Cargo.toml"
+);
+
 pub mod api_account;
 #[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
@@ -83,6 +89,7 @@ pub mod senju;
 pub mod session;
 #[cfg(feature = "canary")]
 pub mod session_list;
+pub mod session_ui_state;
 pub mod sidebar_items;
 pub mod sidebar_ui_state;
 pub mod slash;

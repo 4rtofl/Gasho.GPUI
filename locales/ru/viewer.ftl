@@ -27,6 +27,24 @@ viewer-not-text = Содержимое нельзя показать: оно н�
 viewer-reader-stopped = Не удалось открыть файл. Процесс, который читает содержимое, прервался.
 viewer-timed-out = Не удалось открыть файл. За 30 секунд содержимое не прочиталось, поэтому чтение остановлено.
 viewer-given-up = Чтение файла остановлено.
+
+viewer-json-search = Поиск по именам и значениям
+viewer-json-not-found = Не найдено
+viewer-json-previous = Назад
+viewer-json-next = Далее
+viewer-json-copy-path = Копировать путь
+viewer-json-copy-value = Копировать значение
+viewer-json-copied = Скопировано
+viewer-json-line-broken = Не удаётся прочитать как JSON
+viewer-json-broken = Ошибка синтаксиса JSON в строке { $line }. Файл показан как текст.
+viewer-json-broken-large = Ошибка синтаксиса JSON в строке { $line }. Как текст можно показать только файлы до 1 МБ.
+viewer-json-too-many = В файле больше 600 000 элементов, поэтому его содержимое не показывается.
+viewer-json-too-large = Файл слишком большой, поэтому его содержимое не показывается. JSON может быть не больше 10 МБ.
+viewer-frames-play = Воспроизвести
+viewer-frames-stop = Остановить
+viewer-frame-previous = Предыдущий кадр
+viewer-frame-next = Следующий кадр
+
 viewer-play = Воспроизвести
 viewer-pause = Приостановить
 viewer-sound-not-played = Не удаётся воспроизвести звук. { $why }
@@ -94,3 +112,26 @@ viewer-sheet-timed-out = За 30 секунд этот лист не прочи�
 viewer-table-cut = Таблица большая, поэтому показаны только строки 1–{ $count }.
 viewer-table-cut-in-row = Таблица большая, поэтому показаны только строки 1–{ $count }, последняя — частично.
 viewer-table-cell = Строка { $row } · { $column }
+
+viewer-database-not-sqlite = Не удалось открыть файл. Он зашифрован или не является базой данных SQLite.
+viewer-database-broken = Не удалось открыть файл. Он повреждён, поэтому его нельзя прочитать.
+viewer-database-no-tables = В этой базе данных нет таблиц.
+viewer-database-table-unread = Не удалось прочитать строки этой таблицы.
+viewer-database-wal = Эта база данных в режиме WAL. Только что записанные строки могут пока не отображаться.
+viewer-database-rows = { $count ->
+    [one] { $count } строка
+    [few] { $count } строки
+    [many] { $count } строк
+   *[other] { $count } строки
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ строка
+    [few] { $count }+ строки
+    [many] { $count }+ строк
+   *[other] { $count }+ строки
+}
+viewer-database-rows-cut = Некоторые строки не показаны, так как содержат большие значения.
+viewer-database-rows-unread = Некоторые строки не удалось прочитать.
+viewer-database-cell-unread = Не читается
+viewer-database-cell-text = Текст, { $size }
+viewer-database-cell-binary = Двоичные данные, { $size }
