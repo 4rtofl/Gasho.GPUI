@@ -877,7 +877,8 @@ pub(super) fn render(root: &Root, live: &Live, accounts: &Accounts, window: &Win
                         .px_3()
                         .pb_3()
                         .child(panel(live, accounts, &root.parts.overlays_motion, cx))
-                        .scrollbars(),
+                        .scrollbars()
+                        .inside_corners(0., RADIUS_XL, 1.),
                 ),
         )
         .into_any_element()
@@ -2098,6 +2099,29 @@ mod window_tests {
         cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+    }
+
+    // 4rtofl/Gasho.Epic#1907: the list beside the button scrolls down to the foot of its panel.
+    #[test]
+    fn the_thumb_of_the_list_beside_the_button_stays_inside_its_panel_s_round_corner() {
+        use super::super::parts::painted_boxes;
+        use super::super::scrollbar::out_at_ends;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 1280.);
+        root.update(cx, |root, cx| root.go(super::super::Route::Home, cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        cx.simulate_resize(size(px(1280.), px(140.)));
+        redraw(&root, cx);
+        let boxes = painted_boxes(cx);
+        // `w-96`, 12px from the window's top and foot.
+        let panel = (boxes.iter())
+            .find(|b| b.sides == [true; 4] && b.bounds.size == size(px(384.), px(116.)))
+            .unwrap_or_else(|| panic!("the panel is not among {boxes:?}"))
+            .bounds;
+        let out = out_at_ends(cx, "account-list", panel, RADIUS_XL);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {panel:?}");
     }
 
     // 4rtofl/Gasho.Epic#1442: gasho-daemon tells itself whether an account is in the Cyber Verification Program, so the

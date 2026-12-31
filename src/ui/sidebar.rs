@@ -3099,6 +3099,9 @@ pub(super) mod tests {
         let menu = cx.debug_bounds("repo-filter-menu").unwrap();
         assert_eq!(menu.size.height, px(240. - 16.));
         assert_eq!(inside_menu(cx), px(6.));
+        // 4rtofl/Gasho.Epic#1907.
+        let out = super::super::scrollbar::out_at_ends(cx, "repo-filter-menu", menu, crate::ui::theme::RADIUS_XL);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {menu:?}");
     }
 
     #[test]

@@ -1882,7 +1882,8 @@ fn render_plan(
                 .bg(well(0x33))
                 .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
                 .scrollbars()
-                .handle(&plan_scroll),
+                .handle(&plan_scroll)
+                .inside_corners(RADIUS_LG, RADIUS_LG, 1.),
         )
         .map(|b| {
             if revising {

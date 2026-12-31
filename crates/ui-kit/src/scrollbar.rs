@@ -844,6 +844,32 @@ pub fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -
     out(thumb.top() + px(end)).max(out(thumb.bottom() - px(end)))
 }
 
+/// How far out of `panel` the one thumb of the scroller `id` is drawn ([`out_of_panel`]), at its head and dragged to its
+/// foot, which the scroller is then scrolled to.
+#[cfg(any(test, feature = "test-support"))]
+#[track_caller]
+pub fn out_at_ends(cx: &mut gpui::VisualTestContext, id: &str, panel: Bounds<Pixels>, radius: f32) -> [f32; 2] {
+    let thumb = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let thumbs = thumbs_on(id).unwrap_or_else(|| panic!("{id} has no scrollbar"));
+        let [thumb] = thumbs[..] else {
+            panic!("{id} has one thumb, not {thumbs:?}")
+        };
+        thumb
+    };
+    let head = thumb(cx);
+    let to = point(head.center().x, panel.bottom() + px(1000.));
+    cx.simulate_mouse_down(head.center(), MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+    let foot = thumb(cx);
+    assert!(foot.top() > head.top(), "{id} is dragged down");
+    [head, foot].map(|thumb| out_of_panel(thumb, panel, radius))
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::{
