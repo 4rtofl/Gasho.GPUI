@@ -486,16 +486,38 @@ fn on_gnome_the_ninth_session_takes_one_place_and_its_click_leaves_the_others() 
 }
 
 #[test]
-fn a_connection_that_was_lost_is_made_again() {
+fn a_connection_that_was_lost_is_made_again_for_the_very_next_one() {
     let (_turn, service) = service();
     let app = App::start();
     app.show(&service, "s0", "n0");
-    for connection in service.lock().unwrap().connections.values() {
-        connection.shutdown(std::net::Shutdown::Both).unwrap();
+    // A few times: it is lost as the app asks for the next one, or before.
+    for i in 1..=5 {
+        for connection in service.lock().unwrap().connections.values() {
+            // One of before may be closed already.
+            connection.shutdown(std::net::Shutdown::Both).ok();
+        }
+        let title = format!("n{i}");
+        let next = app.show(&service, "s0", &title);
+        click(&service, next.id);
+        app.assert_opens(&title);
     }
-    until("the connection to be lost", || connections(&service) == 0);
-    std::thread::sleep(Duration::from_millis(100));
-    let next = app.show(&service, "s1", "n1");
-    click(&service, next.id);
-    app.assert_opens("n1");
+}
+
+#[test]
+fn an_id_given_again_by_a_service_that_started_anew_is_of_the_last_it_was_given_to() {
+    let (_turn, service) = service();
+    let app = App::start();
+    // Many, for the one that opens not to be the last by chance.
+    for i in 0..12 {
+        {
+            // As dunst's, whose ids start anew.
+            let mut service = service.lock().unwrap();
+            service.on_screen.clear();
+            service.last_id = 0;
+        }
+        assert_eq!(app.show(&service, &format!("s{i}"), &format!("n{i}")).id, 1);
+    }
+    click(&service, 1);
+    app.assert_opens("n11");
+    app.assert_opens_nothing();
 }
