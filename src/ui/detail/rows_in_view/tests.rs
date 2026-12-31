@@ -111,6 +111,11 @@ fn places(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<Bounds<Pixels
     })
 }
 
+/// How far down the window each of `rows` is, with the conversation scrolled by `offset`.
+fn tops(rows: &[Bounds<Pixels>], offset: Pixels) -> Vec<Pixels> {
+    rows.iter().map(|row| row.top() + offset).collect()
+}
+
 /// That the text is drawn of each row in view and of the one after them, where a paragraph picked by a triple click ends.
 /// The conversation is `first` and the messages after it.
 #[track_caller]
@@ -225,7 +230,9 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     });
     rest(&root, cx);
     has_its_text(&root, cx, 10, "before the older come");
-    let max = places(&root, cx).1;
+    let offset = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.scroll.offset().y);
+    let (before, max) = places(&root, cx);
+    let before = tops(&before, offset(cx));
     let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": turns(0..10),
         "start": 0, "total": 100, "before": 20});
     root.update_in(cx, |root, _, cx| {
@@ -235,10 +242,18 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     cx.run_until_parked();
     rest(&root, cx);
     has_its_text(&root, cx, 0, "after the older came");
-    let offset = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.scroll.offset().y);
-    let longer = places(&root, cx).1;
-    let moved = (px(-3000.) - offset(cx)) - (longer - max);
-    assert!(longer > max && moved.abs() < px(1.), "it moved by {moved:?}");
+    let (after, longer) = places(&root, cx);
+    assert!(longer > max + px(1000.));
+    let after = tops(&after, offset(cx));
+    // The first in view, 20 rows further down now.
+    let first = (1..before.len())
+        .find(|&row| before[row] > px(100.))
+        .expect("a row in view");
+    let moved = after[first + 20] - before[first];
+    assert!(
+        moved.abs() < px(1.),
+        "row {first} moved by {moved:?}: {before:?} {after:?}"
+    );
 
     scroll_to(&root, cx, longer);
     assert!(in_part(&root, cx));
