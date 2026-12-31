@@ -12,6 +12,7 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
 use super::model::{self, Model, read_glb, read_obj, read_stl};
 use super::sqlite::DatabaseTable;
@@ -26,6 +27,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
     Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
@@ -63,8 +65,8 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
     /// A JSON that breaks its grammar, too large to be shown as a text.
     Broken(Why),
@@ -141,6 +143,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(|bytes, _| read_glb(bytes)),
+    },
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
     },
     Format {
         id: "epub",

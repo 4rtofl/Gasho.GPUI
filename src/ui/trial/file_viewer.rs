@@ -29,7 +29,8 @@ pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
     viewer::is_mail(detail)
 }
 
-/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+/// The field of what the file open is drawn as, as the search of a JSON's tree and the text of a font are, which the
+/// window leaves the keys to.
 pub(in crate::ui) fn file_field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
     viewer::field(root, cx)
 }
