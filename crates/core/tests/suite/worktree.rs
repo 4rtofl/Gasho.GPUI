@@ -1836,7 +1836,7 @@ fn an_answer_is_of_its_own_working_server_and_question_and_the_same_folder_elsew
 fn the_worktrees_kept_in_the_settings_alone_are_asked_about_once_the_working_server_says_it_answers() {
     let mut window = Window::keeping(&[("m1", "/a"), ("m1", "/b")]);
     let hello = but(server("m1", &[]), "canCheckWorktrees", Value::Null);
-    assert_eq!(window.takes(&[snapshot(&[hello.clone()])]), []);
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&hello))]), []);
     let first = window.takes(&[told(server("m1", &[]))]);
     assert_eq!(first, [question("r1", "m1", &["/a", "/b"])]);
     // It connected anew, which gasho-hub tells by its capabilities alone.
@@ -1906,7 +1906,7 @@ fn a_worktree_of_a_registered_repository_is_left_to_git_s_list() {
         "repos",
         json!([{"path": "/repo", "worktrees": [{"path": "/repo"}, {"path": "/b"}]}]),
     );
-    assert_eq!(window.takes(&[snapshot(&[registered.clone()])]), []);
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&registered))]), []);
     // Registered since they were asked about.
     window.machines.connection_lost();
     let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
