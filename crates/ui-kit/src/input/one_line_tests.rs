@@ -275,14 +275,12 @@ fn told_in_view(field: &Entity<TextInput>, cx: &mut VisualTestContext, before: &
             let within = told.left() >= room.left() - px(0.1) && told.right() <= room.right() + px(0.1);
             assert!(within, "{of}, {when}: {told:?} in {room:?}");
         }
-        assert!(
-            (undrawn.left() - drawn.left()).abs() < px(0.1),
-            "{of}: {undrawn:?}, {drawn:?}"
-        );
-        assert!(
-            (undrawn.right() - drawn.right()).abs() < px(0.1),
-            "{of}: {undrawn:?}, {drawn:?}"
-        );
+        // To the cursor's width: an empty field on a screen read from the right turns round once Japanese is drawn in
+        // it, and the cursor's room is at its other end then.
+        let apart = (undrawn.left() - drawn.left())
+            .abs()
+            .max((undrawn.right() - drawn.right()).abs());
+        assert!(apart < CURSOR + px(0.1), "{of}: {undrawn:?}, {drawn:?}");
     }
 }
 
