@@ -28,6 +28,35 @@ viewer-reader-stopped = Die Datei konnte nicht geöffnet werden. Der Prozess, de
 viewer-timed-out = Die Datei konnte nicht geöffnet werden. Der Inhalt war nach 30 Sekunden noch nicht gelesen, daher wurde abgebrochen.
 viewer-given-up = Das Lesen der Datei wurde abgebrochen.
 
+viewer-book-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt oder keine EPUB-Datei.
+viewer-book-drm = Dieses E-Book kann nicht geöffnet werden, weil es mit DRM geschützt ist, das das Kopieren verhindert.
+viewer-book-no-chapter = Der Text kann nicht angezeigt werden, weil sich die Datei dieses Kapitels nicht lesen lässt.
+viewer-book-empty-chapter = Dieses Kapitel hat keinen Text zum Anzeigen.
+viewer-book-broken-chapter = Die Datei dieses Kapitels ist beschädigt, daher wird nur der lesbare Teil angezeigt.
+viewer-book-long-chapter = Dieses Kapitel ist lang, daher wird nur der erste Teil angezeigt.
+viewer-book-many-pictures = Einige Bilder werden nicht angezeigt, weil dieses Kapitel viele enthält oder das Zeichnen zu lange dauert.
+viewer-book-no-picture = Bild kann nicht angezeigt werden
+viewer-book-no-picture-named = Bild kann nicht angezeigt werden: { $name }
+viewer-book-chapter = Kapitel { $number }
+viewer-book-contents = Inhalt
+viewer-book-text = Text
+viewer-book-previous = Vorheriges Kapitel
+viewer-book-next = Nächstes Kapitel
+viewer-book-smaller = Text verkleinern
+viewer-book-larger = Text vergrößern
+
+viewer-json-search = Namen und Werte durchsuchen
+viewer-json-not-found = Nicht gefunden
+viewer-json-previous = Zurück
+viewer-json-next = Weiter
+viewer-json-copy-path = Pfad kopieren
+viewer-json-copy-value = Wert kopieren
+viewer-json-copied = Kopiert
+viewer-json-line-broken = Kann nicht als JSON gelesen werden
+viewer-json-broken = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Die Datei wird als Text angezeigt.
+viewer-json-broken-large = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
+viewer-json-too-many = Die Datei hat mehr als 600.000 Einträge, daher wird ihr Inhalt nicht angezeigt.
+viewer-json-too-large = Die Datei ist zu groß, daher wird ihr Inhalt nicht angezeigt. JSON darf bis zu 10 MB groß sein.
 viewer-frames-play = Abspielen
 viewer-frames-stop = Stoppen
 viewer-frame-previous = Vorheriges Bild
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = Dieses Blatt war nach 30 Sekunden noch nicht gelesen, d
 viewer-table-cut = Die Tabelle ist groß, daher werden nur die Zeilen 1–{ $count } angezeigt.
 viewer-table-cut-in-row = Die Tabelle ist groß, daher werden nur die Zeilen 1–{ $count } angezeigt, die letzte davon nur teilweise.
 viewer-table-cell = Zeile { $row } · { $column }
+
+viewer-database-not-sqlite = Die Datei konnte nicht geöffnet werden. Sie ist verschlüsselt oder keine SQLite-Datenbank.
+viewer-database-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt und lässt sich nicht lesen.
+viewer-database-no-tables = Diese Datenbank hat keine Tabellen.
+viewer-database-table-unread = Die Zeilen dieser Tabelle konnten nicht gelesen werden.
+viewer-database-wal = Diese Datenbank ist im WAL-Modus. Gerade geschriebene Zeilen erscheinen möglicherweise noch nicht.
+viewer-database-rows = { $count ->
+    [one] { $count } Zeile
+   *[other] { $count } Zeilen
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ Zeile
+   *[other] { $count }+ Zeilen
+}
+viewer-database-rows-cut = Einige Zeilen werden nicht angezeigt, weil sie große Werte enthalten.
+viewer-database-rows-unread = Einige Zeilen konnten nicht gelesen werden.
+viewer-database-cell-unread = Nicht lesbar
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binärdaten, { $size }

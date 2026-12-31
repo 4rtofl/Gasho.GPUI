@@ -28,6 +28,35 @@ viewer-reader-stopped = ফাইলটি খোলা যায়নি। �
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
 
+viewer-book-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, অথবা EPUB ফাইল নয়।
+viewer-book-drm = এই ই-বুকটি DRM দিয়ে সুরক্ষিত, তাই খোলা যায় না। DRM কপি করা আটকায়।
+viewer-book-no-chapter = এই অধ্যায়ের ফাইল পড়া যায় না, তাই লেখা দেখানো যাচ্ছে না।
+viewer-book-empty-chapter = এই অধ্যায়ে দেখানোর মতো কোনো লেখা নেই।
+viewer-book-broken-chapter = এই অধ্যায়ের ফাইল নষ্ট, তাই যতটুকু পড়া গেছে শুধু ততটুকু দেখানো হচ্ছে।
+viewer-book-long-chapter = অধ্যায়টি বড়, তাই শুধু প্রথম অংশ দেখানো হচ্ছে।
+viewer-book-many-pictures = এই অধ্যায়ে ছবি বেশি বা আঁকতে বেশি সময় লাগে, তাই কিছু ছবি দেখানো হচ্ছে না।
+viewer-book-no-picture = ছবিটি দেখানো যায় না
+viewer-book-no-picture-named = ছবিটি দেখানো যায় না: { $name }
+viewer-book-chapter = অধ্যায় { $number }
+viewer-book-contents = সূচিপত্র
+viewer-book-text = লেখা
+viewer-book-previous = আগের অধ্যায়
+viewer-book-next = পরের অধ্যায়
+viewer-book-smaller = লেখা ছোট করুন
+viewer-book-larger = লেখা বড় করুন
+
+viewer-json-search = নাম ও মান খুঁজুন
+viewer-json-not-found = পাওয়া যায়নি
+viewer-json-previous = আগেরটি
+viewer-json-next = পরেরটি
+viewer-json-copy-path = পথ কপি করুন
+viewer-json-copy-value = মান কপি করুন
+viewer-json-copied = কপি হয়েছে
+viewer-json-line-broken = JSON হিসেবে পড়া যাচ্ছে না
+viewer-json-broken = { $line } নম্বর লাইনে JSON-এর সিনট্যাক্স ভুল। ফাইলটি টেক্সট হিসেবে দেখানো হচ্ছে।
+viewer-json-broken-large = { $line } নম্বর লাইনে JSON-এর সিনট্যাক্স ভুল। শুধু 1 MB পর্যন্ত ফাইল টেক্সট হিসেবে দেখানো যায়।
+viewer-json-too-many = এই ফাইলে 600,000-এর বেশি আইটেম আছে, তাই এর বিষয়বস্তু দেখানো হচ্ছে না।
+viewer-json-too-large = এই ফাইলটি খুব বড়, তাই এর বিষয়বস্তু দেখানো হচ্ছে না। JSON সর্বোচ্চ 10 MB হতে পারে।
 viewer-frames-play = চালান
 viewer-frames-stop = থামান
 viewer-frame-previous = আগের ফ্রেম
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = 30 সেকেন্ডেও এই শিট পড�
 viewer-table-cut = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে।
 viewer-table-cut-in-row = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে, শেষ সারিটি আংশিক।
 viewer-table-cell = সারি { $row } · { $column }
+
+viewer-database-not-sqlite = ফাইলটি খোলা যায়নি। এটি এনক্রিপ্ট করা, অথবা SQLite ডেটাবেস নয়।
+viewer-database-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, তাই পড়া যাচ্ছে না।
+viewer-database-no-tables = এই ডেটাবেসে কোনো টেবিল নেই।
+viewer-database-table-unread = এই টেবিলের সারিগুলো পড়া যায়নি।
+viewer-database-wal = এই ডেটাবেসটি WAL মোডে আছে। সদ্য লেখা সারি হয়তো এখনও দেখা যাবে না।
+viewer-database-rows = { $count ->
+    [one] { $count } টি সারি
+   *[other] { $count } টি সারি
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ টি সারি
+   *[other] { $count }+ টি সারি
+}
+viewer-database-rows-cut = কিছু সারিতে বড় মান থাকায় সেগুলো দেখানো হয়নি।
+viewer-database-rows-unread = কিছু সারি পড়া যায়নি।
+viewer-database-cell-unread = পড়া যাচ্ছে না
+viewer-database-cell-text = টেক্সট, { $size }
+viewer-database-cell-binary = বাইনারি, { $size }

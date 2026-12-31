@@ -28,6 +28,35 @@ viewer-reader-stopped = Не удалось открыть файл. Проце�
 viewer-timed-out = Не удалось открыть файл. За 30 секунд содержимое не прочиталось, поэтому чтение остановлено.
 viewer-given-up = Чтение файла остановлено.
 
+viewer-book-broken = Не удалось открыть файл. Он повреждён, или это не файл EPUB.
+viewer-book-drm = Эта электронная книга не открывается: она защищена DRM — технологией, которая не даёт копировать.
+viewer-book-no-chapter = Не удаётся показать текст: файл этой главы не читается.
+viewer-book-empty-chapter = В этой главе нет текста для показа.
+viewer-book-broken-chapter = Файл этой главы повреждён, поэтому показана только та часть, которую удалось прочитать.
+viewer-book-long-chapter = Эта глава длинная, поэтому показана только первая часть.
+viewer-book-many-pictures = Некоторые изображения не показаны: в этой главе их много или они слишком долго рисуются.
+viewer-book-no-picture = Изображение нельзя показать
+viewer-book-no-picture-named = Изображение нельзя показать: { $name }
+viewer-book-chapter = Глава { $number }
+viewer-book-contents = Содержание
+viewer-book-text = Текст
+viewer-book-previous = Предыдущая глава
+viewer-book-next = Следующая глава
+viewer-book-smaller = Уменьшить текст
+viewer-book-larger = Увеличить текст
+
+viewer-json-search = Поиск по именам и значениям
+viewer-json-not-found = Не найдено
+viewer-json-previous = Назад
+viewer-json-next = Далее
+viewer-json-copy-path = Копировать путь
+viewer-json-copy-value = Копировать значение
+viewer-json-copied = Скопировано
+viewer-json-line-broken = Не удаётся прочитать как JSON
+viewer-json-broken = Ошибка синтаксиса JSON в строке { $line }. Файл показан как текст.
+viewer-json-broken-large = Ошибка синтаксиса JSON в строке { $line }. Как текст можно показать только файлы до 1 МБ.
+viewer-json-too-many = В файле больше 600 000 элементов, поэтому его содержимое не показывается.
+viewer-json-too-large = Файл слишком большой, поэтому его содержимое не показывается. JSON может быть не больше 10 МБ.
 viewer-frames-play = Воспроизвести
 viewer-frames-stop = Остановить
 viewer-frame-previous = Предыдущий кадр
@@ -100,3 +129,26 @@ viewer-sheet-timed-out = За 30 секунд этот лист не прочи�
 viewer-table-cut = Таблица большая, поэтому показаны только строки 1–{ $count }.
 viewer-table-cut-in-row = Таблица большая, поэтому показаны только строки 1–{ $count }, последняя — частично.
 viewer-table-cell = Строка { $row } · { $column }
+
+viewer-database-not-sqlite = Не удалось открыть файл. Он зашифрован или не является базой данных SQLite.
+viewer-database-broken = Не удалось открыть файл. Он повреждён, поэтому его нельзя прочитать.
+viewer-database-no-tables = В этой базе данных нет таблиц.
+viewer-database-table-unread = Не удалось прочитать строки этой таблицы.
+viewer-database-wal = Эта база данных в режиме WAL. Только что записанные строки могут пока не отображаться.
+viewer-database-rows = { $count ->
+    [one] { $count } строка
+    [few] { $count } строки
+    [many] { $count } строк
+   *[other] { $count } строки
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ строка
+    [few] { $count }+ строки
+    [many] { $count }+ строк
+   *[other] { $count }+ строки
+}
+viewer-database-rows-cut = Некоторые строки не показаны, так как содержат большие значения.
+viewer-database-rows-unread = Некоторые строки не удалось прочитать.
+viewer-database-cell-unread = Не читается
+viewer-database-cell-text = Текст, { $size }
+viewer-database-cell-binary = Двоичные данные, { $size }

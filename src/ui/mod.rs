@@ -4097,6 +4097,10 @@ impl Root {
             }
         });
         if !text.is_empty() {
+            let empty = {
+                let input = self.message_box(cx).read(cx);
+                input.text().is_empty() && !input.is_composing()
+            };
             let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
@@ -4106,7 +4110,8 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
-            if let Some(detail) = self.detail_mut() {
+            if empty && let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal (matches `handle_input_result`).
                 detail.picks.goal = goal.or(detail.picks.goal);
             }
         }
@@ -6703,6 +6708,11 @@ impl Root {
             .chain(trial::plugin_settings_fields(self, cx).filter(move |_| !self.palette_open(cx)))
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
+            .chain(
+                (!self.palette_open(cx) && !self.dialog_open(cx) && !settings_over)
+                    .then(|| trial::file_field(self, cx))
+                    .flatten(),
+            )
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins_page(cx).inputs())

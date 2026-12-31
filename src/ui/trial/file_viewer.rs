@@ -6,6 +6,7 @@
 
 use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, SharedString, Size, Window};
 
+use super::super::input::TextInput;
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -28,7 +29,12 @@ pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
     viewer::is_mail(detail)
 }
 
-/// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+/// The field of what the file open is drawn as, as the search of a JSON's tree is, which the window leaves the keys to.
+pub(in crate::ui) fn file_field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+    viewer::field(root, cx)
+}
+
+/// What the file panel draws the text of a CSV or a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
 /// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
@@ -37,8 +43,9 @@ pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window, cx: &App) -
     viewer::text_focused(root, window, cx)
 }
 
-/// The keys that scroll the text, the list, the pages or the mail open in the Viewer, and pick all of a text, those that
-/// go from cell to cell of its table, and those that play its sound and take it elsewhere: whether `keystroke` was one.
+/// The keys that scroll the text, the book, the list, the pages or the mail open in the Viewer, and pick all of a text or
+/// of a book's chapter, those that scroll what it is drawn as, go from cell to cell of its table, and those that play its
+/// sound and take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
@@ -47,6 +54,8 @@ pub(in crate::ui) fn viewed_file_key(
 ) -> bool {
     root.viewed_table_key(keystroke, window, cx)
         || root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_book_key(keystroke, window, cx)
+        || root.viewed_view_key(keystroke, window, cx)
         || root.viewed_archive_key(keystroke, cx)
         || root.viewed_mail_key(keystroke, window, cx)
         || root.viewed_pages_key(keystroke, window, cx)

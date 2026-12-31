@@ -138,6 +138,36 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(!drawn(cx, "reactions-heading"), "reactions");
 }
 
+/// Gasho: a JSON in the file panel is its text, as any other file's, with nothing said of it (file-viewer,
+/// 4rtofl/Gasho.GPUI#730).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_json_as_its_text_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for text in ["{\"a\":[1]}", "{\"a\":"] {
+        let file = json!({"path": "a.json", "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("a.json".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(drawn(cx, "panel-file-text"), "{text}");
+        for part in [
+            "panel-file-view",
+            "json-tree",
+            "file-source-0",
+            "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
+        ] {
+            assert!(!drawn(cx, part), "{text}: {part}");
+        }
+    }
+}
+
 /// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
 /// (theme-setting); one Gasho Canary's settings had picked does nothing.
 #[cfg(not(feature = "canary"))]
@@ -486,6 +516,28 @@ fn gasho_shows_a_csv_as_its_text_alone() {
         for part in ["panel-file-view", "file-viewer-table", "file-source-0"] {
             assert!(!drawn(cx, part), "{path}: {part}");
         }
+    }
+}
+
+/// Gasho (4rtofl/Gasho.GPUI#748): of a database, the file panel only says that it does not show it, as of any other file
+/// that is no text.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_nothing_of_a_database() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for path in ["app.db", "app.sqlite", "app.sqlite3"] {
+        let file = json!({"path": path, "size": 8192, "mtime": 1, "binary": true, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "panel-content"), "{path}");
+        for part in ["panel-file-text", "panel-file-view", "panel-file-viewer"] {
+            assert!(!drawn(cx, part), "{path}: {part}");
+        }
+        assert!(!root.read_with(cx, |root, _| root.detail_ref().expect("the session is open").viewing()));
     }
 }
 

@@ -33,8 +33,9 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
 # For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
-# how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs). The
-# version and the formats gpui 0.3.0 already brings in Cargo.lock.
+# how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs), and the
+# pictures of a book, made no larger than they are drawn (src/ui/file_viewer/epub/picture.rs). The version and the
+# formats gpui 0.3.0 already brings in Cargo.lock.
 image = { version = "0.25", default-features = false, features = ["gif"] }
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
@@ -57,8 +58,9 @@ docboss-model = { version = "0.3.0", optional = true }
 # A Word file (docx) made into a PDF, for the same Viewer.
 docxide-pdf = { version = "0.23.3", default-features = false, optional = true }
 # The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs), and the texts of a msg in
-# the code pages of Windows (src/ui/file_viewer/mail/msg.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho
-# Canary's alone, as the Viewer.
+# the code pages of Windows (src/ui/file_viewer/mail/msg.rs), and the pages of a book that are in no Unicode
+# (src/ui/file_viewer/epub/xml.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the
+# Viewer.
 encoding_rs = { version = "0.8", optional = true }
 # The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
 # version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
@@ -68,7 +70,8 @@ calamine = { version = "0.40.0", optional = true }
 cfb = { version = "0.17", optional = true }
 codepage = { version = "0.1.3", optional = true }
 # The parts of an xlsx that calamine does not read, at crates/core/Cargo.toml's version. Gasho Canary's Viewer also
-# writes a doc's text and tables into a docx with it (src/ui/file_viewer/doc.rs).
+# writes a doc's text and tables into a docx with it (src/ui/file_viewer/doc.rs), and reads the files of a book
+# (src/ui/file_viewer/epub.rs).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"], optional = true }
 # The app parts' answers come over its channels (src/ui/plugin_view/app.rs): the version gpui 0.3.0 already brings in
 # Cargo.lock. Gasho Canary's alone, as the app parts.
@@ -96,6 +99,16 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "pcm",
     "wav",
 ], optional = true }
+# The SQLite databases Gasho Canary's Viewer shows (src/ui/file_viewer/sqlite.rs), with SQLite's own code, built in: the
+# one an OS has may lack what is asked of it, and Windows has none. `serialize` opens a database from its bytes, and
+# `collation` one whose app has orders of its own.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "collation", "serialize"], optional = true }
+# The pages of a book in the Viewer (src/ui/file_viewer/epub/xml.rs), with the letters HTML has names for. Gasho Canary's
+# alone, as the Viewer.
+quick-xml = { version = "0.42", features = ["escape-html"], optional = true }
+# The names of the files of a book, which macOS writes otherwise than its pages do (src/ui/file_viewer/epub.rs): at
+# crates/core/Cargo.toml's version and features. Gasho Canary's alone, as the Viewer.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"], optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -169,6 +182,8 @@ canary = [
     "dep:syntect",
     "dep:two-face",
     "dep:encoding_rs",
+    "dep:icu_normalizer",
+    "dep:quick-xml",
     "dep:futures",
     "dep:cpal",
     "dep:libc",
@@ -182,6 +197,7 @@ canary = [
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:calamine",
+    "dep:rusqlite",
     "dep:cfb",
     "dep:codepage",
     "dep:flate2",

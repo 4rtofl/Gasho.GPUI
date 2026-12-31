@@ -1717,7 +1717,15 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
+        rest = rest.children(files.view.only_text()).child(file_view(
+            files,
+            path,
+            file,
+            detail,
+            shows.encodings,
+            stage,
+            cx,
+        ));
     }
     body.child(rest).into_any_element()
 }
@@ -2501,6 +2509,63 @@ mod svg_tests {
                 cx.update(|cx| cx.quit());
             })
             .detach();
+        });
+    }
+
+    // Condition 7 of 4rtofl/Gasho.GPUI#730: a JSON is edited as its text, and drawn again as it is saved.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_json_saved_is_drawn_again_from_the_text_written() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["file.write"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                online(root);
+                connect_for_test(root, &url, cx);
+                root.open_file("a.json".into(), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read("a.json", json!({"text": "[1]", "hash": "h1"})), cx)
+                });
+                assert!(root.dock.read(cx).files.view.is_drawn());
+                assert!(trial::file_field(root, cx).is_some(), "its search may have the keys");
+
+                root.edit_panel_file(cx);
+                assert!(
+                    trial::file_field(root, cx).is_none(),
+                    "it is not seen while the text is edited"
+                );
+                for (text, drawn) in [("[1, 2", false), ("[1, 2]", true)] {
+                    let input = root
+                        .dock
+                        .read(cx)
+                        .files
+                        .draft()
+                        .expect("the editor is open")
+                        .input
+                        .clone();
+                    input.update(cx, |input, cx| input.set_text(text, cx));
+                    root.save_panel_file(cx);
+                    let wire = next();
+                    assert_eq!((&wire["path"], &wire["content"]), (&json!("a.json"), &json!(text)));
+                    let result: CommandResult = serde_json::from_value(json!({
+                        "ok": true, "written": {"hash": text, "size": text.len(), "mtime": 1}
+                    }))
+                    .unwrap();
+                    root.panel_file_result(wire["requestId"].as_str().unwrap(), &result, cx);
+                    let view = &root.dock.read(cx).files.view;
+                    assert_eq!(view.is_drawn(), drawn, "{text}");
+                    assert_eq!(view.only_text().is_some(), !drawn, "{text}");
+                }
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
 

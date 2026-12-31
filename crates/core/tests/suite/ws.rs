@@ -989,6 +989,29 @@ fn a_message_made_on_the_thread_is_sent_in_its_turn() {
 }
 
 #[test]
+fn a_mark_goes_out_in_its_turn_behind_what_was_sent_before_it() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mark = client.marker();
+    assert!(!mark(r#"{"type":"mark","n":0}"#), "not before it is connected");
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("r1", "first")).unwrap();
+    assert!(mark(r#"{"type":"mark","n":1}"#));
+    client.send_with(|| input("r2", "second")).unwrap();
+    assert!(mark(r#"{"type":"mark","n":2}"#));
+    let sent: Vec<_> = (0..4).map(|_| json_of(&conn.text())).collect();
+    let told: Vec<_> = sent
+        .iter()
+        .map(|wire| wire.get("requestId").unwrap_or(&wire["n"]))
+        .collect();
+    assert_eq!(told, [&json!("r1"), &json!(1), &json!("r2"), &json!(2)]);
+    client.stop();
+    assert!(!mark(r#"{"type":"mark","n":3}"#), "not once it is stopped");
+    client.join();
+}
+
+#[test]
 fn sending_after_stopping_fails() {
     let (url, conns) = hub();
     let (client, events) = start(&url, options());

@@ -28,6 +28,35 @@ viewer-reader-stopped = تعذّر فتح الملف. توقّفت العملي�
 viewer-timed-out = تعذّر فتح الملف. لم تنتهِ قراءة محتواه خلال 30 ثانية، ولذلك أُوقفت القراءة.
 viewer-given-up = أُوقفت قراءة الملف.
 
+viewer-book-broken = تعذّر فتح الملف. الملف تالف، أو أنه ليس ملف EPUB.
+viewer-book-drm = لا يمكن فتح هذا الكتاب الإلكتروني لأنه محمي بنظام DRM الذي يمنع النسخ.
+viewer-book-no-chapter = لا يمكن عرض النص، لأن ملف هذا الفصل لا يُقرأ.
+viewer-book-empty-chapter = لا يوجد في هذا الفصل نص لعرضه.
+viewer-book-broken-chapter = ملف هذا الفصل تالف، ولذلك يُعرض ما أمكنت قراءته فقط.
+viewer-book-long-chapter = هذا الفصل طويل، ولذلك يُعرض الجزء الأول منه فقط.
+viewer-book-many-pictures = بعض الصور غير معروضة، لأن صور هذا الفصل كثيرة أو يستغرق رسمها وقتًا طويلًا.
+viewer-book-no-picture = صورة لا يمكن عرضها
+viewer-book-no-picture-named = صورة لا يمكن عرضها: { $name }
+viewer-book-chapter = الفصل { $number }
+viewer-book-contents = المحتويات
+viewer-book-text = النص
+viewer-book-previous = الفصل السابق
+viewer-book-next = الفصل التالي
+viewer-book-smaller = تصغير النص
+viewer-book-larger = تكبير النص
+
+viewer-json-search = البحث في الأسماء والقيم
+viewer-json-not-found = لم يُعثر على شيء
+viewer-json-previous = السابق
+viewer-json-next = التالي
+viewer-json-copy-path = نسخ المسار
+viewer-json-copy-value = نسخ القيمة
+viewer-json-copied = تم النسخ
+viewer-json-line-broken = تتعذر قراءته كـ JSON
+viewer-json-broken = صياغة JSON خاطئة في السطر { $line }. يُعرض الملف كنص.
+viewer-json-broken-large = صياغة JSON خاطئة في السطر { $line }. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
+viewer-json-too-many = يحتوي هذا الملف على أكثر من 600,000 عنصر، لذا لا يُعرض محتواه.
+viewer-json-too-large = هذا الملف كبير جدًا، لذا لا يُعرض محتواه. يمكن أن يصل حجم JSON إلى 10 ميغابايت.
 viewer-frames-play = تشغيل
 viewer-frames-stop = إيقاف
 viewer-frame-previous = الإطار السابق
@@ -118,3 +147,28 @@ viewer-sheet-timed-out = لم تنتهِ قراءة هذه الورقة خلال
 viewer-table-cut = الجدول كبير، ولذلك تُعرض الصفوف من 1 إلى { $count } فقط.
 viewer-table-cut-in-row = الجدول كبير، ولذلك تُعرض الصفوف من 1 إلى { $count } فقط، والأخير منها جزئيًا.
 viewer-table-cell = الصف { $row } · { $column }
+
+viewer-database-not-sqlite = تعذّر فتح الملف. إنه مشفّر، أو ليس قاعدة بيانات SQLite.
+viewer-database-broken = تعذّر فتح الملف. إنه تالف، ولذلك لا يمكن قراءته.
+viewer-database-no-tables = لا توجد جداول في قاعدة البيانات هذه.
+viewer-database-table-unread = تعذّرت قراءة صفوف هذا الجدول.
+viewer-database-wal = قاعدة البيانات هذه في وضع WAL. قد لا تظهر بعد الصفوف المكتوبة للتو.
+viewer-database-rows = { $count ->
+    [one] صف واحد
+    [two] صفان
+    [few] { $count } صفوف
+    [many] { $count } صفًا
+   *[other] { $count } صف
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ صف
+    [two] { $count }+ صف
+    [few] { $count }+ صفوف
+    [many] { $count }+ صفًا
+   *[other] { $count }+ صف
+}
+viewer-database-rows-cut = بعض الصفوف غير معروضة لأنها تحتوي على قيم كبيرة.
+viewer-database-rows-unread = تعذّرت قراءة بعض الصفوف.
+viewer-database-cell-unread = تتعذّر القراءة
+viewer-database-cell-text = نص، { $size }
+viewer-database-cell-binary = بيانات ثنائية، { $size }

@@ -268,6 +268,19 @@ test("a text taken out of any one of the app's languages fails, with the text an
   for (const say of lost) assert.ok(problems.some((problem) => problem.startsWith(say)), say);
 });
 
+test("a plain space between a number placeholder and $ fails while U+00A0 passes", () => {
+  for (const bad of ["{ $count } $", '{ $count }{ " " }$', "US$ { $count }"]) {
+    const project = new Project();
+    project.edit("locales/en/home.ftl", "*[other] { $count } sessions", `*[other] ${bad}`);
+    only(project.problems({ locked: false }), "home-waiting", "U+00A0");
+  }
+  for (const ok of ["{ $count }\u00A0$", "US$\u00A0{ $count }", "{ $count } $1.25"]) {
+    const project = new Project();
+    project.edit("locales/en/home.ftl", "*[other] { $count } sessions", `*[other] ${ok}`);
+    assert.deepEqual(project.problems({ locked: false }), []);
+  }
+});
+
 test("this repository passes", () => {
   assert.deepEqual(check(ROOT, { locked: true }), { problems: [], written: [] });
 });
