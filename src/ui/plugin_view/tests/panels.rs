@@ -135,7 +135,8 @@ fn asked(sent: &impl Fn() -> Option<Value>) -> (Value, Value) {
 fn the_button_over_a_session_opens_the_plugin_s_panel_and_closes_it() {
     let (written, mut app) = written();
     let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
-    assert!(written.drew("p のパネル"));
+    assert!(cx.debug_bounds("meta-plugin-p-panel").is_some());
+    assert!(!written.drew("p のパネル"), "its name is said under the pointer");
     assert!(cx.debug_bounds("meta-plugin-p-more").is_none(), "it has no label");
 
     click(&root, "meta-plugin-p-panel", cx);
@@ -517,8 +518,8 @@ fn esc_closes_the_panel_and_does_not_interrupt_the_agent(app: &mut TestAppContex
 fn the_keys_alone_open_the_panel_and_press_what_is_in_it(app: &mut TestAppContext) {
     let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
     let button_over = |cx: &mut VisualTestContext| {
-        root.update_in(cx, |root, window, _| {
-            root.tab_sort.stops.focused_id(window).as_deref() == Some("meta-plugin-p-panel")
+        root.update_in(cx, |root, window, cx| {
+            root.tabs(cx).stops.focused_id(window).as_deref() == Some("meta-plugin-p-panel")
         })
     };
     for _ in 0..60 {
@@ -646,7 +647,7 @@ fn back_and_the_app_opened_again_go_to_the_tab_left(app: &mut TestAppContext) {
                 ..config::Sidebar::default()
             };
             root.replacing(cx, |root, cx| root.go(Route::Home, cx));
-            root.restore_sidebar(kept);
+            root.restore_sidebar(kept, cx);
             root.restore_selected(cx);
         });
         redraw(root, cx);
@@ -677,7 +678,7 @@ fn a_handler_goes_to_a_session_and_to_its_tab_of_a_worktree(app: &mut TestAppCon
             parents: Vec::new(),
         };
         root.live_mut().unwrap().machines.list.keep(kept.clone());
-        root.sidebar.kept = kept;
+        root.sidebar_view.as_mut(cx).kept = kept;
         cx.notify();
     });
     click(&root, "tab-plugin-p-ci", cx);
@@ -848,7 +849,7 @@ fn a_panel_a_plugin_opens_leaves_the_person_typing(app: &mut TestAppContext) {
     asks(&root, &[more("open-panel", "1")], cx);
     redraw(&root, cx);
     cx.simulate_input("かけ");
-    let written = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    let written = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned());
     assert_eq!(written, "書きかけ");
     assert!(!focused(&shown(&root, cx), cx));
 

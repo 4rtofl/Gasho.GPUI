@@ -128,7 +128,7 @@ impl Drawing {
             None => (None, true),
             Some(MediaEntry::Loading(_)) => (None, false),
             Some(MediaEntry::Loaded(image)) => (Some(image.clone()), false),
-            Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => return None,
+            Some(MediaEntry::Failed | MediaEntry::Unsupported) => return None,
         };
         Some(Picture {
             image,
@@ -214,15 +214,17 @@ impl Drawing {
             copied: copied.as_deref(),
             copy_code,
             code: &|_, text| mono_text(text),
-            reply: None,
+            fence: None,
+            paragraph: None,
+            peeks: None,
             pictures: Some(Pictures {
-                find: &find,
                 read: &read,
                 window_height: self.window_height,
             }),
             layer: Some(&self.kept.moving),
             picks: &picks,
             on_viewer: None,
+            of_book: false,
             plugin: Some(OfPlugin {
                 follow: Rc::new(follow),
                 task,
@@ -234,7 +236,11 @@ impl Drawing {
             .min_w_0()
             .w_full()
             .text_color(FOREGROUND())
-            .child(markdown_view::body(&markdown_key(key), blocks, &md))
+            .child(markdown_view::body(
+                &markdown_key(key),
+                &markdown_view::shown(blocks, None, Some(&find)),
+                &md,
+            ))
             .into_any_element()
     }
 
@@ -588,11 +594,9 @@ impl Drawing {
                     .into_any_element()
             }
             Some(picture) => {
-                let find = |src: &str| self.picture(src);
                 let act = self.act.clone();
                 let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| act(Act::ReadImage(src.to_owned()), cx));
                 let pictures = Pictures {
-                    find: &find,
                     read: &read,
                     window_height: self.window_height,
                 };

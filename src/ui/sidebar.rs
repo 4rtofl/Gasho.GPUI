@@ -16,6 +16,9 @@ use std::sync::Arc;
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
 use gasho_gpui::i18n;
+use gasho_gpui::sidebar_ui_state::{
+    FAILED, RowMark, filter_label, list_title, row_badge, row_description, row_mark, row_tip,
+};
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -39,8 +42,9 @@ use super::theme::{
     RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
     UNKNOWN_DOT, alpha, dot, status_dot,
 };
-use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
+use super::{Command, Live, Root, Route, Screen, settings, touch, trial, window_controls};
 use sorting::SortList;
+use view::SidebarView;
 
 #[cfg(feature = "canary")]
 pub(super) mod add_repo;
@@ -58,6 +62,9 @@ pub(super) mod reactions;
 pub(super) mod sorting;
 #[cfg(feature = "canary")]
 pub(super) mod tiles;
+pub(super) mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 /// A badge coming (`initial={{ opacity: 0 }}`, no transition): framer-motion's own for an opacity.
 const BADGE: Tween = Tween::FRAMER_DEFAULT;
@@ -126,8 +133,10 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty())
-        .then(|| i18n::text("sidebar-devices-update").into())
+    (live.app_update
+        || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
+        || super::trial::senju_update_out(live))
+    .then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -140,17 +149,7 @@ fn plugins_badge(live: &Live) -> Option<String> {
 impl List<'_> {
     /// The worktrees' title: with the repositories it is narrowed to, in the menu's order.
     fn title(&self) -> String {
-        let narrowed: Vec<&str> = self
-            .repos
-            .iter()
-            .filter(|c| self.narrowed.contains(&c.key))
-            .map(|c| c.name.as_str())
-            .collect();
-        if narrowed.is_empty() {
-            i18n::text("sidebar-worktrees").into()
-        } else {
-            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
-        }
+        list_title(self.repos, self.narrowed)
     }
 }
 
@@ -291,7 +290,7 @@ fn bring_into_view(row: Bounds<Pixels>, scroll: &ScrollHandle, window: &mut gpui
 /// `body`, the item `id` of the list `sorted`, which a press on it drags (or, without `press`, a press on a part of it
 /// that says so). Lifted, it shows on a card with a shadow and a ring, as gasho-web's.
 fn sortable(
-    state: &SidebarState,
+    state: &SidebarView,
     sorted: SortList,
     id: String,
     generation: u64,
@@ -325,7 +324,7 @@ fn sortable(
             b.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position);
+                    this.press_sorted(pressed.0.clone(), &pressed.1, event.position, cx);
                     this.keep_from_drawer(cx);
                 }),
             )
@@ -381,7 +380,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     if let Some(tiles) = super::trial::item_tiles(root, live, look, cx) {
         return tiles;
     }
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     let (collapsed, labels, labelled) = (look.collapsed, look.labels, look.labelled());
     let open_page = route_page(&live.route);
     // Each does what it does pressed by the keys too.
@@ -417,7 +416,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             more::More {
                 items: &items,
                 open: state.more_open,
-                below: state.narrow,
+                below: root.sidebar.narrow,
                 highlight: state.more_highlight,
                 collapsed,
                 labelled,
@@ -447,7 +446,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         ))
         // The drawer has no foot: アカウント is the last of its pages, and opens the accounts' screen (gasho-web's on a
         // phone).
-        .when(state.narrow, |b| {
+        .when(root.sidebar.narrow, |b| {
             let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
             b.child(
                 row(
@@ -487,7 +486,14 @@ fn reactions_section(root: &Root, live: &Live, _: &SidebarLook, cx: &Context<Roo
     let open = route_page(&live.route) == Some("automations");
     div()
         .mx(px(-8.))
-        .child(reactions::section(live, &root.reactions, open, &root.sidebar, cx))
+        .child(reactions::section(
+            live,
+            &root.reactions,
+            open,
+            root.sidebar_view.read(cx),
+            root.sidebar.narrow,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -502,9 +508,9 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     if let Some(title) = trial::plugin_list_title(root, live, look, cx) {
         return title;
     }
-    let state = &root.sidebar;
-    let lists = root.lists(live);
-    let list = root.shown_list(live, &lists);
+    let state = root.sidebar_view.read(cx);
+    let lists = root.lists(live, cx);
+    let list = root.shown_list(live, &lists, cx);
     let collapsed = look.collapsed;
     let heading = (!collapsed).then(|| {
         let title = list.title();
@@ -516,15 +522,15 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             manual_offered: list.manual_offered,
             nested: !state.unnested,
             // The sidebar of a narrow window is the drawer.
-            below: state.narrow,
-            window_height: state.window_height,
+            below: root.sidebar.narrow,
+            window_height: root.sidebar.window_height,
             highlight: state.filter_highlight,
         });
         title_bar(title.into())
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
-                filter::label(list.repos, list.narrowed, list.grouping),
+                filter_label(list.repos, list.narrowed, list.grouping),
                 filter,
                 &state.stops.stop("repo-filter", cx),
                 cx,
@@ -547,7 +553,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
     let refused = (state.move_error.as_ref())
         .filter(|_| list.grouping != Grouping::Flat)
         .map(|(text, _)| text.clone());
-    title_frame(heading, trial::plugin_list_notice(root, live), refused)
+    title_frame(heading, trial::plugin_list_notice(root, live, cx), refused)
 }
 
 /// The list's title `title`, beside which its buttons go.
@@ -613,15 +619,15 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
     if let Some(rows) = trial::plugin_list_rows(root, live, sidebar_look, cx) {
         return rows;
     }
-    let state = &root.sidebar;
-    let lists = root.lists(live);
-    let list = root.shown_list(live, &lists);
+    let state = root.sidebar_view.read(cx);
+    let lists = root.lists(live, cx);
+    let list = root.shown_list(live, &lists, cx);
     let look = Look {
         collapsed: sidebar_look.collapsed,
         labels: sidebar_look.labels,
         row: sidebar_look,
         // In the drawer, which is drawn over the layer, the rows draw their moving parts themselves.
-        over: (!state.narrow).then_some(&root.parts.root_motion),
+        over: (!root.sidebar.narrow).then_some(&root.parts.sidebar_motion),
         lit: false,
     };
     let several = live.machines.list.len() > 1;
@@ -666,12 +672,11 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         // With the pointer over it, the worktrees keep their order ([`Root::sorting_frame`]).
         .on_hover(cx.listener(|this, over: &bool, _, cx| {
-            if this.sidebar.over_list != *over {
-                this.sidebar.over_list = *over;
-                cx.notify();
+            if this.sidebar_view.read(cx).over_list != *over {
+                this.sidebar_view.as_mut(cx).over_list = *over;
             }
         }))
-        .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.focused = None)))
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -817,7 +822,7 @@ fn accounts_button(
     let hovered = entity.clone();
     let toggle = move |cx: &mut App| {
         entity.update(cx, |this, cx| {
-            this.sidebar.tip.go();
+            this.sidebar_view.as_mut(cx).tip.go();
             this.toggle_accounts(cx);
         });
     };
@@ -837,13 +842,12 @@ fn accounts_button(
                 .on_hover(move |over: &bool, _, cx| {
                     let over = *over;
                     hovered.update(cx, |this, cx| {
-                        let tip = &mut this.sidebar.tip;
+                        let tip = &mut this.sidebar_view.as_mut(cx).tip;
                         if over && collapsed && !open {
                             tip.show(Some(i18n::text("sidebar-accounts").into()), tip.accounts.get());
                         } else {
                             tip.go();
                         }
-                        cx.notify();
                     });
                 })
                 .child(
@@ -882,19 +886,20 @@ fn accounts_button(
 /// The sidebar: egpui's, with the rows Gasho draws in its sections (the pages, the Reactions, the worktrees and their
 /// headings; while the settings are open in categories, those). `accounts_open`: the accounts' screen is open.
 pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Root>) -> Sidebar {
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     let entity = cx.entity();
-    let page = root.settings_page(live);
+    let page = root.settings_drawn(live, root.settings.read(cx), cx);
     let in_settings = settings::replaces_list(&page);
-    let lists = root.lists(live);
-    let collapsed = state.collapsed && !state.narrow;
+    let lists = root.lists(live, cx);
+    let place = &root.sidebar;
+    let collapsed = place.collapsed && !place.narrow;
     let mut sections = Vec::new();
     let active = if in_settings {
         sections.push(section(&entity, true, |root, live, look, cx| {
-            settings::sidebar_top(&root.settings_page(live), look, cx)
+            settings::sidebar_top(&root.settings_drawn(live, root.settings.read(cx), cx), look, cx)
         }));
         sections.push(section(&entity, false, |root, live, look, cx| {
-            settings::sidebar_list(&root.settings_page(live), look, cx)
+            settings::sidebar_list(&root.settings_drawn(live, root.settings.read(cx), cx), look, cx)
         }));
         settings::open_row(&page).unwrap_or_default()
     } else {
@@ -904,16 +909,16 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        trial::plugin_row_id(root, live)
-            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(state)))
+        trial::plugin_row_id(root, live, cx)
+            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(root, cx)))
     };
-    let width = state.shown_width();
+    let width = place.drawn_width;
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
     let (tip, at) = (state.tip.render(), state.tip.accounts.clone());
     let foot = state.stops.stop(FOOT, cx);
     // egpui draws the drawer from the window's top to its foot: what a device used by touch does not show of them is
     // kept free, by its header and its foot.
-    let hidden = if state.narrow {
+    let hidden = if place.narrow {
         touch::hidden()
     } else {
         Default::default()
@@ -922,8 +927,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
     let lights = super::traffic_lights::sidebar_row();
     let over = lights.unwrap_or(0.);
     let sidebar = Sidebar::new("sidebar")
-        .collapsed(state.collapsed)
-        .mobile_open(state.drawer)
+        .collapsed(place.collapsed)
+        .mobile_open(place.drawer)
         .on_mobile_open_change(cx.listener(|this, open: &bool, _, cx| {
             if *open {
                 this.open_drawer(cx);
@@ -931,7 +936,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
                 this.close_drawer(cx);
             }
         }))
-        .width_follows(state.edge.dragged().is_some())
+        // [`Root`] moves the width, for the page beside to follow it.
+        .width_follows(true)
         // Not while a row is dragged, as gasho-web's: no ground, tip or brighter text under the pointer. Nor where a
         // finger was: egpui's lights it as it is drawn next, and the finger is gone by then ([`touch::unlight`]).
         .hover_enabled(!state.sort.dragging() && !touch::on())
@@ -940,7 +946,7 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         .active_id(active)
         .metrics(move |m| {
             m.expanded_width = width;
-            m.collapsed_width = COLLAPSED;
+            m.collapsed_width = width;
             m.header_height = match f32::from(hidden.top) + over {
                 top if in_settings && top > 0. => top,
                 top => HEADER + top,
@@ -1027,7 +1033,8 @@ pub enum TopBar {
     Session {
         name: SharedString,
         state: Option<AnyElement>,
-        toggle: AnyElement,
+        /// None where the header is always there.
+        toggle: Option<AnyElement>,
     },
     /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]). One a plugin
     /// gives its panel `grows`: it may go on in the next line.
@@ -1115,7 +1122,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .child(name),
             )
             .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
-            Some(toggle),
+            toggle,
         ),
         TopBar::Panel { heading, .. } => (bar.child(heading), None),
     };
@@ -1150,7 +1157,6 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
         Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
-        #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
         #[cfg(feature = "canary")]
         Route::Plugin(place) => super::plugin_view::pages::sidebar_page(place),
@@ -1288,9 +1294,6 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
     tinted_count(label, SECONDARY(), NEUTRAL_300())
 }
 
-/// What a row's badge says of a session an error stopped.
-const FAILED: &str = "sidebar-state-failed";
-
 /// [`row_badge`]'s words, on red where they are of an error.
 fn row_count(badge: Cow<'static, str>) -> AnyElement {
     if badge == i18n::text(FAILED) {
@@ -1362,24 +1365,18 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 /// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
 /// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
-    if entry
-        .sessions
-        .iter()
-        .any(|s| unread.has(&entry.machine_id, &s.session_id))
-    {
-        return StatusDot::Bell;
-    }
-    let status = entry.status();
-    if status == WorktreeStatus::Idle && unread.stopped_in(entry) {
-        return StatusDot::Failed;
-    }
-    StatusDot::Dot {
-        color: status_color(status),
-        ping: status_ping(status),
+    let not_read = (entry.sessions.iter()).any(|s| unread.has(&entry.machine_id, &s.session_id));
+    match row_mark(entry, not_read, unread.stopped_in(entry)) {
+        RowMark::Bell => StatusDot::Bell,
+        RowMark::Failed => StatusDot::Failed,
+        RowMark::Status(status) => StatusDot::Dot {
+            color: status_color(status),
+            ping: status_ping(status),
+        },
     }
 }
 
-impl SidebarState {
+impl SidebarView {
     /// Brings the control that has the focus into view: one of the list in it, and one of the part that stays where that
     /// scrolls with the list, from the header down ([`LIST_MIN`]). The foot is always in view.
     pub(super) fn reveal_focused(&self, window: &Window, cx: &App) {
@@ -1395,7 +1392,7 @@ impl SidebarState {
 
 /// The worktree `key`'s `row` with what gives it the keys, and, when it folds those nested under it (`folds`), what gives
 /// them to the mark that does: over the row itself, which is drawn only while it is in view.
-fn keyed_row(state: &SidebarState, key: &str, folds: bool, row: AnyElement, cx: &Context<Root>) -> AnyElement {
+fn keyed_row(state: &SidebarView, key: &str, folds: bool, row: AnyElement, cx: &Context<Root>) -> AnyElement {
     let stop = |id: String| state.stops.stop_in(id, &state.list_scroll, cx);
     let (open, fold) = (key.to_owned(), key.to_owned());
     let row_stop = stop(format!("worktree-{key}"));
@@ -1428,7 +1425,7 @@ fn render_row(
     look: Look,
     several: bool,
     unread: &Unread,
-    state: &SidebarState,
+    state: &SidebarView,
     cx: &Context<Root>,
 ) -> AnyElement {
     let entry = &list.entries[row.index];
@@ -1498,23 +1495,6 @@ struct RowStyle {
     fold: Option<FocusHandle>,
 }
 
-/// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
-/// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
-/// error stopped one of its sessions (`failed`).
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<Cow<'static, str>> {
-    if removing {
-        Some(i18n::text("sidebar-worktree-deleting"))
-    } else if !entry.connected {
-        Some(i18n::text("common-offline"))
-    } else if entry.waits() || hidden_waiting {
-        Some(i18n::text("sidebar-worktree-waiting"))
-    } else if failed {
-        Some(i18n::text(FAILED))
-    } else {
-        None
-    }
-}
-
 fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
     let RowStyle {
@@ -1527,28 +1507,13 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         fold: fold_focus,
         ..
     } = style;
-    let description = (grouping != Grouping::Repo)
-        .then(|| {
-            [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ")
-        })
-        .filter(|description| !description.is_empty());
+    let description = row_description(entry, grouping, several);
     let badge = row_badge(entry, row.hidden_waiting, failed, removing);
     let key = entry.key.clone();
     let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
-    let tip = if collapsed {
-        Some(match &description {
-            Some(description) => format!("{} · {description}", entry.title()),
-            None => entry.title().to_owned(),
-        })
-    } else {
-        entry.name.as_ref().map(|_| entry.origin())
-    };
+    let tip = row_tip(entry, description.as_deref(), collapsed);
     let button = item_row(look.row, id, tip.map(Into::into))
         .lit(look.lit)
         .py_1()
@@ -1596,7 +1561,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         })
         .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(row_count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-            if this.sidebar.sort.swallows_click() {
+            if this.sidebar_view.read(cx).sort.swallows_click() {
                 // The release of a row dragged, which opens nothing.
             } else if event.modifiers().shift {
                 this.select_worktrees_to(&key, cx);
@@ -1647,7 +1612,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                         "sidebar-worktree-fold"
                     })))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.sidebar.sort.swallows_click() {
+                        if !this.sidebar_view.read(cx).sort.swallows_click() {
                             this.toggle_fold_worktree(&key, cx);
                         }
                         cx.stop_propagation();
@@ -1718,9 +1683,11 @@ pub(super) mod tests {
 
     use gasho_gpui::worktree::Renamed;
 
-    use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
+    use super::super::dialogs::{Asked, Dialog, Menu, OpenMenu, plan_names};
+    use super::super::key_actions::StepWorktree;
+    use super::super::key_bindings::{KeyBindings, Stage};
     use super::super::tests::root_for_test;
-    use super::super::{NAMES_SEARCH, Screen, SidePanel, sort_key, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, SidePanel};
     use super::*;
     use crate::ui::resize_edge::Pane;
 
@@ -1729,13 +1696,33 @@ pub(super) mod tests {
         pub(in crate::ui) static TIP_SAID: RefCell<Vec<String>> = RefCell::default();
     }
 
+    impl Root {
+        fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
+            self.sidebar_input(live, cx).entries(narrowed)
+        }
+
+        fn sidebar_rows(
+            &self,
+            live: &Live,
+            entries: &[WorktreeEntry],
+            open: Option<&str>,
+            cx: &App,
+        ) -> (Vec<Row>, Vec<Group>) {
+            self.sidebar_input(live, cx).rows(entries, open)
+        }
+
+        fn has_order(&self, grouping: Grouping, cx: &App) -> bool {
+            self.sidebar_view.read(cx).dragged().has_order(grouping)
+        }
+    }
+
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
-    fn shown_groups(root: &Root) -> Vec<(String, Vec<String>)> {
+    fn shown_groups(root: &Root, cx: &App) -> Vec<(String, Vec<String>)> {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let entries = root.sidebar_entries(live, &root.narrowed(live));
-        let (rows, groups) = root.sidebar_rows(live, &entries, None);
+        let entries = root.sidebar_entries(live, &root.narrowed(live, cx), cx);
+        let (rows, groups) = root.sidebar_rows(live, &entries, None, cx);
         assert!(rows.is_empty());
         groups
             .iter()
@@ -1844,11 +1831,11 @@ pub(super) mod tests {
             .collect()
     }
 
-    fn order(root: &Root) -> Vec<String> {
+    fn order(root: &Root, cx: &App) -> Vec<String> {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        root.arranged(live).into_iter().map(|e| e.path).collect()
+        root.arranged(live, cx).into_iter().map(|e| e.path).collect()
     }
 
     #[test]
@@ -1876,16 +1863,16 @@ pub(super) mod tests {
                 let path = config_file(&json);
                 let kept = config::load(&path).unwrap().unwrap().sidebar;
                 let root = cx.new(|cx| root_for_test("m1", "s0", cx));
-                root.update(cx, |root, _| {
-                    root.restore_sidebar(kept);
+                root.update(cx, |root, cx| {
+                    root.restore_sidebar(kept, cx);
                     assert_eq!(root.sidebar.width, opened, "{width:?}");
                     assert!(
                         !root.sidebar.collapsed,
                         "folded in a file written before, it opens unfolded"
                     );
-                    assert_eq!(root.sidebar.repos, ["ra".to_owned()].into());
-                    assert_eq!(root.sidebar.order, ["k2", "k1"]);
-                    assert_eq!(root.sidebar.folded, ["k1".to_owned()].into());
+                    assert_eq!(root.sidebar_view.read(cx).repos, ["ra".to_owned()].into());
+                    assert_eq!(root.sidebar_view.read(cx).order, ["k2", "k1"]);
+                    assert_eq!(root.sidebar_view.read(cx).folded, ["k1".to_owned()].into());
                     assert_eq!(root.last_opened.get("k1").map(String::as_str), Some("s1"));
                     assert_eq!(root.selected.as_deref(), Some("k1"));
                 });
@@ -1900,14 +1887,14 @@ pub(super) mod tests {
             let path = config_file(&paired());
             let kept = config::load(&path).unwrap().unwrap().sidebar;
             let root = cx.new(|cx| root_for_test("m1", "s0", cx));
-            root.update(cx, |root, _| {
-                root.restore_sidebar(kept);
+            root.update(cx, |root, cx| {
+                root.restore_sidebar(kept, cx);
                 assert!(!root.sidebar.collapsed);
                 assert_eq!(root.sidebar.width, WIDTH);
-                assert!(root.sidebar.repos.is_empty() && root.sidebar.folded.is_empty());
-                assert!(root.sidebar.order.is_empty());
-                assert_eq!(root.sidebar.grouping, Grouping::Repo);
-                assert!(root.sidebar.folded_groups.is_empty());
+                assert!(root.sidebar_view.read(cx).repos.is_empty() && root.sidebar_view.read(cx).folded.is_empty());
+                assert!(root.sidebar_view.read(cx).order.is_empty());
+                assert_eq!(root.sidebar_view.read(cx).grouping, Grouping::Repo);
+                assert!(root.sidebar_view.read(cx).folded_groups.is_empty());
                 assert!(root.last_opened.is_empty());
                 assert_eq!(root.selected, None);
             });
@@ -1921,7 +1908,7 @@ pub(super) mod tests {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
+                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar, cx);
                 root.toggle_nesting(cx);
                 assert_eq!(written(&path)["unnested"], true);
                 assert!(written(&path)["width"].is_null());
@@ -1932,7 +1919,7 @@ pub(super) mod tests {
                 json["sidebar"] = serde_json::json!({"width": 1000});
                 let path = config_file(&json);
                 root.path = Ok(path.clone());
-                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar);
+                root.restore_sidebar(config::load(&path).unwrap().unwrap().sidebar, cx);
                 root.toggle_nesting(cx);
                 assert_eq!(saved(&path).width, Some(MAX_WIDTH as u16));
             });
@@ -1950,7 +1937,7 @@ pub(super) mod tests {
                 assert!(saved(&path).unnested);
                 // Gone: nothing reads it again until the sidebar changes.
                 std::fs::remove_file(&path).unwrap();
-                root.keep_sidebar();
+                root.keep_sidebar(cx);
                 assert_eq!(root.notice, None);
                 root.toggle_nesting(cx);
                 assert!(root.notice.is_some(), "the file was read again");
@@ -1971,7 +1958,7 @@ pub(super) mod tests {
                 // Written with something else, as gasho-web's `useState(false)`.
                 root.toggle_nesting(cx);
                 assert!(written(&path).get("collapsed").is_none());
-                root.restore_sidebar(saved(&path));
+                root.restore_sidebar(saved(&path), cx);
                 assert!(!root.sidebar.collapsed);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1998,11 +1985,11 @@ pub(super) mod tests {
         .unwrap()
     }
 
-    fn shown(root: &Root) -> Vec<(String, String)> {
+    fn shown(root: &Root, cx: &App) -> Vec<(String, String)> {
         let Screen::Connected(live) = &root.screen else {
             unreachable!()
         };
-        root.lists(live)
+        root.lists(live, cx)
             .entries
             .iter()
             .map(|e| (e.machine_id.clone(), e.path.clone()))
@@ -2026,21 +2013,21 @@ pub(super) mod tests {
                 root.pick_repo(Some(&r1), cx);
                 assert_eq!(saved(&path).repos, [r1.clone(), r2.clone()]);
                 assert_eq!(
-                    shown(root),
+                    shown(root, cx),
                     [pair("m1", "/r1"), pair("m1", "/r1-wt"), pair("m1", "/r2")]
                 );
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!()
                 };
-                let lists = root.lists(live);
-                assert_eq!(root.shown_list(live, &lists).title(), "worktree · gasho、Tools");
+                let lists = root.lists(live, cx);
+                assert_eq!(root.shown_list(live, &lists, cx).title(), "worktree · gasho、Tools");
                 root.pick_repo(Some(&r1), cx);
                 assert_eq!(saved(&path).repos, [r2.as_str()]);
 
                 // Picked before, a repository no worktree is in, or one of a file written by name, narrows nothing, and
                 // goes once another is checked.
-                root.sidebar.repos = ["gone".to_owned(), "gasho".to_owned()].into();
-                assert_eq!(shown(root).len(), 4);
+                root.sidebar_view.as_mut(cx).repos = ["gone".to_owned(), "gasho".to_owned()].into();
+                assert_eq!(shown(root, cx).len(), 4);
                 root.pick_repo(Some(&r1), cx);
                 assert_eq!(saved(&path).repos, [r1.as_str()]);
                 root.pick_repo(None, cx);
@@ -2048,12 +2035,12 @@ pub(super) mod tests {
 
                 // Its worktree removed, the list narrowed to /r2 shows them all.
                 root.pick_repo(Some(&r2), cx);
-                assert_eq!(shown(root), [pair("m1", "/r2")]);
+                assert_eq!(shown(root, cx), [pair("m1", "/r2")]);
                 if let Screen::Connected(live) = &mut root.screen {
                     live.machines.list[0].sessions.retain(|s| s.session_id != "s3");
                 }
-                root.forget_worktree(&r2);
-                assert_eq!(shown(root).len(), 3);
+                root.forget_worktree(&r2, cx);
+                assert_eq!(shown(root, cx).len(), 3);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -2071,19 +2058,19 @@ pub(super) mod tests {
                     live.machines.list = repo_machines().into();
                 }
                 root.pick_grouping(Grouping::Flat, cx);
-                let nested = |root: &Root| {
+                let nested = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    let lists = root.lists(live);
+                    let lists = root.lists(live, cx);
                     lists.rows.iter().filter(|r| r.under.is_some()).count()
                 };
-                assert_eq!(nested(root), 1, "/r1-wt under /r1");
+                assert_eq!(nested(root, cx), 1, "/r1-wt under /r1");
                 root.toggle_nesting(cx);
-                assert_eq!(nested(root), 0);
+                assert_eq!(nested(root, cx), 0);
                 assert_eq!(written(&path)["unnested"], true);
                 root.toggle_nesting(cx);
-                assert_eq!(nested(root), 1);
+                assert_eq!(nested(root, cx), 1);
                 assert_eq!(written(&path).get("unnested"), None);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
@@ -2107,7 +2094,7 @@ pub(super) mod tests {
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
         let at = |cx: &mut VisualTestContext, selector: &'static str| cx.debug_bounds(selector);
-        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.filter_open);
+        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.sidebar_view.read(cx).filter_open);
         let press = |cx: &mut VisualTestContext, point| {
             cx.simulate_mouse_down(point, MouseButton::Left, Modifiers::none());
             cx.simulate_mouse_up(point, MouseButton::Left, Modifiers::none());
@@ -2151,11 +2138,14 @@ pub(super) mod tests {
         // Checking leaves it open; a grouping picked closes it.
         let nest = at(cx, "nest").unwrap().center();
         press(cx, nest);
-        assert!(open(cx) && root.read_with(cx, |root, _| root.sidebar.unnested));
+        assert!(open(cx) && root.read_with(cx, |root, cx| root.sidebar_view.read(cx).unnested));
         let by_repo = at(cx, "group-repo").unwrap().center();
         press(cx, by_repo);
         assert!(!open(cx));
-        assert_eq!(root.read_with(cx, |root, _| root.sidebar.grouping), Grouping::Repo);
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.sidebar_view.read(cx).grouping),
+            Grouping::Repo
+        );
 
         // Its button again, or a press outside, closes it. (gpui keeps the bounds of what is no longer drawn: the state
         // tells.)
@@ -2293,7 +2283,7 @@ pub(super) mod tests {
     ) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = super::super::parts::window_for_test(app, |cx| {
             let mut root = saving_root(&paired(), cx).0;
-            root.sidebar.grouping = grouping;
+            root.sidebar_view.as_mut(cx).grouping = grouping;
             if let Screen::Connected(live) = &mut root.screen {
                 let mut machines = repo_machines();
                 machines[0].can_launch = true;
@@ -2317,7 +2307,7 @@ pub(super) mod tests {
 
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = heading_window(&mut app, Grouping::Status);
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
@@ -2325,7 +2315,7 @@ pub(super) mod tests {
             machines[1].agents =
                 serde_json::from_value(serde_json::json!({"claude": {"status": "loginRequired"}})).unwrap();
             live.machines.list = machines.into();
-            root.sidebar.move_error = Some(("移せませんでした".into(), Task::ready(())));
+            root.sidebar_view.as_mut(cx).move_error = Some(("移せませんでした".into(), Task::ready(())));
         });
         let row = format!("worktree-{}", worktree::key("m1", "/r2"));
         let pages = laid(&root, cx, "nav-settings".into());
@@ -2385,7 +2375,8 @@ pub(super) mod tests {
         );
         root.update(cx, |root, cx| {
             root.pick_grouping(Grouping::Repo, cx);
-            root.sidebar
+            root.sidebar_view
+                .as_mut(cx)
                 .group_order
                 .insert(Grouping::Repo, vec![worktree::key("m1", "/r2")]);
         });
@@ -2466,8 +2457,8 @@ pub(super) mod tests {
 
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
-            let mut root = saving_root(&paired(), cx).0;
-            root.sidebar.grouping = Grouping::Flat;
+            let root = saving_root(&paired(), cx).0;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Flat;
             root
         });
         cx.simulate_resize(size(px(740.), px(900.)));
@@ -2493,14 +2484,14 @@ pub(super) mod tests {
         for _ in 0..2 {
             cx.simulate_mouse_move(over, held, none);
         }
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         // Right of the drawer.
         let backdrop = point(px(700.), over.y);
         cx.simulate_mouse_move(backdrop, held, none);
         cx.simulate_mouse_up(backdrop, MouseButton::Left, none);
-        root.read_with(cx, |root, _| {
-            assert!(!root.sidebar.sort.dragging());
-            assert_eq!(order(root), ["/c", "/a", "/b"]);
+        root.read_with(cx, |root, cx| {
+            assert!(!root.sidebar_view.read(cx).sort.dragging());
+            assert_eq!(order(root, cx), ["/c", "/a", "/b"]);
             assert!(root.sidebar.drawer, "still open");
         });
         assert_eq!(route(cx), opened);
@@ -2561,8 +2552,8 @@ pub(super) mod tests {
         redraw(cx);
         assert!(cx.debug_bounds("sidebar-accounts").is_some());
         root.update(cx, |root, cx| root.toggle_accounts(cx));
-        root.read_with(cx, |root, _| {
-            assert!(!root.accounts.open);
+        root.read_with(cx, |root, cx| {
+            assert!(!root.accounts_page(cx).open);
             assert_eq!(route(root), Route::Accounts);
         });
     }
@@ -2577,8 +2568,13 @@ pub(super) mod tests {
 
     /// What the アカウント button's tip, which Gasho draws, tells now.
     fn tip(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Option<String> {
-        root.read_with(cx, |root, _| {
-            root.sidebar.tip.shown.as_ref().map(|(label, _)| label.to_string())
+        root.read_with(cx, |root, cx| {
+            root.sidebar_view
+                .read(cx)
+                .tip
+                .shown
+                .as_ref()
+                .map(|(label, _)| label.to_string())
         })
     }
 
@@ -2755,7 +2751,7 @@ pub(super) mod tests {
         cx.simulate_mouse_move(at.center(), None, Modifiers::none());
         let held = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
             laid(root, cx, row.clone());
-            root.read_with(cx, |root, _| root.sidebar.over_list)
+            root.read_with(cx, |root, cx| root.sidebar_view.read(cx).over_list)
         };
         assert!(held(&root, cx), "under the pointer");
         cx.simulate_keystrokes("a");
@@ -2768,7 +2764,7 @@ pub(super) mod tests {
         cx.executor().advance_clock(Duration::from_secs(1));
         laid(&root, cx, row.clone());
         let accounts = root
-            .read_with(cx, |root, _| root.sidebar.tip.accounts.get())
+            .read_with(cx, |root, cx| root.sidebar_view.read(cx).tip.accounts.get())
             .expect("laid out");
         cx.simulate_mouse_move(accounts.center(), None, Modifiers::none());
         cx.run_until_parked();
@@ -2861,9 +2857,9 @@ pub(super) mod tests {
         assert!(said(&root, cx).contains(&"gasho · box · 確認 1".to_owned()));
         cx.simulate_mouse_down(icon.center(), MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_up(icon.center(), MouseButton::Left, Modifiers::none());
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert!(!root.sidebar.collapsed, "the sidebar opens");
-            let folded = root.sidebar.folded_groups.get(&Grouping::Repo);
+            let folded = root.sidebar_view.read(cx).folded_groups.get(&Grouping::Repo);
             assert!(folded.is_none_or(|f| !f.contains(&group)), "with the category unfolded");
         });
     }
@@ -2930,9 +2926,9 @@ pub(super) mod tests {
             root.open_repo_unregister("m1", "/r1", "gasho", cx);
         });
         cx.run_until_parked();
-        let open = root.read_with(cx, |root, _| {
+        let open = root.read_with(cx, |root, cx| {
             matches!(&root.screen, Screen::Connected(live)
-                if matches!(live.dialog, Some(super::super::dialogs::Dialog::RepoUnregister(_))))
+                if matches!(live.dialog(cx), Some(super::super::dialogs::Dialog::RepoUnregister(_))))
         });
         assert!(open, "m1 has /r1 registered");
         let folder = cx.debug_bounds("fact-common-folder").expect("its folder");
@@ -2963,7 +2959,7 @@ pub(super) mod tests {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
             let mut root = saving_root(&paired(), cx).0;
-            root.sidebar.grouping = Grouping::Flat;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Flat;
             let sessions: Vec<serde_json::Value> = (0..20)
                 .map(|i| {
                     serde_json::json!({"sessionId": format!("s{i:02}"), "managed": true, "cwd": format!("/w{i:02}"), "status": "idle",
@@ -3133,11 +3129,11 @@ pub(super) mod tests {
         // Low enough for the list to scroll, with room enough for it to scroll alone.
         cx.simulate_resize(size(px(1400.), px(518.)));
         cx.run_until_parked();
-        let overflows = root.read_with(cx, |root, _| root.sidebar.list_scroll.max_offset().y);
+        let overflows = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
         let scrolled = |y: f32, cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| {
-                root.sidebar.list_scroll.set_offset(point(px(0.), px(-y)));
+                root.sidebar_view.read(cx).list_scroll.set_offset(point(px(0.), px(-y)));
                 cx.notify();
             });
             cx.run_until_parked();
@@ -3174,9 +3170,9 @@ pub(super) mod tests {
             cx.simulate_resize(size(px(1400.), px(height)));
             drawn(cx);
             root.update(cx, |root, cx| {
-                let down = root.sidebar.list_scroll.max_offset().y;
+                let down = root.sidebar_view.read(cx).list_scroll.max_offset().y;
                 assert!(down > px(3.), "{height}: {down:?}");
-                root.sidebar.list_scroll.set_offset(point(px(0.), -down));
+                root.sidebar_view.read(cx).list_scroll.set_offset(point(px(0.), -down));
                 cx.notify();
             });
             drawn(cx);
@@ -3260,19 +3256,19 @@ pub(super) mod tests {
                 let c = worktree::key("m1", "/c");
                 let (a, b) = (worktree::key("m1", "/a"), worktree::key("m1", "/b"));
                 root.reorder(SortList::Worktrees, moving_ids(&[&c, &a, &b]), cx);
-                assert_eq!(order(root), ["/c", "/a", "/b"]);
+                assert_eq!(order(root, cx), ["/c", "/a", "/b"]);
                 let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
                 assert_eq!(saved(&path).order, keys);
-                let first = |root: &Root| {
+                let first = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen")
                     };
-                    root.sidebar_entries(live, &root.narrowed(live))[0].path.clone()
+                    root.sidebar_entries(live, &root.narrowed(live, cx), cx)[0].path.clone()
                 };
                 root.pick_grouping(Grouping::Repo, cx);
-                assert_eq!(first(root), "/a");
+                assert_eq!(first(root, cx), "/a");
                 root.pick_grouping(Grouping::Flat, cx);
-                assert_eq!(first(root), "/c");
+                assert_eq!(first(root, cx), "/c");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -3289,10 +3285,10 @@ pub(super) mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen")
                 };
-                assert_eq!(root.shown_grouping(live), Grouping::Flat);
+                assert_eq!(root.shown_grouping(live, cx), Grouping::Flat);
                 with_headings(root);
                 assert_eq!(
-                    shown_groups(root),
+                    shown_groups(root, cx),
                     groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/b", "/c"])])
                 );
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -3316,9 +3312,12 @@ pub(super) mod tests {
                     moving(&[("h1", &[&a]), ("h2", &[]), (grouping::OTHER, &[&c, &b])]),
                     cx,
                 );
-                assert_eq!(root.sidebar.move_error.as_ref().map(|(text, _)| text), None);
                 assert_eq!(
-                    shown_groups(root),
+                    root.sidebar_view.read(cx).move_error.as_ref().map(|(text, _)| text),
+                    None
+                );
+                assert_eq!(
+                    shown_groups(root, cx),
                     groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/c", "/b"])])
                 );
                 let kept = saved(&path);
@@ -3331,18 +3330,18 @@ pub(super) mod tests {
                 assert!(written(&path).get("headingOrder").is_none());
 
                 // Opened again: the same order.
-                root.restore_sidebar(kept.clone());
+                root.restore_sidebar(kept.clone(), cx);
                 with_headings(root);
-                assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
+                assert_eq!(shown_groups(root, cx)[2].1, ["/c", "/b"]);
                 // From a file written before, which kept it apart.
                 let older: config::Sidebar = serde_json::from_value(serde_json::json!({
                     "grouping": "manual",
                     "headingOrder": {(grouping::OTHER): [c, b]},
                 }))
                 .unwrap();
-                root.restore_sidebar(older);
+                root.restore_sidebar(older, cx);
                 with_headings(root);
-                assert_eq!(shown_groups(root)[2].1, ["/c", "/b"]);
+                assert_eq!(shown_groups(root, cx)[2].1, ["/c", "/b"]);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -3356,8 +3355,8 @@ pub(super) mod tests {
 
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
-            let mut root = saving_root(&paired(), cx).0;
-            root.sidebar.grouping = Grouping::Flat;
+            let root = saving_root(&paired(), cx).0;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Flat;
             root
         });
         cx.simulate_resize(size(px(1400.), px(398.)));
@@ -3371,13 +3370,13 @@ pub(super) mod tests {
         let end = point(row.center().x, list.bottom() - px(2.));
         cx.simulate_mouse_move(end, held, none);
         cx.simulate_mouse_move(end, held, none);
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         for _ in 0..10 {
             cx.executor().advance_clock(Duration::from_millis(16));
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
         }
-        let down = root.read_with(cx, |root, _| root.sidebar.list_scroll.offset().y);
+        let down = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.offset().y);
         assert!(down < px(0.), "{down:?}");
         let fixed = cx.debug_bounds("sidebar-fixed").expect("the part that stays");
         assert_eq!(fixed.top(), list.top() + down);
@@ -3391,8 +3390,8 @@ pub(super) mod tests {
 
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| {
-            let mut root = saving_root(&paired(), cx).0;
-            root.sidebar.grouping = Grouping::Flat;
+            let root = saving_root(&paired(), cx).0;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Flat;
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -3415,18 +3414,18 @@ pub(super) mod tests {
         cx.simulate_mouse_down(c.center(), MouseButton::Left, none);
         // Not yet 4 pixels away: not dragged.
         cx.simulate_mouse_move(c.center() - point(px(0.), px(3.)), held, none);
-        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         // Over /a: it follows the pointer, no higher than the first row, and takes /a's place at once.
         let to = a.center() - point(px(0.), px(10.));
         cx.simulate_mouse_move(to, held, none);
         cx.simulate_mouse_move(to, held, none);
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         assert_eq!(row(cx, "/c").top(), a.top());
         assert_eq!(row(cx, "/c").left(), c.left());
-        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/a", "/b", "/c"]);
+        assert_eq!(root.read_with(cx, order), ["/a", "/b", "/c"]);
         cx.simulate_mouse_up(to, MouseButton::Left, none);
         let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
-        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
+        assert_eq!(root.read_with(cx, order), ["/c", "/a", "/b"]);
         let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
         assert_eq!(saved(&path).order, keys);
         // The button let go on it does not open it.
@@ -3437,18 +3436,20 @@ pub(super) mod tests {
         cx.simulate_mouse_down(b.center(), MouseButton::Left, none);
         cx.simulate_mouse_move(a.center() + point(px(0.), px(10.)), held, none);
         cx.simulate_mouse_move(a.center(), held, none);
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         cx.simulate_keystrokes("escape");
-        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         cx.simulate_mouse_up(a.center(), MouseButton::Left, none);
-        assert_eq!(root.read_with(cx, |root, _| order(root)), ["/c", "/a", "/b"]);
+        assert_eq!(root.read_with(cx, order), ["/c", "/a", "/b"]);
         assert_eq!(saved(&path).order, keys);
 
         // The window going to the back: let go where it is, as gasho-web's `onBlur`. Once /b has slid back where it
         // was: until then it is drawn over the others, and may be over /c.
         let b = worktree::key("m1", "/b");
         for _ in 0..200 {
-            if !root.read_with(cx, |root, _| root.sidebar.sort.raised(&SortList::Worktrees, &b)) {
+            if !root.read_with(cx, |root, cx| {
+                root.sidebar_view.read(cx).sort.raised(&SortList::Worktrees, &b)
+            }) {
                 break;
             }
             cx.executor().advance_clock(Duration::from_millis(10));
@@ -3462,7 +3463,7 @@ pub(super) mod tests {
         cx.simulate_mouse_move(below, held, none);
         cx.simulate_mouse_move(below, held, none);
         root.update(cx, |root, cx| root.window_activation_changed(false, cx));
-        assert!(!root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(!root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         let keys: Vec<String> = ["/a", "/c", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
         assert_eq!(saved(&path).order, keys);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -3481,7 +3482,7 @@ pub(super) mod tests {
         let (root, cx) = super::super::parts::window_for_test(app, |cx| {
             let mut root = saving_root(&paired(), cx).0;
             with_headings(&mut root);
-            root.sidebar.grouping = Grouping::Manual;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Manual;
             root
         });
         let sent = root.update(cx, |root, cx| heading::tests::connect(root, "worktree.place", cx));
@@ -3517,7 +3518,10 @@ pub(super) mod tests {
         for _ in 0..2 {
             cx.simulate_mouse_move(to, held, none);
         }
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()), "{id}");
+        assert!(
+            root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()),
+            "{id}"
+        );
         let shown = laid(root, cx, item).top();
         cx.simulate_mouse_up(to, MouseButton::Left, none);
         cx.run_until_parked();
@@ -3553,13 +3557,13 @@ pub(super) mod tests {
         let top = b.top() - px(4.);
         let shown = dragged_row(&root, cx, "/c", top);
         assert!(near(shown, top), "under the pointer: {shown:?}, not {top:?}");
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert_eq!(
-                shown_groups(root),
+                shown_groups(root, cx),
                 groups_of(&[("h1", &["/a"]), ("h2", &[]), (grouping::OTHER, &["/c", "/b"])])
             );
             assert!(
-                root.sidebar.placing.is_empty(),
+                root.sidebar_view.read(cx).placing.is_empty(),
                 "gasho-hub keeps no order within a heading"
             );
             assert_eq!(route(root), opened, "the button let go on it does not open it");
@@ -3641,9 +3645,9 @@ pub(super) mod tests {
                 ),
                 (Some("m1"), Some(path), heading)
             );
-            root.read_with(cx, |root, _| {
-                assert_eq!(root.sidebar.placing.len(), 1, "{path}: told once");
-                assert_eq!(shown_groups(root), groups_of(&groups), "{path}");
+            root.read_with(cx, |root, cx| {
+                assert_eq!(root.sidebar_view.read(cx).placing.len(), 1, "{path}: told once");
+                assert_eq!(shown_groups(root, cx), groups_of(&groups), "{path}");
                 assert_eq!(route(root), opened, "{path}");
                 std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
             });
@@ -3662,11 +3666,11 @@ pub(super) mod tests {
             settle(&root, cx);
             // The open row among them, which [`shown_groups`] knows nothing of.
             let shown = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| -> Vec<(String, Vec<String>)> {
-                root.read_with(cx, |root, _| {
+                root.read_with(cx, |root, cx| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let lists = root.lists(live);
+                    let lists = root.lists(live, cx);
                     let paths = |g: &Group| -> Vec<String> {
                         g.rows.iter().map(|r| lists.entries[r.index].path.clone()).collect()
                     };
@@ -3700,8 +3704,8 @@ pub(super) mod tests {
     fn a_selected_row_dragged_under_another_heading_takes_the_others_selected_with_it() {
         let mut app = gpui::TestAppContext::single();
         let (root, cx, sent) = manual_window(&mut app, 1400.);
-        root.update(cx, |root, _| {
-            root.sidebar.selection = ["/b", "/c"].iter().map(|p| worktree::key("m1", p)).collect();
+        root.update(cx, |root, cx| {
+            root.sidebar_view.as_mut(cx).selection = ["/b", "/c"].iter().map(|p| worktree::key("m1", p)).collect();
         });
         let top = heading_middle(&root, cx, grouping::OTHER) - px(2.);
         dragged_row(&root, cx, "/c", top);
@@ -3712,8 +3716,11 @@ pub(super) mod tests {
                 (Some(path), Some("h2"))
             );
         }
-        root.read_with(cx, |root, _| {
-            assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+        root.read_with(cx, |root, cx| {
+            assert_eq!(
+                shown_groups(root, cx),
+                groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])])
+            );
             std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
         });
     }
@@ -3751,9 +3758,9 @@ pub(super) mod tests {
                 (wire["path"].as_str(), wire["heading"].as_str()),
                 (Some("/c"), Some("h2"))
             );
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 assert_eq!(
-                    shown_groups(root),
+                    shown_groups(root, cx),
                     groups_of(&[("h1", &["/a"]), ("h2", &["/c"]), (grouping::OTHER, &["/b"])])
                 );
                 assert_eq!(root.sidebar.drawer, !icons, "still open");
@@ -3771,7 +3778,7 @@ pub(super) mod tests {
             let (root, cx, _sent) = manual_window(&mut app, 1400.);
             root.update(cx, |root, cx| root.pick_grouping(grouping, cx));
             let ids = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| -> Vec<String> {
-                let groups = root.read_with(cx, |root, _| shown_groups(root));
+                let groups = root.read_with(cx, shown_groups);
                 groups.into_iter().map(|(id, _)| id).collect()
             };
             let before = ids(&root, cx);
@@ -3782,10 +3789,13 @@ pub(super) mod tests {
             let mut after = before.clone();
             after.swap(0, 1);
             assert_eq!(ids(&root, cx), after, "{grouping:?}");
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
                 assert_eq!(saved(&path).group_order[&grouping], after);
-                assert!(root.sidebar.placing.is_empty(), "no row went under another heading");
+                assert!(
+                    root.sidebar_view.read(cx).placing.is_empty(),
+                    "no row went under another heading"
+                );
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
         }
@@ -3797,8 +3807,8 @@ pub(super) mod tests {
         let top = b.top() + px(4.);
         let shown = dragged_row(&root, cx, "/c", top);
         assert!(near(shown, top), "{shown:?}, not {top:?}");
-        root.read_with(cx, |root, _| {
-            let rows: Vec<Vec<String>> = shown_groups(root).into_iter().map(|(_, rows)| rows).collect();
+        root.read_with(cx, |root, cx| {
+            let rows: Vec<Vec<String>> = shown_groups(root, cx).into_iter().map(|(_, rows)| rows).collect();
             assert!(rows.contains(&vec!["/c".to_owned(), "/b".to_owned()]), "{rows:?}");
             std::fs::remove_dir_all(root.path.as_ref().unwrap().parent().unwrap()).unwrap();
         });
@@ -3833,7 +3843,7 @@ pub(super) mod tests {
         let (connected_tx, connected_rx) = mpsc::channel();
         let client = ws::Client::start(
             &format!("http://{addr}"),
-            &live.connected.device,
+            &root.connection.connected_for_test().device,
             ws::Options::default(),
             move |event| {
                 if event == ws::Event::Connected {
@@ -3857,8 +3867,8 @@ pub(super) mod tests {
                 root.pick_grouping(Grouping::Manual, cx);
                 let (sent, server) = connected_hub(root, 2, cx);
                 let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
-                root.sidebar.selection = HashSet::from([b.clone(), c.clone()]);
-                root.hold_list(true);
+                root.sidebar_view.as_mut(cx).selection = HashSet::from([b.clone(), c.clone()]);
+                root.hold_list(true, cx);
                 root.reorder(
                     SortList::Moving,
                     moving(&[("h1", &[&a]), ("h2", &[&b]), (grouping::OTHER, &[&c])]),
@@ -3876,9 +3886,15 @@ pub(super) mod tests {
                     .collect();
                 placed.sort();
                 assert_eq!(placed, [("/b".into(), "h2".into()), ("/c".into(), "h2".into())]);
-                assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
-                root.hold_list(false);
-                assert_eq!(shown_groups(root), groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])]));
+                assert_eq!(
+                    shown_groups(root, cx),
+                    groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])])
+                );
+                root.hold_list(false, cx);
+                assert_eq!(
+                    shown_groups(root, cx),
+                    groups_of(&[("h1", &["/a"]), ("h2", &["/b", "/c"])])
+                );
 
                 if let Screen::Connected(live) = &mut root.screen
                     && let Some((client, _)) = live.ws.take()
@@ -3906,21 +3922,27 @@ pub(super) mod tests {
                 }
                 root.pick_grouping(Grouping::Manual, cx);
                 let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
-                root.sidebar.selection = HashSet::from([b.clone(), c.clone()]);
-                root.hold_list(true);
+                root.sidebar_view.as_mut(cx).selection = HashSet::from([b.clone(), c.clone()]);
+                root.hold_list(true, cx);
                 let dropped = |root: &mut Root, cx: &mut Context<Root>| {
                     let next = moving(&[("h1", &[&b]), ("h2", &[]), (grouping::OTHER, &[&a, &c])]);
                     root.reorder(SortList::Moving, next, cx);
                 };
-                let told = |root: &Root| root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string());
+                let told = |root: &Root, cx: &App| {
+                    root.sidebar_view
+                        .read(cx)
+                        .move_error
+                        .as_ref()
+                        .map(|(text, _)| text.to_string())
+                };
                 let before = groups_of(&[("h1", &[]), ("h2", &[]), (grouping::OTHER, &["/a", "/b", "/c"])]);
-                assert_eq!(shown_groups(root), before);
+                assert_eq!(shown_groups(root, cx), before);
 
                 // Not connected: neither is sent.
                 dropped(root, cx);
-                let error = told(root).expect("why neither was sent");
+                let error = told(root, cx).expect("why neither was sent");
                 assert!(error.starts_with("「b」「c」を移せませんでした（"), "{error}");
-                assert_eq!(shown_groups(root), before);
+                assert_eq!(shown_groups(root, cx), before);
 
                 let (sent, server) = connected_hub(root, 4, cx);
                 let answers = [
@@ -3939,12 +3961,12 @@ pub(super) mod tests {
                         std::array::from_fn(|_| sent.recv_timeout(Duration::from_secs(5)).unwrap());
                     assert_eq!([&asked[0]["path"], &asked[1]["path"]], ["/b", "/c"]);
                     assert_eq!(
-                        shown_groups(root),
+                        shown_groups(root, cx),
                         groups_of(&[("h1", &["/b", "/c"]), ("h2", &[]), (grouping::OTHER, &["/a"])])
                     );
                     // The answers come in another order.
                     for i in [1, 0] {
-                        assert_eq!(told(root), None, "one is not answered yet");
+                        assert_eq!(told(root, cx), None, "one is not answered yet");
                         let refused = CommandResult {
                             ok: false,
                             error: Some(reasons[i].into()),
@@ -3952,8 +3974,8 @@ pub(super) mod tests {
                         };
                         root.place_result(asked[i]["requestId"].as_str().unwrap(), &refused, cx);
                     }
-                    assert_eq!(told(root).as_deref(), Some(sentence));
-                    assert_eq!(shown_groups(root), before);
+                    assert_eq!(told(root, cx).as_deref(), Some(sentence));
+                    assert_eq!(shown_groups(root, cx), before);
                 }
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -3982,18 +4004,18 @@ pub(super) mod tests {
                     }
                 };
                 root.pick_grouping(Grouping::Flat, cx);
-                root.sidebar.over_list = true;
-                root.hold_list(true);
+                root.sidebar_view.as_mut(cx).over_list = true;
+                root.hold_list(true, cx);
                 // /c is used and waits: its row stays where it was meanwhile.
                 used(root, 2, 400., SessionStatus::Waiting);
-                assert_eq!(order(root), ["/a", "/b", "/c"]);
-                root.hold_list(false);
-                assert_eq!(order(root), ["/c", "/a", "/b"]);
+                assert_eq!(order(root, cx), ["/a", "/b", "/c"]);
+                root.hold_list(false, cx);
+                assert_eq!(order(root, cx), ["/c", "/a", "/b"]);
 
                 // Grouped by status: /b, waiting now, stays among those idle meanwhile, in its place. Every category
                 // shows, an empty one too, as gasho-web's.
                 root.pick_grouping(Grouping::Status, cx);
-                root.hold_list(true);
+                root.hold_list(true, cx);
                 used(root, 1, 500., SessionStatus::Waiting);
                 let status = |waiting: &[&str], idle: &[&str]| {
                     groups_of(&[
@@ -4004,9 +4026,9 @@ pub(super) mod tests {
                         ("none", &[]),
                     ])
                 };
-                assert_eq!(shown_groups(root), status(&["/c"], &["/a", "/b"]));
-                root.hold_list(false);
-                assert_eq!(shown_groups(root), status(&["/b", "/c"], &["/a"]));
+                assert_eq!(shown_groups(root, cx), status(&["/c"], &["/a", "/b"]));
+                root.hold_list(false, cx);
+                assert_eq!(shown_groups(root, cx), status(&["/b", "/c"], &["/a"]));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -4021,40 +4043,41 @@ pub(super) mod tests {
                 let path = root.path.clone().unwrap();
                 let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
                 root.pick_grouping(Grouping::Flat, cx);
-                assert!(!root.has_order(Grouping::Flat));
+                assert!(!root.has_order(Grouping::Flat, cx));
                 root.reorder(SortList::Worktrees, moving_ids(&[&c, &b, &a]), cx);
-                assert!(root.has_order(Grouping::Flat));
+                assert!(root.has_order(Grouping::Flat, cx));
 
                 root.pick_grouping(Grouping::Repo, cx);
-                assert!(!root.has_order(Grouping::Repo));
-                let ids = |root: &Root| shown_groups(root).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
-                let last_used = ids(root);
+                assert!(!root.has_order(Grouping::Repo, cx));
+                let ids =
+                    |root: &Root, cx: &App| shown_groups(root, cx).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                let last_used = ids(root, cx);
                 let (ra, rb) = (last_used[0].clone(), last_used[1].clone());
-                assert_eq!(shown_groups(root)[1].1, ["/b", "/c"]);
+                assert_eq!(shown_groups(root, cx)[1].1, ["/b", "/c"]);
                 root.reorder(SortList::Groups, vec![rb.clone(), ra.clone()], cx);
                 root.reorder(SortList::Rows(rb.clone()), moving_ids(&[&c, &b]), cx);
                 assert_eq!(
-                    shown_groups(root),
+                    shown_groups(root, cx),
                     [
                         (rb.clone(), vec!["/c".to_owned(), "/b".to_owned()]),
                         (ra.clone(), vec!["/a".to_owned()])
                     ]
                 );
                 root.toggle_fold_group(&ra, cx);
-                assert!(root.has_order(Grouping::Repo));
+                assert!(root.has_order(Grouping::Repo, cx));
                 // Opened again: the same order.
-                root.restore_sidebar(saved(&path));
-                assert_eq!(ids(root), [rb.clone(), ra.clone()]);
-                assert_eq!(shown_groups(root)[0].1, ["/c", "/b"]);
+                root.restore_sidebar(saved(&path), cx);
+                assert_eq!(ids(root, cx), [rb.clone(), ra.clone()]);
+                assert_eq!(shown_groups(root, cx)[0].1, ["/c", "/b"]);
 
                 root.reset_order(cx);
-                assert!(!root.has_order(Grouping::Repo));
-                assert_eq!(ids(root), last_used);
+                assert!(!root.has_order(Grouping::Repo, cx));
+                assert_eq!(ids(root, cx), last_used);
                 let kept = saved(&path);
                 assert!(kept.group_order.is_empty() && kept.row_order.is_empty());
                 assert!(kept.folded_groups[&Grouping::Repo].contains(&ra));
                 // The ungrouped order stays the ungrouped list's own.
-                assert!(root.has_order(Grouping::Flat));
+                assert!(root.has_order(Grouping::Flat, cx));
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -4106,18 +4129,17 @@ pub(super) mod tests {
 
                 // Opened again: the list gasho-hub sends lists them too.
                 let mut again = root_for_test("m1", "sb", cx);
-                again.restore_sidebar(saved(&path));
+                again.restore_sidebar(saved(&path), cx);
                 again.ws_event(snapshot(serde_json::json!([])), cx);
                 assert_eq!(listed(&again), ["/wt", "/loose"]);
 
                 root.open_worktree_remove(&worktree::key("m1", "/wt"), cx);
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!()
-                };
-                let Some(Dialog::WorktreeRemove(d)) = &mut live.dialog else {
+                let mut overlay = root.overlay.as_mut(cx);
+                let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
                     panic!("the dialog to remove it opens");
                 };
-                d.busy = Some("r1".into());
+                d.busy = Some(Asked::for_test("r1"));
+                drop(overlay);
                 root.ws_event(
                     ws::Event::Message(
                         serde_json::from_value(serde_json::json!({
@@ -4164,7 +4186,7 @@ pub(super) mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -4191,7 +4213,7 @@ pub(super) mod tests {
                     (&"m1".into(), &"/b".into(), &"h2".into())
                 );
                 assert_eq!(
-                    shown_groups(root),
+                    shown_groups(root, cx),
                     groups_of(&[("h1", &["/a"]), ("h2", &["/b"]), (grouping::OTHER, &["/c"])])
                 );
                 // gasho-hub keeps it and sends the machine again.
@@ -4204,7 +4226,7 @@ pub(super) mod tests {
                 if let Screen::Connected(live) = &mut root.screen {
                     live.machines.list[0].worktree_headings.insert("/b".into(), "h2".into());
                 }
-                assert_eq!(shown_groups(root)[1].1, ["/b"]);
+                assert_eq!(shown_groups(root, cx)[1].1, ["/b"]);
 
                 // To 「その他」, before /c: put under none. Refused, it goes back.
                 root.reorder(
@@ -4215,7 +4237,7 @@ pub(super) mod tests {
                 let wire = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(wire["path"], "/a");
                 assert!(wire.get("heading").is_none());
-                assert_eq!(shown_groups(root)[2].1, ["/a", "/c"]);
+                assert_eq!(shown_groups(root, cx)[2].1, ["/a", "/c"]);
                 let refused = CommandResult {
                     ok: false,
                     error: Some("見出しがありません".into()),
@@ -4223,12 +4245,16 @@ pub(super) mod tests {
                 };
                 root.place_result(wire["requestId"].as_str().unwrap(), &refused, cx);
                 assert_eq!(
-                    shown_groups(root),
+                    shown_groups(root, cx),
                     groups_of(&[("h1", &["/a"]), ("h2", &["/b"]), (grouping::OTHER, &["/c"])])
                 );
                 // Told under the heading, as gasho-web's `moveRow`, and not in a band over every screen.
                 assert_eq!(
-                    root.sidebar.move_error.as_ref().map(|(text, _)| text.as_str()),
+                    root.sidebar_view
+                        .read(cx)
+                        .move_error
+                        .as_ref()
+                        .map(|(text, _)| text.as_str()),
                     Some("「a」を移せませんでした（見出しがありません）。")
                 );
                 assert_eq!(root.notice, None);
@@ -4253,13 +4279,16 @@ pub(super) mod tests {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                assert!(!root.sidebar.reactions_folded);
+                assert!(!root.sidebar_view.read(cx).reactions_folded);
                 root.toggle_fold_reactions(cx);
                 assert!(saved(&path).reactions_folded);
                 assert_eq!(written(&path)["reactionsFolded"], true);
 
-                root.restore_sidebar(saved(&path));
-                assert!(root.sidebar.reactions_folded, "folded when the app opens again");
+                root.restore_sidebar(saved(&path), cx);
+                assert!(
+                    root.sidebar_view.read(cx).reactions_folded,
+                    "folded when the app opens again"
+                );
                 root.toggle_fold_reactions(cx);
                 assert!(!saved(&path).reactions_folded);
                 assert!(written(&path).get("reactionsFolded").is_none());
@@ -4284,8 +4313,8 @@ pub(super) mod tests {
                 assert_eq!(kept.folded_groups[&Grouping::Repo], [repo]);
                 assert_eq!(kept.folded_groups[&Grouping::Status], ["idle"]);
 
-                root.restore_sidebar(kept);
-                assert_eq!(root.sidebar.grouping, Grouping::Status);
+                root.restore_sidebar(kept, cx);
+                assert_eq!(root.sidebar_view.read(cx).grouping, Grouping::Status);
                 root.toggle_fold_group("idle", cx);
                 root.pick_grouping(Grouping::Flat, cx);
                 let kept = saved(&path);
@@ -4314,11 +4343,11 @@ pub(super) mod tests {
     }
 
     /// The worktrees selected together, in the order they show.
-    fn selected(root: &Root) -> Vec<String> {
+    fn selected(root: &Root, cx: &App) -> Vec<String> {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        root.selected_worktrees(live)
+        root.selected_worktrees(live, cx)
     }
 
     #[test]
@@ -4330,9 +4359,9 @@ pub(super) mod tests {
                 let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
                 // sb's worktree /b is open: the range starts from it, and stays there for the next press with Shift.
                 root.select_worktrees_to(&c, cx);
-                assert_eq!(selected(root), [b.clone(), c.clone()]);
+                assert_eq!(selected(root, cx), [b.clone(), c.clone()]);
                 root.select_worktrees_to(&a, cx);
-                assert_eq!(selected(root), [a.clone(), b.clone()]);
+                assert_eq!(selected(root, cx), [a.clone(), b.clone()]);
                 // The menu of one of them is theirs; that of another row is its own.
                 let at = point(px(0.), px(0.));
                 root.open_worktree_menu(&a, at, cx);
@@ -4342,14 +4371,14 @@ pub(super) mod tests {
 
                 // Pressed without Shift: they are let go, and a range starts from the one pressed.
                 root.open_worktree(&c, cx);
-                assert!(selected(root).is_empty());
+                assert!(selected(root, cx).is_empty());
                 root.select_worktrees_to(&a, cx);
-                assert_eq!(selected(root), [a.clone(), b.clone(), c.clone()]);
+                assert_eq!(selected(root, cx), [a.clone(), b.clone(), c.clone()]);
                 root.clear_worktree_selection(cx);
-                assert!(selected(root).is_empty());
+                assert!(selected(root, cx).is_empty());
                 // One alone has its own menu.
                 root.select_worktrees_to(&c, cx);
-                assert_eq!(selected(root), std::slice::from_ref(&c));
+                assert_eq!(selected(root, cx), std::slice::from_ref(&c));
                 root.open_worktree_menu(&c, at, cx);
                 assert!(matches!(&root.menu, Some(OpenMenu { menu: Menu::Worktree(key), .. }) if *key == c));
             });
@@ -4383,7 +4412,7 @@ pub(super) mod tests {
                 let [a, b, c] = ["/a", "/b", "/c"].map(|p| worktree::key("m1", p));
                 root.open_worktree(&a, cx);
                 root.select_worktrees_to(&c, cx);
-                let keys = selected(root);
+                let keys = selected(root, cx);
                 assert_eq!(keys, [a.clone(), b.clone(), c.clone()]);
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
@@ -4396,7 +4425,7 @@ pub(super) mod tests {
                 let (connected_tx, connected_rx) = mpsc::channel();
                 let client = ws::Client::start(
                     &format!("http://{addr}"),
-                    &live.connected.device,
+                    &root.connection.connected_for_test().device,
                     ws::Options::default(),
                     move |event| {
                         if event == ws::Event::Connected {
@@ -4408,11 +4437,11 @@ pub(super) mod tests {
                 connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 live.ws = Some((client, cx.spawn(async |_, _| {})));
 
-                let plan = |root: &Root, search: &str, replacement: &str| {
+                let plan = |root: &Root, cx: &App, search: &str, replacement: &str| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let Some(Dialog::WorktreeNames(d)) = &live.dialog else {
+                    let Some(Dialog::WorktreeNames(d)) = live.dialog(cx) else {
                         panic!("expected the renaming of the worktrees selected");
                     };
                     plan_names(live, d, search, replacement)
@@ -4420,11 +4449,11 @@ pub(super) mod tests {
                         .map(|p| (p.before, p.after))
                         .collect::<Vec<_>>()
                 };
-                let dialog = |root: &Root| {
+                let dialog = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    match &live.dialog {
+                    match live.dialog(cx) {
                         Some(Dialog::WorktreeNames(d)) => Some((d.busy.len(), d.failed.clone(), d.renamed.clone())),
                         Some(_) => panic!("another dialog is open"),
                         None => None,
@@ -4435,7 +4464,7 @@ pub(super) mod tests {
                 // Before and after, for each of them, before anything is sent.
                 assert!(root.open_worktree_names(keys.clone(), cx));
                 assert_eq!(
-                    plan(root, "feat-", ""),
+                    plan(root, cx, "feat-", ""),
                     [
                         ("feat-a".to_owned(), renamed("a")),
                         ("feat-b".to_owned(), renamed("b")),
@@ -4445,7 +4474,7 @@ pub(super) mod tests {
                 // Cancelled: nothing is sent (the first message gasho-hub gets is from the one applied below).
                 root.set_value(NAMES_SEARCH, "feat-", cx);
                 root.close_modal(cx);
-                assert_eq!(dialog(root), None);
+                assert_eq!(dialog(root, cx), None);
 
                 // Applied: those that change are renamed as one is, and it closes once every one is answered.
                 assert!(root.open_worktree_names(keys.clone(), cx));
@@ -4466,16 +4495,16 @@ pub(super) mod tests {
                     );
                     requests.push(wire["requestId"].as_str().unwrap().to_owned());
                 }
-                assert_eq!(dialog(root).map(|d| d.0), Some(2));
+                assert_eq!(dialog(root, cx).map(|d| d.0), Some(2));
                 root.close_modal(cx);
                 root.dialog_result(&requests[0], &ok, cx);
                 assert_eq!(
-                    dialog(root).map(|d| d.0),
+                    dialog(root, cx).map(|d| d.0),
                     Some(1),
                     "it stays open while one is not answered"
                 );
                 root.dialog_result(&requests[1], &ok, cx);
-                assert_eq!(dialog(root), None);
+                assert_eq!(dialog(root, cx), None);
 
                 // One refused: it tells why, and the one renamed is not replaced in again.
                 assert!(root.open_worktree_names(keys, cx));
@@ -4494,15 +4523,18 @@ pub(super) mod tests {
                     ..Default::default()
                 };
                 root.dialog_result(&requests[1], &refused, cx);
-                let (busy, failed, done) = dialog(root).unwrap();
+                let (busy, failed, done) = dialog(root, cx).unwrap();
                 assert_eq!(busy, 0);
                 assert_eq!(
                     failed.get(&b).map(SharedString::as_str),
                     Some("名前を変えられませんでした: オフラインです")
                 );
                 assert_eq!(done, [a.clone()].into());
-                assert_eq!(plan(root, "feat-", "")[0], ("feat-a".to_owned(), Renamed::Unchanged));
-                assert_eq!(plan(root, "feat-", "")[1], ("feat-b".to_owned(), renamed("b")));
+                assert_eq!(
+                    plan(root, cx, "feat-", "")[0],
+                    ("feat-a".to_owned(), Renamed::Unchanged)
+                );
+                assert_eq!(plan(root, cx, "feat-", "")[1], ("feat-b".to_owned(), renamed("b")));
                 assert!(sent_rx.try_recv().is_err(), "nothing else was sent");
 
                 if let Screen::Connected(live) = &mut root.screen
@@ -4590,13 +4622,13 @@ pub(super) mod tests {
                 }
                 root.pick_repo(Some(&worktree::key("m1", "/r2")), cx);
                 root.toggle_fold_worktree(&worktree::key("m1", "/r1"), cx);
-                assert_eq!(shown(root), [("m1".to_owned(), "/r2".to_owned())]);
+                assert_eq!(shown(root, cx), [("m1".to_owned(), "/r2".to_owned())]);
 
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!()
                 };
                 let rows: Vec<_> = root
-                    .palette_entries(live, &root.lists(live))
+                    .palette_entries(live, &root.lists(live, cx), cx)
                     .into_iter()
                     .filter(|e| !["操作", "ページ"].contains(&e.item.group.as_str()))
                     .map(|e| [e.item.group, e.item.label, e.item.description])
@@ -4628,11 +4660,11 @@ pub(super) mod tests {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                let unavailable = |root: &Root| {
+                let unavailable = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    let entries = root.palette_entries(live, &root.lists(live));
+                    let entries = root.palette_entries(live, &root.lists(live, cx), cx);
                     [super::super::Command::Previous, super::super::Command::Next].map(|command| {
                         entries
                             .iter()
@@ -4641,15 +4673,15 @@ pub(super) mod tests {
                     })
                 };
                 // On /b, between /a and /c.
-                assert_eq!(unavailable(root), [None, None]);
+                assert_eq!(unavailable(root, cx), [None, None]);
                 root.open_worktree(&worktree::key("m1", "/a"), cx);
                 assert_eq!(
-                    unavailable(root),
+                    unavailable(root, cx),
                     [Some("サイドバーの一番上の worktree です。".to_owned()), None]
                 );
                 root.open_worktree(&worktree::key("m1", "/c"), cx);
                 assert_eq!(
-                    unavailable(root),
+                    unavailable(root, cx),
                     [None, Some("サイドバーの一番下の worktree です。".to_owned())]
                 );
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -4664,11 +4696,11 @@ pub(super) mod tests {
             let root = cx.new(|cx| saving_root(&paired(), cx).0);
             root.update(cx, |root, cx| {
                 let path = root.path.clone().unwrap();
-                let label = |root: &Root| {
+                let label = |root: &Root, cx: &App| {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    root.palette_entries(live, &root.lists(live))
+                    root.palette_entries(live, &root.lists(live, cx), cx)
                         .into_iter()
                         .find(|entry| matches!(entry.command, super::super::Command::Sidebar))
                         .unwrap()
@@ -4677,21 +4709,21 @@ pub(super) mod tests {
                 };
 
                 root.sidebar.fit(768.);
-                assert_eq!(label(root), "サイドバーを畳む");
+                assert_eq!(label(root, cx), "サイドバーを畳む");
                 root.run_sidebar_command(cx);
                 assert!(root.sidebar.collapsed);
 
                 root.sidebar.fit(767.);
-                assert_eq!(label(root), "サイドバーを開く");
+                assert_eq!(label(root, cx), "サイドバーを開く");
                 root.run_sidebar_command(cx);
                 assert!(root.sidebar.drawer);
-                assert_eq!(label(root), "サイドバーを開く");
+                assert_eq!(label(root, cx), "サイドバーを開く");
                 root.run_sidebar_command(cx);
                 assert!(root.sidebar.drawer);
                 assert!(root.sidebar.collapsed);
 
                 root.sidebar.fit(768.);
-                assert_eq!(label(root), "サイドバーを開く");
+                assert_eq!(label(root, cx), "サイドバーを開く");
                 root.run_sidebar_command(cx);
                 assert!(!root.sidebar.collapsed && !root.sidebar.drawer);
                 std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -4766,14 +4798,20 @@ pub(super) mod tests {
 
     #[test]
     fn alt_up_and_down_move_the_row_or_heading_pressed_last_and_ctrl_alt_opens_the_next() {
+        let keys = KeyBindings::default();
         let key = |s: &'static str| Keystroke::parse(s).unwrap();
+        let sort_key = |key: &Keystroke| keys.sort_step(key);
+        let worktree_key = |key: &Keystroke| {
+            let action = keys.action(Stage::Window, key, false, false)?;
+            action.as_any().downcast_ref().map(|StepWorktree(step)| *step)
+        };
         assert_eq!(sort_key(&key("alt-up")), Some(-1));
         assert_eq!(sort_key(&key("alt-down")), Some(1));
-        assert_eq!(worktree_key(&key("ctrl-alt-up"), false, false), Some(-1));
-        assert_eq!(worktree_key(&key("ctrl-alt-down"), false, false), Some(1));
+        assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
+        assert_eq!(worktree_key(&key("ctrl-alt-down")), Some(1));
         // As gasho-web's: none with Shift (Ctrl+Alt+Shift+↑↓ moved the open worktree here before).
         for other in ["ctrl-alt-shift-up", "alt-shift-down", "ctrl-alt-left", "shift-up", "up"] {
-            assert_eq!(worktree_key(&key(other), false, false), None, "{other}");
+            assert_eq!(worktree_key(&key(other)), None, "{other}");
         }
         for other in ["ctrl-alt-up", "alt-shift-up", "alt-left", "up"] {
             assert_eq!(sort_key(&key(other)), None, "{other}");
@@ -4787,24 +4825,25 @@ pub(super) mod tests {
                 let c = worktree::key("m1", "/c");
                 // Nothing pressed: the keys move nothing.
                 assert!(!root.step_sorted(-1, cx));
-                root.sidebar.focused = Some((SortList::Worktrees, c.clone()));
-                assert_eq!(order(root), ["/a", "/b", "/c"]);
+                root.sidebar_view.as_mut(cx).focused = Some((SortList::Worktrees, c.clone()));
+                assert_eq!(order(root, cx), ["/a", "/b", "/c"]);
                 assert!(root.step_sorted(-1, cx));
-                assert_eq!(order(root), ["/a", "/c", "/b"]);
+                assert_eq!(order(root, cx), ["/a", "/c", "/b"]);
                 assert!(root.step_sorted(-1, cx));
                 // It stops at the ends.
                 assert!(root.step_sorted(-1, cx));
-                assert_eq!(order(root), ["/c", "/a", "/b"]);
+                assert_eq!(order(root, cx), ["/c", "/a", "/b"]);
                 let keys: Vec<String> = ["/c", "/a", "/b"].iter().map(|p| worktree::key("m1", p)).collect();
                 assert_eq!(saved(&path).order, keys);
 
                 // A heading moves its category.
                 root.pick_grouping(Grouping::Repo, cx);
-                let ids = |root: &Root| shown_groups(root).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
-                let (first, second) = (ids(root)[0].clone(), ids(root)[1].clone());
-                root.sidebar.focused = Some((SortList::Groups, first.clone()));
+                let ids =
+                    |root: &Root, cx: &App| shown_groups(root, cx).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                let (first, second) = (ids(root, cx)[0].clone(), ids(root, cx)[1].clone());
+                root.sidebar_view.as_mut(cx).focused = Some((SortList::Groups, first.clone()));
                 assert!(root.step_sorted(1, cx));
-                assert_eq!(ids(root), [second.clone(), first.clone()]);
+                assert_eq!(ids(root, cx), [second.clone(), first.clone()]);
                 assert_eq!(saved(&path).group_order[&Grouping::Repo], [second, first]);
                 // The ungrouped order stays the ungrouped list's.
                 assert_eq!(saved(&path).order, keys);

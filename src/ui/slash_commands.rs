@@ -59,7 +59,8 @@ impl<'a> Command<'a> {
                 ["composer-session-no-ultracode", "composer-model-no-ultracode"],
             )),
             Self::Tool(Tool::Fast, _) => Some(("fast", ["composer-session-no-fast", "composer-model-no-fast"])),
-            Self::Usage => None,
+            // No command of Gasho's switches these: they have their rows in the menu of the tools alone.
+            Self::Tool(Tool::Plan | Tool::Goal | Tool::Orchestration | Tool::Simplify, _) | Self::Usage => None,
         }
     }
 }
@@ -132,9 +133,7 @@ pub(super) fn take(root: &mut Root, window: &mut Window, cx: &mut Context<Root>)
         detail.error = Some(refused.into());
     }
     if let Some(key) = root.open_key() {
-        let history = root.prompt_histories.entry(key).or_default();
-        history.on_edit();
-        history.push(&text);
+        root.update_composer(cx, |composer| composer.remember(key, &text));
     }
     root.set_value(INPUT, "", cx);
     cx.notify();

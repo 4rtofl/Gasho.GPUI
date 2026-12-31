@@ -44,6 +44,58 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## Of an electronic book
+
+viewer-book-broken = ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。
+viewer-book-drm = この電子書籍には DRM が付いているので、開けません。DRM は、コピーを防ぐ仕組みです。
+viewer-book-no-chapter = この章のファイルを読み取れないので、本文を表示できません。
+viewer-book-empty-chapter = この章には、表示できる本文がありません。
+# The three below are under the text of the chapter.
+viewer-book-broken-chapter = この章のファイルが壊れているので、読み取れたところまでを表示しています。
+viewer-book-long-chapter = この章は長いので、途中までを表示しています。
+viewer-book-many-pictures = この章は画像が多いか、描くのに時間がかかるので、一部の画像を表示していません。
+# In place of a picture in the text.
+viewer-book-no-picture = 表示できない画像
+# { $name }: what the book says is in the picture.
+viewer-book-no-picture-named = 表示できない画像：{ $name }
+# A chapter without a name, in the table of contents.
+viewer-book-chapter = 章 { $number }
+# The button that shows the table of contents in place of the text, in a narrow window, and the one back to the text.
+viewer-book-contents = 目次
+viewer-book-text = 本文
+viewer-book-previous = 前の章
+viewer-book-next = 次の章
+viewer-book-smaller = 文字を小さくする
+viewer-book-larger = 文字を大きくする
+
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = 名前と値を検索
+viewer-json-not-found = 見つかりません
+# To the one found before or after.
+viewer-json-previous = 前へ
+viewer-json-next = 次へ
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = 道をコピー
+viewer-json-copy-value = 値をコピー
+viewer-json-copied = コピーしました
+# In the row of a line of a JSONL.
+viewer-json-line-broken = JSON として読めません
+# Over its text.
+viewer-json-broken = JSON の文法が間違っています（{ $line } 行目）。テキストで表示しています。
+viewer-json-broken-large = JSON の文法が間違っています（{ $line } 行目）。テキストで表示できるのは、1MB までです。
+viewer-json-too-many = 項目が 60 万個を超えるので、中身は表示しません。
+viewer-json-too-large = 大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。
+
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = 再生
+viewer-frames-stop = 停止
+viewer-frame-previous = 前のコマ
+viewer-frame-next = 次のコマ
+
 ## A sound
 
 viewer-play = 再生
@@ -132,6 +184,33 @@ viewer-word-95 = ファイルを開けませんでした。Word 95 で作られ�
 # Under the pages of a .doc.
 viewer-word-doc-note = 古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。
 
+## The slides of a PowerPoint file, and why they are not shown
+
+viewer-powerpoint-broken = ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。
+viewer-powerpoint-empty = スライドが 1 枚もありません。
+# Under the slides of a .ppt.
+viewer-powerpoint-ppt-note = 古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。
+
+## On a chart of a slide: what PowerPoint itself puts there in this language, where the file does not say it
+
+# In place of a chart.
+viewer-chart-not-shown = このグラフは表示できません。
+# In the place of a title that is not written yet, of a chart and of an axis.
+viewer-chart-title = グラフ タイトル
+viewer-chart-axis-title = 軸ラベル
+# { $number }: which of the series of a chart it is, from 1, for one without a name.
+viewer-chart-series = 系列{ $number }
+# By an axis: what the numbers along it are counted in.
+viewer-chart-hundreds = 百
+viewer-chart-thousands = 千
+viewer-chart-ten-thousands = 万
+viewer-chart-hundred-thousands = 十万
+viewer-chart-millions = 百万
+viewer-chart-ten-millions = 千万
+viewer-chart-hundred-millions = 億
+viewer-chart-billions = 十億
+viewer-chart-trillions = 兆
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = 倍率
@@ -139,6 +218,13 @@ viewer-zoom-in = 拡大
 viewer-zoom-out = 縮小
 viewer-zoom-width = 幅に合わせる
 viewer-zoom-width-tip = ページの幅を、枠の幅に合わせる
+viewer-zoom-whole = 全体を表示
+viewer-zoom-whole-tip = スライドの全体を、枠に入る大きさにする
+
+## Under the box, to the slide beside the one shown
+
+viewer-slide-previous = 前のスライド
+viewer-slide-next = 次のスライド
 
 ## Of an Excel file, and the table of a sheet of it
 
@@ -150,3 +236,30 @@ viewer-sheet-not-read = このシートは読めませんでした。「別の�
 viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
 # Under a table too large to show whole. { $count }: the rows shown, from the first.
 viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = 大きいので、{ $count } 行めの途中まで表示しています。
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = { $row } 行め · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。
+viewer-database-broken = ファイルを開けませんでした。壊れているので、読み取れません。
+viewer-database-no-tables = 表がありません。
+viewer-database-table-unread = この表の行は、読み取れませんでした。
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count } 行
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count } 行以上
+# Under the rows of a table.
+viewer-database-rows-cut = 大きい値があるので、表示していない行があります。
+viewer-database-rows-unread = 読み取れなかった行があります。
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = 読み取れません
+viewer-database-cell-text = テキスト { $size }
+viewer-database-cell-binary = バイナリ { $size }

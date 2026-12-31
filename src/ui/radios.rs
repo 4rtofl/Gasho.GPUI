@@ -15,9 +15,10 @@ use std::rc::Rc;
 
 use gpui::{App, Context, FocusHandle, KeyDownEvent, ScrollHandle, StatefulInteractiveElement, Window, prelude::*};
 
-use super::dialogs::next_stop;
+use super::reading;
 use super::tab_stops::reveal;
 use super::{Root, ScrollFocus};
+use gasho_gpui_ui_kit::tab_stops::next_stop;
 
 /// What picks one of a group.
 type Pick = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
@@ -108,7 +109,7 @@ impl Radios {
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                let key = event.keystroke.key.as_str();
+                let key = reading::along(&event.keystroke.key);
                 let back = matches!(key, "up" | "left");
                 let to = match (key, columns) {
                     ("up" | "left" | "down" | "right", None) => next_stop(&usable, Some(i), back),

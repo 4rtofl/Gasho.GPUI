@@ -16,6 +16,11 @@ license = "MPL-2.0"
 # The texts of the screens in each language (src/i18n.rs, locales/): Project Fluent's files, with the forms a number
 # gives a text in each language.
 fluent-bundle = "0.16"
+# The cards of an agent's reply (src/reply_visual/cards.rs): the language gasho-daemon checks them with, at a commit of its
+# repository. Gasho Canary's alone.
+g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff", optional = true }
+# What gasho-hub and the app say to each other (crates/protocol). Its feature is this crate's below.
+gasho-gpui-protocol = { path = "../protocol" }
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
@@ -46,10 +51,9 @@ flate2 = "1.1"
 futures = { version = "0.3", optional = true }
 # The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
 # what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
-# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
+# cache of compiled components), of plugin API 2.3, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
-gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
-notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
+gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "14957a793188bb6c14d50e3e8c097a5176579458", optional = true }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
@@ -65,6 +69,15 @@ ureq = "3"
 webpki-roots = "1"
 # Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+
+# Linux's notifications, asked over D-Bus (src/notify/xdg.rs): the versions gpui 0.3.0 already brings in Cargo.lock.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+futures-lite = "2.6"
+zbus = { version = "6.6", default-features = false, features = ["default-rt"] }
+
+# The tests stand in for the notification service at the other end of a connection.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dev-dependencies]
+zbus = { version = "6.6", default-features = false, features = ["p2p"] }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock. `http` names a status as ureq's does.
@@ -83,12 +96,26 @@ web-sys = { version = "0.3", features = ["MediaQueryList", "Window", "console"] 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
-# Also the Dock's icon (src/app_icon.rs).
+# Also the Dock's icon (src/app_icon.rs), and the notifications (src/notify.rs): Windows' and Linux's are the app's own
+# (src/notify/windows.rs and xdg.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
+notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 objc = "0.2"
 
+# The notifications (src/notify/windows.rs) take `Data_Xml_Dom`, `UI_Notifications`, `Win32_System_Com` and
+# `Win32_UI_Notifications`, with `windows-core`, which what `windows::core::implement` writes names, and the registry's
+# `windows-registry`, at the versions already in Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Win32_System_Com",
+    "Win32_System_Time",
+    "Win32_UI_Notifications",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
+windows-registry = "0.6"
 
 # The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
 # Windows, `windows` above with `Win32_System_Time`.
@@ -98,13 +125,7 @@ libc = "0.2"
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gasho-gpui-test-support = { path = "../test-support" }
 
-[dependencies.gasho-gpui-just-chat]
-path = "../../plugins/just-chat"
-optional = true
-
-# The root's of the same names, which turn these on (../../Cargo.toml). The root does not build with others.
+# The root's of the same name, which turns this on (../../Cargo.toml). The root does not build with others.
 [features]
-default = ["just-chat"]
-just-chat = ["dep:gasho-gpui-just-chat"]
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio", "gasho-gpui-protocol/canary"]

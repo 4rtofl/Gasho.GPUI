@@ -20,15 +20,16 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, RunsOn, Tone};
 use gasho_gpui::state::{ClientToHub, MachineInfo};
+use gasho_gpui_ui_kit::modal;
 use gpui::Focusable;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, SharedString, Stateful, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, MouseButton, SharedString, Stateful, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
-use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk, modal_at};
+use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk};
 use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
@@ -36,6 +37,7 @@ use super::peek_card::peek_card;
 use super::plugins::{
     Op, Plugins, catalog_status, empty_box, has_settings, state_look, update_all_button, update_all_label, web_unused,
 };
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::search_bar::{BarShape, shaped_search_bar};
 use super::sheet::sheet;
@@ -108,19 +110,20 @@ impl Removal {
 
 impl Root {
     fn grid_pick_tab(&mut self, tab: PluginTab, cx: &mut Context<Self>) {
-        self.plugins.grid.tab = tab;
-        cx.notify();
+        self.change_plugins(cx, |page| page.grid.tab = tab);
+        self.plugins_changed(cx);
     }
 
     fn grid_pick_genre(&mut self, genre: Option<String>, cx: &mut Context<Self>) {
-        self.plugins.grid.genre = genre;
-        cx.notify();
+        self.change_plugins(cx, |page| page.grid.genre = genre);
+        self.plugins_changed(cx);
     }
 
     /// 「入れる」: a plugin being removed (「元に戻す」 still offered) is kept; one that asks Gasho to do something is added
     /// after the dialog says what (`asked`: it has, or the detail shows it already).
     pub(super) fn grid_install(&mut self, id: &str, asked: bool, undo: bool, cx: &mut Context<Self>) {
-        if self.plugins.grid.removal.waiting.as_ref().is_some_and(|(w, _)| w == id) {
+        let removal = &self.plugins_page(cx).grid.removal;
+        if removal.waiting.as_ref().is_some_and(|(w, _)| w == id) {
             if undo {
                 self.grid_undo(cx);
             }
@@ -166,12 +169,14 @@ impl Root {
         let clear = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                this.plugins.grid.done.remove(&id);
-                cx.notify();
+                this.change_plugins(cx, |page| page.grid.done.remove(&id));
+                this.plugins_changed(cx);
             })
             .ok();
         });
-        self.plugins.grid.done.insert(plugin.to_owned(), (installed, clear));
+        self.change_plugins(cx, |page| {
+            page.grid.done.insert(plugin.to_owned(), (installed, clear));
+        });
     }
 
     fn grid_toggle(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -186,15 +191,17 @@ impl Root {
 
     /// 「外す」 of the detail: it closes, the plugin is hidden, and 「元に戻す」 offered for 5 seconds; another plugin
     /// waiting to be removed is removed now.
-    fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut() {
-            live.dialog = None;
+            live.drop_dialog(cx);
         }
-        self.plugins.errors.remove(id);
-        if let Some((waiting, _)) = self.plugins.grid.removal.waiting.take() {
+        let waiting = self.change_plugins(cx, |page| {
+            page.errors.remove(id);
+            page.grid.removal.waiting.take()
+        });
+        if let Some((waiting, _)) = waiting {
             self.grid_send_removal(&waiting, cx);
         }
-        self.plugins.grid.removal.waiting = Some((id.to_owned(), name.to_owned()));
         let (undo, expire) = (cx.weak_entity(), cx.weak_entity());
         let toast = cx.new(|_| {
             UndoToast::new(
@@ -209,16 +216,21 @@ impl Root {
                 }),
             )
         });
-        self.plugins.grid.removal.toast = Some(toast);
+        self.change_plugins(cx, |page| {
+            let removal = &mut page.grid.removal;
+            removal.waiting = Some((id.to_owned(), name.to_owned()));
+            removal.toast = Some(toast);
+        });
         cx.notify();
     }
 
     /// 「元に戻す」: the plugin stays, and the toast says so for a while.
     fn grid_undo(&mut self, cx: &mut Context<Self>) {
-        if self.plugins.grid.removal.waiting.take().is_none() {
-            return;
-        }
-        let Some(toast) = self.plugins.grid.removal.toast.clone() else {
+        let toast = self.change_plugins(cx, |page| {
+            let removal = &mut page.grid.removal;
+            removal.waiting.take().and(removal.toast.clone())
+        });
+        let Some(toast) = toast else {
             return;
         };
         toast.update(cx, |toast, cx| toast.restore(cx));
@@ -227,37 +239,28 @@ impl Root {
         cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                if this
-                    .plugins
-                    .grid
-                    .removal
-                    .toast
-                    .as_ref()
-                    .is_some_and(|t| t.downgrade() == shown)
-                {
-                    this.plugins.grid.removal.toast = None;
-                    cx.notify();
+                let gone = this.change_plugins(cx, |page| {
+                    (page.grid.removal.toast.take_if(|toast| toast.downgrade() == shown)).is_some()
+                });
+                if gone {
+                    this.plugins_changed(cx);
                 }
             })
             .ok();
         })
         .detach();
-        cx.notify();
+        self.plugins_changed(cx);
     }
 
     /// The toast's time is up, or × was pressed: the removal is sent.
     fn grid_expire(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.plugins.grid.removal.waiting.take();
-        self.plugins.grid.removal.toast = None;
-        if let Some((id, _)) = waiting {
-            self.grid_send_removal(&id, cx);
-        }
-        cx.notify();
+        self.grid_leave(cx);
+        self.plugins_changed(cx);
     }
 
     /// Sends the removal of `id`; while it waits for another command, [`Root::plugin_free`] does once that ends.
     pub(super) fn grid_send_removal(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.plugins.grid.removal.sent.insert(id.to_owned());
+        self.change_plugins(cx, |page| page.grid.removal.sent.insert(id.to_owned()));
         let plugin = id.to_owned();
         self.plugin_command(
             id,
@@ -266,20 +269,34 @@ impl Root {
             cx,
         );
         // Not sent: it shows again, with why on its card.
-        if !self.plugins.pending.contains_key(id) {
-            self.plugins.grid.removal.sent.remove(id);
-        }
+        self.change_plugins(cx, |page| {
+            if !page.pending.contains_key(id) {
+                page.grid.removal.sent.remove(id);
+            }
+        });
     }
 
     /// Leaving the screen: what waits to be removed is removed now (「元に戻す」 can no longer be pressed).
     pub(super) fn grid_leave(&mut self, cx: &mut Context<Self>) {
-        self.plugins.grid.removal.toast = None;
-        if let Some((id, _)) = self.plugins.grid.removal.waiting.take() {
+        let waiting = self.change_plugins(cx, |page| {
+            page.grid.removal.toast = None;
+            page.grid.removal.waiting.take()
+        });
+        if let Some((id, _)) = waiting {
             self.grid_send_removal(&id, cx);
         }
     }
 
-    fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+    /// 「元に戻す」, while it is offered, in the middle of the page: [`super::parts::Shell`] draws it over the screen, and
+    /// its count draws neither the screen nor [`Root`] again.
+    pub(super) fn undo_offered(&self, cx: &mut App) -> Option<Entity<UndoToast>> {
+        let toast = self.plugins_page(cx).grid.removal.toast.clone()?;
+        let beside = self.sidebar.window_width - self.room();
+        toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
+        Some(toast)
+    }
+
+    pub(super) fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
         self.dialog_opener = opener;
@@ -358,10 +375,6 @@ pub(super) fn render(
         .map(|e| plugin_card(e, catalog, card_state(e, live, plugins), &plugins.grid.stops, layer, cx))
         .collect()
     };
-    if let Some(toast) = &plugins.grid.removal.toast {
-        let beside = f32::from(super::touch::room(window).width) - width;
-        toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
-    }
     let cx: &Context<Root> = cx;
     let grid = &plugins.grid;
     let online = matches!(live.link, Link::Online);
@@ -477,13 +490,13 @@ pub(super) fn render(
                     row()
                         .flex_wrap()
                         .gap_3()
-                        .child(animated_tab_list(
+                        .child(reading::keys_along(animated_tab_list(
                             "plugins-tabs",
                             tabs,
                             tab_at,
                             pick,
                             grid.tab_focus.as_ref(),
-                        ))
+                        )))
                         .when(!genres.is_empty(), |b| {
                             let all = std::iter::once((None, i18n::text("common-all").into_owned()))
                                 .chain(genres.iter().map(|g| (Some(g.id.clone()), g.name.clone())));
@@ -506,7 +519,6 @@ pub(super) fn render(
                     grid_rows(cards, columns).into_any_element()
                 }),
         )
-        .children(grid.removal.toast.clone())
         .scrollbars()
 }
 
@@ -972,7 +984,17 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
     };
     // At the priority of the menu of its split button, which holds 「外す」.
     if desktop {
-        modal_at("plugin-detail", 560., body, None, PLUGIN_DETAIL_PRIORITY, cx)
+        let around = |overlay: Stateful<Div>| {
+            overlay.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if !super::info_tip::pressed_away(cx) {
+                        this.close_modal(cx);
+                    }
+                }),
+            )
+        };
+        modal::frame("plugin-detail", px(560.), None, PLUGIN_DETAIL_PRIORITY, around, body)
     } else {
         let close = cx.weak_entity();
         sheet(
@@ -1125,7 +1147,7 @@ fn detail_body(
                     .child(i18n::text("plugins-open-settings"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(live) = this.live_mut() {
-                            live.dialog = None;
+                            live.drop_dialog(cx);
                         }
                         this.open_plugin_settings(&id, cx)
                     })),
@@ -1348,12 +1370,12 @@ mod tests {
         let ms = Duration::from_millis;
         // What waits to be removed, whether the toast is there, and why the plugin could not be removed.
         let state = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
-                let removal = &root.plugins.grid.removal;
+            root.read_with(cx, |root, cx| {
+                let removal = &root.plugins_page(cx).grid.removal;
                 (
                     removal.waiting.as_ref().map(|(id, _)| id.clone()),
                     removal.toast.is_some(),
-                    root.plugins.errors.get("a").map(|e| e.to_string()),
+                    root.plugins_page(cx).errors.get("a").map(|e| e.to_string()),
                 )
             })
         };
@@ -1377,11 +1399,7 @@ mod tests {
         let (waiting, toast, error) = state(cx);
         assert_eq!((waiting, toast), (None, false));
         assert_eq!(error.as_deref(), Some(&*not_connected()), "sent");
-        assert_eq!(
-            root.read_with(cx, |root, _| on_installed_tab(root)),
-            ["a"],
-            "it is back"
-        );
+        assert_eq!(root.read_with(cx, on_installed_tab), ["a"], "it is back");
     }
 
     // Themes are picked in the settings (theme-setting, 4rtofl/Gasho.Epic#1255): the cards of the theme plugins, added or
@@ -1415,14 +1433,14 @@ mod tests {
             .unwrap();
         });
         let status = |id: &str| {
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
                 let machines = &live.machines;
                 let entries = plugin::plugin_entries(&machines.plugins, machines.catalog.as_ref(), &HashSet::new());
                 let entry = entries.iter().find(|e| e.id == id).unwrap();
-                card_state(entry, live, &root.plugins)
+                card_state(entry, live, root.plugins_page(cx))
                     .status
                     .into_iter()
                     .map(|(text, _)| text)
@@ -1445,12 +1463,16 @@ mod tests {
     }
 
     /// The plugins whose cards are on the tab 「入れているもの」.
-    fn on_installed_tab(root: &Root) -> Vec<String> {
+    fn on_installed_tab(root: &Root, cx: &App) -> Vec<String> {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
         let catalog = live.machines.catalog.as_ref();
-        let entries = plugin::plugin_entries(&live.machines.plugins, catalog, &root.plugins.grid.removal.hidden());
+        let entries = plugin::plugin_entries(
+            &live.machines.plugins,
+            catalog,
+            &root.plugins_page(cx).grid.removal.hidden(),
+        );
         plugin::filter_entries(&entries, PluginTab::Installed, None, "", catalog)
             .into_iter()
             .map(|e| e.id.clone())
@@ -1496,7 +1518,7 @@ mod tests {
         for (id, permissions, commands) in asks {
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id} asks first");
+            assert!(root.read_with(cx, |root, cx| root.modal_open(cx)), "{id} asks first");
             let mut drawn = |kind: &str, name: &str| {
                 cx.debug_bounds(format!("plugin-confirm-{kind}-{name}").leak())
                     .is_some()
@@ -1525,7 +1547,10 @@ mod tests {
         // The first sent: those closed were not added.
         root.update(cx, |root, cx| root.grid_install("none", false, false, cx));
         redraw(&root, cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()), "nothing to say first");
+        assert!(
+            !root.read_with(cx, |root, cx| root.modal_open(cx)),
+            "nothing to say first"
+        );
         assert_eq!(sent().expect("it is added")["plugin"], "none");
     }
 
@@ -1562,7 +1587,7 @@ mod tests {
             written.clear();
             root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()));
+            assert!(root.read_with(cx, |root, cx| root.modal_open(cx)));
             assert_eq!(written.drew(one), old, "{api}");
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
@@ -1583,7 +1608,7 @@ mod tests {
                 redraw(&root, cx);
                 root.update(cx, |root, cx| root.confirm_plugin_dialog(cx));
                 assert_eq!(sent().expect("it is added all the same")["plugin"], "b");
-                root.update(cx, |root, _| root.plugins.connection_lost());
+                root.update(cx, |root, cx| root.change_plugins(cx, |page| page.connection_lost()));
                 redraw(&root, cx);
             }
         }
@@ -1612,12 +1637,12 @@ mod tests {
             super::super::sidebar::heading::tests::connect_to(root, vec!["plugin.install", "plugin.update"], cx)
         });
         let daemon = |api: &str, cx: &mut VisualTestContext| {
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 live(root).machines.list =
                     serde_json::from_value(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": api}]))
                         .unwrap();
-                root.plugins.connection_lost();
-                root.plugins.errors.clear();
+                root.change_plugins(cx, |page| page.connection_lost());
+                root.change_plugins(cx, |page| page.errors.clear());
             });
             redraw(&root, cx);
         };
@@ -1639,7 +1664,10 @@ mod tests {
             daemon("2.0", cx);
             written.clear();
             press(card, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert!(written.drew(note), "{id}");
             let at = cx.debug_bounds(button).expect("the detail's button is drawn");
             cx.simulate_click(at.center(), gpui::Modifiers::none());
@@ -1653,7 +1681,7 @@ mod tests {
             daemon("2.2", cx);
             press(card, cx);
             assert!(
-                !root.read_with(cx, |root, _| root.modal_open()),
+                !root.read_with(cx, |root, cx| root.modal_open(cx)),
                 "{id}: nothing to say first"
             );
             assert_eq!(asked(), (json!(kind), json!(id)));
@@ -1661,7 +1689,7 @@ mod tests {
         // Disabled, it runs nowhere: it is updated at once.
         daemon("2.0", cx);
         press("plugin-card-label-off", cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()));
+        assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)));
         assert_eq!(asked(), (json!("plugin.update"), json!("off")));
     }
 
@@ -1674,7 +1702,9 @@ mod tests {
             super::super::sidebar::heading::tests::connect(root, "plugin.remove", cx)
         });
         let why = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.plugins.errors.get("a").map(|e| e.to_string()))
+            root.read_with(cx, |root, cx| {
+                root.plugins_page(cx).errors.get("a").map(|e| e.to_string())
+            })
         };
         let remove = |cx: &mut VisualTestContext| {
             root.update(cx, |root, cx| root.grid_remove("a", "a", cx));
@@ -1682,7 +1712,7 @@ mod tests {
             advance(&root, cx, UNDO + Duration::from_millis(100));
             assert_eq!(sent().expect("the removal is sent")["plugin"], "a");
             assert!(
-                root.read_with(cx, |root, _| on_installed_tab(root).is_empty()),
+                root.read_with(cx, |root, cx| on_installed_tab(root, cx).is_empty()),
                 "being removed"
             );
             assert_eq!(why(cx), None);
@@ -1692,12 +1722,12 @@ mod tests {
         // Longer than gasho-hub is waited for.
         advance(&root, cx, Duration::from_secs(60));
         assert_eq!(why(cx).as_deref(), Some("応答がありませんでした。"));
-        assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["a"]);
+        assert_eq!(root.read_with(cx, on_installed_tab), ["a"]);
 
         remove(cx);
-        root.update(cx, |root, _| root.plugins.connection_lost());
+        root.update(cx, |root, cx| root.change_plugins(cx, |page| page.connection_lost()));
         assert_eq!(why(cx).as_deref(), Some(&*result_lost()));
-        assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["a"]);
+        assert_eq!(root.read_with(cx, on_installed_tab), ["a"]);
     }
 
     // 4rtofl/Gasho.Epic#1234 (6-6), as gasho-web's `updatable`, which is counted from the cards: a plugin being removed,
@@ -1714,7 +1744,7 @@ mod tests {
             cx.simulate_click(button.center(), gpui::Modifiers::none());
             redraw(&root, cx);
             let ids: Vec<String> = root.update(cx, |root, cx| {
-                let Some(Dialog::Plugin(d)) = &live(root).dialog else {
+                let Some(Dialog::Plugin(d)) = live(root).dialog(cx) else {
                     panic!("no dialog is open");
                 };
                 let PluginAsk::UpdateAll(targets) = &d.ask else {
@@ -1751,8 +1781,8 @@ mod tests {
         assert_eq!(targets(cx), ["a", "b"], "kept");
 
         // Its removal sent, and the other's undo offered: there is none left to update.
-        root.update(cx, |root, _| {
-            root.plugins.grid.removal.sent.insert("a".into());
+        root.update(cx, |root, cx| {
+            root.change_plugins(cx, |page| page.grid.removal.sent.insert("a".into()));
         });
         redraw(&root, cx);
         assert_eq!(targets(cx), ["b"], "being removed");
@@ -1803,7 +1833,9 @@ mod tests {
             redraw(&root, cx);
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
-            let why = root.read_with(cx, |root, _| root.plugins.errors.get(id).map(|e| e.to_string()));
+            let why = root.read_with(cx, |root, cx| {
+                root.plugins_page(cx).errors.get(id).map(|e| e.to_string())
+            });
             assert_eq!(why.as_deref(), Some(&*not_connected()), "{id}");
             assert!(cx.debug_bounds(line).is_some(), "{id}: said on its card");
         }
@@ -1811,7 +1843,7 @@ mod tests {
         root.update(cx, |root, cx| root.grid_remove("kept", "kept", cx));
         redraw(&root, cx);
         advance(&root, cx, UNDO + Duration::from_millis(100));
-        assert_eq!(root.read_with(cx, |root, _| on_installed_tab(root)), ["kept", "old"]);
+        assert_eq!(root.read_with(cx, on_installed_tab), ["kept", "old"]);
 
         // Connected again, none of them is sent of itself.
         let sent = root.update(cx, |root, cx| {
@@ -1840,8 +1872,9 @@ mod tests {
         let button = cx.debug_bounds("plugin-detail-install").expect("「入れる」 is drawn");
         cx.simulate_click(button.center(), gpui::Modifiers::none());
         redraw(&root, cx);
-        let on =
-            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).plugins.grid.stops.focused_id(window));
+        let on = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).plugins_page(cx).grid.stops.focused_id(window))
+        };
         assert_eq!(on(cx).as_deref(), Some("detail-install"), "pressed, it has the focus");
 
         root.update(cx, |root, _| {
@@ -1852,14 +1885,14 @@ mod tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("plugin-detail-install").is_none(), "added, it is gone");
         assert!(cx.debug_bounds("plugin-detail-actions").is_some());
-        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        let detail = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
         assert!(
             cx.update(|window, cx| detail.contains_focused(window, cx)),
             "the detail has the keys"
         );
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
-        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
+        assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)), "Esc closes it");
     }
 
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of
@@ -1868,7 +1901,9 @@ mod tests {
     fn all_of_a_card_s_line_shows_once_the_pointer_rests_on_it(app: &mut TestAppContext) {
         const WHY: &str = "GashoPlugins の a-1.1.0.tgz を取れませんでした（404 Not Found）。";
         let (root, cx) = window(app);
-        root.update(cx, |root, _| root.plugins.errors.insert("a".into(), WHY.into()));
+        root.update(cx, |root, cx| {
+            root.change_plugins(cx, |page| page.errors.insert("a".into(), WHY.into()))
+        });
         redraw(&root, cx);
         // The tests' fonts are 0.6em wide a character: at 12px.
         let whole = WHY.chars().count() as f32 * 12. * 0.6;
@@ -1927,7 +1962,10 @@ mod tests {
         for (id, linked) in [("just-chat", true), ("kept", true), ("browser", false), ("off", false)] {
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert_eq!(cx.debug_bounds("plugin-detail-settings").is_some(), linked, "{id}");
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
@@ -1956,7 +1994,9 @@ mod tests {
     #[gpui::test]
     fn what_was_done_stays_on_a_card_2_seconds(app: &mut TestAppContext) {
         let (root, cx) = window(app);
-        let done = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.plugins.grid.done.contains_key("a"));
+        let done = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.plugins_page(cx).grid.done.contains_key("a"))
+        };
         root.update(cx, |root, cx| root.grid_done("a", false, cx));
         advance(&root, cx, DONE - Duration::from_millis(100));
         assert!(done(cx));
@@ -2046,7 +2086,10 @@ mod tests {
             written.clear();
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(
+                root.read_with(cx, |root, cx| root.modal_open(cx)),
+                "{id}'s detail is open"
+            );
             assert!(written.drew(said), "{id}: {said}");
             assert_eq!(written.drew(SCREEN), said == SCREEN, "{id}: {SCREEN}");
             root.update(cx, |root, cx| root.close_modal(cx));
@@ -2074,7 +2117,7 @@ mod tests {
         );
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "the ▾ leaves the detail open"
         );
         // a has an update: the menu, above the button with its right edge on the button's (`align="end"`,
@@ -2083,9 +2126,15 @@ mod tests {
         written.clear();
         cx.simulate_click(remove, gpui::Modifiers::none());
         redraw(&root, cx);
-        let (open, waiting) = root.read_with(cx, |root, _| {
-            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+        let (open, waiting) = root.read_with(cx, |root, cx| {
+            let waiting = root
+                .plugins_page(cx)
+                .grid
+                .removal
+                .waiting
+                .as_ref()
+                .map(|(id, _)| id.clone());
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
@@ -2117,7 +2166,7 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "Esc leaves the detail open"
         );
         open_menu(cx);
@@ -2126,9 +2175,15 @@ mod tests {
             cx.simulate_keystrokes(key);
             redraw(&root, cx);
         }
-        let (open, waiting) = root.read_with(cx, |root, _| {
-            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+        let (open, waiting) = root.read_with(cx, |root, cx| {
+            let waiting = root
+                .plugins_page(cx)
+                .grid
+                .removal
+                .waiting
+                .as_ref()
+                .map(|(id, _)| id.clone());
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
@@ -2169,7 +2224,7 @@ mod tests {
         });
         redraw(&root, cx);
         assert!(
-            root.read_with(cx, |root, _| root.modal_open()),
+            root.read_with(cx, |root, cx| root.modal_open(cx)),
             "the ▾ leaves the detail open"
         );
         written.clear();
@@ -2177,9 +2232,15 @@ mod tests {
             cx.simulate_keystrokes(key);
             redraw(&root, cx);
         }
-        let (open, waiting) = root.read_with(cx, |root, _| {
-            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
-            (root.modal_open(), waiting)
+        let (open, waiting) = root.read_with(cx, |root, cx| {
+            let waiting = root
+                .plugins_page(cx)
+                .grid
+                .removal
+                .waiting
+                .as_ref()
+                .map(|(id, _)| id.clone());
+            (root.modal_open(cx), waiting)
         });
         assert!(!open, "the detail closes");
         assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");

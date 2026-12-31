@@ -11,13 +11,15 @@
 // Gasho Canary's alone, as the trial feature wasm-plugins is (docs/canary.md).
 #![cfg(feature = "canary")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
-use gasho_gpui_core::app_part::{AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of, tell};
+use gasho_gpui_core::app_part::{
+    AppHub, AppPartOptions, AppParts, PartStatus, app_info, servers_of, tell, why_not_run,
+};
 use gasho_gpui_core::plugin::PluginInfo;
 use gasho_gpui_core::plugin_host::Now;
 use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo, SessionInfo, SessionStatus};
@@ -114,6 +116,82 @@ fn run_in(dir: PathBuf, bytes: Vec<u8>) -> Run {
         fetched,
         dir,
     }
+}
+
+/// Compiles `bytes` once into memory so tests that exercise runtime behavior (not fetch, SHA-256 verification, or cache
+/// reuse) do not pay wasmtime compilation on every test and leave no temporary directory behind.
+fn shared_compiled(
+    slot: &'static OnceLock<Vec<(PathBuf, Vec<u8>)>>,
+    tag: &str,
+    bytes: &[u8],
+) -> &'static [(PathBuf, Vec<u8>)] {
+    slot.get_or_init(|| {
+        let base = dir(tag);
+        let cache = base.join("components");
+        let sha = sha256_hex(bytes);
+        let owned = bytes.to_vec();
+        let hub = Arc::new(FakeHub::default());
+        let parts = AppParts::new(AppPartOptions {
+            cache_dir: cache.clone(),
+            data_dir: base.join("data"),
+            fetch: Arc::new(move |plugin, _| {
+                assert_eq!(plugin, "probe");
+                Ok(owned.clone())
+            }),
+            hub,
+        });
+        parts.ensure(&info(&sha)).unwrap();
+        wait(parts.render("probe", "warm", view("ok", &[]))).unwrap();
+        parts.stop_all();
+        let mut files = Vec::new();
+        read_tree(&cache, Path::new(""), &mut files);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!files.is_empty(), "compiled cache must not be empty");
+        files
+    })
+}
+
+fn read_tree(dir: &Path, prefix: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let rel = prefix.join(entry.file_name());
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            read_tree(&path, &rel, out);
+        } else {
+            out.push((rel, std::fs::read(&path).unwrap()));
+        }
+    }
+}
+
+fn write_tree(files: &[(PathBuf, Vec<u8>)], to: &Path) {
+    for (rel, bytes) in files {
+        let dst = to.join(rel);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&dst, bytes).unwrap();
+    }
+}
+
+fn run_cached(name: &str, bytes: Vec<u8>) -> Run {
+    static COMPILED_2_2: OnceLock<Vec<(PathBuf, Vec<u8>)>> = OnceLock::new();
+    let d = dir(name);
+    write_tree(
+        shared_compiled(&COMPILED_2_2, "shared-2-2", &bytes),
+        &d.join("components"),
+    );
+    run_in(d, bytes)
+}
+
+fn run_cached_2_0(name: &str, bytes: Vec<u8>) -> Run {
+    static COMPILED_2_0: OnceLock<Vec<(PathBuf, Vec<u8>)>> = OnceLock::new();
+    let d = dir(name);
+    write_tree(
+        shared_compiled(&COMPILED_2_0, "shared-2-0", &bytes),
+        &d.join("components"),
+    );
+    run_in(d, bytes)
 }
 
 /// The probe as gasho-hub lists it, its app component named by `sha256`.
@@ -254,7 +332,7 @@ fn a_component_whose_sha256_differs_is_not_run() {
 fn a_button_pressed_reaches_handle_with_its_action_and_key() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("button"), bytes);
+    let run = run_cached("button", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     let tree = wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
     let nodes = tree.tree["nodes"].as_array().unwrap();
@@ -284,7 +362,7 @@ fn a_button_pressed_reaches_handle_with_its_action_and_key() {
 fn daemons_call_goes_through_gasho_hub_and_its_answer_comes_back() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("call"), bytes);
+    let run = run_cached("call", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[("machine", "m2")]))).unwrap();
     let tree = wait(run.parts.render("probe", "v1", view("ok", &[("machine", "m2")]))).unwrap();
@@ -346,7 +424,7 @@ fn daemons_call_goes_through_gasho_hub_and_its_answer_comes_back() {
 fn a_call_that_fails_on_gasho_hub_fails_in_the_handler() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("call-fails"), bytes);
+    let run = run_cached("call-fails", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
     let answer = run.parts.event(
@@ -375,7 +453,7 @@ fn a_call_that_fails_on_gasho_hub_fails_in_the_handler() {
 fn the_app_part_reaches_nothing_but_its_data_dir() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("sandbox"), bytes);
+    let run = run_cached("sandbox", bytes);
     let outside = run.dir.join("outside.txt");
     std::fs::write(&outside, "secret").unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -413,7 +491,7 @@ fn the_app_part_reaches_nothing_but_its_data_dir() {
 fn a_part_that_spins_or_traps_ends_with_why_and_starts_again() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("spin"), bytes);
+    let run = run_cached("spin", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     let started = Instant::now();
     assert_eq!(
@@ -445,7 +523,7 @@ fn a_part_that_spins_or_traps_ends_with_why_and_starts_again() {
 fn a_part_that_traps_as_it_handles_goes_on_once_its_views_are_drawn_again() {
     let Some(bytes) = probe() else { return };
     let info = info(&sha256_hex(&bytes));
-    let run = run_in(dir("handle-trap"), bytes);
+    let run = run_cached("handle-trap", bytes);
     run.parts.ensure(&info).unwrap();
     let views = ["v1", "v2"];
     for view_id in views {
@@ -472,7 +550,7 @@ fn why_a_part_trapped_is_one_line_and_the_log_has_all_of_it() {
     const FUNCTIONS: &str = "wasm backtrace";
     let Some(bytes) = probe() else { return };
     let info = info(&sha256_hex(&bytes));
-    let run = run_in(dir("one-line"), bytes);
+    let run = run_cached("one-line", bytes);
     for in_render in [true, false] {
         run.hub.logs.lock().unwrap().clear();
         run.parts.ensure(&info).unwrap();
@@ -502,7 +580,7 @@ fn why_a_part_trapped_is_one_line_and_the_log_has_all_of_it() {
 fn a_part_that_gives_too_much_at_once_ends_with_why() {
     let Some(bytes) = probe() else { return };
     let info = info(&sha256_hex(&bytes));
-    let run = run_in(dir("huge"), bytes);
+    let run = run_cached("huge", bytes);
     run.parts.ensure(&info).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
     assert_eq!(does(&run, "v1", "huge"), Err(COPIED_TOO_MUCH.into()));
@@ -516,7 +594,7 @@ fn a_part_that_gives_too_much_at_once_ends_with_why() {
 fn the_part_reads_its_own_state_and_the_working_servers() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("info"), bytes);
+    let run = run_cached("info", bytes);
     let session = |id: &str, at: f64| SessionInfo {
         session_id: id.into(),
         cwd: format!("/home/a/{id}"),
@@ -546,7 +624,7 @@ fn the_part_reads_its_own_state_and_the_working_servers() {
     let shown = texts(&tree);
     assert_eq!(shown[0], "id probe");
     assert_eq!(shown[1], "version 1.2.3");
-    assert_eq!(shown[2], "api 2.2");
+    assert_eq!(shown[2], "api 2.3");
     assert_eq!(shown[3], r#"settings {"lang":"ja"}"#);
     assert_eq!(shown[4], "data-dir true");
     assert_eq!(shown[5], "servers m1 Mac true 1.2.3, m2 Linux false ");
@@ -558,7 +636,7 @@ fn the_part_reads_its_own_state_and_the_working_servers() {
 fn a_refresh_is_told_to_the_app_part() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("refresh"), bytes);
+    let run = run_cached("refresh", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
     run.parts.changed("probe", "refresh");
@@ -579,7 +657,11 @@ fn a_part_of_either_revision_draws_and_handles() {
     for (bytes, name, revision) in [(probe_2_0(), "one", 1), (probe(), "two", 2)] {
         let Some(bytes) = bytes else { return };
         let sha = sha256_hex(&bytes);
-        let run = run_in(dir(name), bytes);
+        let run = if revision == 1 {
+            run_cached_2_0(name, bytes)
+        } else {
+            run_cached(name, bytes)
+        };
         run.parts.ensure(&info(&sha)).unwrap();
         let drawn = wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
         assert_eq!(drawn.revision, revision);
@@ -593,12 +675,32 @@ fn a_part_of_either_revision_draws_and_handles() {
             Ok(vec![json!({"type": "toast", "message": "search f q=合掌"})])
         );
         assert_eq!(does(&run, "v1", "fail"), Err("probe: handle failed".into()));
-        // Its host is of 2.2, whatever it is built for.
+        // Its host is of 2.3, whatever it is built for.
         let shown = texts(&wait(run.parts.render("probe", "v2", view("info", &[]))).unwrap());
-        assert_eq!(shown[2], "api 2.2");
+        assert_eq!(shown[2], "api 2.3");
         assert!(wait(run.parts.render("probe", "bad", view("bad", &[]))).is_err());
         assert_eq!(run.parts.status("probe"), Some(PartStatus::Running));
     }
+}
+
+/// 4rtofl/Gasho.GPUI#1071 の完了の条件 12：`wasm.api` が 2.3 のプラグインの app の部分が動く。2.3 の WIT は 2.2 と同じなので、
+/// component は 2.2 のもの。2.4 のものは動かさない。
+#[test]
+fn a_part_of_a_plugin_of_plugin_api_2_3_runs() {
+    let Some(bytes) = probe() else { return };
+    let sha = sha256_hex(&bytes);
+    let run = run_cached("api-2-3", bytes);
+    let mut of_2_3 = info(&sha);
+    of_2_3.manifest.wasm.as_mut().unwrap().api = "2.3".into();
+    assert_eq!(why_not_run(&of_2_3), None);
+    run.parts.ensure(&of_2_3).unwrap();
+    let drawn = wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
+    assert!(texts(&drawn).contains(&"id ok".to_string()));
+    assert_eq!(run.parts.status("probe"), Some(PartStatus::Running));
+
+    let mut later = info(&sha);
+    later.manifest.wasm.as_mut().unwrap().api = "2.4".into();
+    assert!(why_not_run(&later).is_some());
 }
 
 /// An app that does not draw the parts of 2.2 yet says so, in place of the view.
@@ -606,7 +708,7 @@ fn a_part_of_either_revision_draws_and_handles() {
 fn an_app_of_the_parts_of_2_0_says_that_a_view_of_2_2_needs_a_newer_one() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("older"), bytes);
+    let run = run_cached("older", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     let mut old = view("ok", &[]);
     old.app.revision = 1;
@@ -619,7 +721,7 @@ fn an_app_of_the_parts_of_2_0_says_that_a_view_of_2_2_needs_a_newer_one() {
 fn a_view_is_told_what_changed_once_before_it_is_drawn_again() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("update"), bytes);
+    let run = run_cached("update", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     let first = view("ok", &[("n", "1")]);
     let mut shows = vec![first.clone(), first.clone()];
@@ -665,7 +767,7 @@ fn a_view_is_told_what_changed_once_before_it_is_drawn_again() {
 fn what_the_app_knows_reaches_the_view() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("told"), bytes);
+    let run = run_cached("told", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     let mut context = view("ok", &[]);
     let now = Now {
@@ -687,7 +789,7 @@ fn what_the_app_knows_reaches_the_view() {
 fn what_a_part_asks_later_comes_while_its_view_is_open() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("later"), bytes);
+    let run = run_cached("later", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     for instance in ["open", "closed"] {
         wait(run.parts.render("probe", instance, view("ok", &[]))).unwrap();
@@ -712,7 +814,7 @@ fn what_a_part_asks_later_comes_while_its_view_is_open() {
 fn what_needs_a_permission_is_asked_only_with_it() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("permission"), bytes);
+    let run = run_cached("permission", bytes);
     let mut info = info(&sha);
     run.parts.ensure(&info).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
@@ -735,7 +837,7 @@ fn what_needs_a_permission_is_asked_only_with_it() {
 fn a_part_reads_what_2_2_added_to_the_sessions_and_the_working_servers() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("sessions"), bytes);
+    let run = run_cached("sessions", bytes);
     let machines: Vec<MachineInfo> = serde_json::from_value(json!([{
         "id": "m1", "name": "Mac", "connected": true, "profiles": ["chat"],
         "models": [{"id": "default", "name": "既定"}, {"id": "opus", "name": "Opus 5.6"}],
@@ -785,7 +887,7 @@ fn a_part_reads_what_2_2_added_to_the_sessions_and_the_working_servers() {
 fn a_call_with_options_says_what_it_does() {
     let Some(bytes) = probe() else { return };
     let sha = sha256_hex(&bytes);
-    let run = run_in(dir("call-with"), bytes);
+    let run = run_cached("call-with", bytes);
     run.parts.ensure(&info(&sha)).unwrap();
     wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
     let event = json!({"action": "call-with", "value": {"tag": "none"}});

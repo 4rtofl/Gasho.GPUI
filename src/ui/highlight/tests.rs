@@ -59,7 +59,7 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str)
 fn reply(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
     root.update(cx, |root, cx| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let entries = vec![serde_json::from_value(entry).expect("an entry")];
         assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
         transcript.loaded = true;
@@ -73,8 +73,8 @@ fn piece(text: &str, kind: Kind) -> (String, Hsla) {
 
 /// Whether the first line of the file drawn has colors.
 fn first_line_in_colors(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.read_with(cx, |root, _| {
-        let files = root.files.colors.files.borrow();
+    root.read_with(cx, |root, cx| {
+        let files = root.dock.read(cx).files.colors.files.borrow();
         let colors = files[0].colors.borrow();
         colors.line(0).count() > 0
     })
@@ -186,9 +186,9 @@ fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top(
     assert!(colored.contains(&piece("# 0", Kind::Comment)), "{colored:?}");
     // Whether the file drawn `before` others is being read, and has more to read.
     let reading = |cx: &mut VisualTestContext, before: usize| {
-        root.read_with(cx, |root, _| {
-            let file = &root.files.colors.files.borrow()[before];
-            let left = root.files.colors.reading.left.borrow();
+        root.read_with(cx, |root, cx| {
+            let file = &root.dock.read(cx).files.colors.files.borrow()[before];
+            let left = root.dock.read(cx).files.colors.reading.left.borrow();
             let reading = left.iter().any(|code| code.ptr_eq(&Rc::downgrade(file)));
             (reading, !file.colors.borrow().is_read())
         })
@@ -228,7 +228,7 @@ fn a_file_is_drawn_again_as_the_lines_in_view_are_read_alone() {
 fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    root.update(cx, |root, _| root.files.wrap = true);
+    root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = true));
     let text = toml(256 * 1024);
     assert!(text.lines().count() > 5000);
     open(&root, cx, "big.toml", &text);
@@ -263,7 +263,7 @@ fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
 fn the_lines_in_their_colors_are_where_they_were_laid_out() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    root.update(cx, |root, _| root.files.wrap = true);
+    root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = true));
     let long = "long words 長い文 ".repeat(12);
     let line = |i: usize| {
         format!(
@@ -288,7 +288,7 @@ fn the_lines_in_their_colors_are_where_they_were_laid_out() {
     assert!(wrapped > 1 && painted.len() > 10, "{painted:?}");
     for (line, at) in painted {
         let start = text.find(&line[..]).expect("a line of the file");
-        let place = root.read_with(cx, |root, _| root.files.pick.place_in(0, start));
+        let place = root.read_with(cx, |root, cx| root.dock.read(cx).files.pick.place_in(0, start));
         // Half of a line under its top.
         let place = place.expect("the file's text is drawn") - point(px(0.), px(10.));
         assert!(
@@ -397,7 +397,7 @@ fn a_code_block_out_of_view_is_read_with_the_others_or_waits_until_it_is_in_view
         root.update(cx, |root, cx| {
             let detail = root.detail_mut().expect("the session is open");
             detail.scroll.set_offset(point(px(0.), px(0.)));
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
         });
         cx.run_until_parked();
         assert!(read(cx, first), "scrolled to");

@@ -7,12 +7,14 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use docboss_cfb::CompoundFile;
 use docboss_font::{Font, symbol_to_unicode};
+use fontdb::{Database, FaceInfo, Family, Query, Source, Style, Weight};
+use ttf_parser::{Face, RawFace, Tag, name_id};
 
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 
@@ -50,12 +52,123 @@ pub(super) fn font_folders() -> Vec<PathBuf> {
     folders.into_iter().flatten().collect()
 }
 
+/// The fonts of this machine, by the names in them.
+pub(super) struct Fonts(Database);
+
+impl Fonts {
+    pub(super) fn of_machine() -> Self {
+        Self::of(font_folders())
+    }
+
+    /// Those in `folders`.
+    pub(super) fn of(folders: Vec<PathBuf>) -> Self {
+        let mut fonts = Database::new();
+        for folder in folders {
+            fonts.load_fonts_dir(folder);
+        }
+        Self(fonts)
+    }
+
+    /// The files of the font `name`, each with which of the fonts in it that is: its regular, its bold and their
+    /// italics. None if the machine does not have it, or not as rpptx can put it in a PDF.
+    pub(super) fn files(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
+        [Weight::NORMAL, Weight::BOLD]
+            .into_iter()
+            .flat_map(|weight| [(weight, Style::Normal), (weight, Style::Italic)])
+            .filter_map(|(weight, style)| self.face(name, weight, style))
+            .filter_map(file_of)
+            .collect()
+    }
+
+    /// The same, of the font that Office calls `name` and that is one of the weights of another for everything else:
+    /// 「游ゴシック Light」 of 「游ゴシック」, say.
+    pub(super) fn files_of_weight(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
+        let is_called_so = |font: &[u8], index: u32| {
+            Face::parse(font, index).is_ok_and(|face| {
+                (face.names().into_iter())
+                    .any(|its| its.name_id == name_id::FAMILY && its.to_string().is_some_and(|its| its == name))
+            })
+        };
+        self.0
+            .faces()
+            .filter(|face| {
+                face.families
+                    .iter()
+                    .any(|(family, _)| name.starts_with(family.as_str()))
+            })
+            .filter(|face| self.0.with_face_data(face.id, is_called_so) == Some(true))
+            .filter(|face| self.fits_in_pdf(face))
+            .filter_map(file_of)
+            .collect()
+    }
+
+    /// Those of `characters` that the font `name` has: none if there are no [`Self::files`] of it.
+    pub(super) fn drawn_by(&self, name: &str, characters: &BTreeSet<char>) -> BTreeSet<char> {
+        self.face(name, Weight::NORMAL, Style::Normal)
+            .and_then(|face| {
+                self.0
+                    .with_face_data(face.id, |font, index| drawn_by(font, index, characters))
+            })
+            .unwrap_or_default()
+    }
+
+    fn face(&self, name: &str, weight: Weight, style: Style) -> Option<&FaceInfo> {
+        let face = self.0.query(&Query {
+            families: &[Family::Name(name)],
+            weight,
+            style,
+            ..Query::default()
+        })?;
+        self.0.face(face).filter(|face| self.fits_in_pdf(face))
+    }
+
+    /// Whether rpptx can put `face` in a PDF: not with its outlines in CFF2, as the Noto Sans CJK of Fedora, nor with
+    /// pictures in place of outlines, as the emoji of macOS and those of Linux.
+    fn fits_in_pdf(&self, face: &FaceInfo) -> bool {
+        self.0.with_face_data(face.id, |font, index| {
+            RawFace::parse(font, index).is_ok_and(|font| {
+                [b"CFF2", b"CBDT", b"sbix"]
+                    .iter()
+                    .all(|table| font.table(Tag::from_bytes(table)).is_none())
+            })
+        }) == Some(true)
+    }
+}
+
+fn file_of(face: &FaceInfo) -> Option<(PathBuf, u32)> {
+    match &face.source {
+        Source::File(file) => Some((file.clone(), face.index)),
+        _ => None,
+    }
+}
+
+/// Those of `characters` that `font`, the one at `index` of its file, has.
+pub(super) fn drawn_by(font: &[u8], index: u32, characters: &BTreeSet<char>) -> BTreeSet<char> {
+    let Ok(font) = Face::parse(font, index) else {
+        return BTreeSet::new();
+    };
+    (characters.iter().copied())
+        .filter(|character| font.glyph_index(*character).is_some())
+        .collect()
+}
+
+/// The font at `index` of those in `file`, without the others: a file of more than one begins with 「ttcf」, and has how
+/// many they are at 8 and where each is from 12 on, in 4 bytes each.
+pub(super) fn alone(mut file: Vec<u8>, index: u32) -> Vec<u8> {
+    let at = 12 + 4 * index as usize;
+    if file.starts_with(b"ttcf") && file.len() >= at + 4 {
+        file.copy_within(at..at + 4, 12);
+        file[8..12].copy_from_slice(&1u32.to_be_bytes());
+    }
+    file
+}
+
 /// The family of the app's own font.
 pub(super) const OWN: &str = "Gen Interface JP";
 
 /// The family that docxide-pdf looks for after every other one, for a character that the font of its text does not have,
-/// or text whose font the machine does not have.
-const LAST_RESORT: &str = "Arial Unicode MS";
+/// or text whose font the machine does not have. rpptx looks for it too, for text of East Asia.
+pub(super) const LAST_RESORT: &str = "Arial Unicode MS";
 /// The font of that name, as macOS and Office bring it, in small letters.
 const LAST_RESORT_FILES: &[&str] = &["arial unicode.ttf", "arialuni.ttf"];
 
@@ -168,7 +281,7 @@ fn symbols(family: &str, bold: bool) -> Vec<u8> {
 
 /// The app's own font as the regular or the bold one of `family`, with `characters` alone, in their order: where each
 /// is, and which it looks as.
-fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
+pub(super) fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
     let own = GEN_INTERFACE_JP_FILES[0];
     let font = Font::parse(own, 0).expect("the app's font is read");
     let glyph = |known: char| {
@@ -319,19 +432,32 @@ pub(super) fn own_font(family: &str) -> [Vec<u8>; 2] {
 }
 
 /// The TrueType font `font` as the regular or the bold one of `family`.
-fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
-    // The table of names, with this one alone: version 0, of 1 name, the text at 18; for Windows (3) in Unicode (1) and
-    // English (0x409), the family (1), as long as it is, from the start of the text.
-    let name: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
-    let head: [u16; 9] = [0, 1, 18, 3, 1, 0x409, 1, name.len() as u16, 0];
-    let names: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(name).collect();
-    let mut font = with_table(font.to_vec(), b"name", &names);
+pub(super) fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
+    // The name for PostScript (6) too, without which fontdb takes no font.
+    let style = if bold { "Bold" } else { "Regular" };
+    let postscript = format!("{}-{style}", family.replace(' ', ""));
+    let mut font = with_names(font, &[(1, family), (6, postscript.as_str())]);
     // `fsSelection` of the table OS/2: bold (bit 5) or regular (bit 6).
     let metrics = record(&font, b"OS/2") + 8;
     let metrics = u32::from_be_bytes([font[metrics], font[metrics + 1], font[metrics + 2], font[metrics + 3]]) as usize;
     let style: u16 = if bold { 1 << 5 } else { 1 << 6 };
     font[metrics + 62..metrics + 64].copy_from_slice(&style.to_be_bytes());
     font
+}
+
+/// The TrueType font `font` with `names` alone, each with what it is: its family (1), say.
+pub(super) fn with_names(font: &[u8], names: &[(u16, &str)]) -> Vec<u8> {
+    // The table of names, version 0, with their text after them, of 12 bytes each: for Windows (3) in Unicode (1) and
+    // English (0x409).
+    let count = names.len() as u16;
+    let (mut head, mut text) = (vec![0, count, 6 + 12 * count], Vec::<u8>::new());
+    for (id, name) in names {
+        let from = text.len();
+        text.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+        head.extend([3, 1, 0x409, *id, (text.len() - from) as u16, from as u16]);
+    }
+    let table: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(text).collect();
+    with_table(font.to_vec(), b"name", &table)
 }
 
 /// `font` with `table` in place of its table `tag`.

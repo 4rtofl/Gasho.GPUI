@@ -31,7 +31,7 @@ impl Root {
             .find_map(|view| {
                 let shells = view.kept.shells.borrow();
                 let shell = shells.values().find(|shell| shell.session == *of)?;
-                shell.panel.read(cx).terminal.id().map(str::to_owned)
+                shell.panel.read(cx).id(cx).map(str::to_owned)
             });
         let Some(terminal) = open else {
             self.plugin_notice_of(i18n::text("plugins-view-no-terminal").into(), Tone::Error, cx);
@@ -62,6 +62,10 @@ impl Root {
                 effort: None,
                 ultracode: None,
                 fast: None,
+                plan: None,
+                goal: None,
+                orchestration: None,
+                simplify: None,
                 agent_model: None,
                 agent_effort: None,
                 files: None,

@@ -325,7 +325,7 @@ impl Grouper {
 /// The text of a user message that is nothing but text, as shell-mode records are.
 fn user_text(entry: &TranscriptEntry) -> Option<&str> {
     match entry.blocks.as_ref() {
-        [TranscriptBlock::Text { text }] if entry.role == TranscriptRole::User && !entry.is_sidechain => Some(text),
+        [TranscriptBlock::Text { text, .. }] if entry.role == TranscriptRole::User && !entry.is_sidechain => Some(text),
         _ => None,
     }
 }
@@ -335,7 +335,7 @@ fn text_of(entry: &TranscriptEntry) -> String {
         .blocks
         .iter()
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()

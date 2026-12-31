@@ -503,7 +503,7 @@ fn a_dialog_takes_nothing_at_first_and_asks_to_close() {
     draws(&root, &sent().unwrap(), of(&[text("t", "後ろ"), row(&[0])]), cx);
     redraw(&root, cx);
     assert!(!seen.drew("聞く") && bubble_open(&root, cx));
-    assert!(!root.read_with(cx, |root, _| root.keys_owned()));
+    assert!(!root.read_with(cx, |root, cx| root.keys_owned(cx)));
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): one with nothing to type in has the keys itself; Tab goes round in it.
@@ -686,7 +686,8 @@ fn a_key_presses_its_button(app: &mut TestAppContext) {
 }
 
 /// 4rtofl/Gasho.GPUI#851 (5): a key to be held down presses its button once it was for that long, and not when it is let
-/// go before, another goes down, the window is left, or the button is another by then.
+/// go before, another goes down (also one that something else takes, as an image of the file panel does), the window is
+/// left, or the button is another by then.
 #[gpui::test]
 fn a_key_held_down_presses_its_button_in_time(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
@@ -722,6 +723,18 @@ fn a_key_held_down_presses_its_button_in_time(app: &mut TestAppContext) {
     ends(cx);
     begins(cx);
     goes_down(&root, "x", false, cx);
+    ends(cx);
+    let taken = KeyDownEvent {
+        keystroke: Keystroke::parse(",").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    begins(cx);
+    root.update(cx, |root, cx| root.key_held_on(&taken, cx));
+    ends(cx);
+    begins(cx);
+    says_up("a", cx);
+    root.update(cx, |root, cx| root.key_held_on(&taken, cx));
     ends(cx);
     begins(cx);
     root.update(cx, |root, cx| root.plugin_keys_let_go(cx));
@@ -934,7 +947,7 @@ fn a_dialog_gives_way_while_nothing_could_close_it() {
     let view = showing(&root, &sent, tree(), cx);
     let over = |cx: &mut VisualTestContext| {
         redraw(&root, cx);
-        root.read_with(cx, |root, _| root.keys_owned())
+        root.read_with(cx, |root, cx| root.keys_owned(cx))
     };
     let connected = |root: &Entity<Root>, on: bool, cx: &mut VisualTestContext| {
         root.update(cx, |root, cx| {
@@ -1026,8 +1039,9 @@ fn nothing_behind_a_dialog_takes_the_keys(app: &mut TestAppContext) {
             "input": "{}", "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}]))
         .unwrap();
         // On the pages of its turns, the question is over the message box.
-        let transcript = &mut root.detail_mut().unwrap().transcript;
+        let mut transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.turns = serde_json::from_value(json!([{"index": 0, "uuid": "u1", "prompt": "こんにちは"}])).unwrap();
+        drop(transcript);
         root.sync_forms(cx);
         cx.notify();
     });
@@ -1120,8 +1134,8 @@ fn in_detail(
 }
 
 fn detail_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| {
-        matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginDetail(_)))
+    root.update(cx, |root, cx| {
+        matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginDetail(_)))
     })
 }
 

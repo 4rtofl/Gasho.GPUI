@@ -4,7 +4,7 @@
 
 //! Markdown as gasho-web draws it with react-markdown (`components/markdown.tsx`): CommonMark with GitHub's extensions
 //! (remark-gfm) and a single newline as a line break (remark-breaks). markdown-rs builds the same syntax tree as remark
-//! (both are micromark's), which [`parse`] reads into the blocks and spans `ui::markdown_view` draws.
+//! (both are micromark's), which [`parse`] reads into the blocks and spans gasho-gpui's `ui::markdown_view` draws.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
+use serde::{Deserialize, Serialize};
 
 use crate::i18n;
 
@@ -32,7 +33,7 @@ pub enum Html {
     Text,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Block {
     /// `#` to `######`.
     Heading {
@@ -58,7 +59,7 @@ pub enum Block {
     Html(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub ordered: bool,
     /// The number of its first item, which the others count on from.
@@ -75,7 +76,7 @@ impl List {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListItem {
     /// A task's box: `[x]` checked, `[ ]` not.
     pub checked: Option<bool>,
@@ -85,7 +86,7 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
     /// One for each column: none when its delimiter has no colon.
     pub aligns: Vec<Option<Alignment>>,
@@ -94,14 +95,14 @@ pub struct Table {
     pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Alignment {
     Left,
     Center,
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Inline {
     Text(String),
     /// A line break: a newline in a paragraph, as remark-breaks makes it.
@@ -132,7 +133,7 @@ pub(crate) fn caught<T>(read: impl FnOnce() -> T + std::panic::UnwindSafe) -> Op
 /// `text` as react-markdown with remark-gfm and remark-breaks reads it, or as it is written where markdown-rs panics on
 /// it.
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
-    caught(|| read(text, html)).unwrap_or_else(|| vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])])
+    caught(|| read(text, html)).unwrap_or_else(|| as_written(text))
 }
 
 fn read(text: &str, html: Html) -> Vec<Block> {
@@ -143,7 +144,7 @@ fn read(text: &str, html: Html) -> Vec<Block> {
             chunk.iter().fold(true, |plain, b| plain & (!b.is_ascii() | b.is_ascii_alphanumeric()))
         })
     {
-        return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+        return as_written(text);
     }
     if let Some((lang, body)) = text.strip_prefix("```").and_then(|s| s.split_once('\n'))
         && lang.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -769,6 +770,11 @@ pub fn js_space(c: char) -> bool {
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
+}
+
+/// What ends a line for JavaScript's `.`, which matches anything else.
+pub(crate) fn js_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
 /// Whether an image of `blocks` is the one at `url`.

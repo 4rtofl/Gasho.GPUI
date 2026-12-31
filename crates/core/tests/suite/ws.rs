@@ -4,6 +4,7 @@
 
 use gasho_gpui_test_support as common;
 
+use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -22,7 +23,8 @@ use gasho_gpui_test_support::{Reply, Server};
 use serde_json::{Value, json};
 use tungstenite::handshake::server::{Request, Response};
 use tungstenite::protocol::CloseFrame;
-use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::frame::Frame;
+use tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
 use tungstenite::{Message, WebSocket};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -618,6 +620,10 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         effort: None,
         ultracode: None,
         fast: None,
+        plan: None,
+        goal: None,
+        orchestration: None,
+        simplify: None,
         agent_model: None,
         agent_effort: None,
         files: None,
@@ -776,6 +782,179 @@ fn what_the_socket_does_not_take_at_once_goes_out_once_it_can() {
     client.join();
 }
 
+/// What the app keeps at most of what gasho-hub does not take, and the largest message gasho-hub takes.
+const MAX_QUEUED: usize = 64 << 20;
+const MAX_MESSAGE: usize = 16 << 20;
+
+// 4rtofl/Gasho.Epic#1859.
+#[test]
+fn a_hub_that_reads_nothing_is_not_queued_for_without_end() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let text = "x".repeat(1 << 20);
+    // What the socket's own buffers take is not counted, as the app no longer holds it: room for it beside the limit.
+    let tries = 2 * (MAX_QUEUED >> 20);
+    let queued = (0..tries)
+        .take_while(|i| client.send(&input(&format!("r{i}"), &text)).is_ok())
+        .count();
+    assert!(queued < tries, "all of {tries} MiB were queued");
+    let refused = client.send(&input("refused", &text)).unwrap_err().to_string();
+    assert_ne!(refused, &*not_connected(), "the connection is still open");
+    assert!(client.send_with(|| input("refused", "made later")).is_err());
+    // What was taken goes out, whole and in order, once gasho-hub reads, and makes room for more.
+    for i in 0..queued {
+        assert_eq!(json_of(&conn.text())["requestId"], format!("r{i}"));
+    }
+    let deadline = Instant::now() + WAIT;
+    while client.send_with(|| input("after", "small")).is_err() {
+        assert!(Instant::now() < deadline, "no room is made");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(json_of(&conn.text())["requestId"], "after");
+    client.join();
+}
+
+#[test]
+fn what_was_queued_for_a_lost_connection_makes_room_on_the_next() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let text = "x".repeat(8 << 20);
+    let tries = 2 * MAX_QUEUED / text.len();
+    let refused = (0..tries).any(|_| client.send(&input("lost", &text)).is_err());
+    assert!(refused);
+    drop(conn);
+    reconnecting(&events);
+    let mut next = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("fresh", &text)).unwrap();
+    assert_eq!(json_of(&next.text())["requestId"], "fresh");
+    client.join();
+}
+
+// gasho-hub cuts the connection at such a message (close 1009), with what else was on its way.
+#[test]
+fn a_message_larger_than_gasho_hub_takes_is_refused_and_the_connection_goes_on() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let refused = client.send(&input("big", &"x".repeat(MAX_MESSAGE))).unwrap_err();
+    assert_ne!(refused.to_string(), &*not_connected());
+    client.send(&input("small", "hello")).unwrap();
+    assert_eq!(json_of(&conn.text())["requestId"], "small");
+    client.join();
+}
+
+// Its sender was told that it was queued: the lost connection tells the screen that it was not sent, as gasho-hub's cut
+// would.
+#[test]
+fn a_message_made_larger_than_gasho_hub_takes_ends_the_connection() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send_with(|| input("big", &"x".repeat(MAX_MESSAGE))).unwrap();
+    reconnecting(&events);
+    assert!(
+        !matches!(conn.socket.read(), Ok(Message::Text(_))),
+        "nothing of it is sent"
+    );
+    accept(&conns);
+    client.join();
+}
+
+/// Reads what the app sends a little at a time, so that the socket always takes some more, but never all of 48 MiB
+/// before the time to close is over.
+fn read_slowly(conn: Conn) {
+    thread::spawn(move || {
+        let mut some = vec![0; 64 << 10];
+        while matches!(conn.socket.get_ref().read(&mut some), Ok(read) if read > 0) {
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+/// How long the app may take to end a connection, with some more for a busy machine.
+fn close_limit(options: &Options) -> Duration {
+    options.connect_timeout + Duration::from_secs(2)
+}
+
+#[test]
+fn stopping_ends_in_time_while_gasho_hub_reads_slowly_or_nothing() {
+    for slowly in [true, false] {
+        let (url, conns) = hub();
+        let (client, events) = start(&url, options());
+        let conn = accept(&conns);
+        until(&events, |e| (*e == Event::Connected).then_some(()));
+        let big = "x".repeat(12 << 20);
+        for _ in 0..4 {
+            client.send(&input("big", &big)).unwrap();
+        }
+        // Until the socket takes no more.
+        thread::sleep(Duration::from_millis(300));
+        let _unread = if slowly {
+            read_slowly(conn);
+            None
+        } else {
+            Some(conn)
+        };
+        let started = Instant::now();
+        client.join();
+        let took = started.elapsed();
+        assert!(took < close_limit(&options()), "slowly: {slowly}, {took:?}");
+    }
+}
+
+#[test]
+fn answering_a_close_ends_in_time_while_gasho_hub_reads_slowly() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    let big = "x".repeat(12 << 20);
+    for _ in 0..4 {
+        client.send(&input("big", &big)).unwrap();
+    }
+    thread::sleep(Duration::from_millis(300));
+    conn.socket.close(None).unwrap();
+    read_slowly(conn);
+    let closed = Instant::now();
+    let left = close_limit(&options());
+    while !matches!(
+        events.recv_timeout(left.saturating_sub(closed.elapsed())),
+        Ok(Event::Reconnecting { .. })
+    ) {
+        assert!(closed.elapsed() < left, "not given up in {left:?}");
+    }
+    client.join();
+}
+
+// tungstenite's own limits, which bound what the app holds of what gasho-hub sends: 16 MiB a frame, 64 MiB a message.
+#[test]
+fn a_message_too_large_to_hold_ends_the_connection() {
+    let part = |bytes: usize, opcode| Message::Frame(Frame::message(vec![b' '; bytes], OpCode::Data(opcode), false));
+    let frame = vec![part((16 << 20) + 1, Data::Text)];
+    let mut message = vec![part(16 << 20, Data::Text)];
+    message.extend((0..4).map(|_| part(16 << 20, Data::Continue)));
+    for frames in [frame, message] {
+        let (url, conns) = hub();
+        let (client, events) = start(&url, options());
+        let mut conn = accept(&conns);
+        until(&events, |e| (*e == Event::Connected).then_some(()));
+        for frame in frames {
+            // Fails once the app has given the connection up.
+            conn.socket.send(frame).ok();
+        }
+        let error = reconnecting(&events);
+        assert!(error.contains("too long"), "{error}");
+        client.join();
+    }
+}
+
 #[test]
 fn the_thread_sleeps_while_nothing_comes() {
     let (url, conns) = hub();
@@ -806,6 +985,29 @@ fn a_message_made_on_the_thread_is_sent_in_its_turn() {
     assert_eq!(sent, ["r1", "r2", "r3"]);
     client.stop();
     assert!(client.send_with(|| input("r4", "late")).is_err());
+    client.join();
+}
+
+#[test]
+fn a_mark_goes_out_in_its_turn_behind_what_was_sent_before_it() {
+    let (url, conns) = hub();
+    let (client, events) = start(&url, options());
+    let mark = client.marker();
+    assert!(!mark(r#"{"type":"mark","n":0}"#), "not before it is connected");
+    let mut conn = accept(&conns);
+    until(&events, |e| (*e == Event::Connected).then_some(()));
+    client.send(&input("r1", "first")).unwrap();
+    assert!(mark(r#"{"type":"mark","n":1}"#));
+    client.send_with(|| input("r2", "second")).unwrap();
+    assert!(mark(r#"{"type":"mark","n":2}"#));
+    let sent: Vec<_> = (0..4).map(|_| json_of(&conn.text())).collect();
+    let told: Vec<_> = sent
+        .iter()
+        .map(|wire| wire.get("requestId").unwrap_or(&wire["n"]))
+        .collect();
+    assert_eq!(told, [&json!("r1"), &json!(1), &json!("r2"), &json!(2)]);
+    client.stop();
+    assert!(!mark(r#"{"type":"mark","n":3}"#), "not once it is stopped");
     client.join();
 }
 
@@ -914,6 +1116,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             effort: None,
             profile: None,
             tables: false,
+            g2rusl: false,
             orchestration: false,
         },
         ClientToHub::SessionInterrupt {
@@ -1138,6 +1341,10 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             effort: Some("high".into()),
             ultracode: Some(false),
             fast: None,
+            plan: None,
+            goal: None,
+            orchestration: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: Some(vec![InputFile {

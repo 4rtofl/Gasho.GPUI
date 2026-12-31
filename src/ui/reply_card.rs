@@ -66,6 +66,27 @@ pub(super) const WIDE: f32 = 640.;
 /// How long a message sent again is waited for (`sendCommand`'s `160_000`).
 const RESEND_WAIT: Duration = Duration::from_secs(160);
 
+/// Why a message sent again is taken not to have been sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum NotSent {
+    /// No answer came in [`RESEND_WAIT`]: it may have been sent all the same.
+    NoAnswer,
+    /// Nor before the connection to gasho-hub was lost.
+    Lost,
+    /// As gasho-hub says it.
+    Said(String),
+}
+
+impl NotSent {
+    fn text(&self) -> Cow<'_, str> {
+        match self {
+            Self::NoAnswer => i18n::text("common-no-reply"),
+            Self::Lost => i18n::text("turns-reply-maybe-sent"),
+            Self::Said(error) => error.into(),
+        }
+    }
+}
+
 /// What the cards of the open session say of it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct CardsOf {
@@ -371,19 +392,98 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// What the calls in it of the tools `named` so answered, but those that failed.
-    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
-    pub(super) fn answers_of(&self, named: fn(&str) -> bool) -> Vec<&'a str> {
-        (self.steps(true).iter())
-            .filter_map(|step| match step {
-                TurnStep::Call(call) if !call.is_error && named(call_of(call, self.entries).name) => call.result,
-                _ => None,
+    #[cfg(feature = "canary")]
+    fn has_subtask_calls(&self, include_collect: bool) -> bool {
+        use gasho_gpui::trial::orchestration::subtasks;
+        let matches_name = |name: &str| {
+            name == "call_mcp_tool"
+                || subtasks::is_delegate(name, None)
+                || (include_collect && subtasks::is_collect(name, None))
+        };
+        let entry_has = |entry: &TranscriptEntry| {
+            entry.blocks.iter().any(|block| match block {
+                TranscriptBlock::ToolUse { name, .. } => matches_name(name),
+                _ => false,
             })
-            .filter_map(|at| match &self.entries[at.entry].blocks[at.block] {
-                TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
-                _ => None,
-            })
-            .collect()
+        };
+        match self.of {
+            Of::Items(items) => items.iter().any(|item| match item {
+                Item::Entry { entry, .. } => entry_has(&self.entries[*entry]),
+                Item::ToolRun {
+                    calls,
+                    is_sidechain: false,
+                    ..
+                } => calls.iter().any(|call| {
+                    let shown = call_of(call, self.entries);
+                    matches_name(shown.name)
+                }),
+                _ => false,
+            }),
+            Of::Page { .. } => self.entries.iter().any(entry_has),
+        }
+    }
+
+    /// Results of non-error `orchestration_delegate` calls in this turn.
+    #[cfg(feature = "canary")]
+    pub(super) fn delegated_answers(&self) -> Vec<&'a str> {
+        use gasho_gpui::trial::orchestration::subtasks;
+        if !self.has_subtask_calls(false) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for step in self.steps(true) {
+            let TurnStep::Call(call) = step else {
+                continue;
+            };
+            if call.is_error {
+                continue;
+            }
+            let shown = call_of(&call, self.entries);
+            if !subtasks::is_delegate(shown.name, shown.summary) {
+                continue;
+            }
+            if let Some(at) = call.result
+                && let TranscriptBlock::ToolResult { content, .. } = &self.entries[at.entry].blocks[at.block]
+            {
+                out.push(content.as_str());
+            }
+        }
+        out
+    }
+
+    /// Results of non-error `orchestration_delegate` and `orchestration_collect` calls in a single `steps(true)` pass.
+    #[cfg(feature = "canary")]
+    pub(super) fn subtask_answers(&self) -> (Vec<&'a str>, Vec<&'a str>) {
+        use gasho_gpui::trial::orchestration::subtasks;
+        if !self.has_subtask_calls(true) {
+            return (Vec::new(), Vec::new());
+        }
+        let mut handed_out = Vec::new();
+        let mut taken = Vec::new();
+        for step in self.steps(true) {
+            let TurnStep::Call(call) = step else {
+                continue;
+            };
+            if call.is_error {
+                continue;
+            }
+            let shown = call_of(&call, self.entries);
+            let delegate = subtasks::is_delegate(shown.name, shown.summary);
+            let collect = !delegate && subtasks::is_collect(shown.name, shown.summary);
+            if !delegate && !collect {
+                continue;
+            }
+            if let Some(at) = call.result
+                && let TranscriptBlock::ToolResult { content, .. } = &self.entries[at.entry].blocks[at.block]
+            {
+                if delegate {
+                    handed_out.push(content.as_str());
+                } else {
+                    taken.push(content.as_str());
+                }
+            }
+        }
+        (handed_out, taken)
     }
 
     /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once
@@ -713,7 +813,7 @@ fn step_status(step: &TurnStep, at_work: bool) -> Status {
 fn said_text<'a>(step: &TurnStep, entries: &'a [TranscriptEntry]) -> &'a str {
     match step {
         TurnStep::Said(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => "",
         },
         TurnStep::Call(_) => "",
@@ -985,7 +1085,7 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
 impl Detail {
     /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
     fn reply_text(&self, numbers: &[u64]) -> String {
-        let transcript = &self.transcript;
+        let transcript = self.transcript();
         let entries = numbers
             .iter()
             .filter_map(|n| n.checked_sub(transcript.start))
@@ -1007,7 +1107,7 @@ impl Root {
                 }
             });
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or closes the calls of the step `step` of the Stepper in the turn `key`.
@@ -1016,7 +1116,7 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             detail.reply_cards.change(key, |state| state.stepper.toggle(step, now));
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Shows or takes away the steps before the latest of what the agent does in the turn `key` (「ほか N 件の作業」,
@@ -1025,7 +1125,7 @@ impl Root {
         if let Some(detail) = self.detail_mut() {
             detail.reply_cards.change(key, |state| state.peek_all = !state.peek_all);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or folds what the agent wrote while it waits, in the turn `key`.
@@ -1035,7 +1135,7 @@ impl Root {
                 .reply_cards
                 .change(key, |state| state.told_open = !state.told_open);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Opens or closes the list of the steps under the line over the card `key` while the agent waits.
@@ -1045,12 +1145,12 @@ impl Root {
                 .reply_cards
                 .change(key, |state| state.steps_line_open = !state.steps_line_open);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
     /// conversation shows until it records it; why it could not be sent is said under the card's buttons.
-    fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
+    pub(super) fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1058,8 +1158,11 @@ impl Root {
         let Some(detail) = &live.detail else {
             return;
         };
-        let session = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-        let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        let session = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
+        let after = detail.transcript().start + detail.transcript().entries.len() as u64;
         // On the pages, it begins a turn, shown at once as the newest page (gasho-web's `onRegenerate(text, true)`).
         let page = live.shown_turns().is_some();
         if detail
@@ -1081,6 +1184,10 @@ impl Root {
             effort: None,
             ultracode: None,
             fast: None,
+            plan: None,
+            goal: None,
+            orchestration: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -1116,10 +1223,8 @@ impl Root {
         // `sendCommand`'s timeout: no answer by then, and the card says so.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESEND_WAIT).await;
-            this.update(cx, |this, cx| {
-                this.resend_failed(&request_id, &i18n::text("common-no-reply"), cx)
-            })
-            .ok();
+            this.update(cx, |this, cx| this.resend_failed(&request_id, NotSent::NoAnswer, cx))
+                .ok();
         })
         .detach();
         cx.notify();
@@ -1132,17 +1237,15 @@ impl Root {
             return;
         }
         if !result.ok {
-            let error = result
-                .error
-                .clone()
-                .map_or_else(|| i18n::text("turns-reply-not-sent"), Cow::Owned);
-            self.resend_failed(request_id, &error, cx);
+            let error = (result.error.clone()).unwrap_or_else(|| i18n::text("turns-reply-not-sent").into_owned());
+            self.resend_failed(request_id, NotSent::Said(error), cx);
             return;
         }
         let Some((session, card)) = self.resends.remove(request_id) else {
             return;
         };
         self.change_card(&session, &card, |state| state.sending = false);
+        trial::card_answered(self, &session, &card, None, cx);
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -1168,19 +1271,20 @@ impl Root {
     pub(super) fn resends_lost(&mut self, cx: &mut Context<Self>) {
         let lost: Vec<String> = self.resends.keys().cloned().collect();
         for request_id in lost {
-            self.resend_failed(&request_id, &i18n::text("turns-reply-maybe-sent"), cx);
+            self.resend_failed(&request_id, NotSent::Lost, cx);
         }
     }
 
-    /// A message sent again by `request_id` was not sent, for `error`: it is no longer shown, and its card says why.
-    fn resend_failed(&mut self, request_id: &str, error: &str, cx: &mut Context<Self>) {
+    /// A message sent again by `request_id` was not sent, for `why`: it is no longer shown, and its card says so.
+    fn resend_failed(&mut self, request_id: &str, why: NotSent, cx: &mut Context<Self>) {
         let Some((session, card)) = self.resends.remove(request_id) else {
             return;
         };
         self.change_card(&session, &card, |state| {
             state.sending = false;
-            state.error = Some(error.to_owned());
+            state.error = Some(why.text().into_owned());
         });
+        trial::card_answered(self, &session, &card, Some(&why), cx);
         if let Some(list) = self.pending_inputs.get_mut(&session) {
             list.retain(|p| p.request_id != request_id);
             if list.is_empty() {
@@ -1195,7 +1299,7 @@ impl Root {
     fn change_card(&mut self, session: &(String, String), card: &str, change: impl FnOnce(&mut CardState)) {
         if let Some(detail) = self
             .detail_mut()
-            .filter(|detail| detail.transcript.is_for(&session.0, &session.1))
+            .filter(|detail| detail.transcript().is_for(&session.0, &session.1))
         {
             detail.reply_cards.change(card, change);
         }
@@ -1469,7 +1573,7 @@ mod window_tests {
             "id": "m1", "name": "box", "connected": true, "sessions": [session]
         }]))
         .expect("a machine");
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(entries).expect("the entries");
         transcript.revision += 1;
@@ -1494,7 +1598,7 @@ mod window_tests {
     /// The conversation drawn anew: gpui keeps an element's `debug_bounds` from where it last drew it.
     pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -1751,7 +1855,7 @@ mod window_tests {
             let (connected_tx, connected_rx) = mpsc::channel();
             let client = gasho_gpui::ws::Client::start(
                 &format!("http://{addr}"),
-                &live.connected.device,
+                &root.connection.connected_for_test().device,
                 gasho_gpui::ws::Options::default(),
                 move |event| {
                     if event == gasho_gpui::ws::Event::Connected {

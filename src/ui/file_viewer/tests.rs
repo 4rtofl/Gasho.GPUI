@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
-//! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
-//! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; and those of #746, on a mail, with `mail/tests.rs`.
+//! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708, of 4rtofl/Gasho.GPUI#726 and of 4rtofl/Gasho.GPUI#747,
+//! in the modules named `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
+//! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
+//! of #746, on a mail, with `mail/tests.rs`; those of 4rtofl/Gasho.GPUI#748, on a database; and those of
+//! 4rtofl/Gasho.GPUI#728, on a book.
 
 use std::path::Path;
 
@@ -291,6 +293,13 @@ fn a_file_over_50_mb_is_read_by_no_format() {
     // One that no format reads is not too large to be opened elsewhere.
     assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
+    // Logs are often larger than a text shown.
+    assert!(format_for("a.jsonl", 10 * 1024 * 1024).is_ok());
+    let why = format_for("a.json", 10 * 1024 * 1024 + 1).err().map(i18n::text);
+    assert!(why.as_ref().is_some_and(|why| why.contains("10MB まで")), "{why:?}");
+    // A table may be longer than a text shown as one.
+    assert!(format_for("a.csv", MAX_BYTES).is_ok());
+    assert!(format_for("a.tsv", MAX_BYTES).is_ok());
 }
 
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
@@ -298,7 +307,7 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
-    for name in ["notes.txt", "server.LOG", "data.csv", "main.rs"] {
+    for name in ["notes.txt", "server.LOG", "data.xml", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
             assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
@@ -346,8 +355,12 @@ fn a_sound_is_read_as_one_whatever_the_case_of_its_name() {
 }
 
 #[test]
-fn a_workbook_is_read_as_one_whatever_the_case_of_its_name() {
+fn a_book_or_a_workbook_is_read_as_one_whatever_the_case_of_its_name() {
     for (name, id) in [
+        ("a.epub", "epub"),
+        ("三つの章.EPUB", "epub"),
+        ("a.epub.txt", "text"),
+        ("epub", "text"),
         ("a.xlsx", "excel"),
         ("売上.XLS", "excel"),
         ("a.xlsx.txt", "text"),
@@ -419,6 +432,290 @@ fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
         1,
         "品目 is over two columns"
     );
+}
+
+/// The texts of each slide of `deck`, and which are titles.
+fn texts(deck: &super::ppt::Deck) -> Vec<Vec<(bool, &str)>> {
+    deck.slides
+        .iter()
+        .map(|slide| slide.iter().map(|text| (text.title, text.said.as_str())).collect())
+        .collect()
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#747: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_of_each_slide_of_a_ppt_is_read_without_the_notes() {
+    let deck = super::ppt::read(include_bytes!("../../../tests/fixtures/slides/plain.ppt")).unwrap();
+    assert_eq!((deck.width, deck.height), (5760, 4320));
+    assert_eq!(
+        texts(&deck),
+        [
+            vec![(true, "売上の見通し"), (false, "国内\r海外\rシンガポール")],
+            vec![(false, "残る文字 <&> ABC"), (false, "品目 | 金額")],
+            vec![],
+            vec![(false, "日")],
+            vec![(false, "本")],
+        ]
+    );
+}
+
+/// What a ppt is written of in its stream 「PowerPoint Document」: records, one after another and one in another.
+mod written {
+    pub fn record(head: u16, kind: u16, payload: &[u8]) -> Vec<u8> {
+        let size = payload.len() as u32;
+        [
+            &head.to_le_bytes()[..],
+            &kind.to_le_bytes(),
+            &size.to_le_bytes(),
+            payload,
+        ]
+        .concat()
+    }
+
+    pub fn container(kind: u16, records: &[Vec<u8>]) -> Vec<u8> {
+        record(0xF, kind, &records.concat())
+    }
+
+    pub fn atom(kind: u16, its: &[u32]) -> Vec<u8> {
+        let words: Vec<u8> = its.iter().flat_map(|word| word.to_le_bytes()).collect();
+        record(0, kind, &words)
+    }
+
+    /// `text` in a record of `kind`, whose `instance` tells what it is.
+    pub fn text(instance: u16, kind: u16, text: &str) -> Vec<u8> {
+        let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        record(instance << 4, kind, &units)
+    }
+
+    pub fn chars(its: &str) -> Vec<u8> {
+        text(0, 4000, its)
+    }
+
+    /// A slide: `records` of its own, then the text boxes on it.
+    pub fn slide(records: &[Vec<u8>], boxes: &[Vec<u8>]) -> Vec<u8> {
+        container(1006, &[records.concat(), container(1036, boxes)])
+    }
+
+    pub fn text_box(records: &[Vec<u8>]) -> Vec<u8> {
+        container(0xF00D, records)
+    }
+}
+
+/// PowerPoint, unlike the LibreOffice that made the file above, keeps the titles and the bodies apart from their slides,
+/// and adds what is changed after what was there.
+#[test]
+fn a_ppt_as_powerpoint_saves_it_again_is_read_as_it_is_last() {
+    use written::{atom, chars, container, record, slide, text_box};
+
+    let slides = container(
+        4080,
+        &[
+            atom(1011, &[2, 0, 2, 256, 0]),
+            atom(3999, &[1]),
+            chars("本文"),
+            atom(3999, &[0]),
+            record(0, 4008, b"Title"),
+        ],
+    );
+    let notes = record(0x2F, 4080, &atom(1011, &[9, 0, 0, 256, 0]));
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    let document = put(container(1000, &[atom(1001, &[7680, 4320]), slides, notes]));
+    let before = put(slide(&[], &[text_box(&[atom(3999, &[4]), chars("前の版")])]));
+    let directory = put(atom(6002, &[1 | (2 << 20), document, before]));
+    let first = put(atom(4085, &[256, 0, 0, directory, 1, 3, 0]));
+    let after = put(slide(
+        &[],
+        &[
+            text_box(&[atom(3998, &[0])]),
+            text_box(&[atom(3998, &[1])]),
+            // The number of the slide.
+            text_box(&[atom(3999, &[4]), record(0, 4008, b"*"), atom(4056, &[0])]),
+        ],
+    ));
+    let directory = put(atom(6002, &[2 | (1 << 20), after]));
+    let last = put(atom(4085, &[256, 0, first, directory, 1, 3, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let deck = super::ppt::deck(&file, &user).unwrap();
+    assert_eq!((deck.width, deck.height), (7680, 4320));
+    assert_eq!(texts(&deck), [[(true, "Title"), (false, "本文")]]);
+}
+
+/// A 「*」 in a text stands for the number of the slide, or for the date. What is at the foot of a slide comes from its
+/// master, with a text of the slide's own or that of them all.
+#[test]
+fn the_number_and_the_foot_of_a_slide_of_a_ppt_are_read_as_they_are_on_it() {
+    use written::{atom, chars, container, record, slide, text, text_box};
+
+    // A date (4) that is written out (1), and a footer (32), each where it is on the slide.
+    let foot = |instance: u16, flags: u32, date: &str, footer: &str| {
+        let its = [atom(4058, &[flags << 16]), text(0, 4026, date), text(2, 4026, footer)];
+        record((instance << 4) | 0xF, 4057, &its.concat())
+    };
+    // What a slide is laid out as, 0 for one of titles, and whether it has what is on its master.
+    let laid_out = |layout: u32, of_master: u32| atom(1007, &[layout, 0, 0, 0, 0, of_master]);
+    let say = |its: &str| text_box(&[atom(3999, &[4]), chars(its)]);
+    let slides = [
+        slide(&[laid_out(0, 1)], &[say("表紙")]),
+        slide(
+            &[laid_out(1, 1)],
+            &[text_box(&[
+                atom(3999, &[4]),
+                chars("ページ * / 作成 *"),
+                atom(4056, &[4]),
+                atom(4087, &[11, 0]),
+            ])],
+        ),
+        slide(&[laid_out(1, 1), foot(0, 1 | 4 | 32, "2003 年", "この 1 枚")], &[]),
+        slide(&[laid_out(1, 1), foot(0, 1 | 2, "2003 年", "出さない")], &[]),
+        slide(&[laid_out(1, 0)], &[say("マスターなし")]),
+    ];
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    // The first is number 3, and those of titles have nothing at their foot.
+    let document = put(container(
+        1000,
+        &[
+            atom(1001, &[5760, 4320, 0, 0, 0, 0, 0, 0, 3, 1 << 8]),
+            foot(3, 32, "", "社外秘"),
+            foot(4, 32, "", "ノートのもの"),
+            container(
+                4080,
+                &[2, 3, 4, 5, 6].map(|slide| atom(1011, &[slide, 0, 0, 256 + slide, 0])),
+            ),
+        ],
+    ));
+    let places = slides.map(&mut put);
+    let directory = put(atom(6002, &[&[1 | (6 << 20), document][..], &places].concat()));
+    let last = put(atom(4085, &[256, 0, 0, directory, 1, 7, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let deck = super::ppt::deck(&file, &user).unwrap();
+    assert_eq!(
+        texts(&deck),
+        [
+            vec![(false, "表紙")],
+            vec![(false, "ページ 4 / 作成 "), (false, "社外秘")],
+            vec![(false, "2003 年"), (false, "この 1 枚")],
+            vec![],
+            vec![(false, "マスターなし")],
+        ]
+    );
+}
+
+/// What the Viewer tells the number of a slide by is the number of its page.
+#[test]
+fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
+    use written::{atom, chars, container, record, slide, text_box};
+
+    let say = |its: &str| text_box(&[atom(3999, &[4]), chars(its)]);
+    // A table is a group of shapes, the first of which is the group itself, with what tells so among its properties.
+    let is_table = [
+        &0x0200_u16.to_le_bytes()[..],
+        &1_u32.to_le_bytes(),
+        &0x039F_u16.to_le_bytes(),
+        &1_u32.to_le_bytes(),
+    ]
+    .concat();
+    let mut shapes = vec![container(0xF004, &[record(0x23, 0xF122, &is_table)])];
+    // Its cells are in no order.
+    shapes.extend((0..50).rev().map(|cell: u32| {
+        let (row, column) = (cell / 5, cell % 5);
+        let place = atom(0xF00F, &[column * 100, row * 100, column * 100 + 100, row * 100 + 100]);
+        let said = match cell {
+            7 => say(""),
+            // There is none where one above it goes on over two rows.
+            10 => Vec::new(),
+            _ => say(&format!("{row}\r{column}")),
+        };
+        container(0xF004, &[place, said])
+    }));
+    let slides = [
+        slide(&[], &[container(0xF003, &shapes)]),
+        slide(&[], &[say(&"長い文章。".repeat(1500))]),
+        // Of which a line has fewer than its length tells: none of them goes on from one line to the next.
+        slide(
+            &[],
+            &[say(&"https://example.com/documents/2026/report-of-may ".repeat(24))],
+        ),
+        // Nothing of it can be in a docx.
+        slide(&[], &[say("\u{1}")]),
+        slide(&[], &[say("最後")]),
+    ];
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    let listed = [2, 3, 4, 5, 6].map(|slide| atom(1011, &[slide, 0, 0, 256 + slide, 0]));
+    let document = put(container(1000, &[atom(1001, &[5760, 4320]), container(4080, &listed)]));
+    let places = slides.map(&mut put);
+    let directory = put(atom(6002, &[&[1 | (6 << 20), document][..], &places].concat()));
+    let last = put(atom(4085, &[256, 0, 0, directory, 1, 7, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let mut deck = super::ppt::deck(&file, &user).unwrap();
+    let rows: Vec<&str> = deck.slides[0].iter().flat_map(|text| text.said.split('\r')).collect();
+    assert_eq!(rows.len(), 10);
+    assert_eq!(
+        rows[..3],
+        [
+            "0 0 | 0 1 | 0 2 | 0 3 | 0 4",
+            "1 0 | 1 1 |  | 1 3 | 1 4",
+            " | 2 1 | 2 2 | 2 3 | 2 4"
+        ]
+    );
+    let made = |deck: &super::ppt::Deck| super::powerpoint::pdf_of_deck(deck).unwrap();
+    let drawn = |pdf: Vec<u8>| {
+        let part = super::pages::Part {
+            page: 0,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 720,
+            height: 540,
+        };
+        super::pdf::Drawing::new(&super::pdf::open(pdf).unwrap()).draw(&part)
+    };
+    let pdf = made(&deck);
+    assert_eq!(super::pdf::sizes(&super::pdf::open(pdf.clone()).unwrap()).len(), 5);
+    // What is on the others does not make the text of the first one smaller.
+    deck.slides.truncate(1);
+    assert!(drawn(pdf) == drawn(made(&deck)));
+}
+
+/// As PowerPoint 97 saves one for PowerPoint 95 too: the streams of its own are in a folder in the file.
+#[test]
+fn a_ppt_saved_for_powerpoint_95_too_is_read() {
+    let mut file = include_bytes!("../../../tests/fixtures/slides/plain.ppt").to_vec();
+    let expected = super::ppt::read(&file).unwrap();
+    // Each stream has 128 bytes, from where the head of the file tells on: what it is at 66, and those beside it, before
+    // and after it, and the first in it from 68 on.
+    let first = 512 + 512 * u32::from_le_bytes([file[48], file[49], file[50], file[51]]) as usize;
+    let mut join = |entry: usize, beside: [i32; 3]| {
+        let at = first + 128 * entry + 68;
+        file[at..at + 12].copy_from_slice(&beside.map(i32::to_le_bytes).concat());
+    };
+    // After the root: \u{1}CompObj, \u{1}Ole, Current User, Pictures and PowerPoint Document.
+    join(1, [2, -1, -1]);
+    join(2, [-1, -1, 5]);
+    join(3, [-1, -1, -1]);
+    join(5, [3, -1, -1]);
+    let folder = first + 128 * 2;
+    let name: Vec<u8> = "PP97_DUALSTORAGE\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    file[folder..folder + name.len()].copy_from_slice(&name);
+    file[folder + 64] = name.len() as u8;
+    file[folder + 66] = 1;
+    file[folder + 116..folder + 128].fill(0);
+
+    assert_eq!(texts(&super::ppt::read(&file).unwrap()), texts(&expected));
 }
 
 #[test]
@@ -1536,8 +1833,8 @@ mod reading {
 mod taking {
     use std::io::Read;
     use std::process::ChildStdout;
-    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
     use gasho_gpui::i18n;
@@ -1545,7 +1842,7 @@ mod taking {
     use super::super::TOO_LARGE;
     use super::super::formats::Format;
     use super::super::inner::InnerFile;
-    use super::super::reader::{Failure, READER, WITHIN, take, take_command};
+    use super::super::reader::{Failure, READER, Untaken, WITHIN, drain_timeout, take_command, take_with_grace};
     use super::reading::sh;
 
     fn inner() -> InnerFile {
@@ -1594,21 +1891,67 @@ mod taking {
     // On a slow disk of the network, a small file is still being written when the process that gave it is long gone.
     #[test]
     fn what_is_slow_to_be_kept_is_waited_for_once_the_process_has_ended() {
-        let slow = |mut file: ChildStdout| {
-            std::thread::sleep(Duration::from_secs(6));
-            let mut text = String::new();
-            file.read_to_string(&mut text)
-                .map(|_| text)
-                .map_err(|error| error.to_string())
-        };
-        let kept = take(
+        let now = Instant::now();
+        let grace = Duration::from_secs(5);
+        assert_eq!(
+            drain_timeout(now + Duration::from_secs(20), now, grace),
+            Duration::from_secs(20)
+        );
+        assert_eq!(drain_timeout(now + Duration::from_secs(1), now, grace), grace);
+        assert_eq!(drain_timeout(now, now + Duration::from_secs(1), grace), grace);
+
+        // Past `grace` once the process exits, still waited for up to `within` (`deadline - now`).
+        let kept_by_within = take_with_grace(
             sh("printf hello"),
             Arc::new(Vec::new()),
-            slow,
-            WITHIN,
+            move |mut file: ChildStdout| {
+                std::thread::sleep(Duration::from_millis(120));
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_secs(2),
+            Duration::from_millis(40),
             &AtomicBool::new(false),
         );
-        assert_eq!(kept, Ok("hello".to_owned()));
+        assert_eq!(kept_by_within, Ok("hello".to_owned()));
+
+        // Past `within` once the process exits, still waited for up to `grace`.
+        let kept_by_grace = take_with_grace(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            move |mut file: ChildStdout| {
+                std::thread::sleep(Duration::from_millis(600));
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_millis(450),
+            Duration::from_millis(1200),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(kept_by_grace, Ok("hello".to_owned()));
+
+        // Past both `within` and `grace`, it gives up rather than waiting forever.
+        let (block_tx, block_rx) = mpsc::channel::<()>();
+        let timed_out = take_with_grace(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            move |mut file: ChildStdout| {
+                let _ = block_rx.recv();
+                let mut text = String::new();
+                file.read_to_string(&mut text)
+                    .map(|_| text)
+                    .map_err(|error| error.to_string())
+            },
+            Duration::from_millis(500),
+            Duration::from_millis(100),
+            &AtomicBool::new(false),
+        );
+        drop(block_tx);
+        assert_eq!(timed_out, Err(Untaken::Failed(Failure::Crashed)));
     }
 
     // Condition 6 of #727: the name in the archive has no part in where the file goes. One over 50 MB is saved too.
@@ -1780,8 +2123,9 @@ mod pages {
 }
 
 #[cfg(target_os = "linux")]
-mod window {
+pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1790,17 +2134,19 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyDownEvent, KeyUpEvent,
+        Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
+        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
-    use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::media_tests::freed_since;
+    use super::super::super::parts::{painted_boxes, run_until, window_for_test};
+    use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{
-        at, press_and_let_go, session, settle, tab, tab_to, tab_until,
+        at, press_and_let_go, round_from_the_box, session, settle, tab, tab_to, tab_until,
     };
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{hub_event, root_for_test};
@@ -1808,11 +2154,13 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::book::MADE;
+    use super::super::formats::Contents;
     use super::super::output::DEVICE;
     use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
     use super::super::sound::TICK;
-    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
+    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, epub, field, json, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -1827,7 +2175,18 @@ mod window {
     /// A gasho-hub whose `/media/` answers each path that ends as one of `files` with its contents, and refuses the
     /// others, as an older gasho-daemon does.
     fn hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::ZERO, files)
+    }
+
+    /// [`hub`], each of whose answers comes well after the window has nothing left to do: what is read of the window
+    /// before the answer came is seen to be.
+    fn slow_hub(files: &'static [(&'static str, &'static str)]) -> Server {
+        hub_that_takes(Duration::from_millis(100), files)
+    }
+
+    fn hub_that_takes(time: Duration, files: &'static [(&'static str, &'static str)]) -> Server {
         Server::start(move |request| {
+            std::thread::sleep(time);
             match files.iter().find(|(name, _)| {
                 request.path.starts_with("/media/m1/s1?path=")
                     && request.path.trim_end_matches("&download=1").ends_with(name)
@@ -1874,7 +2233,7 @@ mod window {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = url;
+            root.connection.move_for_test(url);
             live.machines.list = vec![machine(true)].into();
             root
         });
@@ -1884,12 +2243,41 @@ mod window {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
-            root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-            cx.run_until_parked();
+            draw_as_it_is(root, cx);
+            hub_answered(root, cx);
         }
+    }
+
+    /// [`redraw`], whatever gasho-hub is yet to answer.
+    fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.redraw_conversation(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// The file being saved is told to go to `to`, and is there or is said not to be.
+    fn save_to(root: &Entity<Root>, cx: &mut VisualTestContext, to: PathBuf) {
+        cx.simulate_new_path_selection(move |_| Some(to));
+        run_until(cx, |cx| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().saving_file.is_none())
+        });
+        redraw(root, cx);
+    }
+
+    /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
+    fn asks_hub(root: &Root) -> bool {
+        let Some(viewing) = root.detail_ref().map(|detail| &detail.file_viewing) else {
+            return false;
+        };
+        let of_viewer = |viewer: &FileViewer| viewer.opening || matches!(viewer.stage, Stage::Reading);
+        viewing.open.iter().chain(&viewing.under).any(of_viewer)
+            || (viewing.panel.as_ref()).is_some_and(|panel| matches!(panel.at, PanelFileAt::Checking { .. }))
     }
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -1914,7 +2302,7 @@ mod window {
     /// The conversation has `entry` alone.
     fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![entry];
             transcript.revision += 1;
         });
@@ -1928,6 +2316,7 @@ mod window {
             role: TranscriptRole::User,
             blocks: [TranscriptBlock::Text {
                 text: format!("見て\n@{ATTACHED}{name}"),
+                cards: Vec::new(),
             }]
             .into(),
             ..TranscriptEntry::default()
@@ -1961,6 +2350,11 @@ mod window {
 
     /// The `click_count`th click at `position`, of those one after another there.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        press_at(cx, position, click_count);
+        redraw(root, cx);
+    }
+
+    fn press_at(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -1974,7 +2368,6 @@ mod window {
             modifiers: Modifiers::none(),
             click_count,
         });
-        redraw(root, cx);
     }
 
     /// The Viewer open on the file the person sent, `name`, whose text is `text`, and the gasho-hub it is read from.
@@ -2091,10 +2484,40 @@ mod window {
         assert!(cx.did_prompt_for_new_path());
     }
 
+    // 4rtofl/Gasho.Epic#1859: a gasho-hub that stands still holds none of the threads the app does all else on, neither as
+    // it is asked how large a file is, nor as the file is read or saved.
+    #[test]
+    fn a_file_that_waits_for_gasho_hub_does_not_hold_the_app_s_executor() {
+        let (let_go, go) = std::sync::mpsc::channel::<()>();
+        let hub = Server::start(move |_| {
+            // At most: an executor that is held is seen, and the test ends.
+            go.recv_timeout(Duration::from_secs(3)).ok();
+            reply(200, "PK")
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let answered = |cx: &mut VisualTestContext, requests: usize| {
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| asks_hub(root)), "still asked");
+            (0..requests).for_each(|_| let_go.send(()).unwrap());
+            redraw(&root, cx);
+        };
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        answered(cx, 2);
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        root.update(cx, |root, cx| root.open_viewed_file_elsewhere(cx));
+        answered(cx, 1);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(std::fs::read(&file).unwrap(), b"PK");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
-        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
@@ -2110,8 +2533,7 @@ mod window {
         assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
-        cx.simulate_new_path_selection(|_| Some(saved.clone()));
-        redraw(&root, cx);
+        save_to(&root, cx, saved.clone());
         let said = format!("保存しました: {}", saved.display());
         let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
         assert_eq!(notice.as_deref(), Some(said.as_str()));
@@ -2127,6 +2549,11 @@ mod window {
             root.open_viewed_file_elsewhere(cx);
             root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
         });
+        // The Viewer of a.zip, which `redraw` would wait for, is gone.
+        run_until(cx, |cx| {
+            cx.opened_path()
+                .is_some_and(|file| file.file_name().unwrap() == "a.zip")
+        });
         redraw(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2138,15 +2565,14 @@ mod window {
     // One hid the other, and what the conversation says of anything else took their place.
     #[test]
     fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
-        let hub = hub(&[("a.zip", "PK")]);
+        let hub = slow_hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-save");
         let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
-        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
-        redraw(&root, cx);
+        save_to(&root, cx, nowhere.join("a.zip"));
         let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
         let failed = outcome(error.expect("there is no such folder").to_string());
         assert!(drawn(cx, failed), "{failed}");
@@ -2182,10 +2608,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
         // Kept down, it is told of on X11 as pressed again.
@@ -2205,6 +2628,7 @@ mod window {
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "space");
+        hub_answered(&root, cx);
         settle(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -2483,10 +2907,10 @@ mod window {
         let palette = |cx: &mut VisualTestContext| {
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
@@ -2503,9 +2927,8 @@ mod window {
 
         click(&root, cx, "file-viewer-text");
         palette(cx);
-        let focused = |root: &Root, window: &Window| text_focused(root.detail_ref().unwrap(), window);
         assert!(
-            cx.update(|window, cx| focused(root.read(cx), window)),
+            cx.update(|window, cx| text_focused(root.read(cx), window, cx)),
             "the text pressed"
         );
         cx.simulate_keystrokes("escape");
@@ -2528,7 +2951,7 @@ mod window {
         let beside = point(palette.left() - px(20.), palette.center().y);
         cx.simulate_click(beside, Modifiers::none());
         settle(&root, cx);
-        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
         assert_eq!(at(&root, cx), "viewer:close");
         let ringed = cx.update(|window, cx| {
             let focus = window.focused(cx).expect("the button has the focus");
@@ -2978,6 +3401,1046 @@ mod window {
         ));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#730, whose values are tried in `json/tests.rs`.
+
+    const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
+
+    /// A process that answers what the app reads `text` into.
+    fn reads_json(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into())).unwrap());
+        command
+    }
+
+    /// More rows than are open at first, and in the last of them what is searched for.
+    fn long() -> String {
+        format!(
+            r#"{{"list":[{},{{"deep":{{"name":"needle"}}}}],"needles":0}}"#,
+            [r#"{"id":1}"#; 200].join(",")
+        )
+    }
+
+    fn point_at(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_mouse_move(at.center(), None, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// The keys go to the search of the tree shown, and stay there as the window is drawn again.
+    fn search(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let field = root.read_with(cx, |root, cx| {
+            field(root, cx).expect("a tree is shown").read(cx).focus_handle(cx)
+        });
+        cx.update(|window, cx| window.focus(&field, cx));
+        redraw(root, cx);
+        assert!(cx.update(|window, _| field.is_focused(window)));
+    }
+
+    /// What was copied last.
+    fn on_clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    // Conditions 1 and 6.
+    #[test]
+    fn a_json_opens_as_a_tree_whose_rows_open_and_close_as_they_are_pressed() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-tree"));
+        let id = "json-row items[0].id = 12345678901234567890";
+        assert!(drawn(cx, id), "open at first, with all its digits");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id), "closed");
+        assert!(drawn(cx, "json-row items[1].id = 2"), "and no other");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(drawn(cx, id), "open again");
+    }
+
+    // Condition 2.
+    #[test]
+    fn a_jsonl_opens_as_its_lines_each_of_which_opens_as_it_is_pressed() {
+        const LOG: &str = "{\"level\":\"info\",\"at\":{\"line\":3}}\n{\"level\":\"warn\"}\n{\"lev";
+        let hub = hub(&[("a.jsonl", LOG)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read_lines, LOG));
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        for row in ["json-row 1: = {2}", "json-row 2: = {1}", "json-row 3: = {\"lev"] {
+            assert!(drawn(cx, row), "{row}");
+        }
+        assert!(!drawn(cx, "json-row 1:level = \"info\""));
+        click(&root, cx, "json-row 1: = {2}");
+        assert!(drawn(cx, "json-row 1:level = \"info\""));
+        assert!(drawn(cx, "json-row 1:at = {1}"));
+        assert!(!drawn(cx, "json-row 2:level = \"warn\""));
+        // The last, which is no JSON yet, does not open.
+        click(&root, cx, "json-row 3: = {\"lev");
+        assert!(drawn(cx, "json-row 3: = {\"lev"));
+    }
+
+    // Condition 3.
+    #[test]
+    fn what_is_searched_for_is_shown_from_inside_what_is_closed() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &long()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "json-row list = [201]"), "closed at first");
+        assert!(!drawn(cx, "json-row list[0] = {1}"));
+
+        search(&root, cx);
+        cx.simulate_input("NEEDLE");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 2"));
+        let row = cx
+            .debug_bounds("json-row list[200].deep.name = \"needle\"")
+            .expect("it is opened to");
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(stage.contains(&row.center()), "and scrolled to: {row:?} in {stage:?}");
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 2 / 2"));
+        assert!(drawn(cx, "json-row needles = 0"));
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 1 / 2"), "around");
+        click(&root, cx, "json-previous");
+        assert!(drawn(cx, "json-found 2 / 2"));
+        search(&root, cx);
+        cx.simulate_input("x");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-tree"), "Esc clears what was typed first");
+        assert!(!drawn(cx, "json-found 見つかりません"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "and then closes the Viewer");
+    }
+
+    // Condition 4.
+    #[test]
+    fn the_row_under_the_pointer_has_what_copies_its_way_and_its_value() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!drawn(cx, "json-copy-path items[0].name"));
+        point_at(&root, cx, "json-row items[0].name = \"佐藤\"");
+        assert!(!drawn(cx, "json-copy-path items[0].id"), "the one row alone");
+        click(&root, cx, "json-copy-path items[0].name");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("items[0].name"));
+        click(&root, cx, "json-copy-value items[0].name");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("佐藤"));
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert_eq!(on_clipboard(cx).as_deref(), Some(r#"{"id":2,"tags":["a b"]}"#));
+        assert!(drawn(cx, "json-row items[1].id = 2"), "the row is not pressed with it");
+    }
+
+    // Condition 5.
+    #[test]
+    fn a_json_that_breaks_the_grammar_is_shown_as_its_text_under_the_line_it_breaks_it_on() {
+        const BROKEN: &str = "{\n  \"a\": 1,\n  \"b\":\n}\n";
+        const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
+        let hub = hub(&[("a.json", BROKEN)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, BROKEN));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, WHY));
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"), "there is no other way to show it");
+        close(&root, cx);
+
+        assert!(!drawn(cx, WHY));
+        read_in_panel(&root, cx, "a.json", BROKEN);
+        assert!(drawn(cx, WHY), "in the panel too");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Condition 7.
+    #[test]
+    fn a_json_in_the_file_panel_is_a_tree_or_the_text_as_it_was() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "json-row items = [2]");
+        assert!(!drawn(cx, "json-row items[0] = {2}"));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(
+            !drawn(cx, "json-row items[0] = {2}"),
+            "read again as it was, it is left as it is open"
+        );
+        search(&root, cx);
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row items[1].tags = [1]"));
+
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "json-tree"));
+        assert!(root.read_with(cx, |root, cx| field(root, cx).is_none()
+            && root.panel_file_input(cx).is_none()));
+        // The same flag in the Viewer, whose text is there too.
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        root.update(cx, |root, cx| {
+            root.dock.update(cx, |dock, _| dock.files.source = false);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-text"));
+        assert!(drawn(cx, "json-tree"));
+        close(&root, cx);
+
+        read_in_panel(&root, cx, "notes.txt", JSON);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no JSON");
+        assert!(!drawn(cx, "json-tree"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    // Condition 7: a file opened after another is not drawn as that one while it is read.
+    #[test]
+    fn the_tree_of_a_file_goes_with_it_and_comes_back_with_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert!(drawn(cx, "json-row ok = true"));
+        root.update(cx, |root, cx| root.open_file("b.json".into(), cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "json-tree"), "b.json is being read");
+        root.update(cx, |root, cx| root.open_file("a.json".into(), cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row ok = true"), "as it was read before");
+    }
+
+    // A log is written on, and its working server connects again, while it is read in the panel.
+    #[test]
+    fn a_file_read_again_with_more_in_it_stays_open_and_searched_as_it_was() {
+        let line = |level: &str| format!("{{\"level\":\"{level}\",\"at\":{{\"line\":3}}}}\n");
+        let log = line("info") + &line("warn") + &line("info");
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.jsonl", &log);
+        assert!(drawn(cx, "json-row 2: = {2}"), "each line is a row in the panel too");
+        click(&root, cx, "json-row 2: = {2}");
+        click(&root, cx, "json-row 2:at = {1}");
+        search(&root, cx);
+        cx.simulate_input("info");
+        redraw(&root, cx);
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 2 / 2"));
+
+        read_in_panel(&root, cx, "a.jsonl", &(log + &line("info")));
+        assert!(drawn(cx, "json-row 4: = {2}"), "the line written since");
+        assert!(drawn(cx, "json-row 2:at.line = 3"), "what was opened stays open");
+        assert!(drawn(cx, "json-row 3:level = \"info\""), "and so does what was found");
+        assert!(drawn(cx, "json-found 2 / 3"));
+        cx.simulate_input("x");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"), "the search keeps the keys");
+    }
+
+    // The mouse presses what the last frame drew, and the file may be read again before the next.
+    #[test]
+    fn a_row_let_go_of_as_the_file_is_read_again_is_not_taken_for_another() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for part in ["json-row 3: = {1}", "json-copy-value 3:"] {
+            read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n");
+            point_at(&root, cx, "json-row 3: = {1}");
+            let position = cx.debug_bounds(part).expect("it is drawn").center();
+            cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+            let file = json!({"path": "a.jsonl", "size": 8, "mtime": 2, "text": "{\"a\":1}\n", "writable": true});
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                });
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-row 1: = {1}"), "{part}");
+            assert!(!drawn(cx, "json-row 1:a = 1"), "{part}");
+        }
+        assert_eq!(on_clipboard(cx), None);
+    }
+
+    // It may be written in parts, or saved with a mistake in it.
+    #[test]
+    fn a_tree_is_as_it_was_once_what_broke_its_grammar_is_mended() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":1}},"n":"needle"}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":"#);
+        assert!(!drawn(cx, "json-tree"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":2}},"n":"needle"}"#);
+        assert!(drawn(cx, "json-row a = {1}"));
+        assert!(!drawn(cx, "json-row a.b = {1}"), "it was closed");
+        assert!(drawn(cx, "json-found 1 / 1"));
+    }
+
+    #[test]
+    fn what_was_opened_to_show_what_was_found_for_less_closes_as_more_is_typed() {
+        const LOG: &str = "{\"level\":\"info\"}\n{\"level\":\"warn\"}\n{\"level\":\"error\"}\n";
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.jsonl", LOG);
+        click(&root, cx, "json-row 2: = {1}");
+        search(&root, cx);
+        cx.simulate_input("e");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row 1:level = \"info\""));
+        cx.simulate_input("rr");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-row 3:level = \"error\""));
+        assert!(!drawn(cx, "json-row 1:level = \"info\""));
+        assert!(drawn(cx, "json-row 2:level = \"warn\""), "the person opened this one");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(
+            drawn(cx, "json-row 3:level = \"error\""),
+            "what was found is there to be read"
+        );
+    }
+
+    // Condition 3, of what a row has no room for.
+    #[test]
+    fn what_is_found_far_in_a_long_value_is_seen_and_the_pointer_has_the_rest_of_it() {
+        let value = format!("{}needle{}", "x".repeat(700), "y".repeat(50));
+        let text = format!(r#"{{"message":"{value}","short":"needle"}}"#);
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text);
+        let row: &'static str = format!("json-row message = \"{}…\"", "x".repeat(600)).leak();
+        let said = tooltip::said_over(cx, row).map(|(said, _)| said);
+        assert_eq!(said, Some(format!("\"{value}\"")), "all of what is cut");
+        cx.simulate_resize(size(px(13_000.), px(900.)));
+        redraw(&root, cx);
+        assert!(
+            tooltip::said_over(cx, row).is_some(),
+            "with room left for more than a row has"
+        );
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert_eq!(tooltip::said_over(cx, "json-row short = \"needle\""), None);
+        let covered = "z".repeat(44);
+        read_in_panel(&root, cx, "b.json", &format!(r#"{{"a":"{covered}"}}"#));
+        let row: &'static str = format!("json-row a = \"{covered}\"").leak();
+        assert_eq!(
+            tooltip::said_over(cx, row).map(|(said, _)| said),
+            Some(format!("\"{covered}\"")),
+            "what copies the row is over the end of it"
+        );
+        read_in_panel(&root, cx, "a.json", &text);
+
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 2"));
+        let seen: &'static str = format!("json-shown …{}needle{}\"", "x".repeat(8), "y".repeat(50)).leak();
+        assert!(drawn(cx, seen));
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(!drawn(cx, seen), "the other is shown now");
+        assert!(!drawn(cx, "json-shown …needle\""), "and is seen as it is");
+
+        // As long as a picture written in a JSON, which is looked through away from the window.
+        let picture = format!(r#"{{"picture":"{}needle"}}"#, "x".repeat(300_000));
+        read_in_panel(&root, cx, "c.json", &picture);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let seen: &'static str = format!("json-shown …{}needle\"", "x".repeat(8)).leak();
+        assert!(drawn(cx, seen));
+    }
+
+    #[test]
+    fn the_pointer_has_the_number_that_what_copies_a_row_is_over() {
+        const DEEP: usize = 12;
+        let list = format!("[{}\"needle\"]", "0,".repeat(100));
+        let text = format!("{}{list}{}", r#"{"a":"#.repeat(DEEP), "}".repeat(DEEP));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let number: &'static str = format!("json-name {}[100]", ["a"; DEEP].join(".")).leak();
+        let said = tooltip::said_over(cx, number).map(|(said, _)| said);
+        assert_eq!(said.as_deref(), Some("100"));
+    }
+
+    // The tree is as high as its rows until there are more than it has room for.
+    #[test]
+    fn what_is_found_is_seen_in_a_low_window_as_the_tree_gets_higher_for_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(320.)));
+        let text = format!("{{\"a\":1}}\n{{\"list\":[{}\"needle\"]}}\n", "7,".repeat(30));
+        read_in_panel(&root, cx, "a.jsonl", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx
+            .debug_bounds("json-row 2:list[30] = \"needle\"")
+            .expect("it is opened to");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
+    }
+
+    // The panel is 560px wide in this window, and 380px in the narrower one.
+    #[test]
+    fn what_is_found_is_seen_however_it_is_written_and_however_narrow_its_row_is() {
+        let far = "x".repeat(80);
+        let text = json!({
+            "quotes": format!("{}needle", "\"".repeat(40)),
+            "apart": format!("{far}か\u{3099}"),
+            "break": format!("{far}\n"),
+            "one": format!("{far}㈱"),
+            "terminationMessagePath": format!("{}narrow", "あ".repeat(60)),
+        });
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text.to_string());
+        let shown = |cx: &mut VisualTestContext, said: String| drawn(cx, format!("json-shown {said}\"").leak());
+        let x = "x".repeat(8);
+        for (query, said) in [
+            ("needle", format!("…{}needle", r#"\""#.repeat(8))),
+            ("が", format!("…{x}か\u{3099}")),
+            (r"x\n", format!(r"…{x}x\n")),
+            ("株", format!("…{x}㈱")),
+        ] {
+            search(&root, cx);
+            cx.simulate_input(query);
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-found 1 / 1"), "{query}");
+            assert!(shown(cx, said), "{query}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        search(&root, cx);
+        cx.simulate_input("narrow");
+        redraw(&root, cx);
+        let before = (0..=8).find(|&before| shown(cx, format!("…{}narrow", "あ".repeat(before))));
+        assert!(before.is_some_and(|before| before < 8), "as many as leave room for it");
+    }
+
+    #[test]
+    fn what_is_found_stays_in_view_as_the_panel_gets_narrower() {
+        let text = format!(r#"{{"url":"{}needle{}"}}"#, "x".repeat(40), "y".repeat(20));
+        let moved: &'static str = format!("json-shown …{}needle{}\"", "x".repeat(8), "y".repeat(20)).leak();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "there is room for it from the start");
+        cx.simulate_resize(size(px(900.), px(900.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, moved));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "as it was");
+    }
+
+    #[test]
+    fn the_value_shown_of_those_found_stays_so_as_the_file_is_read_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":1}}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 2 / 2"), "the same one, with another before it");
+        assert!(!drawn(cx, "json-row a.y = \"needle\""), "which is closed");
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":1}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        assert!(
+            drawn(cx, "json-row a.y = \"needle\""),
+            "opened, the one shown being gone"
+        );
+    }
+
+    // As the buttons of the Viewer: Tab comes to each part of a tree, but of its rows, which may be many, to one.
+    #[test]
+    fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
+        let hub = hub(&[("a.json", JSON)]);
+        READER.set(Some(|| reads_json(json::read, JSON)));
+        let text = format!("見て\n@{ATTACHED}a.json");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "json-tree"));
+        assert_eq!(at(&root, cx), "viewer:close");
+        for stop in [
+            "json-search",
+            "json-row",
+            "json-copy-path",
+            "json-copy-value",
+            "show-drawn",
+            "show-text",
+            "wrap",
+            "open-elsewhere",
+            "save",
+            "close",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{stop}"));
+        }
+
+        tab_to(&root, cx, "viewer:json-row");
+        let rings = focus_ring::drawn::times();
+        redraw(&root, cx);
+        assert!(focus_ring::drawn::times() > rings, "the row is seen to have the keys");
+        let id = "json-row items[0].id = 12345678901234567890";
+        press_and_let_go(&root, cx, "enter");
+        assert!(!drawn(cx, "json-row items[0] = {2}"), "the first row is closed");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, id), "and open again");
+
+        press_and_let_go(&root, cx, "down");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:json-copy-path");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("items[0]"));
+        assert!(drawn(cx, id), "the row is not pressed with it");
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(
+            at(&root, cx),
+            "viewer:json-row",
+            "from what copies a row to the next row"
+        );
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(on_clipboard(cx).as_deref(), Some("12345678901234567890"));
+
+        tab_to(&root, cx, "viewer:json-search");
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        tab_to(&root, cx, "viewer:json-next");
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "json-found 1 / 1"));
+        assert_eq!(
+            at(&root, cx),
+            "viewer:json-search",
+            "what goes through those found is gone"
+        );
+        cx.simulate_input("tags");
+        redraw(&root, cx);
+        for stop in ["json-previous", "json-next", "json-row", "json-copy-path"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{stop}"));
+        }
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(
+            on_clipboard(cx).as_deref(),
+            Some("items[1].tags"),
+            "the row found has the keys"
+        );
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // As the text's: opened by the keys, a tree is read by them, whatever of the Viewer has the focus.
+    #[test]
+    fn the_keys_scroll_a_tree_wherever_the_focus_is_in_the_viewer() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            let row = cx.debug_bounds("json-row list = [90]").expect("the first row is drawn");
+            f32::from(row.top()).round()
+        };
+        let top = press("up");
+        let line = press("down");
+        assert_eq!(line, top - 40.);
+        let page = press("pagedown");
+        assert!(page < line - 200., "{page} from {line}");
+        assert_eq!(press("pageup"), line);
+        let end = press("end");
+        assert!(end < page, "{end} from {page}");
+        assert_eq!(press("down"), end, "no further than its end");
+        assert_eq!(press("home"), top);
+        // Opened by the mouse, which pressed no button in it.
+        assert_eq!(press("space"), page + 40., "a page from its top");
+        assert_eq!(press("shift-space"), top);
+    }
+
+    // As in a page: the second of a double click would press another row.
+    #[test]
+    fn a_row_partly_in_view_stays_where_it_is_as_the_mouse_presses_it() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let row = row_cut_off(&root, cx, "file-viewer-stage");
+        let place = cx.debug_bounds(row);
+        for _ in 0..2 {
+            click(&root, cx, row);
+            assert_eq!(at(&root, cx), "viewer:json-row");
+            assert_eq!(cx.debug_bounds(row), place);
+        }
+        press_and_let_go(&root, cx, "down");
+        press_and_let_go(&root, cx, "up");
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        let row = cx.debug_bounds(row).expect("the keys bring it into view");
+        assert!(row.bottom() <= stage.bottom(), "{row:?} in {stage:?}");
+    }
+
+    // That panel keeps the mouse from the window's own, whose rings stay as a key left them.
+    #[test]
+    fn a_row_pressed_in_the_panel_over_the_conversation_after_a_key_is_the_mouse_s() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let row = row_cut_off(&root, cx, "panel-file-view");
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        cx.simulate_input("a");
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), format!("input {INPUT}"));
+
+        let place = cx.debug_bounds(row);
+        click(&root, cx, row);
+        assert_eq!(at(&root, cx), "files:json-row");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the row has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(!ringed);
+        assert_eq!(cx.debug_bounds(row), place, "it stays under the pointer");
+        let copy: &str = row.replace("json-row", "json-copy-value").replace(" = 7", "").leak();
+        assert!(copies_seen(cx, copy), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-source-1");
+        assert!(!copies_seen(cx, copy), "which goes with the pointer");
+    }
+
+    // Space, to go on in the tree, copies the value then.
+    #[test]
+    fn what_copies_a_row_is_seen_as_the_palette_closed_by_the_mouse_gives_it_the_keys_back() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        tab_to(&root, cx, "viewer:json-copy-value");
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        point_at(&root, cx, "file-viewer-close");
+        // Once the Viewer has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(copies_seen(cx, "json-copy-value items"));
+    }
+
+    // What is raised is as white in Light as the box the rows are in.
+    #[test]
+    fn in_light_the_row_under_the_pointer_is_told_from_the_others() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let row = "json-row items[1] = {2}";
+        point_at(&root, cx, row);
+        let row = cx.debug_bounds(row).expect("the row is drawn");
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            (b.bounds.top() - row.top()).abs() < px(1.)
+                && (b.bounds.size.height - row.size.height).abs() < px(1.)
+                && (b.bounds.size.width - row.size.width).abs() < px(1.)
+                && b.ground & 0xff != 0
+        });
+        let highlight = (theme::to_hex(theme::HIGHLIGHT()) << 8) | 0xff;
+        assert_eq!(ground.map(|b| b.ground), Some(highlight), "{row:?} in {boxes:?}");
+    }
+
+    // A press in the Viewer leaves the keys to the window: what is pressed takes them itself.
+    #[test]
+    fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let id = "json-row items[0].id = 12345678901234567890";
+        point_at(&root, cx, "json-row items[0] = {2}");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id));
+        assert_eq!(at(&root, cx), "viewer:json-row");
+        let copies = |cx: &mut VisualTestContext| copies_seen(cx, "json-copy-value items[0]");
+        assert!(copies(cx), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!copies(cx), "which goes with the pointer");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, id), "the row is pressed again");
+        assert!(copies(cx), "the keys are on the row now");
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert_eq!(at(&root, cx), "viewer:json-row", "the row pressed after it");
+        assert!(!drawn(cx, id));
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, id), "and not copied");
+
+        search(&root, cx);
+        cx.simulate_input("id");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-search", "the search keeps them");
+        click(&root, cx, "file-wrap");
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-next");
+        assert!(drawn(cx, "json-found 1 / 2"));
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 2 / 2"));
+    }
+
+    #[test]
+    fn tab_goes_through_a_tree_of_the_panel_too_and_the_keys_bring_its_rows_into_view() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let gone = round_from_the_box(&root, cx, false);
+        let tree: Vec<&str> = gone.iter().filter_map(|at| at.strip_prefix("files:json-")).collect();
+        assert_eq!(tree, ["search", "row", "copy-path", "copy-value"], "{gone:?}");
+
+        let last = "json-row list[89] = 7";
+        let in_view = |cx: &mut VisualTestContext, row: &'static str| {
+            let view = cx.debug_bounds("panel-file-view").expect("the tree is drawn");
+            let row = cx.debug_bounds(row).expect("the row is drawn");
+            row.top() >= view.top() && row.bottom() <= view.bottom()
+        };
+        tab_to(&root, cx, "files:json-row");
+        assert!(in_view(cx, "json-row list = [90]"));
+        press_and_let_go(&root, cx, "end");
+        assert!(in_view(cx, last));
+        assert_eq!(at(&root, cx), "files:json-row");
+        press_and_let_go(&root, cx, "home");
+        assert!(in_view(cx, "json-row list = [90]"));
+        press_and_let_go(&root, cx, "pagedown");
+        press_and_let_go(&root, cx, "pagedown");
+        assert!(!in_view(cx, "json-row list = [90]"));
+        assert!(!in_view(cx, last));
+
+        // The mouse leaves the keys where they are in the tree, which the panel would take.
+        search(&root, cx);
+        cx.simulate_input("7");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 2 / 90"));
+        assert_eq!(at(&root, cx), "files:json-search");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 3 / 90"));
+        press_and_let_go(&root, cx, "escape");
+        assert!(!drawn(cx, "json-found 3 / 90"));
+        assert!(drawn(cx, "json-tree"), "the panel stays open");
+
+        // A line has no way to it to be copied, which the value inside one has: gone as the file is read again, that
+        // leaves the keys to its line.
+        read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
+        click(&root, cx, "json-row 1: = {1}");
+        click(&root, cx, "json-row 1:a = 1");
+        tab_to(&root, cx, "files:json-copy-path");
+        read_in_panel(&root, cx, "a.jsonl", "{\"b\":1}\n{\"a\":2}\n");
+        assert!(drawn(cx, "json-row 1:b = 1"));
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "files:json-row");
+    }
+
+    // ← and → go through the pages of the conversation by the panel.
+    #[test]
+    fn the_arrows_across_in_a_tree_leave_the_conversation_where_it_is() {
+        let hub = hub(&[]);
+        let turn = |uuid: &str| json!({"uuid": uuid, "role": "user", "blocks": [{"type": "text", "text": uuid}]});
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([turn("u1"), turn("u2")]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "u1", "prompt": "u1"}, {"index": 1, "uuid": "u2", "prompt": "u2"}
+            ]))
+            .expect("the turns");
+            transcript.revision += 1;
+        });
+        let page = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                root.detail_ref().expect("the session is open").paging.current(2)
+            })
+        };
+        read_in_panel(&root, cx, "a.json", JSON);
+        tab_to(&root, cx, "files:json-row");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1);
+        search(&root, cx);
+        cx.simulate_input("name");
+        redraw(&root, cx);
+        tab_to(&root, cx, "files:json-next");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1, "nor from what goes through those found");
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 0, "it has a page before");
+    }
+
+    // In a low window the panel scrolls too, for the end of the tree to be seen.
+    #[test]
+    fn the_row_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        tab_to(&root, cx, "files:json-row");
+        for (key, row) in [("end", "json-row list[89] = 7"), ("home", "json-row list = [90]")] {
+            press_and_let_go(&root, cx, key);
+            let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+            let row = cx.debug_bounds(row).expect("the row is drawn");
+            assert!(
+                row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+                "{key}: {row:?} in {panel:?}"
+            );
+        }
+    }
+
+    /// A JSON all of whose rows are open at first, and are more than there is room for.
+    fn seven_rows() -> String {
+        format!(r#"{{"list":[{}]}}"#, ["7"; 90].join(","))
+    }
+
+    /// The row of [`seven_rows`] that the foot of the box `view` cuts off below its middle, once the wheel has brought one
+    /// there.
+    fn row_cut_off(root: &Entity<Root>, cx: &mut VisualTestContext, view: &'static str) -> &'static str {
+        let view = cx.debug_bounds(view).expect("the box is drawn");
+        for _ in 0..24 {
+            let cut_off = (0..90)
+                .map(|i| -> &'static str { format!("json-row list[{i}] = 7").leak() })
+                .find(|&row| {
+                    cx.debug_bounds(row)
+                        .is_some_and(|row| row.bottom() > view.bottom() && row.center().y < view.bottom() - px(2.))
+                });
+            if let Some(row) = cut_off {
+                return row;
+            }
+            cx.simulate_event(ScrollEvent {
+                position: view.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-1.))),
+                ..Default::default()
+            });
+            redraw(root, cx);
+        }
+        panic!("the foot of the box cuts one off");
+    }
+
+    /// Whether `copy`, of what copies the row the keys are on, is painted: it is there for Tab when it is not.
+    fn copies_seen(cx: &mut VisualTestContext, copy: &'static str) -> bool {
+        let copy = cx.debug_bounds(copy).expect("Tab goes on to it");
+        painted_boxes(cx).iter().any(|b| {
+            (b.bounds.left() - copy.left()).abs() < px(1.)
+                && (b.bounds.top() - copy.top()).abs() < px(1.)
+                && (b.bounds.size.width - copy.size.width).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        })
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_tree_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.json", &seven_rows());
+        let first = "json-row list = [90]";
+        let tops = |cx: &mut VisualTestContext| {
+            ["panel-file-view", first]
+                .map(|selector| f32::from(cx.debug_bounds(selector).expect("it is drawn").top()).round())
+        };
+        let wheel = |cx: &mut VisualTestContext, by: f32| {
+            let position = cx.debug_bounds("panel-file-view").expect("the tree is drawn").center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+            redraw(&root, cx);
+        };
+        let [panel, row] = tops(cx);
+        wheel(cx, -100.);
+        assert_eq!(tops(cx), [panel, row - 100.], "the tree alone");
+        wheel(cx, 100.);
+        assert_eq!(tops(cx), [panel, row]);
+        wheel(cx, -10_000.);
+        let [at, last] = tops(cx);
+        assert_eq!(at, panel, "the tree alone, to its end");
+        assert!(last < row - 100.);
+        wheel(cx, -100.);
+        let [at, last] = tops(cx);
+        assert!(at < panel, "from its end on, the panel");
+        wheel(cx, 100.);
+        assert_eq!(tops(cx), [at, last + 100.], "the tree alone, from its end up too");
+    }
+
+    #[test]
+    fn what_steps_through_what_is_found_says_so_wherever_the_tree_is() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let said = |cx: &mut VisualTestContext| {
+            ["json-previous", "json-next"].map(|button| tooltip::said_over(cx, button).map(|(said, _)| said))
+        };
+        let labels = ["前へ", "次へ"].map(|label| Some(label.to_owned()));
+        read_in_panel(&root, cx, "a.json", JSON);
+        assert_eq!(said(cx), labels);
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(said(cx), labels, "over the Viewer");
+    }
+
+    // What copies a row covers the end of it as the pointer is over it, but not what opens it.
+    #[test]
+    fn a_row_deep_in_a_narrow_panel_can_still_be_opened_by_its_mark() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &format!("{}1{}", "[".repeat(14), "]".repeat(14)));
+        let deepest = format!("json-row {} = [1]", "[0]".repeat(12));
+        point_at(&root, cx, deepest.leak());
+        let copies = format!("json-copy-path {}", "[0]".repeat(12));
+        let copies = cx.debug_bounds(copies.leak()).expect("the row is under the pointer");
+        let mark = format!("json-mark {}", "[0]".repeat(12));
+        let mark = cx.debug_bounds(mark.leak()).expect("it can be opened");
+        assert!(mark.right() <= copies.left(), "{mark:?} under {copies:?}");
+    }
+
+    // Past what is shown as a text, a JSON is a tree alone.
+    #[test]
+    fn a_json_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = hub(&[("a.jsonl", "[1]")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            // Longer than an argument of a process may be.
+            sh(
+                r#"cat > /dev/null; printf '{"json":{"text":"[1]'; head -c 1048576 /dev/zero | tr '\0' ' '
+                printf '","values":[[0,0,0,3],[0,0,1,2]],"broken":[],"lines":true}}'"#,
+            )
+        });
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
+        attached(&root, cx, "a.jsonl");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "json-row 1: = [1]"));
+        assert!(!drawn(cx, "file-source-0"));
     }
 
     /// A process that reads a sound of ten seconds, as `audio.rs` answers one: 8,000 frames a second, all at a quarter
@@ -3489,16 +4952,18 @@ mod window {
                 let detail = root.detail_ref().unwrap();
                 (
                     detail.attached.as_ref().map(|image| image.name.clone()),
-                    detail.media.len(),
+                    detail.media.asked().len(),
                 )
             })
         };
         click(&root, cx, "file-viewer-entry shot.png");
         assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
         assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(freed_since(), []);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert_eq!(freed_since().len(), 1);
         assert!(drawn(cx, "file-viewer-archive"), "the list is back");
 
         click(&root, cx, "file-viewer-entry notes.txt");
@@ -3600,10 +5065,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.connected.server = hub.url.clone();
+            root.connection.move_for_test(hub.url.clone());
         });
         click(&root, cx, "attachment-chip");
         assert_eq!(at(&root, cx), "the window's");
@@ -3883,12 +5345,12 @@ mod window {
                 let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
                 std::mem::replace(&mut viewer.stage, stage)
             });
-            redraw(&root, cx);
+            draw_as_it_is(&root, cx);
             before
         };
         let list = show(cx, Stage::Reading);
         assert!(!drawn(cx, "file-viewer-archive"));
-        press(&root, cx, row.center(), 1);
+        press_at(cx, row.center(), 1);
         show(cx, list);
         press(&root, cx, row.center(), 2);
         assert!(drawn(cx, "file-viewer-archive"));
@@ -3995,7 +5457,9 @@ mod window {
                 "{image}"
             );
             assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
-            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            root.read_with(cx, |root, _| {
+                assert_eq!(root.detail_ref().unwrap().media.asked().len(), 0)
+            });
             click(&root, cx, "file-viewer-close");
         }
     }
@@ -4038,6 +5502,29 @@ mod window {
             cx.simulate_keystrokes("escape");
             redraw(&root, cx);
         }
+    }
+
+    // The Viewer covers the window until the image is closed, and what lies under it says nothing of itself.
+    #[test]
+    fn the_buttons_of_the_frames_of_a_gif_in_an_archive_say_what_they_do() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                picture='\054\000\000\000\000\001\000\001\000\000\002\002\104\001\000'
+                case "$1 $0" in
+                  "take 0") printf 'GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377'"$picture$picture"'\073' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":50,"cut":false,"rows":[
+                    {"name":"two.gif","depth":0,"modified":null,"file":{"part":0,"size":50}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry two.gif");
+        assert_eq!(
+            tooltip::said_over(cx, "frame-next").map(|(said, _)| said).as_deref(),
+            Some("次のコマ")
+        );
     }
 
     // A picture saved from a page often has the extension of another format.
@@ -4357,8 +5844,10 @@ mod window {
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
         // Once a mail is written in it, as a save leaves it, it can be opened.
         root.update(cx, |root, cx| {
-            root.files.file.as_mut().expect("a file").text = Some("From".into());
-            root.files.shown = Some(Shown::new("From"));
+            root.dock.update(cx, |dock, _| {
+                dock.files.file.as_mut().expect("a file").text = Some("From".into());
+                dock.files.shown = Some(Shown::new("From"));
+            });
             cx.notify();
         });
         redraw(&root, cx);
@@ -4604,7 +6093,7 @@ mod window {
         for wrap in [false, true] {
             let mut app = TestAppContext::single();
             let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
-            root.update(cx, |root, _| root.files.wrap = wrap);
+            root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.wrap = wrap));
             redraw(&root, cx);
             let (_, end) = list_scrolled(&root, cx);
             assert!(end > px(1000.), "{end:?}");
@@ -4726,6 +6215,42 @@ mod window {
         redraw(root, cx);
     }
 
+    #[test]
+    fn a_sheet_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (_, cx) = opened(&mut app, &hub, two_sheets);
+        let [row, a, b] = ["file-viewer-row 2", "file-viewer-column A", "file-viewer-column B"]
+            .map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(row < a && a < b, "{row:?} {a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_csv_starts_at_the_left_on_screens_read_from_the_right_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let (path, text) = fruit().into_iter().next().unwrap();
+        read_in_panel(&root, cx, path, &text);
+        let [name, count] = ["file-viewer-heading 品名", "file-viewer-heading 個数"]
+            .map(|heading| cx.debug_bounds(heading).unwrap().left());
+        assert!(name < count, "{name:?} {count:?}");
+    }
+
+    #[test]
+    fn a_sound_goes_from_left_to_right_on_screens_read_from_the_right_too() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        gasho_gpui::i18n::use_language_on_this_thread(&gasho_gpui::i18n::ARABIC);
+        let (root, cx) = with_sound(&mut app, &hub);
+        press_wave(&root, cx, 0.25);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"));
+        let [play, volume] = ["player-play", "player-volume"].map(|name| cx.debug_bounds(name).unwrap().left());
+        assert!(play < volume, "{play:?} {volume:?}");
+    }
+
     // Conditions 1 and 5 of #709. What is read of an xlsx and an xls is tried in `excel/tests.rs`.
     #[test]
     fn a_workbook_shows_its_first_sheet_and_the_one_whose_tab_is_pressed() {
@@ -4807,8 +6332,8 @@ mod window {
         // The keys go on from the cell picked, and the table scrolls to the one they come to.
         cx.simulate_keystrokes("pagedown pagedown down");
         redraw(&root, cx);
-        let row = 1 + root.update(cx, |root, _| {
-            root.viewed_table().expect("the table is read").place().0.0
+        let row = 1 + root.read_with(cx, |root, cx| {
+            root.viewed_table(cx).expect("the table is read").read(cx).place().0.0
         });
         assert!((20..200).contains(&row), "two pages down: {row}");
         for shown in ["cell", "picked"] {
@@ -4820,9 +6345,11 @@ mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
-        let place = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.viewed_table().unwrap().place().1);
+        let place = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
+        };
         let before = place(cx);
         assert!(before.y < px(-24. * 50_000.), "{before:?}");
         for _ in 0..40 {
@@ -5113,7 +6640,7 @@ mod window {
         let (root, cx) = opened(&mut app, &hub, two_sheets);
         click(&root, cx, "file-viewer-cell B2 ¥1,980");
         click_tab(&root, cx, false);
-        root.update(cx, |root, _| root.viewed_sheets().unwrap().let_go(0));
+        root.update(cx, |root, cx| root.viewed_sheets().unwrap().let_go(0, cx));
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-cell A1 second"), "not the one shown");
         READER.set(Some(|| sh("kill -SEGV $$")));
@@ -5163,6 +6690,586 @@ mod window {
         press_and_let_go(&root, cx, "home");
         settle(&root, cx);
         assert!(tabs(cx).left() >= px(0.), "{:?}", tabs(cx));
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#731, whose values are tried in `csv/tests.rs` and `sort/tests.rs`.
+
+    const FRUIT: &str = "品名,個数\nりんご,10\nみかん,9\nなし,\nぶどう,1200\n";
+
+    /// [`FRUIT`] as a CSV and as a TSV.
+    fn fruit() -> [(&'static str, String); 2] {
+        [("a.csv", FRUIT.to_owned()), ("a.tsv", FRUIT.replace(',', "\t"))]
+    }
+
+    /// A process that answers what the app reads `text` into.
+    fn reads(read: fn(Vec<u8>, usize) -> Contents, text: &str) -> Command {
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
+        command.arg(serde_json::to_string(&read(text.into(), 0)).unwrap());
+        command
+    }
+
+    /// The panel has read `text`, the text of the file at `path` opened in it.
+    fn read_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, text: &str) {
+        let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(root, cx);
+    }
+
+    /// The numbers of the rows of [`FRUIT`] drawn, from the top one down.
+    fn rows_drawn(cx: &mut VisualTestContext) -> Vec<usize> {
+        let mut rows = Vec::new();
+        for (row, selector) in [
+            (1, "file-viewer-row 1"),
+            (2, "file-viewer-row 2"),
+            (3, "file-viewer-row 3"),
+            (4, "file-viewer-row 4"),
+            (5, "file-viewer-row 5"),
+        ] {
+            if let Some(at) = cx.debug_bounds(selector) {
+                rows.push((f32::from(at.top()), row));
+            }
+        }
+        rows.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        rows.into_iter().map(|(_, row)| row).collect()
+    }
+
+    // Conditions 1 and 7. The text edited in the panel is tried in `files_panel.rs`.
+    #[test]
+    fn a_csv_in_the_file_panel_is_a_table_or_the_text_as_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            for part in [
+                "panel-file-view",
+                "file-viewer-heading 品名",
+                "file-viewer-heading 個数",
+                "file-viewer-cell B2 10",
+            ] {
+                assert!(drawn(cx, part), "{path}: {part}");
+            }
+            assert!(!drawn(cx, "panel-file-text"), "{path}");
+            click(&root, cx, "file-source-1");
+            assert!(drawn(cx, "panel-file-text"), "{path}");
+            assert!(!drawn(cx, "file-viewer-table"), "{path}");
+            click(&root, cx, "file-source-0");
+            assert!(drawn(cx, "file-viewer-table"), "{path}");
+        }
+        read_in_panel(&root, cx, "notes.txt", FRUIT);
+        assert!(drawn(cx, "panel-file-text"), "a text of another name is no CSV");
+        assert!(!drawn(cx, "file-source-0"));
+        assert_eq!(hub.routes(), Vec::<String>::new(), "the panel has the text already");
+    }
+
+    // Condition 1, of a file of the conversation.
+    #[test]
+    fn a_csv_of_the_conversation_opens_as_a_table_or_its_text() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        attached(&root, cx, "a.csv");
+        click(&root, cx, "attachment-chip");
+        assert!(drawn(cx, "file-viewer-heading 個数"));
+        assert!(drawn(cx, "file-viewer-cell B5 1200"));
+        assert!(!drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "file-viewer-table"));
+        click(&root, cx, "file-source-0");
+        assert!(drawn(cx, "file-viewer-table"));
+        close(&root, cx);
+    }
+
+    // Conditions 3, 4 and 7.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_in_the_order_of_its_column() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for (path, text) in fruit() {
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [2, 3, 4, 5], "{path}: the first is the heading");
+            click(&root, cx, "file-viewer-cell B2 10");
+            for order in [[3, 2, 5, 4], [5, 2, 3, 4], [2, 3, 4, 5]] {
+                click(&root, cx, "file-viewer-heading 個数");
+                assert_eq!(rows_drawn(cx), order, "{path}");
+                // The cell picked goes with its row.
+                assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"), "{path}: {order:?}");
+            }
+            click(&root, cx, "file-viewer-heading 個数");
+            click(&root, cx, "file-viewer-cell A5 ぶどう");
+            assert!(drawn(cx, "file-viewer-picked 5 行め · 品名 ぶどう"), "{path}");
+            cx.simulate_keystrokes("ctrl-c");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                Some("ぶどう"),
+                "{path}"
+            );
+            // Read again as it was, it is left in the order it is in.
+            read_in_panel(&root, cx, path, &text);
+            assert_eq!(rows_drawn(cx), [3, 2, 5, 4], "{path}");
+        }
+    }
+
+    /// A window with the message box, which the keys go back to from a part of the panel that does not keep them.
+    fn beside_the_box<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        READER.set(Some(no_text));
+        let (root, cx) = session(app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        (root, cx)
+    }
+
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_cell_of_the_panel_over_the_conversation_pressed_after_a_key_has_the_table_not_ringed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let ringed = |cx: &mut VisualTestContext| {
+            assert_eq!(at(&root, cx), "files:table");
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the table has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        click(&root, cx, "file-viewer-cell B2 10");
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        assert!(ringed(cx), "moved in by a key");
+        click(&root, cx, "file-viewer-cell B2 10");
+        assert!(!ringed(cx), "pressed by the mouse");
+    }
+
+    // Condition 4, by the keys. Tab comes to one of the headings, that of the cell picked.
+    #[test]
+    fn a_heading_is_come_to_and_pressed_by_the_keys_alone() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for control in ["viewer:close", "viewer:table", "viewer:picked", "viewer:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(at(&root, cx), "viewer:heading", "the arrows go along the headings");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 個数 10"));
+        for (key, order) in [("enter", [3, 2, 5, 4]), ("space", [5, 2, 3, 4])] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(rows_drawn(cx), order, "{key}");
+        }
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(at(&root, cx), "viewer:table", "the others go to the cells");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.); 2],
+            "nothing is under it in its box, as the tabs are under a sheet"
+        );
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:show-drawn");
+    }
+
+    // The window has the keys then, and no part of the Viewer.
+    #[test]
+    fn the_arrows_go_from_cell_to_cell_as_soon_as_the_mouse_opened_the_file() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        for (key, picked) in [
+            ("right", "file-viewer-picked 2 行め · 個数 10"),
+            ("down", "file-viewer-picked 3 行め · 品名 みかん"),
+        ] {
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, picked), "{key}");
+            assert_eq!(at(&root, cx), "viewer:table", "{key}");
+            close(&root, cx);
+        }
+    }
+
+    // Its bar keeps the press from it, and the Viewer took the focus off it before.
+    #[test]
+    fn the_keys_scroll_the_text_of_the_cell_whose_scrollbar_was_pressed() {
+        const LINES: &str = "品名,個数\n\"1\n2\n3\n4\n5\n6\",10\nみかん,9\n";
+        let hub = hub(&[("a.csv", LINES)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, LINES));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        for focused in ["viewer:picked", "viewer:table"] {
+            tab_until(&root, cx, |at| at == focused);
+            let thumb = thumbs_on("file-viewer-picked-text").expect("more lines than there is room for")[0];
+            cx.simulate_click(thumb.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:picked", "from {focused}");
+            press_and_let_go(&root, cx, "end");
+            assert_eq!((first - top(cx)).round(), 80., "from {focused}");
+            press_and_let_go(&root, cx, "home");
+            assert_eq!(top(cx), first, "from {focused}");
+        }
+    }
+
+    // The column may have been scrolled away since its cell was picked.
+    #[test]
+    fn the_heading_the_keys_come_to_is_scrolled_into_view() {
+        let row = |cell: &str| (0..60).map(|i| format!("{cell}{i}")).collect::<Vec<_>>().join(",");
+        let text = format!("{}\n{}\n", row("列"), row("値"));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &text);
+        click(&root, cx, "file-viewer-cell A2 値0");
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-cell A2 値0"));
+        tab(&root, cx, false);
+        tab(&root, cx, false);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "files:heading");
+        assert!(drawn(cx, "file-viewer-cell A2 値0"));
+        let heading = cx.debug_bounds("file-viewer-heading 列0").unwrap();
+        assert!(heading.left() >= table.left(), "{heading:?} in {table:?}");
+    }
+
+    // The cell picked goes with its row as the rows are put in order, away from those in view.
+    #[test]
+    fn going_along_the_headings_leaves_the_rows_in_view_where_they_are() {
+        let rows: String = (1..=90).map(|i| format!("{i},{i}\n")).collect();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n{rows}"));
+        click(&root, cx, "file-viewer-cell A2 1");
+        for control in ["files:picked", "files:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-cell B91 90")
+            .expect("the largest is first");
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · b 1"));
+        assert_eq!(cx.debug_bounds("file-viewer-cell B91 90"), Some(first));
+        press_and_let_go(&root, cx, "up");
+        assert!(
+            drawn(cx, "file-viewer-cell B3 2"),
+            "to the cells, the one picked is in view"
+        );
+    }
+
+    // The rest of a file is in the value whose quote is not closed.
+    #[test]
+    fn a_very_long_value_is_shown_up_to_as_much_as_excel_has_in_a_cell_and_copied_whole() {
+        let long = "x".repeat(40_000);
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n\"{long}"));
+        let shown = format!("file-viewer-picked 2 行め · a {}…", &long[..32_767]);
+        assert!(drawn(cx, shown.leak()));
+        let cell = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(36.));
+        cx.simulate_click(cell, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(copied(cx), Some(long));
+    }
+
+    // A question answered in a form is a heading of the CSV of its answers.
+    #[test]
+    fn a_name_too_long_for_its_column_is_said_whole_by_its_tooltip() {
+        const QUESTION: &str = "今後取り上げてほしいことを、できるだけくわしく教えてください（いくつでも書けます）。";
+        let hub = hub(&[("a.csv", "a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let long = "と".repeat(2000);
+            reads(csv::read, &format!("{QUESTION},短い,{long}\n1,2\n"))
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        for (name, said) in [(QUESTION, Some(QUESTION)), ("短い", None)] {
+            let heading = format!("file-viewer-heading {name}").leak();
+            let tip = tooltip::said_over(cx, heading).map(|(said, _)| said);
+            assert_eq!(tip.as_deref(), said, "{name}");
+        }
+        // As much of a very long one as there is room for in a window.
+        let heading = format!("file-viewer-heading {}", "と".repeat(2000)).leak();
+        let (tip, bounds) = tooltip::said_over(cx, heading).expect("it is cut in its column");
+        assert_eq!(tip, "と".repeat(1000) + "…");
+        assert!(bounds.size.height < px(480.), "{bounds:?}");
+    }
+
+    // The rest of the only row there is to see.
+    #[test]
+    fn a_csv_cut_in_a_row_says_that_the_row_has_more() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"table":{"headed":true,"rows":["\177n","\302\2001"],"widths":[390],"merged":[],'
+                printf '"cut":true,"cutInRow":true}}'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-cut 大きいので、2 行めの途中まで表示しています。"
+        ));
+    }
+
+    #[test]
+    fn the_cells_stay_where_they_are_as_one_under_a_name_of_many_lines_is_picked() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "a,\"質問\n複数可\n必須\n4\n5\"\n1,2\n");
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top();
+        let before = top(cx);
+        click(&root, cx, "file-viewer-cell B2 2");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 質問 複数可 必須 4 5 2"));
+        assert_eq!(top(cx), before);
+    }
+
+    // Tab leaves what was picked of the conversation picked, as a press in the table does not.
+    #[test]
+    fn a_cell_of_the_panel_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        let pick = |cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: word,
+                modifiers: Modifiers::none(),
+                click_count: 3,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        };
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+        tab_until(&root, cx, |at| at == "files:table");
+        assert_eq!(copied(cx).as_deref(), Some("りんご"));
+        // Pressed after the table, it is what is copied.
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+    }
+
+    /// A CSV of more rows than there is room for.
+    fn numbers() -> String {
+        let rows: String = (1..=90).map(|i| format!("{i}\n")).collect();
+        format!("n\n{rows}")
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_table_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        let tops = |cx: &mut VisualTestContext, row: &'static str| {
+            ["panel-file-view", row]
+                .map(|selector| f32::from(cx.debug_bounds(selector).expect("it is drawn").top()).round())
+        };
+        let wheel = |cx: &mut VisualTestContext, by: f32| {
+            let position = cx.debug_bounds("file-viewer-table").expect("it is drawn").center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+        };
+        let row = "file-viewer-row 6";
+        let [panel, at] = tops(cx, row);
+        wheel(cx, -48.);
+        assert_eq!(tops(cx, row), [panel, at - 48.], "the table alone");
+        wheel(cx, 48.);
+        assert_eq!(tops(cx, row), [panel, at]);
+        wheel(cx, -10_000.);
+        // The last row is still under the window.
+        assert_eq!(
+            tops(cx, "file-viewer-row 85")[0],
+            panel,
+            "the table alone up to its end"
+        );
+        wheel(cx, -100.);
+        assert!(tops(cx, "file-viewer-row 91")[0] < panel, "from its end on, the panel");
+    }
+
+    #[test]
+    fn the_cell_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-cell A2 1");
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        for _ in 0..40 {
+            press_and_let_go(&root, cx, "pagedown");
+        }
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx.debug_bounds("file-viewer-row 91").expect("the last row is drawn");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
+    }
+
+    // A program goes on writing it, or it is edited, while it is read in the panel.
+    #[test]
+    fn a_csv_read_again_with_more_in_it_is_in_the_order_and_at_the_cell_it_was() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", &numbers());
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-cell A89 88");
+        let position = cx.debug_bounds("file-viewer-table").unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-table").unwrap().top() + px(24.);
+        assert_eq!(cx.debug_bounds("file-viewer-cell A89 88").unwrap().top(), top(cx));
+
+        read_in_panel(&root, cx, "a.csv", &(numbers() + "91\n"));
+        assert!(drawn(cx, "file-viewer-picked 89 行め · n 88"));
+        assert_eq!(
+            cx.debug_bounds("file-viewer-cell A90 89").unwrap().top(),
+            top(cx),
+            "scrolled as far, with 91 and 90 above"
+        );
+        // Fewer rows and columns than before.
+        read_in_panel(&root, cx, "a.csv", "n\n1\n2\n");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · n 1"), "the last one shown");
+
+        // Another cell, as its row is gone, is read from its first line.
+        let long = "\"1\n2\n3\n4\n5\n6\"\n";
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}{long}"));
+        let second = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(60.));
+        cx.simulate_click(second, Modifiers::none());
+        redraw(&root, cx);
+        let text = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-picked-text").unwrap().top();
+        let first = text(cx);
+        let position = point(
+            cx.debug_bounds("file-viewer-table").unwrap().center().x,
+            first + px(20.),
+        );
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(text(cx), first - px(40.));
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}"));
+        assert_eq!(text(cx), first);
+
+        // Another file is as it is in itself.
+        read_in_panel(&root, cx, "b.csv", FRUIT);
+        assert_eq!(rows_drawn(cx), [2, 3, 4, 5]);
+        assert!(drawn(cx, "file-viewer-picked 2 行め · 品名 りんご"));
+    }
+
+    // Conditions 3 and 5.
+    #[test]
+    fn of_a_long_csv_only_the_rows_near_those_in_view_are_drawn_under_its_heading() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"table\":{\"headed\":true,\"rows\":[\"\177n\""
+                    for (i = 1; i <= 100000; i++) printf ",\"\302\200%d\"", i
+                    printf "],\"widths\":[390],\"merged\":[],\"cut\":false}}"
+                }'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A101 100"));
+        let heading = cx.debug_bounds("file-viewer-heading n").unwrap();
+
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * 50_000.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A50002 50001"));
+        assert!(!drawn(cx, "file-viewer-cell A2 1"));
+        assert!(!drawn(cx, "file-viewer-cell A50102 50101"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n").unwrap(), heading, "it stays");
+
+        // From the largest, which are shown at once wherever the table was scrolled to.
+        click(&root, cx, "file-viewer-heading n");
+        click(&root, cx, "file-viewer-heading n");
+        let largest = cx.debug_bounds("file-viewer-cell A100001 100000").expect("it is first");
+        assert_eq!(largest.top(), heading.bottom());
+        assert!(!drawn(cx, "file-viewer-cell A99901 99900"));
+    }
+
+    // Past what is shown as a text, a CSV is a table alone, whatever was picked before.
+    #[test]
+    fn a_csv_too_large_to_be_a_text_has_no_other_way_to_be_shown() {
+        let hub = Server::start(|_| reply(200, &"a,b\n".repeat(300_000)));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-table"));
+        assert!(!drawn(cx, "file-source-0"));
+    }
+
+    #[test]
+    fn a_csv_of_a_heading_alone_shows_it_and_picks_nothing() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.csv", "品名,個数\n");
+        click(&root, cx, "file-viewer-heading 個数");
+        assert!(drawn(cx, "file-viewer-heading 品名"));
+        assert_eq!(rows_drawn(cx), Vec::<usize>::new());
+        assert!(!drawn(cx, "file-viewer-picked 2 行め · 品名 "));
     }
 
     #[test]
@@ -5310,7 +7417,7 @@ mod window {
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
         ]}));
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = std::iter::once(entry(
                 json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
             ))
@@ -5334,10 +7441,12 @@ mod window {
 
         // It is a part of the conversation, which is drawn again only as what it is drawn from changes.
         let told = Rc::new(Cell::new(false));
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.clone());
+        let (transcript, pages) = root.read_with(cx, |root, _| (root.transcript_view.clone(), root.pages_view.clone()));
         cx.update(|_, cx| {
             let told = told.clone();
-            cx.observe(&conversation, move |_, _| told.set(true)).detach();
+            let told_pages = told.clone();
+            cx.observe(&transcript, move |_, _| told.set(true)).detach();
+            cx.observe(&pages, move |_, _| told_pages.set(true)).detach();
         });
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
@@ -5408,12 +7517,12 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = session(&mut app, true, entries, json!([]));
         root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            live.connected.server = hub.url.clone();
             // On its pages, a question's card over the message box takes the keys.
-            live.detail.as_mut().unwrap().transcript.turns =
+            live.detail.as_mut().unwrap().transcript_mut().turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
         });
         settle(&root, cx);
@@ -5589,7 +7698,9 @@ mod window {
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
         }
         let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| (root.files.source, root.files.wrap))
+            root.read_with(cx, |root, cx| {
+                (root.dock.read(cx).files.source, root.dock.read(cx).files.wrap)
+            })
         };
         let before = shown(&root, cx);
         assert!(!before.0, "its Markdown is drawn");
@@ -5734,7 +7845,7 @@ mod window {
                 "a key" => cx.simulate_keystrokes("down"),
                 // It changes what is in the field with no key told of.
                 "an IME" => cx.update(|window, cx| {
-                    let field = root.read(cx).inputs[INPUT].clone();
+                    let field = root.read(cx).message_box(cx);
                     field.update(cx, |field, cx| {
                         field.replace_text_in_range(None, "書きかけ", window, cx)
                     });
@@ -5742,7 +7853,7 @@ mod window {
                 "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
                 "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
                 "files over the window" => cx.simulate_event(over()),
-                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+                _ => root.update(cx, |root, cx| root.sidebar_view.as_mut(cx).filter_open = true),
             }
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "{to}");
@@ -5854,8 +7965,13 @@ mod window {
             // Asked for too, and not told of yet.
             root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
         });
-        redraw(&root, cx);
+        run_until(cx, |_| !hub.routes().is_empty());
         assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        // gasho-hub answers one at a time: what it was asked before this has its answer.
+        gasho_gpui::http::block_on(gasho_gpui::hub::shuts_out(&gasho_gpui::hub::agent(), &hub.url));
+        for _ in 0..3 {
+            draw_as_it_is(&root, cx);
+        }
         assert!(!drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }
@@ -5914,7 +8030,7 @@ mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });
@@ -5942,6 +8058,509 @@ mod window {
             assert!(drawn(cx, said), "{path}");
             close(&root, cx);
         }
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#748. What is read of a database is tried in `sqlite/tests.rs`.
+
+    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$0` is the part asked for, 1
+    /// the first rows of the first table and 2 those of the second. A cell starts with DEL, with U+0080 when it has a
+    /// number, and with U+0081 when it says what is there in place of a value.
+    fn two_tables() -> Command {
+        sh(r#"cat > /dev/null
+            case "$0" in
+            0)
+                printf '{"tables":{"tables":['
+                printf '{"name":"fruit","rows":4,"columns":[{"name":"id","kind":"INTEGER"},{"name":"name","kind":"TEXT"}]},'
+                printf '{"name":"orders","rows":1,"columns":[{"name":"code","kind":""}]}],"wal":true}}' ;;
+            1)
+                printf '{"rows":{"rows":["\302\2001\177りんご","\302\2002\302\201NULL","\302\2003\177NULL","\302\2004"],'
+                printf '"widths":[65,291],"merged":[],"cut":false}}' ;;
+            2)
+                printf '{"rows":{"rows":["\302\201バイナリ 3 B"],"widths":[573],"merged":[],"cut":false}}' ;;
+            *) exit 1 ;;
+            esac"#)
+    }
+
+    fn opened_database<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Conditions 1, 4 and 5.
+    #[test]
+    fn a_database_shows_its_tables_and_the_rows_of_the_one_pressed() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for part in [
+            "file-viewer-database-table fruit 4 行",
+            "file-viewer-database-table orders 1 行",
+            "file-viewer-database-wal",
+            "file-viewer-heading id INTEGER",
+            "file-viewer-heading name TEXT",
+            "file-viewer-cell A1 1",
+            "file-viewer-cell B1 りんご",
+            // Nothing, a text of the same letters, and an empty one.
+            "file-viewer-cell-said B2 NULL",
+            "file-viewer-cell B3 NULL",
+            "file-viewer-row 4",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let column = cx.debug_bounds("file-viewer-heading name TEXT").unwrap();
+        let row = cx.debug_bounds("file-viewer-row 4").unwrap();
+        cx.simulate_click(point(column.center().x, row.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked 4 行め · name "));
+        click(&root, cx, "file-viewer-cell B1 りんご");
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("りんご")
+        );
+
+        click(&root, cx, "file-viewer-database-table orders 1 行");
+        assert!(drawn(cx, "file-viewer-heading code"));
+        assert!(drawn(cx, "file-viewer-cell-said A1 バイナリ 3 B"));
+        assert!(!drawn(cx, "file-viewer-cell B1 りんご"));
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        assert!(
+            drawn(cx, "file-viewer-picked 1 行め · name りんご"),
+            "it is as it was left"
+        );
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        assert_eq!(
+            tooltip::said_over(cx, "file-viewer-database-table fruit 4 行").map(|(said, _)| said),
+            Some("fruit".to_owned()),
+            "a name cut short is said whole, over the Viewer"
+        );
+        close(&root, cx);
+    }
+
+    // As the tabs of a workbook: Tab comes to the list of the tables once, and the arrows go along it.
+    #[test]
+    fn the_tables_are_come_to_and_picked_by_the_keys_alone() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for control in [
+            "viewer:close",
+            "viewer:tables",
+            "viewer:table",
+            "viewer:picked",
+            "viewer:heading",
+            "viewer:open-elsewhere",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        // A press of a table brings the keys to the list.
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        for (key, orders) in [
+            ("down", true),
+            ("down", true),
+            ("up", false),
+            ("end", true),
+            ("home", false),
+            ("pagedown", true),
+            ("pageup", false),
+            ("space", false),
+        ] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:tables", "{key}: it keeps the keys");
+            assert_eq!(drawn(cx, "file-viewer-heading code"), orders, "{key}");
+            assert_eq!(drawn(cx, "file-viewer-cell B1 りんご"), !orders, "{key}");
+        }
+        // The rings are within the round corners of the box, which has the list at its left and the rows at its right.
+        let ring = || {
+            let corners = focus_ring::drawn::last_corners().expect("what the keys come to is ringed");
+            [
+                corners.top_left,
+                corners.bottom_left,
+                corners.top_right,
+                corners.bottom_right,
+            ]
+        };
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(ring(), [round, round, square, square]);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · id 2"), "in the rows, to a cell");
+        assert_eq!(ring(), [square, square, round, round]);
+    }
+
+    /// How round what is drawn at `place` is at its left, at the top and at the bottom, in whole pixels: gpui rounds how
+    /// far a list is scrolled.
+    fn round_at_left(cx: &mut VisualTestContext, place: Bounds<Pixels>) -> [Pixels; 2] {
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let mut round = [px(0.); 2];
+        // gpui paints it in pieces, and the one in the middle has no round corners.
+        for quad in quads {
+            let bounds = quad.bounds.map(|at| px(at.0 / scale));
+            if near(bounds.top(), place.top())
+                && near(bounds.left(), place.left())
+                && near(bounds.size.width, place.size.width)
+                && near(bounds.size.height, place.size.height)
+            {
+                let corners = [quad.corner_radii.top_left, quad.corner_radii.bottom_left];
+                for (most, corner) in round.iter_mut().zip(corners) {
+                    *most = (*most).max(px((corner.0 / scale).round()));
+                }
+            }
+        }
+        round
+    }
+
+    #[test]
+    fn the_table_the_keys_go_to_is_scrolled_into_view() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    awk 'BEGIN {
+                        printf "{\"tables\":{\"tables\":["
+                        for (i = 1; i <= 100; i++)
+                            printf "%s{\"name\":\"t%d\",\"rows\":0,\"columns\":[]}", (i > 1 ? "," : ""), i
+                        printf "],\"wal\":false}}"
+                    }'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+        assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
+        tab_until(&root, cx, |at| at == "viewer:tables");
+        // The bar beside it keeps the press from it, and the Viewer took the focus off it before.
+        let thumb = thumbs_on("file-viewer-database-tables").expect("more of them than there is room for")[0];
+        cx.simulate_click(thumb.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:tables");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        let last = cx
+            .debug_bounds("file-viewer-database-table t100 0 行")
+            .expect("it is in view");
+        assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+        // Once it has faded in: its ground is within the round corners of the box, which gpui does not cut it to.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(round_at_left(cx, last), [square, round]);
+        // So is that of any other at the top or at the bottom of what is in view.
+        for (key, times, table, corners) in [
+            ("up", 40, "file-viewer-database-table t60 0 行", [round, square]),
+            ("down", 30, "file-viewer-database-table t90 0 行", [square, round]),
+        ] {
+            for _ in 0..times {
+                press_and_let_go(&root, cx, key);
+            }
+            settle(&root, cx);
+            let picked = cx.debug_bounds(table).expect("it is in view");
+            assert_eq!(round_at_left(cx, picked), corners, "{table}");
+        }
+        cx.simulate_resize(size(px(1400.), px(600.)));
+        settle(&root, cx);
+        let lower = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(
+            lower.bottom() < stage.bottom() - px(100.),
+            "{lower:?} in place of {stage:?}"
+        );
+        let picked = cx.debug_bounds("file-viewer-database-table t90 0 行");
+        let picked = picked.expect("it stays in view as the window is made lower");
+        assert!(picked.bottom() <= lower.bottom(), "{picked:?} in {lower:?}");
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-database-table t1 0 行")
+            .expect("it is in view");
+        assert_eq!(round_at_left(cx, first), [round, square]);
+        cx.simulate_event(ScrollEvent {
+            position: first.center(),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("file-viewer-database-table t1 0 行"),
+            Some(first),
+            "a move across does not scroll the list down"
+        );
+    }
+
+    // `--surface-raised` is white in Light, and so nearly is the list.
+    #[test]
+    fn in_light_the_table_picked_is_set_off_from_the_others() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_tables);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let picked = cx.debug_bounds("file-viewer-database-table fruit 4 行").unwrap();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            near(b.bounds.top(), picked.top())
+                && near(b.bounds.left(), picked.left())
+                && near(b.bounds.size.width, picked.size.width)
+                && near(b.bounds.size.height, picked.size.height)
+                && b.ground & 0xff != 0
+        });
+        let ground = ground.unwrap_or_else(|| panic!("{picked:?} is in {boxes:?}")).ground;
+        // The list is #fafafa.
+        assert!(ground >> 24 < 0xf6, "{ground:08x}");
+        assert_eq!(round_at_left(cx, picked), [px(theme::RADIUS_XL - 1.), px(0.)]);
+    }
+
+    /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
+    /// `sqlite.rs` takes its number (`Ask`).
+    fn orders() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"t","rows":1,'
+                printf '"columns":[{"name":"a","kind":""},{"name":"b","kind":""}]}],"wal":false}}'
+            else
+                order=$((($0 - 1) / 65536 % 65536))
+                printf '{"rows":{"rows":["\177order %d\177b"],"widths":[400,60],"merged":[],"cut":false}}' "$order"
+            fi"#)
+    }
+
+    // The keys come to the heading of the cell picked: they went back to that of the first column.
+    #[test]
+    fn a_heading_pressed_by_the_keys_keeps_them_as_the_rows_are_read_in_its_order() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, orders);
+        assert!(drawn(cx, "file-viewer-cell A1 order 0"));
+        tab_until(&root, cx, |at| at == "viewer:heading");
+        press_and_let_go(&root, cx, "right");
+        // Up, down, and as they are in the file.
+        for order in [
+            "file-viewer-cell A1 order 3",
+            "file-viewer-cell A1 order 4",
+            "file-viewer-cell A1 order 0",
+        ] {
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, order), "{order}");
+            assert!(drawn(cx, "file-viewer-picked 1 行め · b b"));
+        }
+    }
+
+    /// A process that reads a table of a million numbers, from 1 up: those of the part asked for alone, as `sqlite.rs`
+    /// takes its number (`Ask`).
+    fn million() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"log","rows":1000000,'
+                printf '"columns":[{"name":"n","kind":"INTEGER"}]}],"wal":false}}'
+                exit
+            fi
+            awk -v asked="$0" 'BEGIN {
+                part = int((asked - 1) / 4294967296)
+                sort = int((asked - 1) / 65536) % 65536
+                printf "{\"rows\":{\"rows\":["
+                for (i = 1; i <= 1000; i++) {
+                    n = part * 1000 + i
+                    printf "%s\"\302\200%d\"", (i > 1 ? "," : ""), (sort == 2 ? 1000001 - n : n)
+                }
+                printf "],\"widths\":[455],\"merged\":[],\"cut\":false}}"
+            }'"#)
+    }
+
+    fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, rows: f32) {
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * rows))),
+            ..ScrollEvent::default()
+        });
+        redraw(root, cx);
+    }
+
+    // Condition 2.
+    #[test]
+    fn of_a_table_of_a_million_rows_the_first_are_drawn_and_the_others_as_they_are_scrolled_to() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        assert!(drawn(cx, "file-viewer-database-table log 1,000,000 行"));
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+        assert!(!drawn(cx, "file-viewer-cell A1001 1001"));
+        let heading = cx.debug_bounds("file-viewer-heading n INTEGER").unwrap();
+
+        scroll(&root, cx, 990.);
+        assert!(drawn(cx, "file-viewer-cell A991 991"));
+        assert!(drawn(cx, "file-viewer-cell A1001 1001"), "the part after the first");
+        scroll(&root, cx, 500_000.);
+        assert!(drawn(cx, "file-viewer-cell A500991 500991"));
+        assert!(!drawn(cx, "file-viewer-cell A991 991"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n INTEGER").unwrap(), heading);
+    }
+
+    // Condition 3: the largest number is in the last part, which was not read.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_of_a_database_in_order_with_those_not_read_yet() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        scroll(&root, cx, 5_000.);
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "from the first of them");
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1000000"));
+        assert!(drawn(cx, "file-viewer-cell A2 999999"));
+        assert!(!drawn(cx, "file-viewer-cell A1 1"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 995000"));
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "as they are in the file");
+    }
+
+    // Conditions 7 and 8.
+    #[test]
+    fn a_database_that_is_refused_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-database-broken"}'"#)
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているので、読み取れません。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+        READER.set(Some(two_tables));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell B1 りんご"), "the next one opens");
+    }
+
+    // Condition 8, of a database broken in one of its tables.
+    #[test]
+    fn rows_that_cannot_be_read_are_said_so_and_the_others_are_shown() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        assert!(drawn(cx, "file-viewer-row 5001"));
+        scroll(&root, cx, -5_000.);
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+
+        // Pressed again in the list, it has them read again, as a sheet of Excel has.
+        READER.set(Some(million));
+        click(&root, cx, "file-viewer-database-table log 1,000,000 行");
+        assert!(!drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 5001"));
+
+        close(&root, cx);
+        READER.set(Some(|| {
+            sh(r#"cat > /dev/null
+                printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[{"name":"v","kind":""}]},'
+                printf '{"name":"b","rows":3,"columns":[]}],"wal":false}}'"#)
+        }));
+        click(&root, cx, "sent-file-chip");
+        for table in ["file-viewer-database-table a ", "file-viewer-database-table b 3 行"] {
+            click(&root, cx, table);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(
+                cx,
+                "file-viewer-database-said この表の行は、読み取れませんでした。"
+            ));
+        }
+    }
+
+    #[test]
+    fn it_is_said_that_some_of_the_rows_are_not_there_and_why() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                table() { printf '{"name":"%s","rows":2,"broken":%s,"columns":[{"name":"v","kind":""}]}' "$1" "$2"; }
+                rows() { printf '{"rows":{"rows":[%s],"widths":[65],"merged":[],"cut":%s}}' "$1" "$2"; }
+                case "$0" in
+                0) printf '{"tables":{"tables":[%s,%s,%s,%s],"wal":false}}' \
+                    "$(table all false)" "$(table large false)" "$(table fewer false)" "$(table broken true)" ;;
+                1 | 4) rows '"a","b"' false ;;
+                2) rows '"a"' true ;;
+                3) rows '"a"' false ;;
+                esac"#)
+        });
+        let large = "file-viewer-cut 大きい値があるので、表示していない行があります。";
+        let unread = "file-viewer-cut 読み取れなかった行があります。";
+        for (table, said) in [
+            ("file-viewer-database-table all 2 行", None),
+            ("file-viewer-database-table large 2 行", Some(large)),
+            ("file-viewer-database-table fewer 2 行", Some(unread)),
+            // There may be more after those that are read.
+            ("file-viewer-database-table broken 2 行以上", Some(unread)),
+        ] {
+            click(&root, cx, table);
+            for other in [large, unread] {
+                assert_eq!(drawn(cx, other), said == Some(other), "{table}: {other}");
+            }
+        }
+    }
+
+    // What made the table may have been written over lines, and have a type as long as a sentence.
+    #[test]
+    fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
+                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]},'
+                    printf '{"name":"nameless","rows":3,"columns":[{"name":"","kind":"INTEGER"}]}],"wal":false}}'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        for (part, whole) in [
+            ("file-viewer-database-table a b 0 行", "a b"),
+            (
+                "file-viewer-heading c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                "c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+            ),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert_eq!(said.as_deref(), Some(whole));
+        }
+        // SQLite takes a name of no letters too: the app crashed as it drew the table.
+        click(&root, cx, "file-viewer-database-table nameless 3 行");
+        assert!(drawn(cx, "file-viewer-heading A INTEGER"));
+    }
+
+    #[test]
+    fn a_database_without_tables_says_so() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[],"wal":true}}'"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-said 表がありません。"));
+        assert!(drawn(cx, "file-viewer-database-wal"));
     }
 
     /// The conditions of 4rtofl/Gasho.GPUI#708, with a process that draws pages of nothing.
@@ -6150,20 +8769,18 @@ mod window {
 
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             READER.set(Some(|| drawer("keys", 1, 0)));
             let text = format!("見て\n@{ATTACHED}a.PDF");
             let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
             let mut app = TestAppContext::single();
             let (root, cx) = session(&mut app, true, entries, json!([]));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.connected.server = hub.url.clone();
+                root.connection.move_for_test(hub.url.clone());
             });
             tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-zoom 100%"));
             assert_eq!(at(&root, cx), "viewer:close");
@@ -6280,7 +8897,7 @@ mod window {
                 cx.notify();
             }
 
-            let hub = hub(&[("a.PDF", "%PDF")]);
+            let hub = slow_hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
             root.update(cx, |root, cx| {
@@ -6297,6 +8914,7 @@ mod window {
             cx.update(|window, _| window.activate_window());
             tab_until(&root, cx, |at| at == "files:panel-file-viewer");
             press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
             settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
@@ -6309,7 +8927,7 @@ mod window {
                 root.edit_panel_file(cx);
             });
             redraw(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(root.read_with(cx, |root, cx| root.panel_file_input(cx).is_some()));
             assert!(!drawn(cx, "file-viewer"));
         }
 
@@ -6456,5 +9074,1180 @@ mod window {
             }
             asked("word");
         }
+
+        // Condition 1 of 4rtofl/Gasho.GPUI#747.
+        #[test]
+        fn a_pptx_of_five_slides_is_shown_one_at_a_time_and_the_arrows_go_to_the_others() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("slides", 5, 0));
+            let press = |cx: &mut VisualTestContext, key: &str| {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+            };
+            let whole = |cx: &mut VisualTestContext, slide: &'static str| {
+                let (slide, pages) = (
+                    cx.debug_bounds(slide).expect("the slide is drawn"),
+                    cx.debug_bounds("file-viewer-pages").unwrap(),
+                );
+                slide.top() >= pages.top() && slide.bottom() <= pages.bottom()
+            };
+            let pages = |asked: Vec<(usize, f32)>| asked.into_iter().map(|(page, _)| page).collect::<Vec<_>>();
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"));
+            assert!(whole(cx, "file-viewer-page 1"));
+            assert!(!drawn(cx, "file-viewer-page 2"));
+            assert_eq!(pages(asked("slides")), [1, 2], "the next one ahead");
+
+            press(cx, "right");
+            assert!(drawn(cx, "file-viewer-place 2 / 5"));
+            assert!(whole(cx, "file-viewer-page 2"));
+            assert!(!drawn(cx, "file-viewer-page 1"));
+            assert_eq!(pages(asked("slides")), [3]);
+            press(cx, "left");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"));
+            press(cx, "left");
+            assert!(drawn(cx, "file-viewer-place 1 / 5"), "there is none before it");
+
+            for place in [
+                "file-viewer-place 2 / 5",
+                "file-viewer-place 3 / 5",
+                "file-viewer-place 4 / 5",
+                "file-viewer-place 5 / 5",
+                "file-viewer-place 5 / 5",
+            ] {
+                click(&root, cx, "file-viewer-next");
+                assert!(drawn(cx, place), "{place}");
+            }
+            click(&root, cx, "file-viewer-previous");
+            assert!(drawn(cx, "file-viewer-place 4 / 5"));
+
+            for _ in 0..3 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(!whole(cx, "file-viewer-page 4"));
+            click(&root, cx, "file-viewer-zoom-whole");
+            assert!(whole(cx, "file-viewer-page 4"));
+            asked("slides");
+            close(&root, cx);
+        }
+
+        // As they go on through the text of a file.
+        #[test]
+        fn the_keys_that_scroll_go_on_to_the_next_slide_where_no_more_of_this_one_is_left() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("slide-keys", 5, 0));
+            let press = |cx: &mut VisualTestContext, key: &str| {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+            };
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (key, place) in [
+                ("pagedown", "file-viewer-place 2 / 5"),
+                ("down", "file-viewer-place 3 / 5"),
+                ("space", "file-viewer-place 4 / 5"),
+                ("home", "file-viewer-place 1 / 5"),
+                ("end", "file-viewer-place 5 / 5"),
+                ("pagedown", "file-viewer-place 5 / 5"),
+                ("pageup", "file-viewer-place 4 / 5"),
+                ("up", "file-viewer-place 3 / 5"),
+                ("shift-space", "file-viewer-place 2 / 5"),
+            ] {
+                press(cx, key);
+                assert!(drawn(cx, place), "{key}: {place}");
+            }
+
+            // Of one higher than the box, all is seen first.
+            for _ in 0..3 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            let above = |cx: &mut VisualTestContext, slide: &'static str| {
+                let slide = cx.debug_bounds(slide).expect("the slide is drawn");
+                f32::from(slide.top() - cx.debug_bounds("file-viewer-pages").unwrap().top())
+            };
+            let middle = above(cx, "file-viewer-page 2");
+            press(cx, "down");
+            assert!((above(cx, "file-viewer-page 2") - (middle - 40.)).abs() < 1.);
+            let mut last = above(cx, "file-viewer-page 2");
+            for _ in 0..9 {
+                press(cx, "pagedown");
+                if drawn(cx, "file-viewer-place 3 / 5") {
+                    break;
+                }
+                let now = above(cx, "file-viewer-page 2");
+                assert!(now < last - 1., "{now} after {last}");
+                last = now;
+            }
+            // The next one is shown from its top, by an arrow too, however far down this one was.
+            assert!((above(cx, "file-viewer-page 3") - 12.).abs() < 1.);
+            press(cx, "pagedown");
+            press(cx, "right");
+            assert!((above(cx, "file-viewer-page 4") - 12.).abs() < 1.);
+            press(cx, "home");
+            press(cx, "down");
+            assert!(above(cx, "file-viewer-page 1") < 0.);
+            press(cx, "home");
+            assert!((above(cx, "file-viewer-page 1") - 12.).abs() < 1.);
+            close(&root, cx);
+            asked("slide-keys");
+        }
+
+        // The pointer stays on 「次のスライド」 as it is pressed again and again.
+        #[test]
+        fn the_buttons_to_the_slides_stay_where_they_are_as_the_number_of_the_slide_gets_longer() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("many-slides", 120, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            let buttons = |cx: &mut VisualTestContext| {
+                ["file-viewer-previous", "file-viewer-next"].map(|button| cx.debug_bounds(button).expect("a button"))
+            };
+            assert!(drawn(cx, "file-viewer-place 1 / 120"));
+            let first = buttons(cx);
+            for _ in 0..9 {
+                cx.simulate_keystrokes("right");
+            }
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 10 / 120"));
+            assert_eq!(buttons(cx), first);
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 120 / 120"));
+            assert_eq!(buttons(cx), first);
+            close(&root, cx);
+            asked("many-slides");
+        }
+
+        #[test]
+        fn a_slide_stays_whole_as_the_window_is_resized() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("resized-slide", 2, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (width, height) in [(1400., 900.), (720., 480.), (900., 1200.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                let [across, down] = [
+                    pages.size.width - slide.size.width,
+                    pages.size.height - slide.size.height,
+                ];
+                assert!(
+                    across.min(down) >= px(23.) && across.min(down) <= px(25.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().x - pages.center().x).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().y - pages.center().y).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+            }
+
+            // What is in the middle of one zoomed in on stays there.
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            redraw(&root, cx);
+            for _ in 0..7 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 125%"));
+            for (width, height) in [(1400., 900.), (1000., 700.), (1400., 1000.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                assert!(slide.size.height > pages.size.height);
+                let off = slide.center() - pages.center();
+                assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{slide:?} in {pages:?}");
+            }
+            close(&root, cx);
+            asked("resized-slide");
+        }
+
+        #[test]
+        fn a_pptx_opened_by_a_key_is_gone_through_by_its_buttons() {
+            let hub = slow_hub(&[("a.pptx", "PPTX")]);
+            READER.set(Some(|| drawer("slide-buttons", 3, 0)));
+            let text = format!("見て\n@{ATTACHED}a.pptx");
+            let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            root.update(cx, |root, _| {
+                root.connection.move_for_test(hub.url.clone());
+            });
+            tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+            press_and_let_go(&root, cx, "enter");
+            hub_answered(&root, cx);
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 3"));
+            for button in [
+                "slide-previous",
+                "slide-next",
+                "zoom-out",
+                "zoom-in",
+                "zoom-whole",
+                "open-elsewhere",
+                "save",
+                "close",
+                "slide-previous",
+                "slide-next",
+            ] {
+                tab(&root, cx, false);
+                assert_eq!(at(&root, cx), format!("viewer:{button}"));
+            }
+            for (key, place) in [
+                ("enter", "file-viewer-place 2 / 3"),
+                ("space", "file-viewer-place 3 / 3"),
+                ("enter", "file-viewer-place 3 / 3"),
+            ] {
+                press_and_let_go(&root, cx, key);
+                assert!(drawn(cx, place), "{place}");
+                assert_eq!(at(&root, cx), "viewer:slide-next", "it keeps the keys");
+            }
+            tab(&root, cx, true);
+            press_and_let_go(&root, cx, "enter");
+            assert!(drawn(cx, "file-viewer-place 2 / 3"));
+            close(&root, cx);
+            asked("slide-buttons");
+        }
+
+        // Condition 2 of 4rtofl/Gasho.GPUI#747.
+        #[test]
+        fn only_a_ppt_is_said_not_to_look_as_it_does_in_powerpoint() {
+            let hub = hub(&[("a.ppt", "PPT"), ("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("powerpoint", 2, 0));
+            let note = "file-viewer-note 古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。";
+            for (file, said) in [("/repo/a.ppt", true), ("/repo/a.pptx", false)] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                assert!(drawn(cx, "file-viewer-place 1 / 2"), "{file}");
+                assert!(!drawn(cx, "file-viewer-page 2"), "{file}");
+                assert_eq!(drawn(cx, note), said, "{file}");
+                close(&root, cx);
+            }
+            asked("powerpoint");
+        }
+
+        // Condition 5 of 4rtofl/Gasho.GPUI#747, with the tests of the PDF and of Word above.
+        #[test]
+        fn the_arrows_leave_a_pdf_and_a_word_file_where_they_are_scrolled() {
+            let hub = hub(&[("a.PDF", "%PDF"), ("a.docx", "DOCX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("still", 3, 0));
+            for file in ["/repo/a.PDF", "/repo/a.docx"] {
+                sent(&root, cx, file);
+                click(&root, cx, "sent-file-chip");
+                scroll(&root, cx, -1300., Modifiers::none());
+                let page = cx.debug_bounds("file-viewer-page 2");
+                assert!(page.is_some(), "{file}");
+                for key in ["right", "left", "left"] {
+                    cx.simulate_keystrokes(key);
+                    redraw(&root, cx);
+                    assert!(drawn(cx, "file-viewer-place 2 / 3"), "{file}: {key}");
+                    assert_eq!(cx.debug_bounds("file-viewer-page 2"), page, "{file}: {key}");
+                }
+                assert!(
+                    drawn(cx, "file-viewer-page 1") || drawn(cx, "file-viewer-page 3"),
+                    "{file}"
+                );
+                assert!(
+                    !drawn(cx, "file-viewer-next") && !drawn(cx, "file-viewer-previous"),
+                    "{file}"
+                );
+                assert!(drawn(cx, "file-viewer-zoom-width"), "{file}");
+                close(&root, cx);
+            }
+            asked("still");
+        }
+    }
+
+    /// A process that reads any file as the app reads `book`, each chapter of it when it is asked for.
+    fn as_book(book: &[u8]) -> Command {
+        // The part asked for comes last, after the three chapters.
+        let mut command = sh(r#"cat > /dev/null; shift "$4"; printf %s "$1""#);
+        command.arg("sh");
+        for chapter in 0..3 {
+            command.arg(serde_json::to_string(&epub::read(book.to_vec(), chapter)).unwrap());
+        }
+        command
+    }
+
+    fn three_chapters() -> Command {
+        as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
+    }
+
+    /// A book of the three chapters `chapters`, which lead to the files `others`. Its contents are `nav.xhtml` of them.
+    fn book_of(chapters: [&str; 3], others: &[(&str, &[u8])]) -> Command {
+        use std::io::Write as _;
+
+        let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+            <item id="c" href="c.xhtml"/><item id="nav" href="nav.xhtml" properties="nav"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
+        let [a, b, c] = chapters.map(str::as_bytes);
+        let mut files = vec![
+            ("META-INF/container.xml", container.as_bytes()),
+            ("book.opf", package.as_bytes()),
+            ("a.xhtml", a),
+            ("b.xhtml", b),
+            ("c.xhtml", c),
+        ];
+        files.extend(others);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        as_book(&zip.finish().unwrap().into_inner())
+    }
+
+    /// A book of three chapters: one of 1500 paragraphs, one with nothing in it, and one with a picture higher than wide,
+    /// and a paragraph of 50 lines at its end.
+    fn long_book() -> Command {
+        let long: String = (0..1500).map(|i| format!("<p>段落 {i}</p>")).collect();
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(400, 8000)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        let after = "<p>後</p>".repeat(60);
+        let lines: Vec<String> = (0..50).map(|i| format!("行 {i}")).collect();
+        let lines = lines.join("<br/>");
+        let tall = format!(r#"<p>前</p><img src="tall.png"/>{after}<p>{lines}</p>"#);
+        book_of([&long, "<p></p>", &tall], &[("tall.png", picture.get_ref())])
+    }
+
+    /// A book whose first chapter begins with a link and a code, and has a link among paragraphs of many lengths, and
+    /// one near its end.
+    fn linked_book() -> Command {
+        let link = |name: &str| format!(r#"<p><a href="https://example.com/{name}">{name}</a></p>"#);
+        let text = |count: usize| -> String {
+            (0..count)
+                .map(|i| format!("<p>{}</p>", "段落".repeat(i % 7 * 10 + 1)))
+                .collect()
+        };
+        let (first, middle, last) = (link("first"), link("middle"), link("last"));
+        let chapter = format!(
+            "{first}<pre>let a = 1;</pre>{}{middle}{}{last}{}",
+            text(150),
+            text(150),
+            text(50)
+        );
+        book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+    }
+
+    /// The wheel turned over the chapter: `down`, how much further down it is then.
+    fn wheel(root: &Entity<Root>, cx: &mut VisualTestContext, down: f32) {
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        cx.simulate_event(gpui::ScrollEvent {
+            position: stage.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        redraw(root, cx);
+    }
+
+    /// The palette opened over the Viewer by its keys, and closed by them.
+    fn palette_over(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for is_open in [true, false] {
+            cx.simulate_keystrokes("ctrl-k");
+            settle(root, cx);
+            assert_eq!(root.read_with(cx, |root, cx| root.palette_open(cx)), is_open);
+        }
+    }
+
+    fn opened_book<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/book.epub");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Condition 1 of #728. What is read of a chapter is tried in `epub/tests.rs`.
+    #[test]
+    fn a_book_shows_its_title_its_contents_and_the_chapter_pressed_in_them() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        for part in [
+            "file-viewer-book-title 三つの章の本",
+            "file-viewer-book-entry 第一章　朝",
+            "file-viewer-book-entry 第二章　昼",
+            "file-viewer-book-entry 午後",
+            "file-viewer-book-entry 第三章　夜",
+            "file-viewer-book-place 1 / 3",
+            "file-viewer-book-part 0 0",
+            "file-viewer-book-part 0 2",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+
+        click(&root, cx, "file-viewer-book-entry 第二章　昼");
+        assert!(drawn(cx, "file-viewer-book-place 2 / 3"));
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+
+        // An entry within a chapter goes to its place in it, and the next chapter starts from its top.
+        assert!(!drawn(cx, "file-viewer-book-part 1 44"));
+        click(&root, cx, "file-viewer-book-entry 午後");
+        assert!(drawn(cx, "file-viewer-book-part 1 44"));
+        assert!(!drawn(cx, "file-viewer-book-part 1 0"));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+        // There is none after the last.
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+        click(&root, cx, "file-viewer-book-previous");
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        close(&root, cx);
+    }
+
+    // Condition 2 of #728.
+    #[test]
+    fn a_picture_of_a_book_is_drawn_between_the_paragraphs_it_is_between() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        click(&root, cx, "file-viewer-book-entry 第二章　昼");
+        let [before, picture, after] = [
+            "file-viewer-book-part 1 1",
+            "file-viewer-book-picture 1 2",
+            "file-viewer-book-part 1 3",
+        ]
+        .map(|part| cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn")));
+        assert_eq!(picture.size, size(px(320.), px(200.)));
+        assert!(before.bottom() <= picture.top(), "{before:?} {picture:?}");
+        assert!(picture.bottom() <= after.top(), "{picture:?} {after:?}");
+    }
+
+    // Condition 3 of #728.
+    #[test]
+    fn the_text_of_a_book_is_made_larger_and_smaller() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        let line = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-part 0 1").unwrap().size.height;
+        let first = line(cx);
+        click(&root, cx, "file-viewer-book-larger");
+        let larger = line(cx);
+        assert!(larger > first, "{first} to {larger}");
+        click(&root, cx, "file-viewer-book-smaller");
+        assert_eq!(line(cx), first);
+        // The size stays as the chapter changes.
+        click(&root, cx, "file-viewer-book-larger");
+        click(&root, cx, "file-viewer-book-next");
+        click(&root, cx, "file-viewer-book-previous");
+        assert_eq!(line(cx), larger);
+    }
+
+    // Conditions 4 and 5 of #728.
+    #[test]
+    fn a_book_with_drm_and_a_broken_one_say_why_they_do_not_open_and_the_next_one_does() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            as_book(include_bytes!("../../../tests/fixtures/epub/drm.epub"))
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said この電子書籍には DRM が付いているので、開けません。DRM は、コピーを防ぐ仕組みです。"
+        ));
+        assert!(drawn(cx, "file-viewer-save") && drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+
+        READER.set(Some(|| as_book(b"PK\x03\x04")));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。"
+        ));
+        close(&root, cx);
+
+        READER.set(Some(three_chapters));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+        // A chapter whose reading crashes leaves the others to be read.
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(
+            cx,
+            "file-viewer-book-said ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+        ));
+        READER.set(Some(three_chapters));
+        click(&root, cx, "file-viewer-book-next");
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+    }
+
+    // In a narrow window the contents take the place of the chapter, until one of them is pressed.
+    #[test]
+    fn the_contents_of_a_book_open_over_its_chapter_in_a_narrow_window() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        assert!(!drawn(cx, "file-viewer-book-contents"));
+        cx.simulate_resize(size(px(420.), px(800.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+        assert!(!drawn(cx, "file-viewer-book-entry 第三章　夜"));
+        click(&root, cx, "file-viewer-book-contents");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        click(&root, cx, "file-viewer-book-entry 第三章　夜");
+        assert!(drawn(cx, "file-viewer-book-part 2 0"));
+        assert!(!drawn(cx, "file-viewer-book-entry 第三章　夜"));
+    }
+
+    // As a file's buttons (`a_file_opened_by_a_key_…`): the entries of the contents and what is under the chapter are among
+    // them.
+    #[test]
+    fn tab_goes_through_the_contents_and_the_buttons_of_a_book_which_the_keys_press() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        tab_until(&root, cx, |at| at == "viewer:close");
+        for stop in [
+            "viewer:book-entry-0",
+            "viewer:book-entry-1",
+            "viewer:book-entry-2",
+            "viewer:book-entry-3",
+            "viewer:book-previous",
+            "viewer:book-next",
+            "viewer:book-smaller",
+            "viewer:book-larger",
+            "viewer:open-elsewhere",
+            "viewer:save",
+            "viewer:close",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), stop);
+        }
+
+        tab_until(&root, cx, |at| at == "viewer:book-entry-1");
+        press_and_let_go(&root, cx, "enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-place 2 / 3"));
+        tab_until(&root, cx, |at| at == "viewer:book-next");
+        for _ in 0..2 {
+            press_and_let_go(&root, cx, "space");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-book-place 3 / 3"));
+            assert_eq!(
+                at(&root, cx),
+                "viewer:book-next",
+                "it keeps the keys at the last chapter"
+            );
+        }
+    }
+
+    // As those of a Markdown (`the_links_and_the_code_of_a_markdown_are_come_to_by_tab`), of which all is drawn.
+    #[test]
+    fn the_links_and_the_code_of_a_chapter_are_come_to_by_tab_also_out_of_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        // Where Tab goes, and whether that is in view.
+        let go = |cx: &mut VisualTestContext, back: bool| {
+            tab(&root, cx, back);
+            redraw(&root, cx);
+            let seen = cx.update(|window, cx| {
+                let stops = &root.read(cx).detail_ref().unwrap().viewer_stops;
+                let stop = stops.focused_stop(window).expect("one of the Viewer's has the keys");
+                let view = (stop.within.first()).map_or(stop.bounds(), |within| within.bounds());
+                // It may be drawn on another pixel.
+                view.top() <= stop.bounds().top() + px(1.) && stop.bounds().bottom() <= view.bottom() + px(1.)
+            });
+            (at(&root, cx), seen)
+        };
+        let is = |(at, seen): (String, bool), start: &str, end: &str| {
+            assert!(at.starts_with(start) && at.ends_with(end), "{at}, not {start}…{end}");
+            assert!(seen, "{at} is not in view");
+        };
+        let [first, code, middle, last] = [0, 1, 152, 303].map(|part| format!("file-viewer-book-0-{part}-"));
+        let link =
+            |cx: &mut VisualTestContext, back, part: &str| is(go(cx, back), &format!("viewer:{part}"), "-link-0");
+        tab_until(&root, cx, |at| at == "viewer:book-entry-2");
+        link(cx, false, &first);
+        is(go(cx, false), &format!("viewer:copy-{code}"), "");
+        press_and_let_go(&root, cx, "space");
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("let a = 1;"), "Space presses its button");
+        is(go(cx, false), &format!("viewer:{code}"), "-code");
+        link(cx, false, &middle);
+        link(cx, false, &last);
+        is(go(cx, false), "viewer:book-previous", "");
+        link(cx, true, &last);
+        link(cx, true, &middle);
+
+        // On a link Space scrolls the text; out of view, it keeps the keys, and Tab goes on from it.
+        let place = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 152").expect("it is drawn");
+            part.top()
+        };
+        let before = place(cx);
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        assert!(before - place(cx) > px(200.), "Space scrolls");
+        wheel(&root, cx, 5000.);
+        assert!(at(&root, cx).starts_with(&format!("viewer:{middle}")));
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        link(cx, false, &last);
+        wheel(&root, cx, -10_000_000.);
+        link(cx, true, &middle);
+    }
+
+    // As that of a Markdown: not from the contents beside it, however many they are.
+    #[test]
+    fn tab_goes_on_from_the_text_of_a_chapter_once_it_is_pressed() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        click(&root, cx, "file-viewer-book-part 0 3");
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-0-"));
+        // From where it is read, and not from the start of the chapter.
+        wheel(&root, cx, 3000.);
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-152-"));
+        wheel(&root, cx, 10_000_000.);
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-previous", "there is no more in the text");
+        click(&root, cx, "file-viewer-stage");
+        tab(&root, cx, true);
+        let last = at(&root, cx);
+        assert!(last.starts_with("viewer:file-viewer-book-0-303-"), "{last}");
+        // A chapter without a link or a code.
+        click(&root, cx, "file-viewer-book-entry 章 2");
+        click(&root, cx, "file-viewer-book-part 1 0");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-previous");
+        click(&root, cx, "file-viewer-book-part 1 0");
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:book-entry-2");
+    }
+
+    // A paragraph may begin above the view, and a code be higher than that.
+    #[test]
+    fn tab_does_not_go_back_from_the_text_to_what_is_above_the_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |name: &str| format!(r#"<a href="https://example.com/{name}">{name}</a>"#);
+            let chapter = format!(
+                "<p>{}{}{}</p><pre>{}</pre><p>{}</p>{}",
+                link("above"),
+                "段落".repeat(200),
+                link("below"),
+                "let a = 1;\n".repeat(200),
+                link("after"),
+                "<p>段落</p>".repeat(100)
+            );
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        for (down, part, link) in [(60., 0, 1), (600., 2, 0)] {
+            wheel(&root, cx, down);
+            // Beside the text: a code that is pressed takes the focus itself.
+            let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+            let beside = gpui::point(stage.left() + px(260.), stage.center().y);
+            cx.simulate_click(beside, Modifiers::none());
+            redraw(&root, cx);
+            tab(&root, cx, false);
+            let (start, end) = (format!("viewer:file-viewer-book-0-{part}-"), format!("-link-{link}"));
+            let at = at(&root, cx);
+            assert!(at.starts_with(&start) && at.ends_with(&end), "{at}, not {start}…{end}");
+        }
+    }
+
+    // As `the_palette_closed_over_the_viewer_gives_it_the_keys_back`, wherever the text is read meanwhile.
+    #[test]
+    fn the_palette_closed_over_a_book_gives_a_link_out_of_view_the_keys_back_and_leaves_the_text_there() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        let [first, middle] = [0, 152].map(|part| format!("viewer:file-viewer-book-0-{part}-"));
+        let top = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 8").expect("it is in view");
+            f32::from(part.top())
+        };
+        tab_until(&root, cx, |at| at.starts_with(&first));
+        wheel(&root, cx, 300.);
+        let before = top(cx);
+        palette_over(&root, cx);
+        assert!(at(&root, cx).starts_with(&first));
+        let after = top(cx);
+        assert!((after - before).abs() <= 1., "{after}, not {before}");
+        // One that nothing else has drawn.
+        tab_until(&root, cx, |at| at.starts_with(&middle));
+        wheel(&root, cx, 5000.);
+        palette_over(&root, cx);
+        assert!(at(&root, cx).starts_with(&middle));
+    }
+
+    #[test]
+    fn the_palette_closed_over_a_book_gives_an_entry_out_of_view_the_keys_back() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let entries: String = (0..100)
+                .map(|i| format!(r#"<li><a href="b.xhtml">項目 {i}</a></li>"#))
+                .collect();
+            let nav = format!("<nav><ol>{entries}</ol></nav>");
+            book_of(["<p>a</p>", "<p>b</p>", "<p>c</p>"], &[("nav.xhtml", nav.as_bytes())])
+        });
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        click(&root, cx, "file-viewer-book-entry 項目 5");
+        assert_eq!(at(&root, cx), "viewer:book-entry-5");
+        let contents = cx.debug_bounds("file-viewer-book-entry 項目 5").expect("it is in view");
+        cx.simulate_event(gpui::ScrollEvent {
+            position: contents.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1500.))),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-entry 項目 50"));
+        palette_over(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:book-entry-5");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-entry-6");
+    }
+
+    #[test]
+    fn the_whole_chapter_is_picked_by_the_keys() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        wheel(&root, cx, 3000.);
+        cx.simulate_keystrokes("ctrl-a");
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        let copied = copied(cx).expect("a text");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        assert_eq!((copied.len(), copied[0], copied[1499]), (1500, "段落 0", "段落 1499"));
+        // It is the text of that chapter alone.
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        assert_eq!(self::copied(cx).as_deref(), Some(""));
+    }
+
+    // What had the keys is gone with the chapter it was in: gpui gives those of nothing drawn to nobody.
+    #[test]
+    fn esc_closes_a_book_whose_text_was_pressed_whatever_its_chapter_has() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-part 0 1");
+        // Not by a button, which would take the keys.
+        root.update(cx, |root, cx| root.show_viewed_chapter(1, None, cx));
+        redraw(&root, cx);
+        assert!(drawn(
+            cx,
+            "file-viewer-book-said この章には、表示できる本文がありません。"
+        ));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // The window's thread lays out what it draws: a chapter may be a whole book.
+    #[test]
+    fn only_the_parts_of_a_chapter_in_view_are_made() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        // Nor as the window's width changes.
+        MADE.set(0);
+        cx.simulate_resize(size(px(1100.), px(900.)));
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..400).contains(&made), "{made} for another width");
+        assert!(drawn(cx, "file-viewer-book-part 0 0"));
+    }
+
+    #[test]
+    fn a_long_chapter_scrolls_to_its_end_and_back_without_a_jump() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let is_at = |cx: &mut VisualTestContext, part, top: f32| {
+            let part = cx.debug_bounds(part).expect("the part is in view");
+            // It may be drawn on another pixel.
+            assert!((f32::from(part.top()) - top).abs() <= 1., "{part:?}, not at {top}");
+        };
+        let top = |cx: &mut VisualTestContext, part| f32::from(cx.debug_bounds(part).expect("it is in view").top());
+        let first = top(cx, "file-viewer-book-part 0 5");
+        wheel(&root, cx, 60.);
+        is_at(cx, "file-viewer-book-part 0 5", first - 60.);
+
+        wheel(&root, cx, 10_000_000.);
+        assert!(drawn(cx, "file-viewer-book-part 0 1499"));
+        let near = top(cx, "file-viewer-book-part 0 1490");
+        // Up again, among parts that were not drawn before.
+        wheel(&root, cx, -120.);
+        is_at(cx, "file-viewer-book-part 0 1490", near + 120.);
+        wheel(&root, cx, -10_000_000.);
+        is_at(cx, "file-viewer-book-part 0 5", first);
+    }
+
+    // As a text's (`the_keys_scroll_the_text`).
+    #[test]
+    fn the_keys_scroll_the_chapter_of_a_book_and_its_contents_in_their_place() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let top = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 5").expect("it is in view");
+            f32::from(part.top())
+        };
+        // It may be drawn on another pixel.
+        let is_at = |cx: &mut VisualTestContext, at: f32| assert!((top(cx) - at).abs() <= 1., "not at {at}");
+        let press = |cx: &mut VisualTestContext, keys: &str| {
+            cx.simulate_keystrokes(keys);
+            redraw(&root, cx);
+        };
+        let first = top(cx);
+        press(cx, "down");
+        is_at(cx, first - 40.);
+        press(cx, "up");
+        is_at(cx, first);
+        press(cx, "end");
+        assert!(drawn(cx, "file-viewer-book-part 0 1499"));
+        press(cx, "home");
+        is_at(cx, first);
+        press(cx, "pagedown");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        press(cx, "pageup");
+        is_at(cx, first);
+        // Space presses the button it is on, and scrolls once the text was pressed.
+        click(&root, cx, "file-viewer-book-part 0 5");
+        press(cx, "space");
+        assert!(!drawn(cx, "file-viewer-book-part 0 0"));
+        press(cx, "shift-space");
+        is_at(cx, first);
+
+        // A window too low for all the contents, and too narrow for them beside the chapter.
+        cx.simulate_resize(size(px(420.), px(200.)));
+        redraw(&root, cx);
+        click(&root, cx, "file-viewer-book-contents");
+        let entry = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-entry 章 1").map(|at| at.top());
+        let before = entry(cx).expect("it is in view");
+        press(cx, "down");
+        assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
+    }
+
+    // Light's raised surface is as white as what is under it, and its border is not the color of a quotation's line.
+    #[test]
+    fn in_light_the_entry_of_the_chapter_shown_is_set_off_and_a_quotation_drawn_in_parts_has_one_line() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let quotation = format!("<blockquote>{}</blockquote>", "<p>引用</p>".repeat(60));
+            book_of([&quotation, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let entry = cx.debug_bounds("file-viewer-book-entry 章 1").expect("it is in view");
+        let boxes = painted_boxes(cx);
+        // The last of them: the Viewer is over the rest of the window.
+        let row = (boxes.iter())
+            .rfind(|b| b.ground & 0xff != 0 && b.bounds.size.height < px(40.) && b.bounds.contains(&entry.center()));
+        let ground = row.expect("the row has a ground").ground;
+        assert!(ground >> 24 < 0xf8, "#{ground:08x} on #fafafa");
+
+        wheel(&root, cx, 900.);
+        let left = cx
+            .debug_bounds("file-viewer-book-part 0 1")
+            .expect("it is in view")
+            .left();
+        let lines: Vec<_> = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            (window.painted_quads().into_iter())
+                .filter_map(|quad| {
+                    let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+                    let seen = seen.map(|at| px(at.0 / scale));
+                    let is_line = seen.size.width == px(2.) && (seen.left() - left).abs() <= px(1.);
+                    is_line.then(|| quad.background.as_solid())
+                })
+                .collect()
+        });
+        assert!(lines.len() > 2, "beside both parts and between them: {lines:?}");
+        assert!(lines.iter().all(|line| *line == lines[0]), "{lines:?}");
+    }
+
+    // As a browser has them: the heading may be as long as the rows under it, and a cell have lines of its own.
+    #[test]
+    fn the_columns_of_a_table_are_as_wide_as_their_lines_have_room() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |label: &str| format!(r#"<a href="https://example.com/">{label}</a>"#);
+            let table = |first: &str, second: &str| {
+                let row = |cell: &str| format!("<tr><{cell}>{first}</{cell}><{cell}>{second}</{cell}></tr>");
+                format!("<table>{}{}</table>", row("th"), row("td"))
+            };
+            let plain = "<table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table>";
+            let long = format!("{}{}", "段落".repeat(100), link("端"));
+            let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
+            let wide = |count: usize| link(&format!("internationalization{}", " a".repeat(count)));
+            let chapter = [
+                plain.to_owned(),
+                table("注意", &long),
+                table(&short, &lines),
+                table(&link("（HTTP）"), &wide(300)),
+                table(&link("1200 1350"), &wide(3000)),
+                table(&link("1939-1945"), &wide(300)),
+            ]
+            .concat();
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        // One without a heading has none.
+        let plain = (cx.debug_bounds("file-viewer-book-part 0 0")).expect("the table is drawn");
+        assert!(plain.size.height < px(90.), "{plain:?} for two rows");
+        let mut link = |part: usize| {
+            let start = format!("viewer:file-viewer-book-0-{part}-");
+            tab_until(&root, cx, |at| at.starts_with(&start));
+            redraw(&root, cx);
+            cx.update(|window, cx| {
+                let stops = &root.read(cx).detail_ref().unwrap().viewer_stops;
+                let stop = stops.focused_stop(window).expect("the link has the keys");
+                (
+                    stop.bounds(),
+                    stop.within.first().expect("the chapter scrolls").bounds(),
+                )
+            })
+        };
+        let (at_the_end, view) = link(1);
+        assert!(at_the_end.right() <= view.right(), "{at_the_end:?} in {view:?}");
+        let (short, _) = link(2);
+        assert!(short.size.height < px(30.), "{short:?} is on a line");
+        // Of a word in brackets, which stay beside it; and of two as wide as each other, a line each.
+        let (bracketed, _) = link(3);
+        assert!(bracketed.size.height < px(30.), "{bracketed:?} is on a line");
+        let (two, _) = link(4);
+        assert!(two.size.height < px(50.), "{two:?} is on two lines");
+        // A column of a word that has just the room it needs, beside the only one that can be narrower.
+        let (word, _) = link(5);
+        assert!(word.size.height < px(30.), "{word:?} is on a line");
+        let (beside, _) = link(5);
+        let part = (cx.debug_bounds("file-viewer-book-part 0 5")).expect("the table is drawn");
+        assert!(beside.right() <= part.right(), "{beside:?} in {part:?}");
+    }
+
+    // The keys come to the links of a table wider than the text too, which stays where they scrolled it.
+    #[test]
+    fn a_table_wider_than_the_text_is_scrolled_to_the_link_with_the_keys() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |label: &str| format!(r#"<a href="https://example.com/">{label}</a>"#);
+            let cells: String = (0..60).map(|i| format!("<td>{i}</td>")).collect();
+            let chapter = format!(
+                "<p>{}</p><table><tr>{cells}<td>{}</td></tr></table><p>{}</p>{}<p>{}</p>",
+                link("a"),
+                link("端"),
+                link("b"),
+                "<p>段落</p>".repeat(200),
+                link("c")
+            );
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let at_the_end = tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-1-"));
+        redraw(&root, cx);
+        let id = at_the_end.trim_start_matches("viewer:").to_owned();
+        let is_in_view = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let stop = root.detail_ref().unwrap().viewer_stops.stop(id.clone(), cx);
+                let view = stop.within.first().expect("the chapter scrolls").bounds();
+                view.left() <= stop.bounds().left() && stop.bounds().right() <= view.right()
+            })
+        };
+        assert!(is_in_view(cx));
+        tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-203-"));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-book-part 0 1"), "it is far above the view");
+        wheel(&root, cx, -10_000_000.);
+        assert!(drawn(cx, "file-viewer-book-part 0 1"));
+        assert!(is_in_view(cx));
+        // A chapter gone to is shown from its start, down and across.
+        click(&root, cx, "file-viewer-book-entry 章 2");
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+        click(&root, cx, "file-viewer-book-entry 章 1");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-part 0 1"));
+        assert!(!is_in_view(cx), "the table is at its start");
+    }
+
+    // As in a browser: the keys go on from the link pressed.
+    #[test]
+    fn a_link_of_a_chapter_has_the_keys_once_it_is_pressed() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let chapter: String = (0..3)
+                .map(|i| format!(r#"<p><a href="https://example.com/{i}">{i} 番目</a>の段落</p>"#))
+                .collect();
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let second = tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-1-"));
+        tab_until(&root, cx, |at| at == "viewer:book-previous");
+        redraw(&root, cx);
+        let link = root.read_with(cx, |root, cx| {
+            let id = second.trim_start_matches("viewer:").to_owned();
+            root.detail_ref().unwrap().viewer_stops.stop(id, cx).bounds()
+        });
+        cx.simulate_click(link.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/1"));
+        assert_eq!(at(&root, cx), second);
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-2-"));
+    }
+
+    // Its headings turn out higher than told, and its end further down than the bar has it.
+    #[test]
+    fn the_end_of_a_chapter_little_higher_than_the_view_is_come_to_at_once() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let chapter = "<h1>見出し</h1><p>段落</p>".repeat(20);
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let mut end = || {
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            let last = cx.debug_bounds("file-viewer-book-part 0 39").expect("it is in view");
+            f32::from(last.top())
+        };
+        let (once, twice) = (end(), end());
+        assert!((once - twice).abs() <= 1., "{once}, then {twice}");
+    }
+
+    #[test]
+    fn the_text_picked_in_a_book_is_copied_also_once_it_is_scrolled_out_of_view() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let part = |cx: &mut VisualTestContext, part| cx.debug_bounds(part).expect("it is in view");
+        let from = part(cx, "file-viewer-book-part 0 1");
+        cx.simulate_click(gpui::point(from.left() + px(1.), from.center().y), Modifiers::none());
+        redraw(&root, cx);
+        wheel(&root, cx, 3000.);
+        assert!(!drawn(cx, "file-viewer-book-part 0 1"));
+        // Pages further down, the end of the pick.
+        let named = |i: usize| -> &'static str { format!("file-viewer-book-part 0 {i}").leak() };
+        let first = (2..1500).find(|i| drawn(cx, named(*i))).expect("parts are in view");
+        let to = part(cx, named(first + 3));
+        cx.simulate_click(gpui::point(to.right() - px(1.), to.center().y), Modifiers::shift());
+        redraw(&root, cx);
+        wheel(&root, cx, 3000.);
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("it is copied");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        let picked: Vec<String> = (1..=first + 3).map(|i| format!("段落 {i}")).collect();
+        assert_eq!(copied, picked);
+    }
+
+    #[test]
+    fn a_pick_over_a_long_chapter_does_not_have_all_of_it_made_with_each_frame() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        let from = cx.debug_bounds("file-viewer-book-part 0 1").expect("it is in view");
+        cx.simulate_click(gpui::point(from.left() + px(1.), from.center().y), Modifiers::none());
+        redraw(&root, cx);
+        wheel(&root, cx, 10_000_000.);
+        let to = cx.debug_bounds("file-viewer-book-part 0 1490").expect("it is in view");
+        cx.simulate_click(gpui::point(to.right() - px(1.), to.center().y), Modifiers::shift());
+        MADE.set(0);
+        redraw(&root, cx);
+        let made = MADE.get();
+        assert!((1..300).contains(&made), "{made} for three frames");
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("it is copied");
+        let copied: Vec<&str> = copied.split("\n\n").collect();
+        assert_eq!((copied.len(), copied[1], copied[1489]), (1490, "段落 2", "段落 1490"));
+    }
+
+    // It is drawn in parts of 40 lines, each as a paragraph of its own.
+    #[test]
+    fn the_lines_of_a_long_paragraph_are_copied_as_they_are() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        wheel(&root, cx, 10_000_000.);
+        let [before, after] = ["file-viewer-book-part 2 62", "file-viewer-book-part 2 63"]
+            .map(|part| cx.debug_bounds(part).expect("it is in view"));
+        let from = gpui::point(before.left() + px(1.), before.bottom() - px(5.));
+        cx.simulate_click(from, Modifiers::none());
+        let to = gpui::point(after.right() - px(1.), after.top() + px(5.));
+        cx.simulate_click(to, Modifiers::shift());
+        redraw(&root, cx);
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("行 39\n行 40"));
+    }
+
+    #[test]
+    fn a_picture_much_higher_than_wide_is_wide_enough_to_be_read() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        let picture = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-book-picture 2 1").map(|at| at.size);
+        assert_eq!(picture(cx), Some(size(px(400.), px(8000.))));
+    }
+
+    // What reads a chapter stops as another is gone to, and as the Viewer closes.
+    #[test]
+    fn a_chapter_gone_from_is_read_no_more() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, three_chapters);
+        let reading = |root: &mut Root, chapter, cx: &mut gpui::Context<Root>| {
+            root.show_viewed_chapter(chapter, None, cx);
+            root.viewed_chapter_reading().expect("the chapter is read")
+        };
+        let [second, third] = [1, 2].map(|chapter| root.update(cx, |root, cx| reading(root, chapter, cx)));
+        assert!(second.load(Ordering::Relaxed) && !third.load(Ordering::Relaxed));
+        root.update(cx, |root, cx| root.close_viewer(cx));
+        assert!(third.load(Ordering::Relaxed));
     }
 }

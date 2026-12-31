@@ -30,6 +30,7 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
+use gasho_gpui::selectable_list::{Key, Outcome, SelectableList, Start};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
@@ -219,10 +220,8 @@ impl Step {
 /// The dialog open.
 pub struct ClonePalette {
     pub(super) step: Step,
-    /// The row of those that do something that Enter runs.
-    pub(super) active: usize,
-    /// What the box held as the rows were last made: another text goes back to the first row.
-    pub(super) seen: String,
+    /// The rows of the step that do something, by what the box holds.
+    pub(super) list: SelectableList<String>,
     /// The working servers that could clone when their repositories were last asked for.
     pub(super) asked: Vec<String>,
     /// ↑↓ moved the row: the list scrolls it into view.
@@ -237,11 +236,25 @@ pub struct ClonePalette {
 }
 
 impl ClonePalette {
+    /// The box holds `query`, with which `rows` rows do something: another text goes back to the first row.
+    fn shows(&mut self, query: &str, rows: usize) {
+        if self.list.show(query.trim().to_owned(), rows) {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
+    /// Goes to `step`, the box holding `typed`, at its first row.
+    fn go(&mut self, step: Step, typed: &str) {
+        self.step = step;
+        // A new list, as the old one would keep its row where the box holds the same text at both steps.
+        self.list = SelectableList::new(Start::First, typed.to_owned(), 0);
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             step: Step::Repo,
-            active: 0,
-            seen: String::new(),
+            list: SelectableList::new(Start::First, String::new(), 0),
             asked: Vec::new(),
             follow: Cell::new(false),
             scroll: ScrollHandle::new(),
@@ -844,8 +857,8 @@ pub(super) fn actions(rows: &[Row]) -> Vec<&Action> {
 }
 
 /// The machines' list, the palette and the repositories read, from the screen.
-fn palette_of(live: &Live) -> Option<&ClonePalette> {
-    match &live.dialog {
+fn palette_of<'a>(live: &Live, cx: &'a App) -> Option<&'a ClonePalette> {
+    match live.dialog(cx) {
         Some(Dialog::ClonePalette(d)) => Some(d),
         _ => None,
     }
@@ -867,19 +880,16 @@ fn repos_of(live: &Live) -> CloneableRepos {
 }
 
 impl Root {
-    fn clone_palette_mut(&mut self) -> Option<&mut ClonePalette> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::ClonePalette(d)) => Some(d),
-                _ => None,
-            },
+    fn change_clone_palette<T>(&self, cx: &mut App, change: impl FnOnce(&mut ClonePalette) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::ClonePalette(d)) => Some(change(d)),
             _ => None,
         }
     }
 
     /// Opens the clone palette at the repository, its box empty, and reads the repositories of the working servers.
     pub(super) fn open_clone_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.live_mut().is_none_or(|live| live.modal_busy()) {
+        if self.live_mut().is_none_or(|live| live.modal_busy(cx)) {
             return;
         }
         let opener = self.dialog_opener_now(window, cx);
@@ -924,42 +934,41 @@ impl Root {
     }
 
     /// What the palette follows of the screen before it is drawn: the working servers that can clone (their
-    /// repositories are read), the text of the box (another goes back to the first row), what it says while empty, and
-    /// the time the clone takes.
+    /// repositories are read), what its box says while empty, and the time the clone takes.
     pub(super) fn clone_palette_frame(&mut self, cx: &mut Context<Self>) {
-        let query = self.value(CLONE_QUERY, cx);
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
         let usable = usable_ids(live);
         let offline = usable.is_empty();
-        let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+        // Not told to be drawn again: this is run as the window's state is drawn, before it.
+        let followed = self.overlay.clone().update(cx, |overlay, cx| {
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
+                return None;
+            };
+            let running = d.busy();
+            if running != d.tick.is_some() {
+                d.tick = running.then(|| {
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                                return;
+                            }
+                        }
+                    })
+                });
+            }
+            let ask = d.asked != usable;
+            if ask {
+                d.asked = usable;
+            }
+            Some((d.step.placeholder(), ask, overlay.fields[CLONE_QUERY].clone()))
+        });
+        let Some((placeholder, ask, field)) = followed else {
             return;
         };
-        let placeholder = d.step.placeholder();
-        let ask = d.asked != usable;
-        if ask {
-            d.asked = usable;
-        }
-        if d.seen != query {
-            d.seen = query;
-            d.active = 0;
-            d.scroll.set_offset(point(px(0.), px(0.)));
-        }
-        let running = d.busy();
-        if running != d.tick.is_some() {
-            d.tick = running.then(|| {
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
-                            return;
-                        }
-                    }
-                })
-            });
-        }
-        self.inputs[CLONE_QUERY].update(cx, |input, cx| {
+        field.update(cx, |input, cx| {
             input.set_placeholder(placeholder, cx);
             input.set_read_only(offline);
         });
@@ -971,14 +980,12 @@ impl Root {
     /// Goes to `step`, the box holding `typed`, at its first row.
     fn clone_palette_go(&mut self, step: Step, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         let in_input = step.in_input();
-        let Some(d) = self.clone_palette_mut() else {
+        let Some(list) = self.change_clone_palette(cx, |d| {
+            d.go(step, typed);
+            d.list_focus.clone()
+        }) else {
             return;
         };
-        d.step = step;
-        d.active = 0;
-        d.seen = typed.to_owned();
-        d.scroll.set_offset(point(px(0.), px(0.)));
-        let list = d.list_focus.clone();
         self.set_value(CLONE_QUERY, typed, cx);
         // At each step the keys go to the box; out of it, once the clone started, to the list.
         if in_input {
@@ -995,65 +1002,60 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
         };
-        let Some(d) = palette_of(live) else {
+        let Some(d) = palette_of(live, cx) else {
             return Vec::new();
         };
         rows(
             &live.machines.list,
             &repos_of(live),
             &d.step,
-            self.inputs[CLONE_QUERY].read(cx).text(),
+            self.field(CLONE_QUERY, cx).read(cx).text(),
         )
     }
 
+    /// What `key` does in the list of the rows `actions`.
+    fn clone_palette_press(&self, key: Key, actions: &[&Action], cx: &mut Context<Self>) -> Option<Outcome> {
+        let query = self.value(CLONE_QUERY, cx);
+        self.change_clone_palette(cx, |d| {
+            d.shows(&query, actions.len());
+            d.list.press(key)
+        })
+    }
+
     /// ↑↓: the row before or after the one picked, round the ends.
-    pub(super) fn clone_palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
-        let n = actions(&self.clone_palette_rows(cx)).len();
-        let Some(d) = self.clone_palette_mut() else {
-            return;
-        };
-        if n == 0 {
-            return;
+    fn clone_palette_move(&mut self, key: Key, cx: &mut Context<Self>) {
+        let rows = self.clone_palette_rows(cx);
+        if let Some(Outcome::Moved(_)) = self.clone_palette_press(key, &actions(&rows), cx) {
+            self.change_clone_palette(cx, |d| d.follow.set(true));
         }
-        let active = d.active.min(n - 1);
-        d.active = (active as isize + by).rem_euclid(n as isize) as usize;
-        d.follow.set(true);
-        cx.notify();
     }
 
     /// The pointer over a row that does something picks it.
-    fn clone_palette_hover(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(d) = self.clone_palette_mut()
-            && d.active != row
-        {
-            d.active = row;
-            cx.notify();
-        }
+    fn clone_palette_hover(&self, row: usize, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |overlay, cx| {
+            if let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog
+                && palette::point_at(&mut d.list, row)
+            {
+                cx.notify();
+            }
+        });
     }
 
     /// Enter: runs the row picked.
     pub(super) fn clone_palette_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.clone_palette_rows(cx);
         let actions = actions(&rows);
-        let Some(active) = self.clone_palette_mut().map(|d| d.active) else {
-            return;
-        };
-        let Some(action) = actions
-            .get(active.min(actions.len().saturating_sub(1)))
-            .cloned()
-            .cloned()
-        else {
-            return;
-        };
-        self.clone_palette_run(action, window, cx);
+        if let Some(Outcome::Picked(row)) = self.clone_palette_press(Key::Enter, &actions, cx) {
+            self.clone_palette_run(actions[row].clone(), window, cx);
+        }
     }
 
     /// Backspace in the empty box: back to the place, or to the repository.
     pub(super) fn clone_palette_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(d) = self.clone_palette_mut() else {
+        let Some(step) = self.change_clone_palette(cx, |d| d.step.clone()) else {
             return false;
         };
-        match d.step.clone() {
+        match step {
             Step::Place { repo } => {
                 let label = repo.label.clone();
                 self.clone_palette_go(Step::Repo, &label, window, cx);
@@ -1178,7 +1180,7 @@ impl Root {
             cx.notify();
             return;
         }
-        let Some(Dialog::ClonePalette(d)) = &live.dialog else {
+        let Some(Dialog::ClonePalette(d)) = live.dialog(cx) else {
             return;
         };
         let Step::Running {
@@ -1236,9 +1238,9 @@ impl Root {
             }
         } else if result.ok {
             let path = result.path.clone().unwrap_or(path);
-            self.show_cloned(&place.machine, &path);
+            self.show_cloned(&place.machine, &path, cx);
             #[cfg(feature = "canary")]
-            self.light_cloned(&place.machine, &path);
+            self.light_cloned(&place.machine, &path, cx);
             Step::Done { repo, place, path }
         } else {
             Step::Unregistered {
@@ -1248,11 +1250,7 @@ impl Root {
                 error: (result.error.clone()).unwrap_or_else(|| i18n::text("clone-not-registered-unknown").into()),
             }
         };
-        if let Some(d) = self.clone_palette_mut() {
-            d.step = step;
-            d.active = 0;
-            d.scroll.set_offset(point(px(0.), px(0.)));
-        }
+        self.change_clone_palette(cx, |d| d.go(step, ""));
         self.clone_palette_frame(cx);
         cx.notify();
     }
@@ -1261,7 +1259,7 @@ impl Root {
     /// each step.
     pub(super) fn clone_palette_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = match &self.screen {
-            Screen::Connected(live) => palette_of(live)
+            Screen::Connected(live) => palette_of(live, cx)
                 .filter(|d| !d.step.in_input() && !d.list_focus.contains_focused(window, cx))
                 .map(|d| d.list_focus.clone()),
             _ => None,
@@ -1274,7 +1272,7 @@ impl Root {
     /// Whether the keys are with the palette's list or a chip's ×.
     pub(super) fn clone_palette_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live)
-        if palette_of(live).is_some_and(|d| {
+        if palette_of(live, cx).is_some_and(|d| {
             d.list_focus.contains_focused(window, cx) || d.step.in_input() && d.stops.focused(window)
         }))
     }
@@ -1285,12 +1283,12 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(d) = palette_of(live).filter(|d| d.step.in_input()) else {
+        if !palette_of(live, cx).is_some_and(|d| d.step.in_input()) {
             return;
-        };
+        }
         let field = self.focus(CLONE_QUERY, cx);
-        tab_stops::round_until(back, window, cx, |window, _| {
-            d.stops.focused(window) || field.is_focused(window)
+        tab_stops::round_until(back, window, cx, |window, cx| {
+            palette_of(live, cx).is_some_and(|d| d.stops.focused(window)) || field.is_focused(window)
         });
         super::focus_ring::moved_by_key(window, cx);
     }
@@ -1298,7 +1296,7 @@ impl Root {
     /// The keys the palette takes before its box: ↑↓, Enter, Tab, and Backspace in the empty box. On the × of what was
     /// picked, Tab alone: the others are the ×'s.
     fn clone_palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inputs[CLONE_QUERY].read(cx).is_composing() {
+        if self.field(CLONE_QUERY, cx).read(cx).is_composing() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -1307,17 +1305,17 @@ impl Root {
         }
         let on_x = keystroke.key != "tab"
             && matches!(&self.screen, Screen::Connected(live)
-            if palette_of(live).is_some_and(|d| d.stops.focused(window)));
+            if palette_of(live, cx).is_some_and(|d| d.stops.focused(window)));
         if on_x {
             return;
         }
         let taken = match keystroke.key.as_str() {
             "up" => {
-                self.clone_palette_move(-1, cx);
+                self.clone_palette_move(Key::Up, cx);
                 true
             }
             "down" => {
-                self.clone_palette_move(1, cx);
+                self.clone_palette_move(Key::Down, cx);
                 true
             }
             "enter" => {
@@ -1330,7 +1328,7 @@ impl Root {
             }
             "backspace"
                 if self.focus(CLONE_QUERY, cx).is_focused(window)
-                    && self.inputs[CLONE_QUERY].read(cx).text().is_empty() =>
+                    && self.field(CLONE_QUERY, cx).read(cx).text().is_empty() =>
             {
                 self.clone_palette_back(window, cx)
             }
@@ -1345,7 +1343,7 @@ impl Root {
 /// The palette, its moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.
 pub(super) fn render(
     live: &Live,
-    d: &ClonePalette,
+    d: &mut ClonePalette,
     input: &Entity<TextInput>,
     viewport: Size<Pixels>,
     over: &Slots,
@@ -1353,8 +1351,8 @@ pub(super) fn render(
 ) -> AnyElement {
     let query = input.read(cx).text().to_owned();
     let rows = rows(&live.machines.list, &repos_of(live), &d.step, &query);
-    let n = actions(&rows).len();
-    let active = d.active.min(n.saturating_sub(1));
+    d.shows(&query, actions(&rows).len());
+    let highlighted = d.list.highlighted();
     let in_input = d.step.in_input();
     let offline = !live.machines.list.iter().any(can_clone);
     let mark = SpotlightSearchMark::new();
@@ -1426,7 +1424,7 @@ pub(super) fn render(
                 action_index += 1;
                 action_index - 1
             });
-            render_row(row, index, index == Some(active), &mark, over, cx)
+            render_row(row, index, index.is_some() && index == highlighted, &mark, over, cx)
         })
         .collect();
     let list = div()
@@ -2182,8 +2180,8 @@ mod root_tests {
     }
 
     fn step(root: &Entity<Root>, cx: &mut VisualTestContext) -> Step {
-        root.read_with(cx, |root, _| match &root.screen {
-            Screen::Connected(live) => match &live.dialog {
+        root.read_with(cx, |root, cx| match &root.screen {
+            Screen::Connected(live) => match live.dialog(cx) {
                 Some(Dialog::ClonePalette(d)) => d.step.clone(),
                 _ => panic!("the palette is not open"),
             },
@@ -2313,10 +2311,8 @@ mod root_tests {
         cx.simulate_resize(gpui::size(px(1440.), px(900.)));
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone_palette(window, cx)));
         root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                panic!("expected connected screen");
-            };
-            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+            let mut overlay = root.overlay.as_mut(cx);
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
                 panic!("the palette is not open");
             };
             d.step = Step::Name {
@@ -2326,7 +2322,6 @@ mod root_tests {
                 },
                 place: place(),
             };
-            cx.notify();
         });
         cx.run_until_parked();
         for (selector, says) in [
@@ -2366,9 +2361,9 @@ mod root_tests {
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
         let active = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| match &root.screen {
-                Screen::Connected(live) => match &live.dialog {
-                    Some(Dialog::ClonePalette(d)) => d.active,
+            root.read_with(cx, |root, cx| match &root.screen {
+                Screen::Connected(live) => match live.dialog(cx) {
+                    Some(Dialog::ClonePalette(d)) => d.list.highlighted().unwrap_or(usize::MAX),
                     _ => usize::MAX,
                 },
                 _ => usize::MAX,
@@ -2403,10 +2398,8 @@ mod root_tests {
 
         // The answers to the clone and the registration; no gasho-hub here, so it is put as sent.
         root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                panic!("expected connected screen");
-            };
-            let Some(Dialog::ClonePalette(d)) = &mut live.dialog else {
+            let mut overlay = root.overlay.as_mut(cx);
+            let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog else {
                 panic!("the palette is open");
             };
             d.step = Step::Running {
@@ -2417,7 +2410,8 @@ mod root_tests {
                 registering: true,
                 request: "r2".into(),
             };
-            assert!(live.dialog.as_ref().is_some_and(Dialog::busy));
+            assert!(overlay.dialog.as_ref().is_some_and(Dialog::busy));
+            drop(overlay);
             root.close_modal(cx);
             let ok = CommandResult {
                 ok: true,
@@ -2439,8 +2433,8 @@ mod root_tests {
             let Screen::Connected(live) = &root.screen else {
                 panic!("expected connected screen");
             };
-            assert!(live.dialog.is_none());
-            assert_eq!(live.launcher.as_ref().map(|l| l.machine.as_str()), Some("m1"));
+            assert!(live.dialog(cx).is_none());
+            assert_eq!(live.launcher(cx).map(|l| l.machine.as_str()), Some("m1"));
             assert_eq!(root.value(super::super::FOLDER, cx), "/home/me/work/repo");
         });
     }

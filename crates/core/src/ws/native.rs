@@ -7,7 +7,7 @@
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use polling::Poller;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::HandshakeError;
 use tungstenite::http::{HeaderValue, Uri};
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
@@ -27,6 +28,43 @@ use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::i18n;
 use crate::state::{ClientToHub, HubToClient, not_connected};
 
+/// The largest message gasho-hub takes (`MaxMessage` in its `ws.go`): it cuts the connection at a larger one.
+const MAX_MESSAGE: usize = 16 << 20;
+
+/// How many bytes of messages may wait to be sent, over which [`Client::send`] fails: a few of the largest, as
+/// gasho-hub may take nothing for as long as the connection stays open.
+const MAX_QUEUED: usize = 4 * MAX_MESSAGE;
+
+/// How much tungstenite may hold unwritten: the one message the thread hands it at a time, with room for its header and
+/// for the pings and the close behind it.
+const MAX_UNWRITTEN: usize = MAX_MESSAGE + (64 << 10);
+
+/// The bytes of a message in [`MAX_QUEUED`], from [`Client::send`] until it is written or dropped.
+struct Room {
+    bytes: usize,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Room {
+    fn take(queued: &Arc<AtomicUsize>, bytes: usize) -> Result<Self, Error> {
+        queued
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
+                held.checked_add(bytes).filter(|&held| held <= MAX_QUEUED)
+            })
+            .map_err(|_| Error::Other(i18n::text("app-ws-full").into()))?;
+        Ok(Self {
+            bytes,
+            queued: queued.clone(),
+        })
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(self.bytes, Ordering::SeqCst);
+    }
+}
+
 /// The thread that keeps the connection. Dropping it stops the thread without waiting for it; after [`Client::stop`]
 /// the thread sends no more events.
 pub struct Client {
@@ -35,7 +73,9 @@ pub struct Client {
     online: Arc<AtomicBool>,
     /// Asked by [`Client::check`], until the thread takes it.
     check: Arc<AtomicBool>,
-    outbox: Sender<Outgoing>,
+    outbox: Sender<(Outgoing, Room)>,
+    /// The bytes held by every [`Room`] of this client.
+    queued: Arc<AtomicUsize>,
     /// What the thread waits on while connected: the socket, and [`Poller::notify`] for what is queued and the stop.
     poller: Arc<Poller>,
     wakes: Arc<AtomicU64>,
@@ -84,7 +124,7 @@ impl Client {
         let stop = Arc::new(AtomicBool::new(false));
         let online = Arc::new(AtomicBool::new(false));
         let check = Arc::new(AtomicBool::new(false));
-        let (outbox, queued) = mpsc::channel();
+        let (outbox, waiting) = mpsc::channel();
         let poller = Poller::new()
             .map_err(|e| Error::Other(i18n::text_with("app-ws-no-wait", [("error", e.to_string().into())])))?;
         let poller = Arc::new(poller);
@@ -96,7 +136,7 @@ impl Client {
             stop: stop.clone(),
             online: online.clone(),
             check: check.clone(),
-            outbox: queued,
+            outbox: waiting,
             emit: Box::new(emit),
             tls: Arc::new(tls_config()),
             poller: poller.clone(),
@@ -111,6 +151,7 @@ impl Client {
             online,
             check,
             outbox,
+            queued: Arc::default(),
             poller,
             wakes,
             thread: Some(thread),
@@ -119,6 +160,10 @@ impl Client {
 
     /// Sends `message` on the connection open now, at once. A message the connection ends before
     /// sending is dropped, not sent on the next one: gasho-hub does not answer it, as for one lost on the way.
+    ///
+    /// # Errors
+    /// Without a connection, for a message larger than gasho-hub takes, and while too much waits for gasho-hub to take
+    /// it.
     pub fn send(&self, message: &ClientToHub) -> Result<(), Error> {
         self.check_online()?;
         self.queue(Outgoing::of(message)?)
@@ -126,6 +171,7 @@ impl Client {
 
     /// Sends what `build` makes, as [`Client::send`] sends a message, made and written on the connection's thread: for
     /// one that takes long to make (files encoded in base64), so that the caller does not wait for it.
+    /// Until it is made it counts as the largest message; made larger than that, it ends the connection.
     pub fn send_with(&self, build: impl FnOnce() -> ClientToHub + Send + 'static) -> Result<(), Error> {
         self.check_online()?;
         self.queue(Outgoing::Build(Box::new(build)))
@@ -139,8 +185,16 @@ impl Client {
     }
 
     fn queue(&self, outgoing: Outgoing) -> Result<(), Error> {
+        let bytes = match &outgoing {
+            Outgoing::Text(text) => text.len(),
+            Outgoing::Build(_) => MAX_MESSAGE,
+        };
+        if bytes > MAX_MESSAGE {
+            return Err(Error::Other(i18n::text("app-ws-too-large").into()));
+        }
+        let room = Room::take(&self.queued, bytes)?;
         self.outbox
-            .send(outgoing)
+            .send((outgoing, room))
             .map_err(|_| Error::Other(not_connected().into()))?;
         self.wake();
         Ok(())
@@ -170,6 +224,26 @@ impl Client {
     #[doc(hidden)]
     pub fn wakes(&self) -> u64 {
         self.wakes.load(Ordering::SeqCst)
+    }
+
+    /// What queues a text as it is, behind all that was sent before it, and says whether it did (not outside a
+    /// connection, as [`Client::send`]): for tests, whose stand-in gasho-hub knows by such a mark that all the app sent
+    /// before it has come, without waiting to see that nothing more does.
+    #[doc(hidden)]
+    pub fn marker(&self) -> impl Fn(&str) -> bool + Send + use<> {
+        let (stop, online) = (self.stop.clone(), self.online.clone());
+        let (outbox, poller, held) = (self.outbox.clone(), self.poller.clone(), self.queued.clone());
+        move |text| {
+            if stop.load(Ordering::SeqCst) || !online.load(Ordering::SeqCst) {
+                return false;
+            }
+            let Ok(room) = Room::take(&held, text.len()) else {
+                return false;
+            };
+            let queued = outbox.send((Outgoing::Text(text.to_owned()), room)).is_ok();
+            poller.notify().ok();
+            queued
+        }
     }
 
     /// Stops the thread and waits for it to end.
@@ -225,7 +299,7 @@ struct Worker {
     stop: Arc<AtomicBool>,
     online: Arc<AtomicBool>,
     check: Arc<AtomicBool>,
-    outbox: Receiver<Outgoing>,
+    outbox: Receiver<(Outgoing, Room)>,
     emit: Box<dyn FnMut(Event) + Send>,
     tls: Arc<rustls::ClientConfig>,
     poller: Arc<Poller>,
@@ -252,24 +326,34 @@ impl Registered {
         Ok(Self { socket, poller })
     }
 
-    /// Waits until the socket can be read, or written when `write`, until `deadline`, or until [`Poller::notify`].
-    /// Interest is one-shot: it is set again before each wait.
-    fn wait(&self, write: bool, deadline: Option<Instant>, events: &mut polling::Events) -> io::Result<()> {
+    /// Waits until the socket is ready for `interest`, until `deadline`, or until [`Poller::notify`]. Interest is
+    /// one-shot: it is set again before each wait.
+    fn wait(
+        &self,
+        interest: polling::Event,
+        deadline: Option<Instant>,
+        events: &mut polling::Events,
+    ) -> io::Result<()> {
         let tcp = tcp_of(self.socket.get_ref())?;
-        self.poller.modify(tcp, polling::Event::new(SOCKET, true, write))?;
+        self.poller.modify(tcp, interest)?;
         events.clear();
         let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
         self.poller.wait(events, timeout)?;
         Ok(())
     }
 
-    /// Back to a blocking socket (with the write timeout of [`Worker::open`]), then writes what is buffered: for the
-    /// last frames, the close, which would be lost if the socket would not take them yet.
-    fn flush_blocking(&mut self) {
-        if let Ok(tcp) = tcp_of(self.socket.get_ref()) {
-            tcp.set_nonblocking(false).ok();
-        }
-        self.socket.flush().ok();
+    /// Writes what is buffered, for `limit` at most: for the last frames, the close, which would be lost if the socket
+    /// would not take them yet. Not with a blocking socket's write timeout, which starts again at each write, so that a
+    /// gasho-hub that reads slowly would hold the thread for as long as there is something to write.
+    fn flush_within(&mut self, limit: Duration, events: &mut polling::Events) {
+        let deadline = Instant::now() + limit;
+        // Not to be read: what gasho-hub still sends would end each wait at once.
+        while matches!(self.socket.flush(), Err(e) if would_block(&e))
+            && Instant::now() < deadline
+            && self
+                .wait(polling::Event::writable(SOCKET), Some(deadline), events)
+                .is_ok()
+        {}
     }
 }
 
@@ -372,7 +456,7 @@ impl Worker {
         match tungstenite::client_tls_with_config(
             self.request.clone(),
             tcp,
-            None,
+            Some(WebSocketConfig::default().max_write_buffer_size(MAX_UNWRITTEN)),
             Some(Connector::Rustls(self.tls.clone())),
         ) {
             Ok((socket, _)) => Ok(socket),
@@ -415,10 +499,14 @@ impl Worker {
         // Set once a snapshot says gasho-hub answers ping: when to send the next one, and when the last was sent.
         let mut heartbeat: Option<Instant> = None;
         let mut ping_sent: Option<Instant> = None;
+        // Whether tungstenite holds frames the socket would not take yet, and the room of the message among them: the
+        // next one is taken from the outbox, where it is counted, only once they are written.
+        let mut unwritten = false;
+        let mut writing: Option<Room> = None;
         loop {
             if self.stopped() {
                 conn.socket.close(None).ok();
-                conn.flush_blocking();
+                conn.flush_within(self.options.connect_timeout, &mut events);
                 return End::Stopped;
             }
             let socket = &mut conn.socket;
@@ -436,21 +524,41 @@ impl Worker {
                 && now >= next
             {
                 match socket.send(Message::text(PING)) {
-                    // Buffered by tungstenite when the socket would not take it all: the flush before the wait writes
-                    // what is left, or says that the thread is to wait to write it.
                     Ok(()) => {}
-                    Err(e) if would_block(&e) => {}
+                    // Kept by tungstenite when the socket would not take it all, or not even that when gasho-hub has
+                    // long taken nothing: it is asked all the same, and has as long to say something.
+                    Err(e) if would_block(&e) => unwritten = true,
+                    Err(tungstenite::Error::WriteBufferFull(_)) => unwritten = true,
                     Err(e) => return End::Lost(e.to_string(), settled),
                 }
                 ping_sent = Some(now);
             }
-            while let Ok(outgoing) = self.outbox.try_recv() {
+            if unwritten {
+                match socket.flush() {
+                    Ok(()) => unwritten = false,
+                    Err(e) if would_block(&e) => {}
+                    Err(e) => return End::Lost(e.to_string(), settled),
+                }
+            }
+            while !unwritten {
+                drop(writing.take());
+                let Ok((outgoing, room)) = self.outbox.try_recv() else {
+                    break;
+                };
                 let Some(text) = outgoing.text() else {
                     continue;
                 };
+                // Only one made here: its sender has been told that it is queued, so that the connection ends, as
+                // gasho-hub would end it.
+                if text.len() > MAX_MESSAGE {
+                    return End::Lost(i18n::text("app-ws-too-large").into(), settled);
+                }
                 match socket.send(Message::text(text)) {
                     Ok(()) => {}
-                    Err(e) if would_block(&e) => {}
+                    Err(e) if would_block(&e) => {
+                        unwritten = true;
+                        writing = Some(room);
+                    }
                     Err(e) => return End::Lost(e.to_string(), settled),
                 }
             }
@@ -472,7 +580,7 @@ impl Worker {
                 }
                 Ok(Message::Close(frame)) => {
                     // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
-                    conn.flush_blocking();
+                    conn.flush_within(self.options.connect_timeout, &mut events);
                     let code = frame.as_ref().map(|f| u16::from(f.code));
                     if code == Some(CLOSE_UNAUTHORIZED) {
                         return End::Unauthorized;
@@ -497,21 +605,21 @@ impl Worker {
                 // Nothing more to read, neither on the socket nor buffered in rustls or tungstenite: only now does the
                 // thread wait, after writing what it can.
                 Err(e) if would_block(&e) => {
-                    // Whether tungstenite still holds frames the socket would not take, from a send above, an answer
-                    // it queued, or an earlier flush: the flush is Ok only once it wrote all of them, so its result
-                    // alone says whether to wait to write as well.
-                    let unwritten = match socket.flush() {
-                        Ok(()) => false,
-                        Err(e) if would_block(&e) => true,
-                        Err(e) => return End::Lost(e.to_string(), settled),
-                    };
+                    // An answer tungstenite queued as it read; what was unwritten before is tried again after the wait.
+                    if !unwritten {
+                        match socket.flush() {
+                            Ok(()) => {}
+                            Err(e) if would_block(&e) => unwritten = true,
+                            Err(e) => return End::Lost(e.to_string(), settled),
+                        }
+                    }
                     // The next ping, or the end of the wait for its pong; none before a snapshot asks for the
                     // heartbeat, and then only the socket, a queued message or the stop wake the thread.
                     let deadline = match ping_sent {
                         Some(sent) => Some(sent + self.options.pong_timeout),
                         None => heartbeat,
                     };
-                    if let Err(e) = conn.wait(unwritten, deadline, &mut events) {
+                    if let Err(e) = conn.wait(polling::Event::new(SOCKET, true, unwritten), deadline, &mut events) {
                         return End::Lost(e.to_string(), settled);
                     }
                     self.wakes.fetch_add(1, Ordering::SeqCst);

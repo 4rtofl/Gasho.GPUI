@@ -14,6 +14,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
 use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, not_connected};
+use gasho_gpui::store::conversation::Page;
 use gpui::{App, AppContext, Context, Entity, FocusHandle, Window};
 
 use super::super::input::{InputEvent, Placeholder, TextInput};
@@ -21,7 +22,7 @@ use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
     By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
 };
-use super::super::{Link, Loading, Picks, Root, Screen, over_limit, terminal};
+use super::super::{Link, Picks, Root, Screen, over_limit, terminal};
 use super::view::Said;
 use super::{PluginView, Views, plugin};
 
@@ -207,8 +208,12 @@ impl PluginView {
                 self.turnover.came.push(key.clone());
                 let focus = cx.focus_handle().tab_stop(true);
                 let of = (session.machine.clone(), session.session_id.clone());
-                let (root, plugin, keys) = (self.root.clone(), self.key.plugin.clone(), focus.clone());
-                let panel = cx.new(|_| terminal::Panel::new(root, plugin, None, Some(of), keys));
+                let (app, plugin, keys) = (
+                    (self.root.clone(), &self.terminals),
+                    self.key.plugin.clone(),
+                    focus.clone(),
+                );
+                let panel = cx.new(|cx| terminal::Panel::new(app, plugin, None, Some(of), keys, cx));
                 let node = key.clone();
                 let said = cx.subscribe(&panel, move |view, _, _: &terminal::ShellEnded, cx| {
                     view.shell_ended(&node, cx);
@@ -773,7 +778,7 @@ impl Root {
         }
     }
 
-    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &App) {
+    fn leave_shells(&self, shells: impl IntoIterator<Item = Entity<terminal::Panel>>, cx: &mut App) {
         for panel in shells {
             self.leave_terminal(&panel, cx);
         }
@@ -863,7 +868,7 @@ impl Root {
                 }
             }
             Errand::Switch(session, pick) => {
-                pick.keep(self.picks_of(&session));
+                self.change_picks(&session, cx, |picks| pick.keep(picks));
                 cx.notify();
                 let Some(live) = self.live_mut() else { return };
                 for view in live.plugin_views.all() {
@@ -881,7 +886,7 @@ impl Root {
             } => {
                 let via = Some(view.read(cx).key.plugin.clone());
                 let picks = if switches {
-                    self.plugin_picks(&from.session)
+                    self.plugin_picks(&from.session, cx)
                 } else {
                     Picks::default()
                 };
@@ -907,6 +912,10 @@ impl Root {
                         effort: switches.effort,
                         ultracode: None,
                         fast: None,
+                        plan: None,
+                        goal: None,
+                        orchestration: None,
+                        simplify: None,
                         agent_model: switches.own.model,
                         agent_effort: switches.own.effort,
                         files: None,
@@ -932,25 +941,29 @@ impl Root {
     }
 
     /// What was picked for the next message to the session `of`, on its own screen or in a view.
-    pub(in crate::ui) fn plugin_picks(&self, of: &SessionRef) -> Picks {
-        let open = (self.detail_ref()).filter(|detail| detail.transcript.is_for(&of.machine, &of.session_id));
+    pub(in crate::ui) fn plugin_picks(&self, of: &SessionRef, cx: &App) -> Picks {
+        let open = (self.detail_ref()).filter(|detail| detail.transcript().is_for(&of.machine, &of.session_id));
         let picks = match open {
             Some(detail) => Some(&detail.picks),
-            None => self.kept_picks.get(&(of.machine.clone(), of.session_id.clone())),
+            None => self
+                .composer
+                .read(cx)
+                .kept_picks
+                .get(&(of.machine.clone(), of.session_id.clone())),
         };
         picks.cloned().unwrap_or_default()
     }
 
-    /// [`Root::plugin_picks`], to pick among.
-    fn picks_of(&mut self, of: &SessionRef) -> &mut Picks {
+    /// Changes [`Root::plugin_picks`].
+    fn change_picks(&mut self, of: &SessionRef, cx: &mut App, change: impl FnOnce(&mut Picks)) {
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
-            && detail.transcript.is_for(&of.machine, &of.session_id)
+            && detail.transcript().is_for(&of.machine, &of.session_id)
         {
-            return &mut detail.picks;
+            return change(&mut detail.picks);
         }
         let key = (of.machine.clone(), of.session_id.clone());
-        self.kept_picks.entry(key).or_default()
+        self.update_composer(cx, |composer| change(composer.kept_picks.entry(key).or_default()));
     }
 
     /// Sends what `make` makes to the session of `from`, the conversation of `view`, as its `message`, with `picks`
@@ -1040,8 +1053,9 @@ impl Root {
                     return false;
                 };
                 if result.ok && !result.unapplied.is_empty() {
-                    self.picks_of(&sent.from.session)
-                        .not_switched(&sent.picks, &result.unapplied);
+                    self.change_picks(&sent.from.session, cx, |picks| {
+                        picks.not_switched(&sent.picks, &result.unapplied)
+                    });
                 }
                 self.plugin_send_said(&sent, result, cx);
                 return true;
@@ -1069,8 +1083,8 @@ impl Root {
         // The session's own screen may have asked for a page of it too: each takes the one it asked for.
         let page = matches!(message, HubToClient::TranscriptPage { .. });
         let open = (live.detail.as_ref())
-            .filter(|detail| detail.transcript.is_for(machine, session_id))
-            .and_then(|detail| Some((detail.loading? == Loading::Older, detail.transcript.start)));
+            .filter(|detail| detail.transcript().is_for(machine, session_id))
+            .and_then(|detail| Some((detail.awaited()? == Page::Older, detail.transcript().start)));
         let waiting = (views.iter()).filter(|view| view.read(cx).waits_for_page()).count();
         let alone = waiting + usize::from(open.is_some()) <= 1;
         for view in &views {

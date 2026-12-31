@@ -12,12 +12,23 @@ pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
     true
 }
 
+/// …and none goes right after another's.
+pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo) -> Option<&'a SessionInfo> {
+    None
+}
+
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 
 /// Sessions are started without asking gasho-daemon to have tables written as `gasho-ui` `data-table` blocks
 /// (`session.launch`'s `tables`), whatever the working server takes.
 pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// Sessions are started without asking gasho-daemon to tell the agent of the cards of a reply (`session.launch`'s
+/// `g2rusl`), whatever the working server takes: a ticket in a reply stays a line of it.
+pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
     false
 }
 
@@ -60,7 +71,7 @@ pub const CTRL_ENTER_SEND: bool = false;
 /// touch: a device used by touch is drawn and pressed as any other.
 pub const TOUCH: bool = false;
 
-/// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
+/// cvp-model-label: no 「CVP」 after a model, nor in an account's row.
 pub const CVP_MODEL_LABEL: bool = false;
 
 /// model-catalog: the message box's model list and the settings' default model are the five aliases.
@@ -71,6 +82,9 @@ pub const GITHUB_REF_CARDS: bool = false;
 
 /// display-language: the screens are in Japanese, whatever the OS's language and the one saved.
 pub static LANGUAGES: [&Language; 1] = [&JAPANESE];
+
+/// …and Gasho is not built for the web.
+pub const NOT_ON_WEB: [&str; 0] = [];
 
 /// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known (the id of
 /// the text that says so)…

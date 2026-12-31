@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What was sent from the message box of a view as the connection to gasho-hub was lost: it may have been sent or not.
-//! It is kept by its session with what that one's own box sent so ([`Root::unsent`](super::super::Root), gasho-web's
-//! `useUnsent`), whatever the view shows since: it is put back in the box of the view when asked, and goes once a
-//! conversation read shows it or what was sent after it, and as the person writes on or closes the bubble that tells of
+//! It is kept by its session with what that one's own box sent so ([`ComposerView::unsent`], gasho-web's `useUnsent`),
+//! whatever the view shows since: it is put back in the box of the view when asked, and goes once a conversation read
+//! shows it or what was sent after it, and as the person writes on or closes the bubble that tells of
 //! it. Each view is told how many there are of its session ([`Talk::unsent`]).
+//!
+//! [`ComposerView::unsent`]: super::super::composer::view::ComposerView
 
 use std::collections::HashMap;
 
@@ -39,17 +41,21 @@ impl Root {
             let waited = (self.pending_inputs.get(&key).into_iter().flatten())
                 .map(|pending| pending.request_id.clone())
                 .collect();
-            let list = self.unsent.entry(key).or_default();
-            list.push(Unsent {
+            let unsent = Unsent {
                 waited,
                 text: message.text,
+                goal: None,
                 attachments: AttachmentQueue::default(),
                 thumbs: HashMap::new(),
                 after: message.after,
                 at: message.at,
+            };
+            self.update_composer(cx, |composer| {
+                let list = composer.unsent.entry(key).or_default();
+                list.push(unsent);
+                // The oldest is put back first, whichever box it was sent from.
+                list.sort_by(|a, b| a.at.total_cmp(&b.at));
             });
-            // The oldest is put back first, whichever box it was sent from.
-            list.sort_by(|a, b| a.at.total_cmp(&b.at));
         }
         self.tell_unsent(cx);
         cx.notify();
@@ -62,7 +68,8 @@ impl Root {
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         let mut gone = false;
         for view in views {
-            let mut talk = view.read(cx).kept.talk.borrow_mut();
+            let kept = view.read(cx).kept.clone();
+            let mut talk = kept.talk.borrow_mut();
             let Some(talk) = talk.as_mut().filter(|talk| talk.reads) else {
                 continue;
             };
@@ -71,16 +78,19 @@ impl Root {
                 talk.goes_on();
             }
             let key = key(&talk.session);
-            let Some(list) = self.unsent.get_mut(&key) else {
-                continue;
-            };
-            let before = list.len();
-            settle_unsent_list(list, talk.transcript());
-            list.retain(|unsent| delivered.is_none_or(|at| unsent.at >= at));
-            gone |= list.len() < before;
-            if list.is_empty() {
-                self.unsent.remove(&key);
-            }
+            gone |= self.update_composer(cx, |composer| {
+                let Some(list) = composer.unsent.get_mut(&key) else {
+                    return false;
+                };
+                let before = list.len();
+                settle_unsent_list(list, talk.transcript());
+                list.retain(|unsent| delivered.is_none_or(|at| unsent.at >= at));
+                let gone = list.len() < before;
+                if list.is_empty() {
+                    composer.unsent.remove(&key);
+                }
+                gone
+            });
         }
         if gone {
             self.tell_unsent(cx);
@@ -89,8 +99,8 @@ impl Root {
     }
 
     /// What there is to say of them over the conversation `talk`.
-    fn unsent_of(&self, talk: &Talk) -> Option<UnsentView> {
-        let list = self.unsent.get(&key(&talk.session))?;
+    fn unsent_of(&self, talk: &Talk, cx: &App) -> Option<UnsentView> {
+        let list = self.composer.read(cx).unsent.get(&key(&talk.session))?;
         let first = list.first()?;
         Some(UnsentView {
             count: list.len(),
@@ -108,7 +118,7 @@ impl Root {
             .filter_map(|view| {
                 let talk = view.read(cx).kept.talk.borrow();
                 let talk = talk.as_ref()?;
-                let now = self.unsent_of(talk);
+                let now = self.unsent_of(talk, cx);
                 (talk.unsent != now).then(|| (view.clone(), now))
             })
             .collect()
@@ -144,17 +154,19 @@ impl Root {
             return;
         }
         let key = key(of);
-        let Some(list) = self.unsent.get_mut(&key) else { return };
-        let Some(first) = list.first_mut().filter(|first| !first.text.is_empty()) else {
-            return;
-        };
-        let text = std::mem::take(&mut first.text);
-        if first.attachments.is_empty() {
-            list.remove(0);
-        }
-        if list.is_empty() {
-            self.unsent.remove(&key);
-        }
+        let text = self.update_composer(cx, |composer| {
+            let list = composer.unsent.get_mut(&key)?;
+            let first = list.first_mut().filter(|first| !first.text.is_empty())?;
+            let text = std::mem::take(&mut first.text);
+            if first.attachments.is_empty() {
+                list.remove(0);
+            }
+            if list.is_empty() {
+                composer.unsent.remove(&key);
+            }
+            Some(text)
+        });
+        let Some(text) = text else { return };
         view.update(cx, |view, cx| view.takes_back(&text, cx));
         self.tell_unsent(cx);
         cx.notify();
@@ -162,7 +174,7 @@ impl Root {
 
     /// Forgets those of the session `of`, as [`Root::dismiss_unsent`] does on its own screen.
     pub(super) fn forget_unsent(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
-        self.unsent.remove(&key(of));
+        self.update_composer(cx, |composer| composer.unsent.remove(&key(of)));
         self.tell_unsent(cx);
         cx.notify();
     }

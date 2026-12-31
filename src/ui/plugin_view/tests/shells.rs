@@ -86,12 +86,12 @@ fn typed(sent: &impl Fn() -> Option<Value>) -> (String, String) {
 }
 
 fn in_terminal(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update_in(cx, |root, window, _| root.terminal_focused(window))
+    root.update_in(cx, |root, window, cx| root.terminal_focused(window, cx))
 }
 
 /// What is written to the session's agent.
 fn message(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 fn to_message_box(root: &Entity<Root>, cx: &mut VisualTestContext) {

@@ -19,7 +19,7 @@ use gasho_gpui::session_list::{Category, Listed, Mode};
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
 use gasho_gpui::worktree::{self, grouping::Group};
 use gpui::{
-    AnyElement, Context, Div, HoverListenerMode, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
+    AnyElement, App, Context, Div, HoverListenerMode, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
     prelude::*, px,
 };
 
@@ -107,14 +107,14 @@ fn home(keys: &[(String, Vec<String>)], key: &str) -> Option<String> {
 }
 
 /// The ids of the items of `list` while the plugin's list shows, or is on its way (none then).
-pub(in crate::ui) fn sort_ids(root: &Root, list: &SortList) -> Option<Vec<String>> {
+pub(in crate::ui) fn sort_ids(root: &Root, list: &SortList, cx: &App) -> Option<Vec<String>> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
-    if matches!(root.session_list_mode(live), Mode::Gasho { .. }) {
+    if matches!(root.session_list_mode(live, cx), Mode::Gasho { .. }) {
         return None;
     }
-    let Some(shown) = root.session_list(live) else {
+    let Some(shown) = root.session_list(live, cx) else {
         return Some(Vec::new());
     };
     let keys = keys_of(&shown, open_session_key(live).as_deref());
@@ -139,7 +139,7 @@ pub(in crate::ui) fn reorder(root: &mut Root, list: &SortList, next: Vec<String>
         SortList::Rows(id) => keep_rows(root, id, next, cx),
         SortList::Moving => {
             let before = match &root.screen {
-                Screen::Connected(live) => (root.session_list(live))
+                Screen::Connected(live) => (root.session_list(live, cx))
                     .map(|shown| keys_of(&shown, open_session_key(live).as_deref()))
                     .unwrap_or_default(),
                 _ => Vec::new(),
@@ -156,13 +156,13 @@ pub(in crate::ui) fn reorder(root: &mut Root, list: &SortList, next: Vec<String>
 
 /// The sessions of the category `id` were dragged into the order `keys`.
 fn keep_rows(root: &mut Root, id: &str, keys: Vec<String>, cx: &mut Context<Root>) {
-    let current = sort_ids(root, &SortList::Groups).unwrap_or_default();
+    let current = sort_ids(root, &SortList::Groups, cx).unwrap_or_default();
     root.change_session_list(|prefs| with_rows(&mut prefs.sessions, id, keys, &current), cx);
 }
 
 /// Folds the category `id`, or unfolds it: whether the plugin's list shows.
 pub(in crate::ui) fn toggle_fold(root: &mut Root, id: &str, cx: &mut Context<Root>) -> bool {
-    let shows = sort_ids(root, &SortList::Groups).is_some();
+    let shows = sort_ids(root, &SortList::Groups, cx).is_some();
     if shows {
         root.change_session_list(|prefs| prefs.toggle(id), cx);
     }
@@ -171,11 +171,11 @@ pub(in crate::ui) fn toggle_fold(root: &mut Root, id: &str, cx: &mut Context<Roo
 
 /// The working server and the session under (`step` 1) or over (-1) the one open; the first or the last from elsewhere.
 /// None past the ends. The outer: whether the plugin's list shows, or is on its way.
-pub(in crate::ui) fn session_from(root: &Root, live: &Live, step: isize) -> Option<Option<(String, String)>> {
-    if matches!(root.session_list_mode(live), Mode::Gasho { .. }) {
+pub(in crate::ui) fn session_from(root: &Root, live: &Live, step: isize, cx: &App) -> Option<Option<(String, String)>> {
+    if matches!(root.session_list_mode(live, cx), Mode::Gasho { .. }) {
         return None;
     }
-    let Some(shown) = root.session_list(live) else {
+    let Some(shown) = root.session_list(live, cx) else {
         return Some(None);
     };
     let open = open_session_key(live);
@@ -193,11 +193,11 @@ pub(in crate::ui) fn session_from(root: &Root, live: &Live, step: isize) -> Opti
 
 /// Where the page of a session goes once it is removed, while the plugin's list shows: to the session after it in its
 /// category, else to the one before it, else to its worktree (gasho-web's `rowAfterRemoval`).
-pub(in crate::ui) fn route_after_removal(root: &Root, machine: &str, session_id: &str) -> Option<Route> {
+pub(in crate::ui) fn route_after_removal(root: &Root, machine: &str, session_id: &str, cx: &App) -> Option<Route> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
-    let shown = root.session_list(live)?;
+    let shown = root.session_list(live, cx)?;
     let key = worktree::key(machine, session_id);
     let next = shown.categories.iter().find_map(|c| {
         let at = c.sessions.iter().position(|s| s.key == key)?;
@@ -218,8 +218,8 @@ pub(in crate::ui) fn route_after_removal(root: &Root, machine: &str, session_id:
 
 /// The id of the row of the page open: none (the outer) of a page that is no session's nor worktree's, and while the
 /// worktrees are listed.
-pub(in crate::ui) fn active_id(root: &Root, live: &Live) -> Option<SharedString> {
-    if matches!(root.session_list_mode(live), Mode::Gasho { .. }) {
+pub(in crate::ui) fn active_id(root: &Root, live: &Live, cx: &App) -> Option<SharedString> {
+    if matches!(root.session_list_mode(live, cx), Mode::Gasho { .. }) {
         return None;
     }
     match &live.route {
@@ -235,11 +235,11 @@ fn row_id(key: &str) -> SharedString {
 
 /// The list's title, with the buttons beside it, and why the session dropped last could not be put in its category.
 pub(in crate::ui) fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> Option<AnyElement> {
-    if matches!(root.session_list_mode(live), Mode::Gasho { .. }) {
+    if matches!(root.session_list_mode(live, cx), Mode::Gasho { .. }) {
         return None;
     }
-    let state = &root.sidebar;
-    let ordered = root.session_list(live).is_some_and(|shown| shown.prefs.has_order());
+    let state = root.sidebar_view.read(cx);
+    let ordered = root.session_list(live, cx).is_some_and(|shown| shown.prefs.has_order());
     let button = |id: &'static str, name: &'static str, label: &'static str| {
         section_button(id, name, false, false)
             .debug_selector(move || id.into())
@@ -299,19 +299,19 @@ pub(in crate::ui) fn rows(
     sidebar_look: &SidebarLook,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    if matches!(root.session_list_mode(live), Mode::Gasho { .. }) {
+    if matches!(root.session_list_mode(live, cx), Mode::Gasho { .. }) {
         return None;
     }
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     let body = div().id("sidebar-rows").flex().flex_col().gap(px(2.));
-    let Some(shown) = root.session_list(live) else {
+    let Some(shown) = root.session_list(live, cx) else {
         return Some(body.into_any_element());
     };
     let look = Look {
         collapsed: sidebar_look.collapsed,
         labels: sidebar_look.labels,
         row: sidebar_look,
-        over: (!state.narrow).then_some(&root.parts.root_motion),
+        over: (!root.sidebar.narrow).then_some(&root.parts.sidebar_motion),
         lit: false,
     };
     let unread = Unread::of(&live.machines);
@@ -400,12 +400,11 @@ pub(in crate::ui) fn rows(
         body.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             // With the pointer over it, the sessions keep their order ([`Root::sorting_frame`]).
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if this.sidebar.over_list != *over {
-                    this.sidebar.over_list = *over;
-                    cx.notify();
+                if this.sidebar_view.read(cx).over_list != *over {
+                    this.sidebar_view.as_mut(cx).over_list = *over;
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.focused = None)))
             .children(touch::across("sidebar-across"))
             .children(groups)
             .child(state.reveal.open_in_view(open.as_deref(), &state.list_scroll))
@@ -456,7 +455,7 @@ fn session_row(
     let name = display_name(session);
     let description = listed.description.clone();
     let tip = look.collapsed.then(|| match &description {
-        Some(description) => format!("{name} · {description}"),
+        Some(description) => i18n::in_a_row([&name, description]),
         None => name.clone(),
     });
     let background = if machine.connected { session.background.len() } else { 0 };
@@ -554,7 +553,7 @@ fn session_row(
         .when(!look.collapsed, |b| b.children(badge))
         .on_click(cx.listener(move |this, _, _, cx| {
             // Not the release of a row dragged.
-            if !this.sidebar.sort.swallows_click() {
+            if !this.sidebar_view.read(cx).sort.swallows_click() {
                 this.pick_session(&open.machine, &open.session_id, cx);
             }
         }))

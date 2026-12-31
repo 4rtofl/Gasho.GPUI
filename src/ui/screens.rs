@@ -16,10 +16,10 @@ use gasho_gpui::senju::{self, POLICIES, SenjuState};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo, result_lost,
 };
-use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Slots};
+use super::clock::Clock;
 use super::devices::{self, cards};
 use super::focus_ring::FocusRingExt;
 use super::icons::icon;
@@ -294,11 +294,14 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 /// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
 /// It is headed as a working server's, with the 「…」 that renames it and revokes its registration. From gasho-web's
 /// `sm:` (`wide`), its notes are in under its name and its policies two in a row.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
+    together: &super::trial::Together,
     s: &SenjuInfo,
     wide: bool,
+    clock: &Clock,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -308,7 +311,7 @@ pub(super) fn senju_card(
     let mut parts = vec![match state {
         SenjuState::Offline => i18n::dotted([
             senju::state_text(state).into_owned(),
-            cards::last_seen(s.last_seen, |at| relative_time(at, now_ms())),
+            cards::last_seen(s.last_seen, |at| clock.relative(at)),
         ]),
         _ => senju::state_text(state).into(),
     }];
@@ -417,11 +420,17 @@ pub(super) fn senju_card(
             "monitor-smartphone",
             s.name.clone(),
             status.into_any_element(),
-            None,
+            super::trial::senju_update_mark(live, s),
             cards::card_menu(live, devices, Some(s.id.as_str()), cx),
             over,
         ))
-        .children(cards::notes(&format!("senju-{}", s.id), senju::notes(s), wide))
+        .children(cards::notes(
+            &format!("senju-{}", s.id),
+            (senju::notes(s).into_iter())
+                .chain(super::trial::senju_update_notes(live, together, s))
+                .collect(),
+            wide,
+        ))
         .when_some(s.operator.as_ref(), |b, operator| {
             let (before, after) = i18n::around("senju-operator", "session", []);
             b.child(
@@ -741,11 +750,11 @@ mod tests {
         let (root, cx, next) = window(app, Route::Home, granted());
         click(cx, "screen-grant");
         let dialog = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
+            root.read_with(cx, |root, cx| {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!("connected")
                 };
-                match &live.dialog {
+                match live.dialog(cx) {
                     Some(Dialog::ScreenGrant(d)) => Some((d.device.clone(), d.level)),
                     _ => None,
                 }
@@ -1031,18 +1040,18 @@ mod tests {
     }
 
     #[cfg(feature = "canary")]
-    /// The device of the dialog open, and what it is to do.
+    /// The device of the dialog open, and what it is to do; with its kind, where that dialog says it.
     fn device_dialog(
         root: &Entity<Root>,
         cx: &mut VisualTestContext,
-    ) -> Option<(&'static str, String, String, String)> {
-        root.read_with(cx, |root, _| {
+    ) -> Option<(&'static str, String, Option<String>, String)> {
+        root.read_with(cx, |root, cx| {
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("connected")
             };
-            match &live.dialog {
-                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
-                Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
+            match live.dialog(cx) {
+                Some(Dialog::DeviceRename(d, _)) => Some(("rename", d.id.clone(), None, d.name.clone())),
+                Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), Some(d.kind.clone()), d.name.clone())),
                 _ => None,
             }
         })
@@ -1054,17 +1063,18 @@ mod tests {
     #[gpui::test]
     fn a_senjus_card_menu_renames_it_and_revokes_its_registration(app: &mut TestAppContext) {
         let (root, cx) = devices_screen(app);
-        let senju = |action| Some((action, "d1".to_owned(), "senju".to_owned(), "DELL-PC".to_owned()));
+        let senju =
+            |action, kind: Option<&str>| Some((action, "d1".to_owned(), kind.map(str::to_owned), "DELL-PC".to_owned()));
         click(cx, "devices-card-menu-d1");
         cx.simulate_keystrokes("down enter");
         draw(&root, cx);
-        assert_eq!(device_dialog(&root, cx), senju("rename"));
+        assert_eq!(device_dialog(&root, cx), senju("rename", None));
         root.update(cx, |root, cx| root.close_modal(cx));
         draw(&root, cx);
         click(cx, "devices-card-menu-d1");
         cx.simulate_keystrokes("down down enter");
         draw(&root, cx);
-        assert_eq!(device_dialog(&root, cx), senju("revoke"));
+        assert_eq!(device_dialog(&root, cx), senju("revoke", Some("senju")));
     }
 
     // Gasho has no senju.

@@ -13,8 +13,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::digits::grouped;
-use crate::i18n::{self, dates};
+use crate::calendar::{civil_from_days, day_and_second};
+use crate::i18n::{self, dates, grouped};
 use crate::state::{
     CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
     GitHubStateReason, MachineInfo, Machines, SessionInfo,
@@ -551,12 +551,12 @@ impl Look {
 
     pub fn word(self) -> Cow<'static, str> {
         match self {
-            Self::IssueOpen | Self::PrOpen => "Open".into(),
+            Self::IssueOpen | Self::PrOpen => i18n::text("app-ref-open"),
             Self::IssueDone => i18n::text("app-ref-done"),
             Self::IssueNotPlanned => i18n::text("app-ref-not-planned"),
             Self::PrMerged => i18n::text("app-ref-merged"),
             Self::PrClosed => i18n::text("app-ref-closed"),
-            Self::PrDraft => "Draft".into(),
+            Self::PrDraft => i18n::text("app-ref-draft"),
         }
     }
 
@@ -797,9 +797,8 @@ pub fn blocks(add: u64, del: u64) -> [Block; 5] {
 /// 17:22".
 pub fn day(iso: &str, offset: i64) -> Option<String> {
     let at = crate::usage::parse_iso(iso)?;
-    let seconds = (at / 1000.).floor() as i64 + offset;
-    let (_, month, day) = crate::dashboard::civil_from_days(seconds.div_euclid(86_400));
-    let of_day = seconds.rem_euclid(86_400);
+    let (day, of_day) = day_and_second(at, offset);
+    let (_, month, day) = civil_from_days(day);
     let time = format!("{}:{:02}", of_day / 3600, of_day / 60 % 60);
     Some(i18n::text_with(
         "time-date-time",

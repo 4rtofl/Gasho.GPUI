@@ -45,6 +45,8 @@ tabs-home = ホーム
 tabs-session-account = このセッションのアカウント（既定でないもの）
 # { $model }: the model asked for through an API key.
 tabs-session-api = このセッションの API 接続（{ $model }）
+# Of a session whose account is not the default, after where it is.
+tabs-header-account = アカウント：{ $account }
 tabs-files = ファイル
 tabs-files-tip = このセッションのフォルダーのファイルを開く
 # { $ago }: how long ago, such as 3 hours ago.
@@ -58,9 +60,16 @@ tabs-repos = 複数のリポジトリ…
 tabs-repos-tip = リポジトリを選んで GitHub で開く
 # Over the list of them.
 tabs-repos-count = リポジトリ（{ $count }）
+tabs-repo-on-github = GitHub で開く
 tabs-repo-without-github = GitHub なし
 tabs-repo-without-github-tip = GitHub のリモート（origin）がありません
 tabs-branches = ブランチ…
 tabs-branches-tip = ブランチグラフを開き、リポジトリを切り替えて見る
 tabs-branch-tip = ブランチグラフを開く
 tabs-branch-on-github = GitHub で開く
+
+## The header as an island over the conversation
+
+# The button that has the plugins' buttons where there is no room for them.
+tabs-island-more = プラグインのパネル
+tabs-island-close = ヘッダーをたたむ

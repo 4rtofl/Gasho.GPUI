@@ -323,7 +323,7 @@ fn column(
                     Some(v) => {
                         // `Math.round`, a half up. EGPUI's pill rounds as an `f32`, so what it says is written here.
                         let change = (v * 10. + 0.5).floor() / 10.;
-                        let text = said(row, format!("{:.1}%", change.abs()));
+                        let text = said(row, i18n::decimal(&format!("{:.1}%", change.abs())));
                         DeltaPill::new(change as f32)
                             .good_when(good_when)
                             .label(move |_| text)
