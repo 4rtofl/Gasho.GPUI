@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::config::{PluginList, ShownList};
 use crate::i18n;
-use crate::plugin::{Contribution, PluginDaemonState, PluginInfo};
+use crate::plugin::{Contribution, DaemonStateText as _, PluginDaemonState, PluginInfo};
 use crate::plugin_tree::{self, NodeId, Part, SessionRef, Tree, WorktreeRef};
 use crate::state::MachineInfo;
 use crate::worktree::{self, WorktreeEntry, WorktreeSession, grouping::Held};

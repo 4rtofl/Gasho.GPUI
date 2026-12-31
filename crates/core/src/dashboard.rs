@@ -8,9 +8,14 @@
 
 use std::borrow::Cow;
 
-use crate::digits::grouped;
-use crate::i18n::{self, number_units, plain};
-use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
+pub use crate::calendar::civil_from_days;
+
+use crate::calendar::iso_date;
+use crate::i18n::{self, grouped, number_units, plain};
+use crate::state::{
+    CODEX, MachineAgents as _, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage,
+};
+use crate::usage::{memory_amount, memory_percent};
 use crate::worktree::{basename, shown_status};
 
 const HOUR: f64 = 3_600_000.;
@@ -128,7 +133,7 @@ pub fn summary_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a Sessi
     }
     for state in [&mut summary.busy, &mut summary.waiting, &mut summary.idle] {
         match state.count {
-            0 => state.names = i18n::text("common-none").into(),
+            0 => state.names = i18n::text("home-names-none").into(),
             1 | 2 => {}
             n => {
                 state.names = i18n::text_with(
@@ -315,11 +320,11 @@ pub fn compact(n: u64) -> String {
         tenths = (n as f64 / size(at) * 10.).round();
     }
     let whole = grouped((tenths / 10.).floor() as u64);
-    let unit = &units[at];
-    match tenths as u64 % 10 {
-        0 => format!("{whole}{unit}"),
-        fraction => format!("{whole}.{fraction}{unit}"),
-    }
+    let number = match tenths as u64 % 10 {
+        0 => whole,
+        fraction => whole + &i18n::decimal(&format!(".{fraction}")),
+    };
+    i18n::in_units(number, &units[at])
 }
 
 /// A share in percent with one decimal; one too small for that is not shown as 0.
@@ -336,31 +341,13 @@ pub fn share(part: u64, whole: u64) -> String {
     if rounded.fract() == 0. {
         format!("{rounded:.0}%")
     } else {
-        format!("{rounded:.1}%")
+        i18n::decimal(&format!("{rounded:.1}%"))
     }
-}
-
-/// The date of a number of days since 1970-01-01.
-pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
-}
-
-fn date_of(day: i64) -> String {
-    let (y, m, d) = civil_from_days(day);
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// The day (YYYY-MM-DD, Japan Standard Time) a moment (ms since the epoch) falls on.
 pub fn token_day_of(at: f64) -> String {
-    date_of(((at + JST) / DAY_MS).floor() as i64)
+    iso_date(((at + JST) / DAY_MS).floor() as i64)
 }
 
 /// How far a working server's memory is used.
@@ -395,12 +382,7 @@ pub struct MemoryMeter {
 }
 
 pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
-    const GB: f64 = 1024. * 1024. * 1024.;
-    let percent = if memory.total > 0. {
-        (memory.used / memory.total * 100.).round().clamp(0., 100.) as u32
-    } else {
-        0
-    };
+    let percent = memory_percent(memory);
     let level = match percent {
         90.. => MemoryLevel::Warning,
         80.. => MemoryLevel::Caution,
@@ -409,7 +391,7 @@ pub fn memory_meter(memory: &MachineMemory) -> MemoryMeter {
     MemoryMeter {
         percent,
         level,
-        amount: format!("{:.1} / {:.1} GB", memory.used / GB, memory.total / GB),
+        amount: memory_amount(memory),
     }
 }
 
@@ -726,9 +708,19 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             let mut rest = summary;
             while let Some(open) = rest.find('[') {
                 let mark = &rest[open + 1..];
-                let kind = ["model: ", "effort: ", "ultracode: ", "fast: ", "file: ", "via: "]
-                    .iter()
-                    .find(|k| mark.starts_with(**k));
+                let kind = [
+                    "model: ",
+                    "effort: ",
+                    "ultracode: ",
+                    "fast: ",
+                    "plan: ",
+                    "goal: ",
+                    "orchestration: ",
+                    "file: ",
+                    "via: ",
+                ]
+                .iter()
+                .find(|k| mark.starts_with(**k));
                 match (kind, mark.find(']')) {
                     (Some(kind), Some(close)) => {
                         files += usize::from(*kind == "file: ");

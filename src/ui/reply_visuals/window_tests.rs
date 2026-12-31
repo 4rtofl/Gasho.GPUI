@@ -40,7 +40,7 @@ fn figure<'a>(app: &'a mut TestAppContext, width: f32, block: &Value) -> (Entity
             "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
         }]))
         .unwrap();
-        let transcript = &mut live.detail.as_mut().unwrap().transcript;
+        let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!([
             {"uuid": "e0", "role": "user", "blocks": []},
@@ -53,6 +53,7 @@ fn figure<'a>(app: &'a mut TestAppContext, width: f32, block: &Value) -> (Entity
             {"index": 1, "uuid": "e1", "prompt": "最新"}
         ]))
         .unwrap();
+        drop(transcript);
         root
     });
     cx.simulate_resize(size(px(width), px(900.)));
@@ -68,7 +69,7 @@ fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str
 
 /// As [`drawn`], of what may not be.
 fn is_drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
-    root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+    root.update(cx, |root, cx| root.redraw_conversation(cx));
     cx.run_until_parked();
     cx.debug_bounds(selector)
 }

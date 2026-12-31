@@ -215,6 +215,9 @@ app-agy-hub-outdated = Gasho サーバーを { $version } 以降に更新する�
 
 ## The card of an issue or a pull request of GitHub (src/github_refs.rs)
 
+# The state of the issue or the pull request: open, or a draft.
+app-ref-open = Open
+app-ref-draft = Draft
 app-ref-done = 完了
 app-ref-not-planned = 見送り
 app-ref-merged = マージ済み
@@ -348,6 +351,9 @@ app-ws-closed-why = gasho-hub が接続を閉じました（{ $code }: { $reason
 app-ws-cut = gasho-hub との接続が切れました
 app-ws-kind = この種類の接続は待てません
 app-ws-address = { $host } のアドレスが見つかりません
+# Too much waits to be sent.
+app-ws-full = gasho-hub への送信が詰まっているため、送れませんでした
+app-ws-too-large = メッセージが大きすぎるため、送れませんでした
 
 ## Errors of the page the app is in, on the web (src/web_host.rs)
 

@@ -21,7 +21,8 @@ use gasho_gpui::{
     usage::now_ms,
 };
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, ElementId, FontWeight, Hsla, Rgba, SharedString, Window, div, prelude::*, px,
+    relative,
 };
 
 use super::super::{
@@ -39,7 +40,7 @@ use super::super::{
         MUTED_FG, NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, TwText, alpha, border, border_hover,
         button, command_line, rgb, spinning,
     },
-    tooltip, window_controls,
+    tooltip, trial, window_controls,
 };
 use super::{Devices, UPDATES_ITEM, register::RegisterTab};
 
@@ -75,12 +76,14 @@ pub(in crate::ui) struct AppUpdate {
     pub(in crate::ui) done: Option<f32>,
 }
 
-/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
-/// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
-/// sentence at the top goes by.
+/// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
+/// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
+/// sentence at the top goes by. `together`: what Gasho Canary keeps of updating all at once.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn render(
     live: &Live,
     devices: &Devices,
+    together: &trial::Together,
     app: AppUpdate,
     viewport: f32,
     room: f32,
@@ -108,6 +111,8 @@ pub(in crate::ui) fn render(
             failure: all.and_then(|a| a.failures.get(&key)).map(String::as_str),
         }
     };
+    // What a run of all at once gave up on (Gasho Canary's update-together), where 「すべて更新」 tells of none.
+    let gave_up = |machine: Option<&str>| trial::update_together_failure(together, machine);
     let hub = devices_cards::hub_part(server, connected, &part_of(None), clock);
     let machine_parts: Vec<Part> = (machines.list.iter())
         .map(|m| devices_cards::machine_part(m, &part_of(Some(m.id.as_str())), clock))
@@ -138,8 +143,17 @@ pub(in crate::ui) fn render(
         },
         clock,
     );
+    let (summary, count) = trial::update_together_summary(
+        live,
+        together,
+        summary,
+        targets.len(),
+        parts.iter().any(|part| part.manual.is_some()),
+    );
     let waiting = |machine: Option<&str>| running && all.is_some_and(|a| a.waits(machine));
-    let failure = |machine: Option<&str>| all.and_then(|a| a.failures.get(&machine.map(str::to_owned))).cloned();
+    let failure = |machine: Option<&str>| {
+        (all.and_then(|a| a.failures.get(&machine.map(str::to_owned))).cloned()).or_else(|| gave_up(machine))
+    };
     let changes = changes_url(machines, &targets);
     let checking = latest.is_some_and(|l| l.checking);
 
@@ -264,7 +278,7 @@ pub(in crate::ui) fn render(
                 .gap_3()
                 .children(
                     list.iter()
-                        .map(|s| screens::senju_card(live, devices, s, wide, over, cx)),
+                        .map(|s| screens::senju_card(live, devices, together, s, wide, over, cx)),
                 )
                 .into_any_element()
         };
@@ -293,7 +307,7 @@ pub(in crate::ui) fn render(
     }
     // The code of the dialog over the screen counts down, and its copy button shows a check for a while: drawn again
     // with the screen's clock.
-    if let Some(d) = super::register::open(live) {
+    if let Some(d) = super::register::open(live, cx) {
         d.redraw_with(clock);
     }
     let screen = div()
@@ -316,7 +330,7 @@ pub(in crate::ui) fn render(
         ))
         .child(item(summary_panel(
             &summary,
-            targets.len(),
+            count,
             changes,
             checking,
             running,
@@ -709,7 +723,7 @@ fn mark_view(key: &str, mark: Mark, over: &Slots) -> AnyElement {
             .font_family(MONO)
             .tw_text_xs()
             .text_color(rgb(EMERALD_300))
-            .child(format!("→ {version}"))
+            .child(i18n::from_to(None, &version))
             .into_any_element(),
         Mark::Done => icon("check", 16., rgb(EMERALD_300)).into_any_element(),
         Mark::Warn => icon("triangle-alert", 16., rgb(AMBER_400)).into_any_element(),
@@ -801,7 +815,7 @@ fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElemen
         .flex()
         .flex_wrap()
         .child(div().font_family(MONO).child(app_version()))
-        .child(format!(" · {}", i18n::text("devices-this-app")));
+        .child(i18n::in_a_row(["", &i18n::text("devices-this-app")]));
     let (at_right, under) = if beside { (app.action, None) } else { (None, app.action) };
     // In line with the notes under the name.
     let inset = |b: Div| b.px_4().when(wide, |b| b.pl_12());
@@ -1162,7 +1176,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
             bulk_update::daemon_update_to(m, latest),
             previous(m.update.as_ref().filter(|_| m.connected)),
         ),
-        None => vec![],
+        None => trial::senju_update_items(live, id, running),
     };
     updates.into_iter().chain(device).collect()
 }
@@ -1170,7 +1184,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
 impl Root {
     /// Opens a card's 「…」 under it, its right edge at the button's (`align="end" sideOffset={4}`).
     fn open_card_menu(&mut self, menu: Menu, key: &str, cx: &mut Context<Self>) {
-        let Some(bounds) = self.devices.triggers.borrow().get(key).copied() else {
+        let Some(bounds) = self.devices.read(cx).page.triggers.borrow().get(key).copied() else {
             return;
         };
         self.open_menu_anchored(
@@ -1183,8 +1197,10 @@ impl Root {
 
     /// The device of a card's 「…」: the one listed, else the working server or the Senju as one (gasho-web's
     /// `deviceOf`, and the Senjus' `{ id, kind: "senju", name }`).
-    pub(in crate::ui) fn card_device(&self, id: &str) -> Option<DeviceInfo> {
-        let listed = (self.devices.rows.iter().flatten()).find(|d| d.id == id).cloned();
+    pub(in crate::ui) fn card_device(&self, id: &str, cx: &App) -> Option<DeviceInfo> {
+        let listed = (self.devices.read(cx).page.rows.iter().flatten())
+            .find(|d| d.id == id)
+            .cloned();
         listed.or_else(|| {
             let Screen::Connected(live) = &self.screen else {
                 return None;
@@ -1212,14 +1228,17 @@ impl Root {
     /// Does what an item of a card's 「…」 does.
     pub(in crate::ui) fn run_card_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            MenuAction::DeviceUpdate(target) => self.confirm_device_action(super::UpdateAsk::One(target), window, cx),
+            MenuAction::DeviceUpdate(target) => {
+                let ask = trial::update_ask(self, target);
+                self.confirm_device_action(ask, window, cx)
+            }
             MenuAction::DeviceRename(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_rename(&device, cx);
                 }
             }
             MenuAction::DeviceRevoke(id) => {
-                if let Some(device) = self.card_device(&id) {
+                if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_revoke(&device, cx);
                 }
             }

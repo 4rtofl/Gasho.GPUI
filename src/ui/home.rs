@@ -18,29 +18,31 @@ use std::rc::Rc;
 
 use egpui::notification_stack::{NotificationItem, NotificationKind, StackLayout};
 use egpui::{NotificationFocus, NotificationStack};
-use gasho_gpui::bulk_update::daemon_update_to;
 use gasho_gpui::config;
 use gasho_gpui::dashboard::{
-    self, MemoryLevel, OperationRow, SCREEN_OPERATIONS_ICON, StatusSummary, TokenTrend, Trend, compact, home_order,
-    memory_meter, operation_icon, operation_text, recent_operations, sent_trend, session_label, share, summary_of,
-    token_day_of, token_trend_of, usage_total,
+    MemoryLevel, StatusSummary, TokenTrend, Trend, home_order, sent_trend, summary_of, token_trend_of,
 };
+use gasho_gpui::home_ui_state::{
+    self, Breakdown, Chip, ChipKind, Heatmap, HomeFeatures, HomeInput, HomeUiState, Listed, MemoryLine, MemoryState,
+    Nothing, NotificationCard, OperationLine, ScreenCalls, ServerLine, SessionCard, SessionPlace, SessionsTile, State,
+    StateTile, TrendTile, cards_per_row, columns, span,
+};
+pub(super) use gasho_gpui::home_ui_state::{HEATMAP, TILE_IDS, arrange_tiles};
 use gasho_gpui::i18n::{self, Language};
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
-use gasho_gpui::notify;
 use gasho_gpui::plugin::TileSize as Size;
-use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
-use gasho_gpui::state::{
-    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, TokenDay,
-};
-use gasho_gpui::usage::relative_time;
-use gasho_gpui::worktree::basename;
+use gasho_gpui::state::{GashoNotification, MachineInfo, MachineList, Machines, SessionInfo, TokenDay};
+use gasho_gpui::usage::now_ms as now;
 use gpui::{
     AnyElement, App, Context, CursorStyle, FocusHandle, Font, FontWeight, Hsla, Keystroke, MouseButton, MouseDownEvent,
     Pixels, Point, Rgba, SharedString, TextRun, Window, div, prelude::*, px, relative,
 };
-use web_time::{SystemTime, UNIX_EPOCH};
+// What only the tests below use of the screen's words.
+#[cfg(test)]
+use gasho_gpui::home_ui_state::collapse_spaces;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui::{dashboard::token_day_of, usage::relative_time};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;
@@ -49,6 +51,7 @@ use super::heatmap::activity_heatmap;
 use super::icons::icon;
 use super::info_tip::{InfoTip, info_tip_at};
 use super::pages;
+use super::reading;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
 use super::sortable::{Mode, Sorter};
@@ -61,7 +64,13 @@ use super::theme::{
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
-use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher, window_controls};
+use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, window_controls};
+
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
+pub(super) use view::HomeView;
 
 /// The meters of the number tiles: the state's share of the sessions, in the colors of its dot elsewhere.
 const METER_AMBER: Shade = CHART_AMBER;
@@ -71,36 +80,12 @@ const METER: Tween = Tween::TRANSITION.lasting(500);
 const GAP: f32 = 16.;
 /// The home's content is at most this wide (`max-w-7xl`), with [`pages::padding`] round it.
 const MAX_WIDTH: f32 = 1280.;
-/// Sessions shown before "すべて表示".
-const SESSIONS_SHOWN: usize = 9;
-const OPERATIONS_SHOWN: usize = 6;
 /// The most an open row of screen operations lists before it scrolls (`max-h-72`).
 const SCREEN_CALLS_HEIGHT: f32 = 288.;
 
-/// The kinds of tokens, by the ids of their names, in the order and colors of gasho-web's validated palette.
-const TOKEN_KINDS: [(&str, u32); 4] = [
-    ("home-tokens-input", 0x3987e5),
-    ("home-tokens-output", 0xd95926),
-    ("home-tokens-cache-write", 0x199e70),
-    ("home-tokens-cache-read", 0xc98500),
-];
+/// The colors of the kinds of tokens (`Breakdown::kinds`), of gasho-web's validated palette.
+const TOKEN_COLORS: [u32; 4] = [0x3987e5, 0xd95926, 0x199e70, 0xc98500];
 
-pub(super) const TILE_IDS: [&str; 12] = [
-    "busy",
-    "waiting",
-    "idle",
-    "sent",
-    "sessions",
-    "notifications",
-    "tokens",
-    "token-breakdown",
-    HEATMAP,
-    "operations",
-    "machines",
-    "memory",
-];
-
-pub(super) const HEATMAP: &str = "token-heatmap";
 /// What the heatmap shows, rather than what kind of chart it is.
 const HEATMAP_TITLE: &str = "home-heatmap";
 const BREAKDOWN_TITLE: &str = "home-breakdown";
@@ -111,33 +96,22 @@ const TIP_WIDTH: f32 = 250.;
 /// the heatmap.
 const FOCUSED_TILES: [&str; 3] = ["sent", "tokens", HEATMAP];
 
-/// The states of the sessions a number tile each counts.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Busy,
-    Waiting,
-    Idle,
-}
-
-impl State {
-    /// Its tile, out of `online` sessions: the number of those waiting asks for attention.
-    fn card(self, count: &dashboard::StateCount, online: usize) -> StatCard {
-        let (id, label, icon, meter) = match self {
-            Self::Busy => ("busy", "home-busy", "zap", METER_AMBER),
-            Self::Waiting => ("waiting", "home-waiting", "hand", METER_AMBER),
-            Self::Idle => ("idle", "home-idle", "moon", METER_EMERALD),
-        };
-        StatCard {
-            id,
-            label: i18n::text(label).into(),
-            icon,
-            value: count.count as u64,
-            format: stat_card::tenths,
-            value_color: (self == Self::Waiting && count.count > 0).then_some(AMBER_400),
-            period: count.names.clone().into(),
-            meter: Some((online, meter)),
-            trend: None,
-        }
+/// The tile of a state of the sessions, out of `online` of them.
+fn state_card(tile: StateTile, online: usize) -> StatCard {
+    let meter = match tile.state {
+        State::Busy | State::Waiting => METER_AMBER,
+        State::Idle => METER_EMERALD,
+    };
+    StatCard {
+        id: tile.id,
+        label: tile.label.into(),
+        icon: tile.icon,
+        value: tile.count as u64,
+        format: stat_card::tenths,
+        value_color: tile.asks.then_some(AMBER_400),
+        period: tile.names.to_owned().into(),
+        meter: Some((online, meter)),
+        trend: None,
     }
 }
 
@@ -154,13 +128,12 @@ pub(super) struct TileOrder {
     follow: Cell<Option<&'static str>>,
     /// The tiles dragged by their handles (gasho-web's `useSortable` in "grid" mode).
     sort: Sorter<()>,
-    /// Here, as the home's one part of `Root`.
     totals: RefCell<Totals>,
     /// The buttons in the header and the tiles that Tab reaches (gasho-web's `<button>`s), as last drawn.
     buttons: RefCell<Buttons>,
     /// 「すべて表示（N）」 was pressed in the sessions' tile: every card is shown, until 「少なく表示」.
     all_sessions: bool,
-    /// The rows of screen operations opened in the operations' tile, by [`screen_row_key`].
+    /// The rows of screen operations opened in the operations' tile, by `ScreenCalls::key`.
     screen_open: HashSet<String>,
 }
 
@@ -242,6 +215,16 @@ impl TileOrder {
             all_sessions: false,
             screen_open: HashSet::new(),
         }
+    }
+
+    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
+    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
+    /// them itself.
+    fn keyed(&self, window: &Window, cx: &App) -> Vec<&'static str> {
+        FOCUSED_TILES
+            .into_iter()
+            .filter(|id| focus_ring::focus_visible(&self.cards[id].handle, window, cx))
+            .collect()
     }
 
     /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
@@ -361,81 +344,23 @@ fn sent_trend_changes(sent: &[f64], now: f64) -> f64 {
     changes
 }
 
-pub(super) fn arrange_tiles<'a>(defaults: &[&'a str], saved: &[String]) -> Vec<&'a str> {
-    let mut order = Vec::with_capacity(defaults.len());
-    for id in saved {
-        if let Some(&id) = defaults.iter().find(|&&known| known == id)
-            && !order.contains(&id)
-        {
-            order.push(id);
-        }
-    }
-    // A new tile follows its default predecessor even if that predecessor has been moved.
-    for (index, &id) in defaults.iter().enumerate() {
-        if !order.contains(&id) {
-            let to = index.checked_sub(1).map_or(0, |previous| {
-                order.iter().position(|&id| id == defaults[previous]).unwrap() + 1
-            });
-            order.insert(to, id);
-        }
-    }
-    order
-}
-
-/// The hour of the day of `at`, `offset` seconds east of UTC (`getHours`).
-fn local_hour(at: f64, offset: i64) -> i64 {
-    ((at / 60_000.).floor() as i64 + offset.div_euclid(60)).rem_euclid(24 * 60) / 60
-}
-
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0., |d| d.as_millis() as f64)
-}
-
 /// The home's content width when the right of the window is `main` wide, in a window `narrow` or not.
 pub fn content_width(main: f32, narrow: bool) -> f32 {
     main.min(MAX_WIDTH) - 2. * pages::padding(narrow)
 }
 
-/// The columns of the grid: as many as hold 210 each with the gaps between them, two at the least.
-fn columns(width: f32) -> u16 {
-    match width {
-        w if w < 662. => 2,
-        w if w < 888. => 3,
-        w if w < 1114. => 4,
-        _ => 5,
-    }
-}
-
-/// The columns a tile takes, by its size.
-fn span(size: Size, columns: u16) -> u16 {
-    match (size, columns) {
-        (Size::Stat, _) => 1,
-        (Size::Small, 2) => 2,
-        (Size::Small, _) => 1,
-        (Size::Medium, _) => 2,
-        (Size::Large, 2 | 3) => 2,
-        (Size::Large, c) => c - 1,
-    }
-}
-
-/// `text` with each run of white space, line breaks too, as one space (`white-space: normal`).
-fn collapse_spaces(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub fn render_home(
+fn render_home(
     live: &Live,
     root: &Root,
-    main_width: f32,
+    view: &HomeView,
     window: &mut Window,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let HomeView { tiles: kept, .. } = view;
     let machines = &live.machines.list;
     let now = now();
     let narrow = root.sidebar.narrow;
-    let width = content_width(main_width, narrow);
+    let width = content_width(root.room(), narrow);
     let columns = columns(width);
     let column_width = (width - GAP * (columns - 1) as f32) / columns as f32;
     let tile_width = |size: Size| {
@@ -443,13 +368,28 @@ pub fn render_home(
         column_width * n + GAP * (n - 1.)
     };
     let tile_inner = |size: Size| tile_width(size) - 32.;
-    let totals = &mut *root.home_tiles.totals.borrow_mut();
+    let totals = &mut *kept.totals.borrow_mut();
     let (rows, summary) = totals.sessions(machines);
     let sent = totals.sent(&live.machines, now);
     let tokens = totals.tokens(machines.version(), rows.clone(), now);
-    let unread = unread_notifications(live);
-    let launch = live.launcher_at(LaunchPlacement::Home);
-    let buttons = &root.home_tiles.buttons;
+    let state = HomeUiState::new(HomeInput {
+        machines: &live.machines,
+        list_unknown: live.list_unknown(),
+        sessions: rows,
+        summary: &summary,
+        sent: &sent,
+        tokens: &tokens,
+        now,
+        offset: local_time::offset_seconds((now / 1000.) as i64),
+        all_sessions: kept.all_sessions,
+        open_screens: &kept.screen_open,
+        features: HomeFeatures {
+            screens: gasho_gpui::trial::SENJU,
+            fast: gasho_gpui::trial::PROMPT_TOOLS,
+            cvp: gasho_gpui::trial::CVP_MODEL_LABEL,
+        },
+    });
+    let buttons = &kept.buttons;
     buttons.borrow_mut().redraw();
 
     let header = window_controls::vacant()
@@ -474,11 +414,8 @@ pub fn render_home(
                         .tw_text_sm()
                         .text_color(MUTED_FG())
                         // Not known, and its line kept.
-                        .when(live.list_unknown(), |b| b.invisible())
-                        .child(i18n::dotted([
-                            i18n::text_with("home-server-count", [("count", i18n::plain(machines.len()))]),
-                            i18n::text_with("home-session-count", [("count", i18n::plain(rows.len()))]),
-                        ])),
+                        .when(!state.counts_known, |b| b.invisible())
+                        .child(state.counts),
                 ),
         )
         .child(
@@ -487,7 +424,7 @@ pub fn render_home(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .when(root.home_tiles.ids != root.home_tiles.defaults, |b| {
+                .when(kept.ids != kept.defaults, |b| {
                     b.child(focusable_button(
                         div()
                             .id("home-reset-order")
@@ -508,12 +445,12 @@ pub fn render_home(
                             )
                             .child(i18n::text("home-reset-order"))
                             .tooltip(tooltip::text(i18n::text("home-reset-order-tip"))),
-                        &root.home_tiles.reset,
+                        &kept.reset,
                         |this, window, cx| this.reset_home_tiles(window, cx),
                         cx,
                     ))
                 })
-                .when(launch.is_none(), |b| {
+                .when(!live.launcher_at(LaunchPlacement::Home, cx), |b| {
                     let focus = buttons.borrow_mut().button(HEADER, "launch".into(), cx);
                     b.child(focusable_button(
                         div()
@@ -541,76 +478,61 @@ pub fn render_home(
 
     let wide = super::touch::room(window).width >= px(stat_card::NARROW);
     let reduced = anim::motion_reduced(cx);
-    let stat =
-        |state: State, count: &dashboard::StateCount| stat_card(state.card(count, summary.online), wide, reduced);
-    let offset = local_time::offset_seconds((now / 1000.) as i64);
-    let keyed = root.keyed_tiles(window, cx);
-    let card_trend = |id: &'static str, steps: Vec<u64>, labels: Vec<String>, previous: Option<u64>| CardTrend {
-        steps,
-        labels,
-        previous,
-        previous_label: i18n::text("home-day-before").into(),
-        focus: root.home_tiles.cards[id].clone(),
-        keyed: keyed.contains(&id),
+    let keyed = kept.keyed(window, cx);
+    let trend_card = |id: &'static str, label: &str, icon, format, trend: TrendTile| {
+        stat_card(
+            StatCard {
+                id,
+                label: i18n::text(label).into(),
+                icon,
+                value: trend.total,
+                format,
+                value_color: None,
+                period: trend.period.into(),
+                meter: None,
+                trend: Some(CardTrend {
+                    steps: trend.steps.to_vec(),
+                    labels: trend.labels,
+                    previous: trend.previous,
+                    previous_label: i18n::text("home-day-before").into(),
+                    focus: kept.cards[id].clone(),
+                    keyed: keyed.contains(&id),
+                }),
+            },
+            wide,
+            reduced,
+        )
     };
-    // Each 2 hours of the last 24, to the minute; of the tokens', from the hour 23 hours before this one.
-    let sent_from = now - 24. * HOUR;
-    let sent_labels = (0..sent.steps.len())
-        .map(|i| {
-            let at = |i: usize| local_time::clock_time(sent_from + i as f64 * 2. * HOUR, offset);
-            i18n::text_with("home-time-range", [("from", at(i).into()), ("to", at(i + 1).into())])
-        })
-        .collect();
-    let tokens_from = (now / HOUR).floor() * HOUR - 23. * HOUR;
-    let token_labels = (0..tokens.steps.len())
-        .map(|i| {
-            let at = |i: usize| local_hour(tokens_from + i as f64 * 2. * HOUR, offset);
-            i18n::text_with(
-                "home-hour-range",
-                [("from", i18n::plain(at(i))), ("to", i18n::plain(at(i + 1)))],
+    // Each tile's size, whether it is as high as its content rather than its row (gasho-web's `fit`), its id and itself.
+    let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = state
+        .states
+        .into_iter()
+        .map(|tile| {
+            let id = tile.id;
+            (
+                Size::Stat,
+                false,
+                id,
+                stat_card(state_card(tile, state.online), wide, reduced),
             )
         })
         .collect();
-    // Each tile's size, whether it is as high as its content rather than its row (gasho-web's `fit`), its id and itself.
-    let mut tiles: Vec<(Size, bool, &'static str, AnyElement)> = vec![
-        (Size::Stat, false, "busy", stat(State::Busy, &summary.busy)),
-        (Size::Stat, false, "waiting", stat(State::Waiting, &summary.waiting)),
-        (Size::Stat, false, "idle", stat(State::Idle, &summary.idle)),
-        (
-            Size::Stat,
-            false,
-            "sent",
-            stat_card(
-                StatCard {
-                    id: "sent",
-                    label: i18n::text("home-sent").into(),
-                    icon: "send",
-                    value: sent.total,
-                    format: stat_card::tenths,
-                    value_color: None,
-                    period: i18n::text("home-last-day").into(),
-                    meter: None,
-                    trend: Some(card_trend("sent", sent.steps.clone(), sent_labels, sent.previous)),
-                },
-                wide,
-                reduced,
-            ),
-        ),
-    ];
+    tiles.push((
+        Size::Stat,
+        false,
+        "sent",
+        trend_card("sent", "home-sent", "send", stat_card::tenths, state.sent),
+    ));
     tiles.push((
         Size::Large,
         false,
         "sessions",
         tile(Some(("layers", "home-sessions")))
             .child(render_sessions(
-                rows,
-                now,
+                state.sessions,
                 tile_inner(Size::Large),
                 live,
-                &root.parts.root_motion,
-                root.home_tiles.all_sessions,
-                gasho_gpui::trial::PROMPT_TOOLS,
-                gasho_gpui::trial::CVP_MODEL_LABEL,
+                &root.parts.screen_motion,
                 gasho_gpui::trial::SENJU.then_some(&live.senju),
                 buttons,
                 cx,
@@ -626,9 +548,8 @@ pub fn render_home(
             .px_2()
             .pb_2()
             .child(render_notifications(
-                &unread,
-                &root.notifications,
-                now,
+                state.notifications,
+                &view.notifications,
                 tile_width(Size::Small) - 16.,
                 window,
                 cx,
@@ -639,49 +560,30 @@ pub fn render_home(
         Size::Small,
         false,
         "tokens",
-        stat_card(
-            StatCard {
-                id: "tokens",
-                label: i18n::text("home-tokens").into(),
-                icon: "cpu",
-                value: tokens.total,
-                format: stat_card::tokens,
-                value_color: None,
-                period: dashboard::tokens_period(machines).into(),
-                meter: None,
-                trend: Some(card_trend(
-                    "tokens",
-                    tokens.steps.clone(),
-                    token_labels,
-                    tokens.previous,
-                )),
-            },
-            wide,
-            reduced,
-        ),
+        trend_card("tokens", "home-tokens", "cpu", stat_card::tokens, state.tokens),
     ));
     // What the numbers of the tile `id` are, beside its title while it has any.
     let tip = |id: &'static str, title: &str, says: Cow<'static, str>| {
         let focus = buttons.borrow_mut().button(id, format!("info-tip-{id}"), cx);
         info_tip_at(id, &i18n::text(title), says, Some(&focus), cx).max_width(TIP_WIDTH)
     };
-    let breakdown_tip = (tokens.total > 0).then(|| {
+    let breakdown_tip = state.breakdown.is_some().then(|| {
         tip(
             "token-breakdown",
             BREAKDOWN_TITLE,
             i18n::text("home-tokens-cache-read-note"),
         )
     });
-    let used = (live.machines.token_days.iter())
-        .flat_map(|machines| machines.values())
-        .any(|days| days.iter().any(|day| day.1 > 0));
-    let heatmap_tip = used.then(|| tip(HEATMAP, HEATMAP_TITLE, dashboard::heatmap_note(&live.machines.list)));
+    let heatmap_tip = match &state.heatmap {
+        Heatmap::Days { note, .. } => Some(tip(HEATMAP, HEATMAP_TITLE, note.clone())),
+        Heatmap::None(_) => None,
+    };
     tiles.push((
         Size::Medium,
         false,
         "token-breakdown",
         tipped_tile(("cpu", BREAKDOWN_TITLE), breakdown_tip)
-            .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
+            .child(render_breakdown(state.breakdown, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
     tiles.push((
@@ -690,8 +592,8 @@ pub fn render_home(
         HEATMAP,
         tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
             .debug_selector(|| format!("home-titled-{}", i18n::text(HEATMAP_TITLE)))
-            .child(render_heatmap(live, now, |days, end| {
-                activity_heatmap(days, end, root.home_tiles.cards[HEATMAP].clone(), reduced)
+            .child(render_heatmap(state.heatmap, |days, end| {
+                activity_heatmap(days, end, kept.cards[HEATMAP].clone(), reduced)
             }))
             .into_any_element(),
     ));
@@ -700,7 +602,7 @@ pub fn render_home(
         false,
         "operations",
         tile(Some(("circle-dot", "home-operations")))
-            .child(render_operations(live, &root.home_tiles.screen_open, now, buttons, cx))
+            .child(render_operations(state.operations, buttons, cx))
             .into_any_element(),
     ));
     tiles.push((
@@ -708,7 +610,7 @@ pub fn render_home(
         false,
         "machines",
         tile(Some(("server", "home-machines")))
-            .child(render_machines(live, now))
+            .child(render_servers(state.servers))
             .into_any_element(),
     ));
     tiles.push((
@@ -716,18 +618,18 @@ pub fn render_home(
         false,
         "memory",
         tile(Some(("memory-stick", "home-memory")))
-            .child(render_memory(live))
+            .child(render_memory(state.memory))
             .into_any_element(),
     ));
-    let of_plugins = super::trial::plugin_tiles(live, &root.home_tiles, cx);
+    let of_plugins = super::trial::plugin_tiles(live, kept, cx);
     tiles.extend((of_plugins.into_iter()).map(|(size, id, tile)| (size, false, id, tile)));
 
     // While a tile is dragged, in the order it would be dropped in (gasho-web's `preview`).
-    let sort = &root.home_tiles.sort;
-    sort.scroll_in(&root.home_scroll);
+    let sort = &kept.sort;
+    sort.scroll_in(&view.scroll);
     let shown = match sort.order(&()) {
-        Some(order) => arrange_tiles(&root.home_tiles.defaults, order),
-        None => root.home_tiles.ids.clone(),
+        Some(order) => arrange_tiles(&kept.defaults, order),
+        None => kept.ids.clone(),
     };
     tiles.sort_by_key(|(_, _, id, _)| shown.iter().position(|other| other == id));
     let generation = {
@@ -736,9 +638,9 @@ pub fn render_home(
         hasher.finish()
     };
     let grid = div()
-        .when_some(root.home_tiles.follow.take(), |grid, id| {
-            let focus = root.home_tiles.focus[id].clone();
-            let scroll = root.home_scroll.clone();
+        .when_some(kept.follow.take(), |grid, id| {
+            let focus = kept.focus[id].clone();
+            let (scroll, home) = (view.scroll.clone(), root.home.entity_id());
             grid.on_children_prepainted(move |_, window, _| {
                 let (focus, scroll) = (focus.clone(), scroll.clone());
                 window.on_next_frame(move |window, cx| {
@@ -746,7 +648,7 @@ pub fn render_home(
                         let before = scroll.offset();
                         focus.focus(None, &scroll, window, cx);
                         if scroll.offset() != before {
-                            window.refresh();
+                            App::notify(cx, home);
                         }
                     }
                 });
@@ -756,7 +658,7 @@ pub fn render_home(
         .grid_cols(columns)
         .gap(px(GAP))
         .children(tiles.into_iter().map(|(size, fit, id, content)| {
-            let focus = &root.home_tiles.focus[id];
+            let focus = &kept.focus[id];
             let lifted = sort.lifted(&(), id);
             let shown = lifted || focus_ring::focus_visible(&focus.handle, window, cx);
             let grip = div()
@@ -773,8 +675,7 @@ pub fn render_home(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.press_home_tile(id, event.position);
-                        cx.notify();
+                        this.press_home_tile(id, event.position, cx);
                     }),
                 )
                 .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
@@ -856,7 +757,7 @@ pub fn render_home(
         .debug_selector(|| "home".into())
         .size_full()
         .scroll_down()
-        .track_scroll(&root.home_scroll)
+        .track_scroll(&view.scroll)
         .child(
             window_controls::page()
                 .debug_selector(|| "home-content".into())
@@ -868,29 +769,12 @@ pub fn render_home(
                 .flex_col()
                 .gap_4()
                 .child(header)
-                .children(launch.map(|launch| {
-                    launcher::render_home(
-                        live,
-                        launch,
-                        &root.inputs,
-                        Some(&root.dialog_focus),
-                        &root.parts.root_motion,
-                        root.sidebar.window_width,
-                        cx,
-                    )
-                    .into_any_element()
-                }))
-                // Kept under a dialog, with its own fields: drawn as it was, reached by nothing.
-                .children(live.home_kept.as_ref().filter(|_| launch.is_none()).map(|kept| {
-                    let inputs = root.kept_home_inputs();
-                    let width = root.sidebar.window_width;
-                    launcher::render_home(live, kept, &inputs, None, &root.parts.root_motion, width, cx)
-                        .into_any_element()
-                }))
+                // Under a dialog too, as it was.
+                .children(live.launch_open.home.then(|| root.launch.home.clone()))
                 .child(grid),
         )
         .scrollbars()
-        .handle(&root.home_scroll)
+        .handle(&view.scroll)
 }
 
 /// A tile under its icon and its title, by the text's id, if it has them.
@@ -959,120 +843,87 @@ fn chip(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> impl 
         .child(label.into())
 }
 
-fn effort_name(effort: &str) -> Option<&'static str> {
-    Some(match effort {
-        "low" => "Low",
-        "medium" => "Medium",
-        "high" => "High",
-        "xhigh" => "xHigh",
-        "max" => "Max",
-        _ => return None,
-    })
+/// What the tile `id` says with nothing to show.
+fn nothing(id: &'static str, why: Nothing) -> gpui::Div {
+    let text = div().tw_text_sm().text_color(MUTED_FG());
+    match why {
+        Nothing::Unread => text
+            .debug_selector(move || format!("home-{id}-unread"))
+            .child(i18n::text("app-list-unread")),
+        Nothing::None(says) => text.child(says),
+    }
 }
 
-/// What the tile `id` says with nothing to show: that the list could not be read, where that is why, else the text
-/// `none`.
-fn nothing(live: &Live, id: &'static str, none: &'static str) -> gpui::Div {
-    let unknown = live.list_unknown();
-    div()
-        .tw_text_sm()
-        .text_color(MUTED_FG())
-        .when(unknown, |b| b.debug_selector(move || format!("home-{id}-unread")))
-        .child(i18n::text(if unknown { "app-list-unread" } else { none }))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_sessions<'a>(
-    rows: impl ExactSizeIterator<Item = (&'a MachineInfo, &'a SessionInfo)>,
-    now: f64,
+fn render_sessions(
+    sessions: SessionsTile,
     width: f32,
     live: &Live,
     over: &Slots,
-    all: bool,
-    fast: bool,
-    cvp: bool,
     grants: Option<&SenjuOps>,
     buttons: &RefCell<Buttons>,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let count = rows.len();
-    if count == 0 {
-        return div()
-            .flex_grow(1.)
-            .min_h(px(160.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .rounded(px(RADIUS_XL))
-            .border_1()
-            .border_dashed()
-            .border_color(overlay(0x1a))
-            .child(nothing(
-                live,
-                "sessions",
-                if live.machines.received {
-                    "home-sessions-none"
-                } else {
-                    "home-sessions-loading"
-                },
-            ))
-            .child(focusable_button(
-                div()
-                    .id("home-launch-empty")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px_3()
-                    .py(px(6.))
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(overlay(0x1a))
-                    .tw_text_sm()
-                    .cursor_pointer()
-                    .hover_now(|b| b.border_color(overlay(0x38)))
-                    .child(icon("rocket", 16., FOREGROUND()))
-                    .child(i18n::text("home-start-session")),
-                &buttons.borrow_mut().button("sessions", "launch-empty".into(), cx),
-                |this, _, cx| this.new_session(LaunchPlacement::Home, cx),
-                cx,
-            ))
-            .into_any_element();
-    }
-    let per_row = match width {
-        w if w >= 896. => 3,
-        w if w >= 512. => 2,
-        _ => 1,
+    let (cards, toggle) = match sessions {
+        SessionsTile::Cards { cards, toggle } => (cards, toggle),
+        SessionsTile::Nothing(why) => {
+            return div()
+                .flex_grow(1.)
+                .min_h(px(160.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_6()
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_dashed()
+                .border_color(overlay(0x1a))
+                .child(nothing("sessions", why))
+                .child(focusable_button(
+                    div()
+                        .id("home-launch-empty")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px_3()
+                        .py(px(6.))
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(overlay(0x1a))
+                        .tw_text_sm()
+                        .cursor_pointer()
+                        .hover_now(|b| b.border_color(overlay(0x38)))
+                        .child(icon("rocket", 16., FOREGROUND()))
+                        .child(i18n::text("home-start-session")),
+                    &buttons.borrow_mut().button("sessions", "launch-empty".into(), cx),
+                    |this, _, cx| this.new_session(LaunchPlacement::Home, cx),
+                    cx,
+                ))
+                .into_any_element();
+        }
     };
+    let per_row = cards_per_row(width);
     let card_width = (width - 12. * f32::from(per_row - 1)) / f32::from(per_row);
     div()
         .flex()
         .flex_col()
-        .child(div().grid().grid_cols(per_row).gap_3().children(
-            rows.take(if all { count } else { SESSIONS_SHOWN }).map(|(m, s)| {
-                let focus = buttons
-                    .borrow_mut()
-                    .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
-                let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
-                session_card(
-                    &live.machines,
-                    m,
-                    s,
-                    now,
-                    card_width,
-                    over,
-                    fast,
-                    cvp,
-                    strip,
-                    &focus,
-                    cx,
-                )
-            }),
-        ))
+        .child(
+            div()
+                .grid()
+                .grid_cols(per_row)
+                .gap_3()
+                .children(cards.into_iter().map(|card| {
+                    let (m, s) = (card.machine, card.session);
+                    let focus = buttons
+                        .borrow_mut()
+                        .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
+                    let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
+                    session_card(&live.machines, card, card_width, over, strip, &focus, cx)
+                })),
+        )
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
-        .when(count > SESSIONS_SHOWN, |b| {
+        .when_some(toggle, |b, toggle| {
             let focus = buttons.borrow_mut().button("sessions", "all".into(), cx);
             b.child(
                 div().flex().child(focusable_button(
@@ -1083,15 +934,10 @@ fn render_sessions<'a>(
                         .text_color(MUTED_FG())
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
-                        .child(if all {
-                            i18n::text("home-show-less").into()
-                        } else {
-                            i18n::text_with("home-show-all", [("count", i18n::plain(count))])
-                        }),
+                        .child(toggle),
                     &focus,
                     |this, _, cx| {
-                        this.home_tiles.all_sessions = !this.home_tiles.all_sessions;
-                        cx.notify();
+                        this.update_home(cx, |home| home.tiles.all_sessions = !home.tiles.all_sessions);
                     },
                     cx,
                 )),
@@ -1100,37 +946,20 @@ fn render_sessions<'a>(
         .into_any_element()
 }
 
-/// A session's card, with the Fast chip while the session uses it and `fast` (the trial feature prompt-tools) is
-/// enabled, and 「CVP」 after its model (an Opus, a Sonnet or a Mythos) while it runs in the Cyber Verification
-/// Program and `cvp` (the trial feature cvp-model-label) is enabled. With `strip` (the session's grants of Senjus'
-/// screens, the trial feature senju), the card is a box with the
-/// button that opens the session in it and the strip under it, whose buttons cannot be in that button (gasho-web's
-/// `SessionCard`).
-#[allow(clippy::too_many_arguments)]
+/// A session's card. With `strip` (the session's grants of Senjus' screens, the trial feature senju), the card is a box
+/// with the button that opens the session in it and the strip under it, whose buttons cannot be in that button
+/// (gasho-web's `SessionCard`).
 fn session_card(
     machines: &Machines,
-    machine: &MachineInfo,
-    s: &SessionInfo,
-    now: f64,
+    state: SessionCard,
     width: f32,
     over: &Slots,
-    fast: bool,
-    cvp: bool,
     strip: Option<AnyElement>,
     focus: &ScrollFocus,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let repo = s
-        .github
-        .as_ref()
-        .map_or_else(|| basename(&s.cwd).to_owned(), |g| format!("{}/{}", g.owner, g.name));
-    let branch = s.git_branch.clone().filter(|b| !(b == "HEAD" && s.github.is_none()));
-    let place = [Some(repo), branch, Some(machine.name.clone())]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
+    let (machine, s) = (state.machine, state.session);
+    let no_tokens = state.tokens.is_none();
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_ON_GRAY();
     // `rounded-xl ring-1`, the same whatever the state, which its badge alone says (4rtofl/Gasho.Epic#1753): of the
@@ -1170,12 +999,7 @@ fn session_card(
                 .tw_text_xs()
                 .text_color(muted)
                 .child(status_badge(machines, machine, s, over))
-                .child(
-                    div().flex_none().child(
-                        s.last_activity_at
-                            .map_or_else(|| "-".to_owned(), |at| relative_time(at, now)),
-                    ),
-                ),
+                .child(div().flex_none().child(state.active)),
         )
         .child(
             div()
@@ -1190,9 +1014,16 @@ fn session_card(
                         .tw_text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .child(session_label(s)),
+                        .child(state.label),
                 )
-                .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .tw_text_xs()
+                        .text_color(muted)
+                        .child(state.place),
+                ),
         )
         .child(
             div()
@@ -1203,51 +1034,37 @@ fn session_card(
                 .gap(px(6.))
                 .text_size(px(11.))
                 .text_color(muted)
-                .when_some(s.model.clone(), |b, model| {
-                    let model = model.trim_end_matches(" (default)").to_owned();
-                    match model_cvp(&model, session_cvp(s, cvp)) {
-                        // The words of its tier, or where it was known from, by the pointer.
-                        Some(cvp) => b.child(
-                            div()
-                                .id("card-model")
-                                .flex_none()
-                                .tooltip(tooltip::text(cvp_tip(cvp)))
-                                .child(chip(cvp_model_label(model, Some(cvp)), overlay(0x0f), MUTED_ON_GRAY())),
-                        ),
-                        None => b.child(chip(model, overlay(0x0f), MUTED_ON_GRAY())),
+                .children(state.chips.into_iter().map(|Chip { kind, label, tip }| {
+                    let chip = match kind {
+                        ChipKind::Model | ChipKind::Effort => {
+                            chip(label, overlay(0x0f), MUTED_ON_GRAY()).into_any_element()
+                        }
+                        ChipKind::Ultracode => chip(label, alpha(VIOLET, 0x26), VIOLET_200).into_any_element(),
+                        ChipKind::Fast => chip(label, alpha(CYAN, 0x26), CYAN_200).into_any_element(),
+                        ChipKind::PendingInputs => chip(label, alpha(AMBER, 0x1a), AMBER_300).into_any_element(),
+                    };
+                    match tip {
+                        Some(tip) => div()
+                            .id("card-model")
+                            .flex_none()
+                            .tooltip(tooltip::text(tip))
+                            .child(chip)
+                            .into_any_element(),
+                        None => chip,
                     }
-                })
-                .when_some(s.effort.as_deref().and_then(effort_name), |b, effort| {
-                    b.child(chip(effort, overlay(0x0f), MUTED_ON_GRAY()))
-                })
-                .when(s.ultracode, |b| {
-                    b.child(chip("Ultracode", alpha(VIOLET, 0x26), VIOLET_200))
-                })
-                .when(fast && s.fast, |b| b.child(chip("Fast", alpha(CYAN, 0x26), CYAN_200)))
-                .when(s.pending_inputs > 0, |b| {
-                    b.child(chip(
-                        i18n::text_with("home-queued", [("count", i18n::plain(s.pending_inputs))]),
-                        alpha(AMBER, 0x1a),
-                        AMBER_300,
-                    ))
-                })
-                .when_some(tokens, |b, t| {
+                }))
+                .when_some(state.tokens, |b, tokens| {
                     b.child(
                         div()
                             .id("card-tokens")
                             .ml_auto()
                             .tabular_nums()
-                            .tooltip(tooltip::text(dashboard::session_tokens_title(s)))
-                            .child(i18n::text_with("home-session-tokens", [("total", compact(t).into())])),
+                            .tooltip(tooltip::text(tokens.tip))
+                            .child(tokens.amount),
                     )
                 })
-                .when_some(s.cost_usd, |b, cost| {
-                    b.child(
-                        div()
-                            .when(tokens.is_none(), |b| b.ml_auto())
-                            .tabular_nums()
-                            .child(format!("${cost:.2}")),
-                    )
+                .when_some(state.cost, |b, cost| {
+                    b.child(div().when(no_tokens, |b| b.ml_auto()).tabular_nums().child(cost))
                 }),
         );
     let button = focusable_button(
@@ -1298,7 +1115,7 @@ impl Notifications {
 /// The unread notifications the home shows, newest first: those of a working server no longer registered too, as
 /// gasho-web shows them.
 pub fn unread_notifications(live: &Live) -> Vec<&GashoNotification> {
-    live.machines.home_notifications().filter(|n| !n.read).collect()
+    home_ui_state::unread_notifications(&live.machines).collect()
 }
 
 /// Whether the home is on screen: a session the page is of that is not found yet shows it too.
@@ -1311,16 +1128,6 @@ pub(super) fn home_shown(live: &Live) -> bool {
 }
 
 impl Root {
-    /// The tiles of [`FOCUSED_TILES`] that a key gave the focus to (`:focus-visible`, as their handles find it): a
-    /// number tile's frame is the focus's ring then (`focus-visible:ring-2`). Not egpui's: Gasho moves the focus to
-    /// them itself.
-    fn keyed_tiles(&self, window: &Window, cx: &App) -> Vec<&'static str> {
-        FOCUSED_TILES
-            .into_iter()
-            .filter(|id| focus_ring::focus_visible(&self.home_tiles.cards[id].handle, window, cx))
-            .collect()
-    }
-
     pub(super) fn tab_home_tiles(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = key.modifiers;
         if m.control
@@ -1328,9 +1135,9 @@ impl Root {
             || m.platform
             || m.function
             || !matches!(&self.screen, Screen::Connected(live) if home_shown(live))
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
+            || self.modal_open(cx)
             || self.sidebar.drawer
         {
             return false;
@@ -1343,24 +1150,28 @@ impl Root {
             .iter()
             .any(|&i| self.focus(i, cx).is_focused(window))
             || self
-                .additional_fields()
+                .additional_fields(cx)
                 .any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
         {
             return false;
         }
 
-        let buttons = self.home_tiles.buttons.borrow();
-        let stops: Vec<ScrollFocus> = (self.home_tiles.ids != self.home_tiles.defaults)
-            .then_some(&self.home_tiles.reset)
+        let HomeView {
+            tiles, notifications, ..
+        } = self.home.read(cx);
+        let (in_stack, stack) = (notifications.focus.clone(), notifications.stops.clone());
+        let buttons = tiles.buttons.borrow();
+        let stops: Vec<ScrollFocus> = (tiles.ids != tiles.defaults)
+            .then_some(&tiles.reset)
             .into_iter()
             .chain(buttons.of(HEADER))
-            .chain(self.home_tiles.ids.iter().flat_map(|id| {
+            .chain(tiles.ids.iter().flat_map(|id| {
                 // In gasho-web's page, a tile's buttons, then the tile's own focus, then its handle.
                 buttons
                     .of(id)
                     .iter()
-                    .chain(self.home_tiles.cards.get(id))
-                    .chain([&self.home_tiles.focus[id]])
+                    .chain(tiles.cards.get(id))
+                    .chain([&tiles.focus[id]])
             }))
             .cloned()
             .collect();
@@ -1386,11 +1197,11 @@ impl Root {
             None if m.shift => items.last(),
             None => items.first(),
         };
-        if self.notifications.focus.contains_focused(window, cx) {
+        if in_stack.contains_focused(window, cx) {
             // egpui's buttons and cards are stops of the window: Tab goes among them by its order, and leaves them for
             // the tiles.
             tab_stops::step(m.shift, window, cx);
-            if !self.notifications.focus.contains_focused(window, cx) {
+            if !in_stack.contains_focused(window, cx) {
                 match round.filter(|_| m.shift) {
                     Some(item) => window.focus(item, cx),
                     None => self.tab_to_home_stop(&edge, m.shift, window, cx),
@@ -1416,11 +1227,10 @@ impl Root {
 
         // The notifications come before the tiles: Tab comes into them first, at the first of their stops, and Shift+Tab
         // from the first tile at the last.
-        let stops = &self.notifications.stops;
         let entered = if !m.shift {
-            stops.focus_first(window, cx)
+            stack.focus_first(window, cx)
         } else {
-            left_tiles && stops.focus_last(window, cx)
+            left_tiles && stack.focus_last(window, cx)
         };
         if !entered {
             match round.filter(|_| left_tiles) {
@@ -1434,81 +1244,87 @@ impl Root {
     /// Tab came to `stop`, or before it, to what is in the tile it is the handle of.
     fn tab_to_home_stop(&self, stop: &ScrollFocus, back: bool, window: &mut Window, cx: &mut App) {
         if back || !super::trial::enter_home_tile(self, &stop.handle, window, cx) {
-            stop.focus(None, &self.home_scroll, window, cx);
+            self.focus_home_stop(stop, window, cx);
         }
+    }
+
+    /// The focus goes to `stop`, brought into what is seen of the home.
+    pub(super) fn focus_home_stop(&self, stop: &ScrollFocus, window: &mut Window, cx: &mut App) {
+        let scroll = self.home.read(cx).scroll.clone();
+        stop.focus(None, &scroll, window, cx);
     }
 
     pub(super) fn home_tile_key(&mut self, id: &'static str, key: &Keystroke, cx: &mut Context<Self>) {
         if key.modifiers.modified()
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
+            || self.modal_open(cx)
             || self.sidebar.drawer
         {
             return;
         }
-        let Some(index) = self.home_tiles.ids.iter().position(|&tile| tile == id) else {
+        let ids = &self.home.read(cx).tiles.ids;
+        let Some(index) = ids.iter().position(|&tile| tile == id) else {
             return;
         };
-        let to = match key.key.as_str() {
+        let to = match reading::along(&key.key) {
             "left" | "up" => index.checked_sub(1),
             "right" | "down" => Some(index + 1),
             "home" => Some(0),
-            "end" => Some(self.home_tiles.ids.len() - 1),
+            "end" => Some(ids.len() - 1),
             _ => return,
         };
         if let Some(to) = to
             && self.move_home_tile(id, to, cx)
         {
-            self.home_tiles.follow.set(Some(id));
+            self.change_home(cx, |home| home.tiles.follow.set(Some(id)));
         }
         cx.stop_propagation();
     }
 
     /// The mouse pressed the handle of the tile `id` at `at`: the tile is dragged once the pointer moves.
-    fn press_home_tile(&mut self, id: &'static str, at: Point<Pixels>) {
-        let order = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
-        self.home_tiles.sort.press((), id, order, 0, at);
+    fn press_home_tile(&mut self, id: &'static str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.update_home(cx, |home| {
+            let order = home.tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+            home.tiles.sort.press((), id, order, 0, at);
+        });
     }
 
     /// The pointer moved to `at`, the button held.
     pub(super) fn drag_home_tile(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.home_tiles.sort.pointer(at) {
-            cx.notify();
-        }
+        self.home.update(cx, |home, cx| {
+            if home.tiles.sort.pointer(at) {
+                cx.notify();
+            }
+        });
     }
 
     /// The button was let go: the tiles are kept in the order they were dragged into.
     pub(super) fn release_home_tile(&mut self, cx: &mut Context<Self>) {
-        if let Some(dropped) = self.home_tiles.sort.release() {
-            let ids: Vec<String> = self.home_tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
+        if let Some(dropped) = self.change_home(cx, |home| home.tiles.sort.release()) {
+            let tiles = &self.home.read(cx).tiles;
+            let ids: Vec<String> = tiles.ids.iter().map(|&tile| tile.to_owned()).collect();
             if let Some(next) = dropped.next(&ids) {
-                self.set_home_tile_order(arrange_tiles(&self.home_tiles.defaults, &next), cx);
+                self.set_home_tile_order(arrange_tiles(&tiles.defaults, &next), cx);
             }
-            cx.notify();
+            self.home.update(cx, |_, cx| cx.notify());
         }
-        self.home_tiles.sort.clicked();
+        self.change_home(cx, |home| home.tiles.sort.clicked());
     }
 
     /// Esc while a tile is dragged: the order goes back. Whether one was, as Esc then does nothing else.
     pub(super) fn cancel_home_tile_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.home_tiles.sort.cancel();
-        if cancelled {
-            cx.notify();
-        }
-        cancelled
-    }
-
-    /// Before the home is drawn: the tile dragged follows the pointer again.
-    pub(super) fn home_sorting_frame(&mut self, window: &mut Window, cx: &App) {
-        if self.home_tiles.sort.frame(cx.background_executor().now()) {
-            window.request_animation_frame();
-        }
-        self.home_tiles.sort.drawing();
+        self.home.update(cx, |home, cx| {
+            let cancelled = home.tiles.sort.cancel();
+            if cancelled {
+                cx.notify();
+            }
+            cancelled
+        })
     }
 
     fn move_home_tile(&mut self, id: &str, to: usize, cx: &mut Context<Self>) -> bool {
-        let mut order = self.home_tiles.ids.clone();
+        let mut order = self.home.read(cx).tiles.ids.clone();
         let from = order.iter().position(|&tile| tile == id).unwrap();
         if from == to || to >= order.len() {
             return false;
@@ -1520,10 +1336,12 @@ impl Root {
 
     fn reset_home_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What is no tile now is forgotten too.
-        let saved = std::mem::take(&mut self.home_tiles.saved);
-        if !self.set_home_tile_order(self.home_tiles.defaults.clone(), cx) {
-            self.home_tiles.saved = saved;
-        } else if self.home_tiles.reset.handle.is_focused(window) {
+        let (saved, defaults) = self.change_home(cx, |home| {
+            (std::mem::take(&mut home.tiles.saved), home.tiles.defaults.clone())
+        });
+        if !self.set_home_tile_order(defaults, cx) {
+            self.change_home(cx, |home| home.tiles.saved = saved);
+        } else if self.home.read(cx).tiles.reset.handle.is_focused(window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -1532,7 +1350,7 @@ impl Root {
         if self.task.is_some() {
             return false;
         }
-        let kept = &self.home_tiles;
+        let kept = &self.home.read(cx).tiles;
         let tiles = super::trial::tiles_to_save(&order, &kept.defaults, &kept.saved);
         let save = || -> Result<(), String> {
             let path = self.path.as_ref().map_err(Clone::clone)?;
@@ -1542,14 +1360,15 @@ impl Root {
             saved.home_tile_order.clone_from(&tiles);
             config::save(path, &saved).map_err(|e| e.to_string())
         };
-        let result = save();
-        cx.notify();
-        if let Err(e) = result {
+        if let Err(e) = save() {
+            cx.notify();
             self.notice = Some(i18n::text_with("home-order-not-saved", [("error", e.into())]).into());
             return false;
         }
-        self.home_tiles.ids = order;
-        self.home_tiles.saved = tiles;
+        self.update_home(cx, |home| {
+            home.tiles.ids = order;
+            home.tiles.saved = tiles;
+        });
         true
     }
 }
@@ -1587,10 +1406,10 @@ impl Root {
             return false;
         };
         if !home_shown(live)
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.modal_open()
-            || !self.notifications.focus.contains_focused(window, cx)
+            || self.modal_open(cx)
+            || !self.home.read(cx).notifications.focused(window, cx)
         {
             return false;
         }
@@ -1602,9 +1421,8 @@ impl Root {
 /// The notifications' tile: egpui's stack of the unread ones, which draws them stacked or spread, moves them and takes
 /// the pointer's drag and the keys; what is read, opened and read all is the app's.
 fn render_notifications(
-    unread: &[&GashoNotification],
+    unread: Vec<NotificationCard>,
     state: &Notifications,
-    now: f64,
     width: f32,
     window: &Window,
     cx: &Context<Root>,
@@ -1612,21 +1430,31 @@ fn render_notifications(
     /// What egpui draws round the heading, with the bell, and round each button.
     const BELL: f32 = 8. + 14. + 8.;
     const BUTTON: f32 = 10.;
+    // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
+    const ACTIONS_GAP: f32 = 2.;
+    /// What a card has beside its title and its time: its border and padding, the icon, the × and the gaps.
+    const CARD: f32 = 2. + 24. + 24. + 8. + 18. + 8.;
+    // Gasho, in Japanese alone, is laid out as it was.
+    let languages = gasho_gpui::trial::LANGUAGES.len() > 1;
+    let count = unread.len();
     let items = unread
-        .iter()
+        .into_iter()
         .map(|n| {
-            let kind = match n.kind.as_str() {
+            let kind = match n.kind {
                 // gasho-web's NotificationStack: CheckCircle2 in white, AlertCircle in amber-400, Info in neutral-200.
-                "done" => NotificationKind::Success,
-                "permission" | "error" => NotificationKind::Warning,
-                _ => NotificationKind::Info,
+                home_ui_state::NotificationKind::Done => NotificationKind::Success,
+                home_ui_state::NotificationKind::Attention => NotificationKind::Warning,
+                home_ui_state::NotificationKind::Info => NotificationKind::Info,
             };
-            // As the browser lays out a paragraph (`white-space: normal`): its line breaks and runs of spaces are one
-            // space, so that two lines are cut of the whole.
-            let body = n.body.as_deref().map(collapse_spaces).unwrap_or_default();
-            NotificationItem::new(n.id.clone(), notify::title_of(n), body)
+            // egpui cuts the title, never the time: a long time (“för 17 minuter sedan”) goes before the body instead.
+            if languages && width - CARD - text_width(&n.time, 10., FontWeight::NORMAL, window) < 56. {
+                let parts = [n.time, n.body].into_iter().filter(|part| !part.is_empty());
+                let body = parts.collect::<Vec<_>>().join(&i18n::text("common-dot"));
+                return NotificationItem::new(n.id.to_owned(), n.title, body).kind(kind);
+            }
+            NotificationItem::new(n.id.to_owned(), n.title, n.body)
                 .kind(kind)
-                .time(relative_time(n.at, now))
+                .time(n.time)
         })
         .collect();
     let [heading, spread, stacked, read_all, none] = [
@@ -1639,27 +1467,26 @@ fn render_notifications(
     .map(|id| SharedString::from(i18n::text(id)));
     let (before, after) = i18n::around("home-notifications-count", "count", []);
     let button = |text: &str| BUTTON + text_width(text, 11., FontWeight::NORMAL, window);
-    let count = unread.len();
-    let mut taken = BELL
-        + text_width(
-            &format!("{heading}{before}{count}{after}"),
-            12.,
-            FontWeight::MEDIUM,
-            window,
-        );
     // The buttons egpui draws for as many.
+    let mut buttons = 0.;
     if count >= 1 {
-        taken += button(&read_all);
+        buttons += button(&read_all);
     }
     if count >= 2 {
-        taken += 12. + button(&spread).max(button(&stacked));
+        buttons += button(&spread).max(button(&stacked));
     }
-    // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading.
-    // Gasho, in Japanese alone, keeps it as it was.
-    let (heading, before) = if gasho_gpui::trial::LANGUAGES.len() > 1 && taken > width + 8. {
-        (SharedString::default(), before.trim_start().to_owned())
+    let gap = if count >= 2 { ACTIONS_GAP } else { 0. };
+    let too_wide = |heading: &str| {
+        languages && BELL + text_width(heading, 12., FontWeight::MEDIUM, window) + buttons + gap > width + 8.
+    };
+    // egpui would lay the buttons out past the tile's padding: the bell and the number say as much as the heading, and
+    // where that is too wide as well, the number goes without its brackets.
+    let (heading, before, after) = if !too_wide(&format!("{heading}{before}{count}{after}")) {
+        (heading, before, after)
+    } else if !too_wide(&format!("{}{count}{after}", before.trim_start())) {
+        (SharedString::default(), before.trim_start().to_owned(), after)
     } else {
-        (heading, before)
+        (SharedString::default(), String::new(), String::new())
     };
     let brackets = (SharedString::from(before), SharedString::from(after));
     let root = cx.entity().downgrade();
@@ -1715,8 +1542,7 @@ fn render_notifications(
             m.title_ellipsis = true;
             m.title_fills = false;
             m.focus_as_border = true;
-            // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
-            m.actions_gap = 2.;
+            m.actions_gap = ACTIONS_GAP;
             m.toggle_from = 2;
         })
         .colors(|c| {
@@ -1776,20 +1602,14 @@ fn text_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32
 }
 
 /// The last day's tokens by kind (a bar of the whole, then each kind) and by session (bars from a common baseline).
-fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
-    if tokens.total == 0 {
+fn render_breakdown(breakdown: Option<Breakdown>, width: f32) -> AnyElement {
+    let Some(Breakdown { kinds, sessions }) = breakdown else {
         return div()
             .tw_text_sm()
             .text_color(MUTED_FG())
             .child(i18n::text("home-breakdown-none"))
             .into_any_element();
-    }
-    let kinds = [
-        tokens.by_kind.input,
-        tokens.by_kind.output,
-        tokens.by_kind.cache_write,
-        tokens.by_kind.cache_read,
-    ];
+    };
     let whole = div()
         .relative()
         .flex()
@@ -1800,14 +1620,9 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .children(
             kinds
                 .iter()
-                .zip(TOKEN_KINDS)
-                .filter(|(n, _)| **n > 0)
-                .map(|(n, (_, color))| {
-                    div()
-                        .flex_grow(1.)
-                        .flex_basis(px(*n as f32 / tokens.total as f32 * width))
-                        .bg(rgb(color))
-                }),
+                .zip(TOKEN_COLORS)
+                .filter(|(kind, _)| kind.part > 0.)
+                .map(|(kind, color)| div().flex_grow(1.).flex_basis(px(kind.part * width)).bg(rgb(color))),
         )
         // gpui cuts to a rectangle only: the tile's ground over the corners `rounded-full` cuts.
         .child(egpui::focus::outline(px(4.), 4., 0., BACKGROUND().into()));
@@ -1816,7 +1631,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .flex_col()
         .gap(px(6.))
         .tw_text_xs()
-        .children(kinds.iter().zip(TOKEN_KINDS).map(|(n, (name, color))| {
+        .children(kinds.into_iter().zip(TOKEN_COLORS).map(|(kind, color)| {
             div()
                 .flex()
                 .items_center()
@@ -1828,9 +1643,9 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .min_w_0()
                         .truncate()
                         .text_color(MUTED_FG())
-                        .child(i18n::text(name)),
+                        .child(kind.name),
                 )
-                .child(div().tabular_nums().text_color(FOREGROUND()).child(compact(*n)))
+                .child(div().tabular_nums().text_color(FOREGROUND()).child(kind.amount))
                 .child(
                     div()
                         .w(px(64.))
@@ -1838,52 +1653,50 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                         .justify_end()
                         .tabular_nums()
                         .text_color(MUTED_FG())
-                        .child(share(*n, tokens.total)),
+                        .child(kind.share),
                 )
         }));
-    let max = tokens.by_session.first().map_or(0, |t| t.total);
-    let sessions = div().flex().flex_col().gap_2().children(tokens.top(5).iter().map(|t| {
-        let fill = if max > 0 {
-            (t.total as f32 / max as f32).max(0.02)
-        } else {
-            0.
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .tw_text_xs()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(MUTED_FG())
-                            .child(t.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .tabular_nums()
-                            .text_color(FOREGROUND())
-                            .child(compact(t.total)),
-                    ),
-            )
-            .child(
-                div().h(px(8.)).rounded_r(px(4.)).bg(overlay(0x0a)).child(
+    let sessions = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(sessions.into_iter().map(|bar| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
                     div()
-                        .h_full()
-                        .w(gpui::relative(fill))
-                        .rounded_r(px(4.))
-                        .bg(rgb(CHART_BLUE)),
-                ),
-            )
-    }));
+                        .flex()
+                        .justify_between()
+                        .gap_2()
+                        .tw_text_xs()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(MUTED_FG())
+                                .child(bar.label.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .tabular_nums()
+                                .text_color(FOREGROUND())
+                                .child(bar.amount),
+                        ),
+                )
+                .child(
+                    div().h(px(8.)).rounded_r(px(4.)).bg(overlay(0x0a)).child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(bar.fill))
+                            .rounded_r(px(4.))
+                            .bg(rgb(CHART_BLUE)),
+                    ),
+                )
+        }));
     let kinds = div().flex().flex_col().gap_3().child(whole).child(legend);
     // Side by side from 576 wide (`@xl`).
     div()
@@ -1898,47 +1711,18 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
 /// The heatmap of the tokens per day, which `draw` draws from the days up to today; or why there is none yet. How the
 /// days are told is said by the 「i」 beside its title.
 fn render_heatmap(
-    live: &Live,
-    now: f64,
+    heatmap: Heatmap,
     draw: impl FnOnce(&HashMap<String, Vec<TokenDay>>, String) -> AnyElement,
 ) -> AnyElement {
-    let text = |id: &str| {
-        div()
-            .tw_text_sm()
-            .text_color(MUTED_FG())
-            .child(i18n::text(id))
-            .into_any_element()
-    };
-    let Some(days) = &live.machines.token_days else {
-        return text("home-heatmap-loading");
-    };
-    if days.values().all(|d| d.iter().all(|d| d.1 == 0)) {
-        return text(if live.machines.token_days_reported {
-            "home-heatmap-none"
-        } else {
-            "home-heatmap-outdated"
-        });
+    match heatmap {
+        Heatmap::None(why) => div().tw_text_sm().text_color(MUTED_FG()).child(why).into_any_element(),
+        Heatmap::Days { days, end, .. } => draw(days, end),
     }
-    draw(days, token_day_of(now))
-}
-
-/// The key a row of a session's screen operations in a row is kept open by: its first call, which stays as later ones
-/// join it.
-fn screen_row_key(calls: &[&MachineHookEvent]) -> String {
-    let first = calls[calls.len() - 1];
-    format!("{}/{}/{}", first.machine, first.session_id, first.at)
 }
 
 /// The latest operations (gasho-web's `OperationsList`): a session's screen operations in a row (the trial feature
-/// senju) as one row, which `open` keeps open, listing each call under it.
-fn render_operations(
-    live: &Live,
-    open: &HashSet<String>,
-    now: f64,
-    buttons: &RefCell<Buttons>,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let rows = recent_operations(&live.machines.operations, OPERATIONS_SHOWN, gasho_gpui::trial::SENJU);
+/// senju) as one row, which lists each call under it while it is open.
+fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &Context<Root>) -> AnyElement {
     if rows.is_empty() {
         return div()
             .tw_text_sm()
@@ -1946,25 +1730,6 @@ fn render_operations(
             .child(i18n::text("home-operations-none"))
             .into_any_element();
     }
-    let place_of = |e: &MachineHookEvent| {
-        let machine = live.machines.list.iter().find(|m| m.id == e.machine);
-        let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == e.session_id));
-        let place = match session {
-            Some(s) => session_label(s),
-            None if e.session_id.is_empty() || e.event == "Gasho:session.remove" => {
-                machine.map(|m| m.name.clone()).unwrap_or_else(|| {
-                    if e.event.starts_with("Gasho:plugin.") {
-                        i18n::text("home-operation-of-plugin").into()
-                    } else {
-                        String::new()
-                    }
-                })
-            }
-            None => i18n::text("home-operation-of-ended").into(),
-        };
-        let opens = machine.zip(session).map(|(m, s)| (m.id.clone(), s.session_id.clone()));
-        (place, opens)
-    };
     // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. A call
     // in an open row is a little tighter, its words wrapped rather than cut, for what came of it is at their end.
     let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
@@ -1991,13 +1756,13 @@ fn render_operations(
                     .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
-    let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<(String, String)>| match opens {
-        Some((machine_id, session_id)) => {
+    let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<SessionPlace>| match opens {
+        Some(SessionPlace { machine, session_id }) => {
             let focus = buttons.borrow_mut().button("operations", key, cx);
             focusable_button(
                 row.cursor_pointer().hover_now(|b| b.bg(overlay(0x0a))),
                 &focus,
-                move |this, _, cx| this.open_session(&machine_id, &session_id, cx),
+                move |this, _, cx| this.open_session(&machine, &session_id, cx),
                 cx,
             )
             .into_any_element()
@@ -2009,38 +1774,32 @@ fn render_operations(
         .flex_col()
         .gap(px(2.))
         .children(rows.into_iter().enumerate().map(|(i, row)| {
-            let latest = row.latest();
-            let (place, opens) = place_of(latest);
-            let under = format!("{place} · {}", relative_time(latest.at, now));
-            let OperationRow::Screen(calls) = &row else {
-                return opening(
-                    line(format!("operation-{i}").into(), row.icon(), row.text(), under, false),
-                    format!("operation-{i}"),
-                    opens,
-                );
+            let line_of_row = line(format!("operation-{i}").into(), row.icon, row.text, row.under, false);
+            let Some(ScreenCalls { key, open }) = row.calls else {
+                return opening(line_of_row, format!("operation-{i}"), row.opens);
             };
-            let key = screen_row_key(calls);
-            let shown = open.contains(&key);
+            let opens = row.opens;
             let focus = buttons.borrow_mut().button("operations", format!("operation-{i}"), cx);
             let toggle = focusable_button(
-                line(format!("operation-{i}").into(), row.icon(), row.text(), under, false)
+                line_of_row
                     .debug_selector(|| "screen-operations".into())
                     .cursor_pointer()
                     .hover_now(|b| b.bg(overlay(0x0a)))
                     .child(div().mt(px(2.)).child(anim::chevron(
                         SharedString::from(format!("screen-chevron-{key}")),
                         anim::Turn::Quarter,
-                        shown,
+                        open.is_some(),
                         14.,
                         NEUTRAL_500(),
                         Tween::TRANSITION,
                     ))),
                 &focus,
                 move |this, _, cx| {
-                    if !this.home_tiles.screen_open.remove(&key) {
-                        this.home_tiles.screen_open.insert(key.clone());
-                    }
-                    cx.notify();
+                    this.update_home(cx, |home| {
+                        if !home.tiles.screen_open.remove(&key) {
+                            home.tiles.screen_open.insert(key.clone());
+                        }
+                    });
                 },
                 cx,
             );
@@ -2049,7 +1808,7 @@ fn render_operations(
                 .flex_col()
                 .gap(px(2.))
                 .child(toggle)
-                .when(shown, |b| {
+                .when_some(open, |b, calls| {
                     // Each call, the latest first, a little in by a line; scrolled in the tile however many there are.
                     b.child(
                         div()
@@ -2064,13 +1823,13 @@ fn render_operations(
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .children(calls.iter().enumerate().map(|(j, e)| {
+                            .children(calls.into_iter().enumerate().map(|(j, call)| {
                                 opening(
                                     line(
                                         format!("operation-{i}-{j}").into(),
-                                        operation_icon(&e.event).unwrap_or(SCREEN_OPERATIONS_ICON),
-                                        operation_text(e),
-                                        relative_time(e.at, now),
+                                        call.icon,
+                                        call.text,
+                                        call.time,
                                         true,
                                     ),
                                     format!("operation-{i}-{j}"),
@@ -2085,35 +1844,16 @@ fn render_operations(
         .into_any_element()
 }
 
-fn render_machines(live: &Live, now: f64) -> AnyElement {
-    let (machines, latest) = (&live.machines.list, live.machines.latest.as_ref());
-    if machines.is_empty() {
-        return nothing(live, "machines", "home-machines-none").into_any_element();
-    }
+fn render_servers(servers: Listed<ServerLine>) -> AnyElement {
+    let servers = match servers {
+        Listed::Lines(servers) => servers,
+        Listed::Nothing(why) => return nothing("machines", why).into_any_element(),
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(10.))
-        .children(machines.iter().map(|m| {
-            let shown = m.sessions.iter().filter(|s| s.managed && m.lists(s)).count();
-            let facts = if m.connected {
-                let facts = i18n::dotted(
-                    [
-                        i18n::text("common-connected").into_owned(),
-                        i18n::text_with("home-machine-sessions", [("count", i18n::plain(shown))]),
-                    ]
-                    .into_iter()
-                    .chain(m.daemon_version.as_ref().map(|v| format!("gasho-daemon {v}"))),
-                );
-                if daemon_update_to(m, latest).is_some() {
-                    i18n::text_with("home-machine-can-update", [("facts", facts.into())])
-                } else {
-                    facts
-                }
-            } else {
-                let when = m.last_seen.map_or_else(|| "-".to_owned(), |at| relative_time(at, now));
-                i18n::text_with("home-machine-offline", [("when", when.into())])
-            };
+        .children(servers.into_iter().map(|server| {
             div()
                 .flex()
                 .items_start()
@@ -2124,7 +1864,7 @@ fn render_machines(live: &Live, now: f64) -> AnyElement {
                         .size(px(8.))
                         .flex_none()
                         .rounded_full()
-                        .bg(rgb(if m.connected { rgb(EMERALD) } else { NEUTRAL_600() })),
+                        .bg(rgb(if server.connected { rgb(EMERALD) } else { NEUTRAL_600() })),
                 )
                 .child(
                     div()
@@ -2136,24 +1876,24 @@ fn render_machines(live: &Live, now: f64) -> AnyElement {
                                 .tw_text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(FOREGROUND())
-                                .child(m.name.clone()),
+                                .child(server.name.to_owned()),
                         )
-                        .child(div().tw_text_xs().text_color(MUTED_FG()).child(facts)),
+                        .child(div().tw_text_xs().text_color(MUTED_FG()).child(server.facts)),
                 )
         }))
         .into_any_element()
 }
 
-fn render_memory(live: &Live) -> AnyElement {
-    let machines = &live.machines.list;
-    if machines.is_empty() {
-        return nothing(live, "memory", "home-machines-none").into_any_element();
-    }
+fn render_memory(memory: Listed<MemoryLine>) -> AnyElement {
+    let lines = match memory {
+        Listed::Lines(lines) => lines,
+        Listed::Nothing(why) => return nothing("memory", why).into_any_element(),
+    };
     div()
         .flex()
         .flex_col()
         .gap_3()
-        .children(machines.iter().map(|m| {
+        .children(lines.into_iter().map(|line| {
             let name = div()
                 .flex_1()
                 .min_w_0()
@@ -2161,27 +1901,19 @@ fn render_memory(live: &Live) -> AnyElement {
                 .tw_text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(FOREGROUND())
-                .child(m.name.clone());
-            let Some(memory) = live.machines.memory.get(&m.id).filter(|_| m.connected) else {
-                return div()
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .gap_2()
-                    .child(name)
-                    .child(
-                        div()
-                            .flex_none()
-                            .tw_text_xs()
-                            .text_color(MUTED_FG())
-                            .child(i18n::text(if m.connected {
-                                "home-memory-unsupported"
-                            } else {
-                                "common-offline"
-                            })),
-                    );
+                .child(line.name.to_owned());
+            let meter = match line.memory {
+                MemoryState::Known(meter) => meter,
+                MemoryState::Unknown(why) => {
+                    return div()
+                        .flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(name)
+                        .child(div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(why));
+                }
             };
-            let meter = memory_meter(memory);
             let (color, text) = match meter.level {
                 MemoryLevel::Normal => (rgb(CHART_BLUE), FOREGROUND()),
                 MemoryLevel::Caution => (rgb(CHART_AMBER), rgb(AMBER_400)),
@@ -2219,7 +1951,7 @@ fn render_memory(live: &Live) -> AnyElement {
                         .overflow_hidden()
                         .bg(overlay(0x0f))
                         .child(meter_fill(
-                            SharedString::from(format!("memory-{}", m.id)),
+                            SharedString::from(format!("memory-{}", line.machine)),
                             meter.percent as f32 / 100.,
                             color,
                         )),
@@ -2508,6 +2240,7 @@ mod tests {
 
     use super::super::tests::root_for_test;
     use super::*;
+    use gasho_gpui::dashboard;
 
     fn notification(id: &str, session: &str) -> GashoNotification {
         serde_json::from_value(json!({
@@ -2551,7 +2284,7 @@ mod tests {
             let (connected_tx, connected_rx) = mpsc::channel();
             let client = ws::Client::start(
                 &format!("http://{addr}"),
-                &live.connected.device,
+                &root.connection.connected_for_test().device,
                 ws::Options::default(),
                 move |event| {
                     if event == ws::Event::Connected {
@@ -2583,6 +2316,17 @@ mod tests {
             unreachable!()
         };
         &live.route
+    }
+
+    /// Its tile as the home draws it.
+    trait Card {
+        fn card(self, count: &dashboard::StateCount, online: usize) -> StatCard;
+    }
+
+    impl Card for State {
+        fn card(self, count: &dashboard::StateCount, online: usize) -> StatCard {
+            state_card(StateTile::new(self, count), online)
+        }
     }
 
     // 4rtofl/Gasho.Epic#1290
@@ -2804,7 +2548,7 @@ mod home_window_tests {
             |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
         ));
         cx.simulate_keystrokes("ctrl-k");
-        assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+        assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
     }
 
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
@@ -2814,12 +2558,12 @@ mod home_window_tests {
         let (root, cx) = home(&mut app, false);
         let keyed = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
-            root.update_in(cx, |root, window, cx| root.keyed_tiles(window, cx))
+            root.update_in(cx, |root, window, cx| root.home.read(cx).tiles.keyed(window, cx))
         };
         assert!(keyed(cx).is_empty());
         // Tab from the handle of the tile before.
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.focus["idle"].handle, cx);
+            window.focus(&root.home.read(cx).tiles.focus["idle"].handle.clone(), cx);
         });
         cx.simulate_keystrokes("tab");
         assert_eq!(keyed(cx), ["sent"]);
@@ -2828,7 +2572,7 @@ mod home_window_tests {
         cx.simulate_mouse_down(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(tokens.center(), MouseButton::Left, gpui::Modifiers::none());
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.cards["tokens"].handle, cx);
+            window.focus(&root.home.read(cx).tiles.cards["tokens"].handle.clone(), cx);
         });
         assert!(keyed(cx).is_empty(), "a click gave it the focus");
     }
@@ -2864,7 +2608,9 @@ mod home_window_tests {
         });
         cx.run_until_parked();
         let stops = |root: &Entity<Root>, cx: &mut VisualTestContext, tile: &'static str| {
-            root.read_with(cx, |root, _| root.home_tiles.buttons.borrow().of(tile).to_vec())
+            root.read_with(cx, |root, cx| {
+                root.home.read(cx).tiles.buttons.borrow().of(tile).to_vec()
+            })
         };
         let focused_at = |root: &Entity<Root>, cx: &mut VisualTestContext, tile: &'static str| {
             let stops = stops(root, cx, tile);
@@ -2879,7 +2625,7 @@ mod home_window_tests {
 
         // From the handle of the tile before, Tab comes to the cards, one after another, then the button.
         root.update_in(cx, |root, window, cx| {
-            window.focus(&root.home_tiles.focus["sent"].handle, cx)
+            window.focus(&root.home.read(cx).tiles.focus["sent"].handle.clone(), cx)
         });
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
@@ -2894,12 +2640,12 @@ mod home_window_tests {
 
         // Enter shows them all, and the button stays where the focus is, reading 「少なく表示」.
         cx.simulate_keystrokes("enter");
-        assert!(root.read_with(cx, |root, _| root.home_tiles.all_sessions));
+        assert!(root.read_with(cx, |root, cx| root.home.read(cx).tiles.all_sessions));
         assert_eq!(stops(&root, cx, "sessions").len(), 12);
         assert_eq!(focused_at(&root, cx, "sessions"), Some(11));
         // Space shows fewer again.
         cx.simulate_keystrokes("space");
-        assert!(!root.read_with(cx, |root, _| root.home_tiles.all_sessions));
+        assert!(!root.read_with(cx, |root, cx| root.home.read(cx).tiles.all_sessions));
         assert_eq!(stops(&root, cx, "sessions").len(), 10);
 
         // Enter on a card opens its session.
@@ -2931,17 +2677,18 @@ mod home_window_tests {
         redraw(&root, cx);
         let down = gpui::point(px(0.), px(-120.));
         let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
-                (root.home_scroll.offset().y, root.devices.scroll.offset().y)
+            root.read_with(cx, |root, cx| {
+                let devices = root.devices.read(cx).page.scroll.offset().y;
+                (root.home.read(cx).scroll.offset().y, devices)
             })
         };
-        root.update(cx, |root, _| root.home_scroll.set_offset(down));
+        root.update(cx, |root, cx| root.home.read(cx).scroll.set_offset(down));
         redraw(&root, cx);
         assert_eq!(at(&root, cx).0, px(-120.), "kept while the home shows");
 
         root.update(cx, |root, cx| root.go(Route::Devices, cx));
         redraw(&root, cx);
-        root.update(cx, |root, _| root.devices.scroll.set_offset(down));
+        root.update(cx, |root, cx| root.devices.read(cx).page.scroll.set_offset(down));
         redraw(&root, cx);
         assert_eq!(at(&root, cx).1, px(-120.), "kept while the devices show");
 
@@ -3092,8 +2839,10 @@ mod home_window_tests {
             redraw(&root, cx);
         }
         let middle = cx.debug_bounds("notification-n1").expect("the card is drawn").center();
-        root.update(cx, |root, _| {
-            root.home_scroll
+        root.update(cx, |root, cx| {
+            root.home
+                .read(cx)
+                .scroll
                 .set_offset(gpui::point(px(0.), (px(240.) - middle.y).min(px(0.))));
         });
         redraw(&root, cx);
@@ -3113,7 +2862,7 @@ mod home_window_tests {
     fn the_wheel_over_a_notification_scrolls_the_home() {
         let mut app = TestAppContext::single();
         let (root, cx, at) = stacked_notifications(&mut app);
-        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.home_scroll.offset().y);
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.home.read(cx).scroll.offset().y);
         let from = offset(cx);
         cx.simulate_event(gpui::ScrollEvent {
             position: at,
@@ -3195,7 +2944,7 @@ mod home_window_tests {
             assert!((apart - px(12.)).abs() <= px(1.), "{apart:?}, beside 「{label}」");
 
             root.update_in(cx, |root, window, cx| {
-                assert!(root.notifications.stops.focus_first(window, cx));
+                assert!(root.home.read(cx).notifications.stops.clone().focus_first(window, cx));
             });
             let (left, right) = ring(cx);
             assert!(left < read_all[0] && read_all[1] < right, "around 「すべて既読」");
@@ -3223,7 +2972,7 @@ mod home_window_tests {
             (painted_boxes(cx).iter()).any(|b| b.sides == [true; 4] && b.border == 0x737373ff)
         };
         root.update_in(cx, |root, window, cx| {
-            assert!(root.notifications.stops.focus_first(window, cx));
+            assert!(root.home.read(cx).notifications.stops.clone().focus_first(window, cx));
         });
         assert!(ringed(cx), "a key came to 「すべて既読」");
         cx.simulate_keystrokes("tab");
@@ -3327,7 +3076,9 @@ mod home_window_tests {
         });
         cx.run_until_parked();
         let stops = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.home_tiles.buttons.borrow().of("operations").to_vec())
+            root.read_with(cx, |root, cx| {
+                root.home.read(cx).tiles.buttons.borrow().of("operations").to_vec()
+            })
         };
         let press = |root: &Entity<Root>, cx: &mut VisualTestContext, at: usize| {
             let focus = stops(root, cx)[at].clone();
@@ -3355,7 +3106,9 @@ mod home_window_tests {
             redraw(root, cx);
         };
         press(&root, cx, 0);
-        let key = root.read_with(cx, |root, _| root.home_tiles.screen_open.iter().next().cloned());
+        let key = root.read_with(cx, |root, cx| {
+            root.home.read(cx).tiles.screen_open.iter().next().cloned()
+        });
         let chevron = format!("screen-chevron-{}", key.expect("the open row"));
         let turned = |cx: &mut VisualTestContext, degrees: u32| {
             cx.debug_bounds(format!("{chevron}-turned-{degrees}").leak()).is_some()
@@ -3420,6 +3173,8 @@ pub(super) mod tile_sort_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            sent_cards: Vec::new(),
+            island_header: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -3464,16 +3219,18 @@ pub(super) mod tile_sort_tests {
     }
 
     fn kept(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<&'static str> {
-        root.read_with(cx, |root, _| root.home_tiles.ids.clone())
+        root.read_with(cx, |root, cx| root.home.read(cx).tiles.ids.clone())
     }
 
     fn dragging(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-        root.read_with(cx, |root, _| root.home_tiles.sort.dragging())
+        root.read_with(cx, |root, cx| root.home.read(cx).tiles.sort.dragging())
     }
 
     /// The order the tiles show in while one is dragged.
     fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
-        root.read_with(cx, |root, _| root.home_tiles.sort.order(&()).map(<[String]>::to_vec))
+        root.read_with(cx, |root, cx| {
+            root.home.read(cx).tiles.sort.order(&()).map(<[String]>::to_vec)
+        })
     }
 
     /// The tiles in their first order, with `id` moved to `to`.
@@ -3529,7 +3286,7 @@ pub(super) mod tile_sort_tests {
         assert_eq!(shown(&root, cx), Some(with("busy", 2)));
         // The others make room: waiting is laid out where busy was; the place busy will be dropped in, outlined, is
         // where idle was.
-        let laid = root.read_with(cx, |root, _| root.home_tiles.sort.laid(&(), "waiting"));
+        let laid = root.read_with(cx, |root, cx| root.home.read(cx).tiles.sort.laid(&(), "waiting"));
         assert_eq!(laid, Some(busy));
         assert_eq!(cx.debug_bounds("home-tile-place"), Some(idle));
 

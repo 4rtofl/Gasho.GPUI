@@ -181,7 +181,7 @@ pub fn install(data: &Path, exe: &Path) -> io::Result<Installed> {
 
 /// Writes `bytes` to `path` unless it holds them already, through a file beside it renamed over it, so that a reader
 /// never sees half of it. Whether it wrote.
-fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     match fs::read(path) {
         Ok(old) if old == bytes => return Ok(false),
         Ok(_) => {}

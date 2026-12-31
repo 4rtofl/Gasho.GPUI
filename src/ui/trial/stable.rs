@@ -6,9 +6,11 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -16,21 +18,62 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
-use super::super::anim::Hovered;
+use super::super::anim::{Hovered, Slots};
+use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pick_text::PickText;
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
-use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
+use super::super::sidebar::view::SidebarView;
+use super::super::tab_stops::{self, KeyedExt, act};
+use super::super::{Detail, Launcher, Live, Picks, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+
+/// The header over a session, as gasho-web's.
+pub(in crate::ui) fn session_header(
+    live: &Live,
+    detail: &Detail,
+    view: &View<'_>,
+    _width: f32,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    session_tabs::render_header(live, detail, view, cx)
+}
+
+/// The header is a row that can be hidden, never over the conversation, nor apart from [`Root`] (no header-island).
+pub(in crate::ui) fn header_stays(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn header_over_conversation(_: &Root) -> f32 {
+    0.
+}
+
+pub(in crate::ui) fn header_drawn(_: &Root) {}
+
+pub(in crate::ui) fn follow_header(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn header_layer(_: &Root) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn header_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn escape_header(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -62,6 +105,11 @@ pub(in crate::ui) fn tab_bubble(
     None
 }
 
+/// No keys are bound but those of both apps.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    Vec::new()
+}
+
 /// The window's keys are the fields' and the screens' own (no tab-shortcuts).
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>, _: &Window) -> E {
     shell
@@ -84,7 +132,7 @@ pub(in crate::ui) fn register_hint() -> Cow<'static, str> {
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
 pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
         .tooltip(tooltip::text(i18n::text("sidebar-clone")))
@@ -109,17 +157,17 @@ pub(in crate::ui) fn register_repos(root: &mut Root, window: &mut Window, cx: &m
     root.open_repos(window, cx);
 }
 
-pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
+pub(in crate::ui) fn sidebar_panel_open(_: &SidebarView) -> bool {
     false
 }
 
-pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
+pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarView) {}
 
-pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarState, _: &FocusHandle) -> bool {
+pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarView, _: &FocusHandle) -> bool {
     false
 }
 
-pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn sidebar_field(_: &SidebarView) -> Option<&Entity<TextInput>> {
     None
 }
 
@@ -129,11 +177,11 @@ pub(in crate::ui) fn no_repos(_: &Live, _collapsed: bool, _: &Context<Root>) -> 
 }
 
 /// No repository is lit in the list.
-pub(in crate::ui) fn lit_repo(_: &SidebarState, _machine: &str, _folder: Option<&str>, _top: f32, body: Div) -> Div {
+pub(in crate::ui) fn lit_repo(_: &SidebarView, _machine: &str, _folder: Option<&str>, _top: f32, body: Div) -> Div {
     body
 }
 
-pub(in crate::ui) fn lit_repo_in_view(_: &SidebarState, _: &ScrollHandle) -> Option<AnyElement> {
+pub(in crate::ui) fn lit_repo_in_view(_: &SidebarView, _: &ScrollHandle) -> Option<AnyElement> {
     None
 }
 
@@ -152,8 +200,50 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
 }
 
+/// An image of several frames stands at its first (no animated-images).
+#[derive(Default)]
+pub(in crate::ui) struct Playback {}
+
+/// The slot of an image Claude sent shows it itself.
+pub(in crate::ui) fn sent_frames(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _: &Arc<RenderImage>,
+    _cell: bool,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn played(_: &Playback, _: &Arc<RenderImage>, still: Img) -> AnyElement {
+    still.into_any_element()
+}
+
+pub(in crate::ui) fn frame_controls(
+    _: &Playback,
+    _: &Arc<RenderImage>,
+    _color: Rgba,
+    _ring: Rgba,
+    _on_viewer: bool,
+    _stop: impl Fn(&'static str) -> tab_stops::Stop,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// No image is played over the page.
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
+    draw()
+}
+
 /// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
-pub(in crate::ui) fn file_encoding(_: &Root) -> Option<String> {
+pub(in crate::ui) fn file_encoding(_: &Root, _: &App) -> Option<String> {
     None
 }
 
@@ -163,12 +253,12 @@ pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
 }
 
 /// …an image of a reply neither…
-pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+pub(in crate::ui) fn reply_file_encoding(_: &Root, _: &FileKey, _: &App) -> Option<String> {
     None
 }
 
 /// …nor is one waited for…
-pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+pub(in crate::ui) fn file_encodings_awaited(_: &Root, _: &App) -> bool {
     false
 }
 
@@ -241,11 +331,6 @@ pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<
     super::super::theme::of_plugins(plugins)
 }
 
-/// Every theme is drawn as a dark one, a light theme plugin too.
-pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
-    false
-}
-
 /// 設定 › 表示 has no themes to pick from.
 pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
@@ -279,7 +364,16 @@ pub(in crate::ui) fn language_words() -> String {
     String::new()
 }
 
-pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+/// …nor whether the header is an island (no header-island).
+pub(in crate::ui) fn island_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn island_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn language_field<'a>(_: &'a Root, _: &App) -> Option<&'a Entity<TextInput>> {
     None
 }
 
@@ -288,7 +382,7 @@ pub(in crate::ui) fn item_tiles(_: &Root, _: &Live, _: &SidebarLook, _: &Context
     None
 }
 
-pub(in crate::ui) fn shows_item_tiles(_: &SidebarState) -> bool {
+pub(in crate::ui) fn shows_item_tiles(_: &Root, _: &App) -> bool {
     false
 }
 
@@ -308,8 +402,28 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 /// …and 設定 › サイドバー offers no other way to show them.
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
-pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
+pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _: &Paragraph) -> Option<AnyElement> {
+    None
+}
+
+/// …and no message is a card's.
+pub(in crate::ui) fn card_answered(
+    _: &mut Root,
+    _session: &(String, String),
+    _card: &str,
+    _error: Option<&NotSent>,
+    _: &mut Context<Root>,
+) {
+}
+
+/// The message box has none of the tools of every agent, whatever the session's takes.
+pub(in crate::ui) fn agent_tools(_: &MachineInfo, _: &SessionInfo, _: &Picks) -> Tools {
+    Tools::default()
 }
 
 /// The launch form offers no orchestration, whatever the working server takes (no orchestration)…
@@ -355,8 +469,6 @@ pub(in crate::ui) fn release_candidate(_: &mut Root, _: &mut Context<Root>) {}
 pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) -> bool {
     false
 }
-
-pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
 
 /// No session asks who goes on for it, nor says which model its work went on from (no orchestration).
 pub(in crate::ui) fn asks_handoff(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
@@ -408,7 +520,7 @@ pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Windo
     false
 }
 
-pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Page, _: &Context<Root>) -> Option<AnyElement> {
     None
 }
 

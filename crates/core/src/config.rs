@@ -107,6 +107,16 @@ pub struct Config {
     /// logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctrl_enter_send: bool,
+    /// The cards of replies a message was sent from (g2rusl, 4rtofl/Gasho.GPUI#785), the latest last, so that the work
+    /// one starts is not started again: `<working server>/<session>/<entry>/<ticket>`. Kept through a logout, as the
+    /// sidebar is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_cards: Vec<String>,
+    /// The session screen's header is an island over the conversation, as switched in 設定 › 表示 of Gasho Canary (the trial
+    /// feature header-island, 4rtofl/Gasho.GPUI#1071); absent, it is the row. Gasho keeps it as it is, and has its own
+    /// header. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub island_header: bool,
     /// The language picked in 「言語」 of 設定 › 表示 of Gasho Canary, by its tag ([`crate::i18n::Language::tag`]; the trial
     /// feature display-language, 4rtofl/Gasho.Epic#1286); absent, the OS's is followed. One the app does not offer is kept
     /// as it is, and the OS's followed meanwhile. Kept through a logout, as the sidebar is.

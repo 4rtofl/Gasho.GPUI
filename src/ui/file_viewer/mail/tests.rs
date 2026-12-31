@@ -534,3 +534,12 @@ fn a_text_that_is_no_mail_is_shown_as_a_text() {
     assert_eq!(read(Vec::new(), 0), Contents::Text(String::new()));
     assert!(taken(b"", 0).is_err());
 }
+
+#[test]
+fn every_line_break_of_a_text_is_read_as_one() {
+    let body = utf_16("a\r\nb\rc\n\r\nd\0e\r\r\nf");
+    assert_eq!(
+        mail("msg", &msg(&[("1000001F", &body)], &[])).body,
+        "a\nb\nc\n\nde\n\nf"
+    );
+}

@@ -44,6 +44,50 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = 名前と値を検索
+viewer-json-not-found = 見つかりません
+# To the one found before or after.
+viewer-json-previous = 前へ
+viewer-json-next = 次へ
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = 道をコピー
+viewer-json-copy-value = 値をコピー
+viewer-json-copied = コピーしました
+# In the row of a line of a JSONL.
+viewer-json-line-broken = JSON として読めません
+# Over its text.
+viewer-json-broken = JSON の文法が間違っています（{ $line } 行目）。テキストで表示しています。
+viewer-json-broken-large = JSON の文法が間違っています（{ $line } 行目）。テキストで表示できるのは、1MB までです。
+viewer-json-too-many = 項目が 60 万個を超えるので、中身は表示しません。
+viewer-json-too-large = 大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。
+
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = 再生
+viewer-frames-stop = 停止
+viewer-frame-previous = 前のコマ
+viewer-frame-next = 次のコマ
+
+## A sound
+
+viewer-play = 再生
+viewer-pause = 一時停止
+# { $why }: one of the texts below.
+viewer-sound-not-played = 再生できません。{ $why }
+viewer-sound-broken = この音声は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-sound-timed-out = 30 秒たっても音を読み終わらないので、止めました。
+viewer-sound-reader-stopped = 音を読み取る処理が、途中で止まりました。
+viewer-sound-no-device = 音を出す機器が見つかりません。
+viewer-sound-device-busy = 音を出す機器を、ほかのアプリが使っています。
+# { $error }: as the OS says it.
+viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $error }）。
+# On Linux.
+viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
+
 ## Of an archive
 
 # Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
@@ -168,3 +212,30 @@ viewer-sheet-not-read = このシートは読めませんでした。「別の�
 viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
 # Under a table too large to show whole. { $count }: the rows shown, from the first.
 viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = 大きいので、{ $count } 行めの途中まで表示しています。
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = { $row } 行め · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。
+viewer-database-broken = ファイルを開けませんでした。壊れているので、読み取れません。
+viewer-database-no-tables = 表がありません。
+viewer-database-table-unread = この表の行は、読み取れませんでした。
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count } 行
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count } 行以上
+# Under the rows of a table.
+viewer-database-rows-cut = 大きい値があるので、表示していない行があります。
+viewer-database-rows-unread = 読み取れなかった行があります。
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = 読み取れません
+viewer-database-cell-text = テキスト { $size }
+viewer-database-cell-binary = バイナリ { $size }

@@ -12,5 +12,5 @@ ael = { path = ".gen/ael" }
 packs = { path = ".gen/packs" }
 
 [ael]
-# Repository-relative globs excluded from source indexing. The tests stay indexed for `verified_by`.
+# Repository-relative globs excluded from source indexing.
 ignore = ["tests/**"]

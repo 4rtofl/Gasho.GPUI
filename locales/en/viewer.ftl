@@ -44,6 +44,50 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = Search names and values
+viewer-json-not-found = Not found
+# To the one found before or after.
+viewer-json-previous = Previous
+viewer-json-next = Next
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = Copy path
+viewer-json-copy-value = Copy value
+viewer-json-copied = Copied
+# In the row of a line of a JSONL.
+viewer-json-line-broken = Can’t be read as JSON
+# Over its text.
+viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is shown as text.
+viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
+viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
+viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = Play
+viewer-frames-stop = Stop
+viewer-frame-previous = Previous frame
+viewer-frame-next = Next frame
+
+## A sound
+
+viewer-play = Play
+viewer-pause = Pause
+# { $why }: one of the texts below.
+viewer-sound-not-played = Can’t play the sound. { $why }
+viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
+viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.
+viewer-sound-reader-stopped = The process that reads the sound stopped partway.
+viewer-sound-no-device = No audio output device was found.
+viewer-sound-device-busy = Another app is using the audio output device.
+# { $error }: as the OS says it.
+viewer-sound-device-failed = Couldn’t use the audio output device ({ $error }).
+# On Linux.
+viewer-sound-no-library = This device doesn’t have the library for playing sound (libasound.so.2).
+
 ## Of an archive
 
 # Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
@@ -180,3 +224,39 @@ viewer-table-cut = { $count ->
     [one] This table is large, so only the first { $count } row is shown.
    *[other] This table is large, so only the first { $count } rows are shown.
 }
+# The same, with the last of those rows not whole.
+viewer-table-cut-in-row = { $count ->
+    [one] This table is large, so only part of the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown, the last of them in part.
+}
+
+## Of a CSV or a TSV
+
+# Which cell is picked, before its text. { $row }: its row in the file, the heading being 1. { $column }: the name of its column.
+viewer-table-cell = Row { $row } · { $column }
+
+## Of a SQLite database, and the rows of a table of it
+
+viewer-database-not-sqlite = Couldn’t open the file. It’s encrypted, or isn’t a SQLite database.
+viewer-database-broken = Couldn’t open the file. It’s damaged, so it can’t be read.
+viewer-database-no-tables = This database has no tables.
+viewer-database-table-unread = Couldn’t read the rows of this table.
+# Under the list of the tables. WAL is a mode of SQLite, which keeps what is written last in another file.
+viewer-database-wal = This database is in WAL mode. Rows written just now may not appear yet.
+# Beside the name of a table, in a narrow list: how many rows it has.
+viewer-database-rows = { $count ->
+    [one] { $count } row
+   *[other] { $count } rows
+}
+# The same of a broken table, which may have more that can't be read.
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ row
+   *[other] { $count }+ rows
+}
+# Under the rows of a table.
+viewer-database-rows-cut = Some rows aren’t shown, because they have large values.
+viewer-database-rows-unread = Some rows couldn’t be read.
+# In a cell, in place of its value. { $size }: such as 4.9 KB.
+viewer-database-cell-unread = Can’t be read
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binary, { $size }

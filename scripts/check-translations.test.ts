@@ -152,7 +152,7 @@ test("a file of translations that cannot be read fails, with its line", () => {
 test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    for (const file of ["src/new.rs", "crates/core/src/new.rs"]) {
+    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/protocol/src/new.rs", "crates/ui-kit/src/new.rs"]) {
       project.write(file, `fn save() {\n    button(${text})\n}\n`);
       only(project.problems(), `${file}:2`, "locales/ja/");
       project.write(file, "");
@@ -193,13 +193,19 @@ not_shown! {
     const WORDS: [&str; 2] = ["費用", "時間"];
 }
 const COLON: char = not_shown!('：');
+mod written_here {
+    #[cfg(test)]
+    mod tests;
+}
+#[cfg(test)]
+mod after;
 `,
   );
-  for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
+  for (const file of ["src/new/tests.rs", "src/new/written_here/tests.rs", "src/new/after.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:27");
+  only(project.problems(), "src/new.rs:33");
 });
 
 test("a text no screen asks for fails", () => {
@@ -242,6 +248,24 @@ test("a file of translations the app does not build in fails", () => {
     project.write(`locales/${tag}/about.ftl`, "about-title = Gasho\n");
   }
   only(project.problems({ locked: false }), "about.ftl", "crates/core/src/i18n.rs");
+});
+
+test("a text taken out of any one of the app's languages fails, with the text and the language", () => {
+  const root = path.join(dir, "app");
+  for (const folder of ["src", "locales"]) fs.cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
+  const tags = fs.readdirSync(path.join(root, "locales"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.equal(tags.length, 32);
+  const ids = fs.readFileSync(path.join(root, "locales/ja/common.ftl"), "utf8").match(/^[a-z][\w-]*(?= =)/gm)!;
+  const lost = tags.map((tag, i) => {
+    const file = path.join(root, `locales/${tag}/common.ftl`);
+    const text = fs.readFileSync(file, "utf8");
+    const without = text.replace(new RegExp(`^${ids[i]} =.*\\n(?:[ }].*\\n)*`, "m"), "");
+    assert.notEqual(without, text, `${ids[i]} is in ${tag}`);
+    fs.writeFileSync(file, without);
+    return `${ids[i]} is not in locales/${tag}/:`;
+  });
+  const { problems } = check(root, { locked: true });
+  for (const say of lost) assert.ok(problems.some((problem) => problem.startsWith(say)), say);
 });
 
 test("this repository passes", () => {
