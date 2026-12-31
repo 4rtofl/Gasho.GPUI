@@ -462,6 +462,8 @@ struct State {
     /// What a drag from the press goes on by, and the word or paragraph it picked first.
     unit: Unit,
     base: Option<(Spot, Spot)>,
+    /// How many times one was begun, gone on with by a press, or let go of ([`TextPicks::turn`]).
+    turn: u64,
     dragging: bool,
     /// Where the button went down on a control among the text (`TextPicks::hold`).
     #[cfg(feature = "canary")]
@@ -680,6 +682,11 @@ impl TextPicks {
         self.state.borrow().drawn.len()
     }
 
+    /// Another once something else is picked, or nothing: a drag stays the same.
+    pub fn turn(&self) -> u64 {
+        self.state.borrow().turn
+    }
+
     /// Whether something is picked, and not only pressed.
     pub fn picked(&self) -> bool {
         self.state.borrow().range().is_some()
@@ -799,6 +806,7 @@ impl TextPicks {
             drop(state);
             return self.clear();
         }
+        state.turn += 1;
         let before = state.range();
         match state.spot_at(position) {
             Some((spot, upstream)) if extend && state.ends.is_some() => state.extend_to(spot, upstream),
@@ -893,6 +901,7 @@ impl TextPicks {
     pub fn clear(&self) -> bool {
         let mut state = self.state.borrow_mut();
         let picked = state.range().is_some();
+        state.turn += 1;
         state.ends = None;
         state.base = None;
         state.dragging = false;

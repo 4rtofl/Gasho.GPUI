@@ -321,6 +321,8 @@ impl Root {
         };
         if look.by_rows {
             look.in_part = self.rows_left_out(live, detail, &look, window, cx);
+        } else {
+            detail.row_heights.forget();
         }
         if look.in_part.is_some() {
             detail.text_picks.forget_drawn_in_part();

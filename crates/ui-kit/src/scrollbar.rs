@@ -259,10 +259,15 @@ struct State {
     moved: Option<Rc<Cell<f32>>>,
 }
 
-/// The bars drawn in the rows of what leaves out those out of view ([`Scrollbars::in_row`]), and how far down the window
-/// their scrollers are.
+/// The bars drawn in the rows of what leaves out those out of view ([`Scrollbars::in_row`]).
 #[derive(Clone, Default)]
-pub struct RowBars(Rc<RefCell<Vec<(Rc<RefCell<State>>, Pixels)>>>);
+pub struct RowBars(Rc<RefCell<Vec<RowBar>>>);
+
+struct RowBar {
+    state: Rc<RefCell<State>>,
+    /// How far down the window the middle of its scroller is.
+    at: Pixels,
+}
 
 impl RowBars {
     /// Forgets those drawn: run as the rows are drawn again.
@@ -275,8 +280,8 @@ impl RowBars {
     pub(crate) fn held_at(&self) -> Vec<Pixels> {
         let held = |state: &State| state.grab.is_some() || state.paging.is_some() || state.glide.is_some();
         (self.0.borrow().iter())
-            .filter(|(state, _)| held(&state.borrow()))
-            .map(|(_, at)| *at)
+            .filter(|bar| held(&bar.state.borrow()))
+            .map(|bar| bar.at)
             .collect()
     }
 }
@@ -567,7 +572,10 @@ impl Element for Scrollbars {
         }
         self.element.as_mut().expect("laid out").prepaint(window, cx);
         if let Some(RowBars(drawn)) = &self.row_bars {
-            drawn.borrow_mut().push((state.clone(), bounds.center().y));
+            drawn.borrow_mut().push(RowBar {
+                state: state.clone(),
+                at: bounds.center().y,
+            });
         }
 
         let mut state = state.borrow_mut();

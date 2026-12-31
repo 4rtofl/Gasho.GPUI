@@ -4985,16 +4985,22 @@ impl Root {
     /// wasm-plugins).
     fn release_text(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = event.position;
-        let in_part = self
-            .detail_ref()
-            .is_some_and(|detail| detail.text_picks.picked() && detail.text_picks.drawn_in_part().is_some());
-        if !in_part {
+        let in_part = (self.detail_ref().map(|detail| detail.text_picks.clone()))
+            .filter(|picks| picks.picked() && picks.drawn_in_part().is_some());
+        let Some(picks) = in_part else {
             trial::text_picked(self, at, cx);
             return;
-        }
-        // The rows between the pick's ends are drawn in the next frame, at the end of which what is picked is known.
+        };
+        // The rows between the pick's ends are drawn in the next frame, after which what is picked is known: unless
+        // something else is by then, or another conversation is open.
+        let turn = picks.turn();
         cx.on_next_frame(window, move |_, window, cx| {
-            cx.on_next_frame(window, move |root, _, cx| trial::text_picked(root, at, cx));
+            cx.on_next_frame(window, move |root, _, cx| {
+                let open = (root.detail_ref()).is_some_and(|detail| detail.text_picks.place() == picks.place());
+                if open && picks.turn() == turn {
+                    trial::text_picked(root, at, cx);
+                }
+            });
         });
     }
 

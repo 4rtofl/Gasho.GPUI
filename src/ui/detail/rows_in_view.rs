@@ -149,6 +149,11 @@ impl RowHeights {
         Some(InPart { measured, out })
     }
 
+    /// Forgets the rows, as the conversation is drawn otherwise: what they keep out of view is forgotten too.
+    pub(super) fn forget(&self) {
+        self.0.take();
+    }
+
     /// Whether the drawing going on measures the rows.
     pub(super) fn measures(&self) -> bool {
         self.0.borrow().measures
