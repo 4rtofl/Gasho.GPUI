@@ -1379,6 +1379,7 @@ fn render_transcript(
 ) -> impl IntoElement + use<> {
     let pending = view.pending;
     let transcript = detail.transcript();
+    detail.forget_cut_short(files.online);
     let anchor = detail
         .prepend_anchor
         .take()
