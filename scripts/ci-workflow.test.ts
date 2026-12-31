@@ -73,10 +73,13 @@ const DEPS_STEP = `printf '[profile.dev.package."*"]\\nopt-level = %s\\n' "$${DE
 test("Linux's test builds the dependencies optimized, and the workspace's own crates as before", () => {
   const text = job("linux");
   // In the job's own env, so that rust-cache's key has it: a cache of dependencies built otherwise is not read. Linux's
-  // clippy shares nothing with its test, and builds as before: the level 0 is Cargo's own.
+  // clippy shares nothing with its test, and builds as before: rust-cache leaves an empty variable out of its key.
   const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
-  assert.ok(env.includes(`\n      ${DEPS}: \${{ matrix.command == 'test' && '1' || '0' }}\n`), "the job has the level in its env");
-  assert.match(text, /\n {6}- if: matrix\.command == 'test'\n {8}name: the dependencies' optimization\n {8}shell: bash\n/);
+  assert.ok(env.includes(`\n      ${DEPS}: \${{ matrix.command == 'test' && '1' || '' }}\n`), "the job has the level in its env");
+  assert.ok(
+    text.includes(`\n      - if: matrix.command == 'test'\n        name: the dependencies' optimization\n        shell: bash\n        run: ${DEPS_STEP}\n`),
+    "the step that writes it is the test's alone",
+  );
   // Written before the first cargo that builds: every cargo of the job after it (test, native) reads it.
   const at = [DEPS_STEP, "node scripts/wasm-probe.ts", "${{ matrix.run }}", "node scripts/native.ts"].map((step) => text.indexOf(`run: ${step}`));
   assert.ok(at.every((i) => i !== -1) && at[0] < Math.min(...at.slice(1)), `it is written before the job builds: ${at}`);
@@ -89,6 +92,7 @@ test("No other build has its dependencies' optimization changed: Windows's, the 
   assert.ok(files.includes("release-build.yml") && files.includes("darwin-check.yml"));
   for (const f of files) assert.doesNotMatch(code(f), /OPT_LEVEL|opt-level|profile\.\w+\.package|config\.toml/, f);
   assert.equal(code("ci.yml").match(new RegExp(`${DEPS}:`, "g"))?.length, 1, "ci.yml sets it in Linux's job alone");
+  assert.doesNotMatch(job("other"), /OPT_LEVEL|opt-level|profile\.\w+\.package|config\.toml/);
   const root = new URL("../", import.meta.url);
   assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
   for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
