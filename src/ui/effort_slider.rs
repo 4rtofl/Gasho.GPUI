@@ -8,6 +8,7 @@
 //! and Page Down), a press or a drag on it, and a click on a level's name.
 
 use crate::ui::theme::{overlay, rgb};
+use gasho_gpui::i18n;
 use gpui::{
     ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, deferred, div, prelude::*, px,
     relative, rgba,
@@ -16,6 +17,7 @@ use gpui::{
 use super::Root;
 use super::anim::{HoverColors, HoverColorsExt, Listeners};
 use super::composer::picker_face;
+use super::reading;
 use super::settings::agent_effort_name;
 use super::theme::*;
 use super::touch;
@@ -84,7 +86,7 @@ impl Slider {
         let last = self.levels.len().checked_sub(1)?;
         let at = self.shown();
         let steps = if shift || key.starts_with("page") { 10 } else { 1 };
-        Some(match key {
+        Some(match reading::along(key) {
             "home" => 0,
             "end" => last,
             "left" | "down" | "pagedown" => at.saturating_sub(steps),
@@ -111,7 +113,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
     let last = slider.levels.len().saturating_sub(1);
     let along = if last == 0 { 0. } else { shown as f32 / last as f32 };
     let selected = slider.selected();
-    let name = selected.map_or_else(|| "不明".to_owned(), |level| level.name.clone());
+    let name = selected.map_or_else(|| i18n::text("common-unknown").into(), |level| level.name.clone());
     let moved = |i: usize| slider.moved(i).map(|level| level.id.clone());
     let press = |i: usize| {
         let level = moved(i);

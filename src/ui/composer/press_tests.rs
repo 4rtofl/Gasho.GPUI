@@ -55,8 +55,9 @@ fn window(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -70,7 +71,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -327,12 +328,13 @@ fn a_link_of_a_page_is_opened_in_sight_and_not_under_the_message_box_s_top() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, width, json!({}));
         root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.turns = serde_json::from_value(json!([
                 {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
                 {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
             ]))
             .expect("turns");
+            drop(transcript);
             root.go_page(0, cx);
         });
         settle(&root, cx);

@@ -22,14 +22,14 @@
 
 use std::time::Duration;
 
-use gasho_gpui::attachment;
-use gasho_gpui::transcript_group::is_shell_input;
+use gasho_gpui::session_ui_state::{MessageBoxInput, MessageBoxUiState};
 use gpui::{App, FocusHandle, Keystroke, ScrollHandle, Window};
 use web_time::Instant;
 
 use super::dialogs::Dialog;
 use super::focus_ring::focus_by_last_input;
 use super::pickers::{BACK, MORE, Pick, Pickers, Tool};
+use super::reading;
 use super::{History, INPUT, Popover, Root, Screen, trial};
 
 /// The buttons of the toolbar that take the focus.
@@ -86,15 +86,16 @@ impl Root {
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
-            None => (self.files.stops.focused(window))
-                .then(|| self.panel_focus.clone())
+            None => (self.panel_image_of_button(window, cx))
+                .or_else(|| (self.dock.read(cx).files.stops.focused(window)).then(|| self.dock.read(cx).focus.clone()))
                 .or_else(|| self.around_actions(window, cx))
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {
                     let open = matches!(&self.screen, Screen::Connected(live)
-                        if matches!(live.dialog, Some(Dialog::PluginDetail(_))));
-                    (open && self.plugins.grid.stops.focused(window))
-                        .then(|| self.plugins.grid.detail_focus.clone())
+                        if matches!(live.dialog(cx), Some(Dialog::PluginDetail(_))));
+                    let grid = &self.plugins_page(cx).grid;
+                    (open && grid.stops.focused(window))
+                        .then(|| grid.detail_focus.clone())
                         .flatten()
                 }),
         };
@@ -113,13 +114,13 @@ impl Root {
         }));
         if of_session
             || history.is_some()
-            || self.toolbar_focus.has(window)
-            || self.sidebar.stops.focused(window)
-            || self.tab_sort.stops.focused(window)
-            || self.files.stops.focused(window)
-            || self.chat_stops().is_some_and(|chat| chat.focused(window))
-            || (self.reactions_open() && self.automations.stops.focused(window))
-            || (trial::settings_modal_open(self) && self.settings.focused(window))
+            || self.composer.read(cx).toolbar_focus.has(window)
+            || self.sidebar_view.read(cx).stops.focused(window)
+            || self.tabs(cx).stops.focused(window)
+            || self.dock.read(cx).files.stops.focused(window)
+            || self.chat_stops(cx).is_some_and(|chat| chat.focused(window))
+            || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))
+            || (trial::settings_modal_open(self) && self.settings_page(cx).focused(window))
         {
             window.blur(cx);
             // gpui draws nothing anew for what its focus-lost listeners do: the field takes the keys on the next frame.
@@ -206,19 +207,25 @@ impl Root {
         let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
             return Vec::new();
         };
-        let enabled = session.managed && machine.connected;
-        let text = self.inputs[INPUT].read(cx).text();
-        let shell = session.allows_shell(machine) && is_shell_input(text);
+        // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
+        let offers = super::composer::offers_background(live, live.shown_turns().is_some());
+        let shown = MessageBoxUiState::new(&MessageBoxInput {
+            machine,
+            session,
+            text: self.message_box(cx).read(cx).text(),
+            attachments: detail.attachments.len(),
+            narrow: self.sidebar.narrow,
+            scheduled: super::trial::sends_later(detail),
+            offers_background: offers,
+            subtasks: super::trial::subtasks_at_work(live),
+        });
         let mut stops = Vec::new();
         // The "＋" button in the attach button's place can be pressed while the attach item in it cannot.
         let plus = !self.plus_items().is_empty();
-        let can_attach = attachment::allows_attachments(machine, session)
-            && !shell
-            && detail.attachments.len() < attachment::MAX_FILES;
-        if enabled && (plus || can_attach) {
+        if shown.enabled && (plus || shown.can_attach) {
             stops.push(Stop::Attach);
         }
-        if let Some(pickers) = self.box_pickers().filter(|_| enabled) {
+        if let Some(pickers) = self.box_pickers().filter(|_| shown.enabled) {
             if !pickers.models.is_empty() {
                 stops.push(Stop::Model);
             }
@@ -229,31 +236,42 @@ impl Root {
                 stops.push(Stop::Tools);
             }
         }
-        // The screens that draw the conversation in pages give their box the pages' query: all but Just Chat's.
-        let offers = super::composer::offers_background(live, live.shown_turns().is_some());
-        if super::composer::background_toggle(machine, session, offers) {
+        if shown.background.is_some() {
             stops.push(Stop::Background);
         }
-        let (stop, ready) = super::composer::send_ready(machine, session, detail, text);
-        if stop || ready {
+        if shown.send.stop || shown.send.ready {
             stops.push(Stop::Send);
         }
         stops
     }
 
-    fn stop_focus(&self, stop: Stop) -> &FocusHandle {
+    pub(super) fn stop_focus(&self, stop: Stop, cx: &App) -> FocusHandle {
+        let toolbar = &self.composer.read(cx).toolbar_focus;
         match stop {
-            Stop::Attach => &self.toolbar_focus.attach,
-            Stop::Model => &self.toolbar_focus.model,
-            Stop::Effort => &self.toolbar_focus.effort,
-            Stop::Tools => &self.toolbar_focus.tools,
-            Stop::Background => &self.toolbar_focus.background,
-            Stop::Send => &self.toolbar_focus.send,
+            Stop::Attach => &toolbar.attach,
+            Stop::Model => &toolbar.model,
+            Stop::Effort => &toolbar.effort,
+            Stop::Tools => &toolbar.tools,
+            Stop::Background => &toolbar.background,
+            Stop::Send => &toolbar.send,
         }
+        .clone()
+    }
+
+    /// Lights the row `row` of the open list, or none.
+    pub(super) fn light_list_row(&self, row: Option<usize>, cx: &mut gpui::Context<Self>) {
+        self.update_composer(cx, |composer| composer.list_keys.active = row);
+        #[cfg(feature = "canary")]
+        if self.popover == Some(Popover::PanelGroup) {
+            // The header has this list, and not the message box.
+            cx.notify();
+            return;
+        }
+        self.composer_shows(cx);
     }
 
     /// The button of the toolbar that has the focus.
-    fn focused_stop(&self, window: &Window) -> Option<Stop> {
+    fn focused_stop(&self, window: &Window, cx: &App) -> Option<Stop> {
         [
             Stop::Attach,
             Stop::Model,
@@ -263,7 +281,7 @@ impl Root {
             Stop::Send,
         ]
         .into_iter()
-        .find(|&stop| self.stop_focus(stop).is_focused(window))
+        .find(|&stop| self.stop_focus(stop, cx).is_focused(window))
     }
 
     /// Tab from the message box: to the first button of the toolbar. Whether there was one.
@@ -271,7 +289,7 @@ impl Root {
         let Some(&first) = self.toolbar_stops(cx).first() else {
             return false;
         };
-        focus_by_last_input(self.stop_focus(first), window, cx);
+        focus_by_last_input(&self.stop_focus(first, cx), window, cx);
         true
     }
 
@@ -279,7 +297,7 @@ impl Root {
     /// from the box went before the toolbar took it.
     pub(super) fn tab_from_stop(&mut self, from: Stop, back: bool, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // On the session's screen, on from the button as through the rest of it (an open list has the keys meanwhile).
-        focus_by_last_input(self.stop_focus(from), window, cx);
+        focus_by_last_input(&self.stop_focus(from, cx), window, cx);
         if self.tab_session(back, window, cx) {
             return;
         }
@@ -292,7 +310,7 @@ impl Root {
             (None, false) => None,
         };
         match next {
-            Some(stop) => focus_by_last_input(self.stop_focus(stop), window, cx),
+            Some(stop) => focus_by_last_input(&self.stop_focus(stop, cx), window, cx),
             None if back => window.focus(&self.focus(INPUT, cx), cx),
             None => self.tab_past_toolbar(window, cx),
         }
@@ -324,21 +342,28 @@ impl Root {
             Popover::Plus => Some(0),
             _ => by_keys.then_some(0),
         };
-        self.list_keys.open(active);
+        self.update_composer(cx, |composer| composer.list_keys.open(active));
         window.focus(&self.focus, cx);
+    }
+
+    /// The row of the open list that is lit.
+    pub(super) fn lit_list_row(&self, cx: &App) -> Option<usize> {
+        self.composer.read(cx).list_keys.active
     }
 
     /// The pointer came onto the row `row` of the open list, or left it.
     pub(super) fn hover_list_row(&mut self, row: usize, on: bool, cx: &mut gpui::Context<Self>) {
-        let before = self.list_keys.active;
-        if on {
-            self.list_keys.active = Some(row);
+        let before = self.lit_list_row(cx);
+        let lit = if on {
+            Some(row)
         } else if matches!(self.popover, Some(Popover::Effort | Popover::Tools)) && before == Some(row) {
             // Radix's menu lights nothing once the pointer leaves its item; the model list keeps it lit.
-            self.list_keys.active = None;
-        }
-        if self.list_keys.active != before {
-            cx.notify();
+            None
+        } else {
+            before
+        };
+        if lit != before {
+            self.light_list_row(lit, cx);
         }
     }
 
@@ -359,7 +384,7 @@ impl Root {
             _ => Stop::Model,
         };
         self.pick(pick, true, cx);
-        focus_by_last_input(self.stop_focus(button), window, cx);
+        focus_by_last_input(&self.stop_focus(button, cx), window, cx);
     }
 
     /// The keys of the toolbar's buttons and of their open lists: whether `keystroke` was one.
@@ -374,21 +399,23 @@ impl Root {
             return false;
         }
         let key = keystroke.key.as_str();
-        let lit = self.list_keys.active;
+        let lit = self.lit_list_row(cx);
         let by_list = match self.popover {
             Some(Popover::Model) => Some(self.model_list_key(key, keystroke, m.shift, window, cx)),
             Some(Popover::Effort) => Some(self.effort_menu_key(key, keystroke, window, cx)),
             Some(Popover::Tools) => Some(self.tools_menu_key(key, keystroke, window, cx)),
             Some(Popover::Plus) => Some(self.plus_menu_key(key, m.shift, window, cx)),
+            #[cfg(feature = "canary")]
+            Some(Popover::PanelGroup) => Some(self.panel_group_key(key, m.shift, window, cx)),
             _ => None,
         };
         if let Some(taken) = by_list {
-            if self.list_keys.active != lit {
-                self.show_lit_row();
+            if self.lit_list_row(cx) != lit {
+                self.show_lit_row(cx);
             }
             return taken;
         }
-        let Some(stop) = self.focused_stop(window) else {
+        let Some(stop) = self.focused_stop(window, cx) else {
             return false;
         };
         let slider = || self.box_pickers().is_some_and(|p| !p.menu);
@@ -412,14 +439,15 @@ impl Root {
     }
 
     /// Scrolls the open list to the row that the keys came to.
-    fn show_lit_row(&self) {
-        let Some(row) = self.list_keys.active else {
+    fn show_lit_row(&self, cx: &App) {
+        let list = &self.composer.read(cx).list_keys;
+        let Some(row) = list.active else {
             return;
         };
         // Radix's menus have their title over their rows, which the first row brings with it.
         let titled = matches!(self.popover, Some(Popover::Effort | Popover::Tools));
         let child = if titled && row > 0 { row + 1 } else { row };
-        self.list_keys.scroll.scroll_to_item(child);
+        list.scroll.scroll_to_item(child);
     }
 
     fn model_list_key(
@@ -437,9 +465,9 @@ impl Root {
         if n == 0 {
             return false;
         }
-        let at = self.list_keys.active.unwrap_or(0).min(n - 1);
+        let at = self.lit_list_row(cx).unwrap_or(0).min(n - 1);
         let within = pickers.models[0].id == BACK;
-        let to = match key {
+        let to = match reading::along(key) {
             "down" => (at + 1) % n,
             "up" => (at + n - 1) % n,
             "home" => 0,
@@ -459,7 +487,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                focus_by_last_input(&self.toolbar_focus.model, window, cx);
+                focus_by_last_input(&self.stop_focus(Stop::Model, cx), window, cx);
                 return true;
             }
             "tab" => {
@@ -471,17 +499,16 @@ impl Root {
                 let Some(letter) = typed(keystroke) else {
                     return false;
                 };
-                match self
-                    .list_keys
-                    .typeahead(letter, pickers.models.iter().map(|m| m.name.as_str()), MODEL_TYPEAHEAD)
-                {
+                let names = pickers.models.iter().map(|m| m.name.as_str());
+                match self.update_composer(cx, |composer| {
+                    composer.list_keys.typeahead(letter, names, MODEL_TYPEAHEAD)
+                }) {
                     Some(hit) => hit,
                     None => return true,
                 }
             }
         };
-        self.list_keys.active = Some(to);
-        cx.notify();
+        self.light_list_row(Some(to), cx);
         true
     }
 
@@ -503,7 +530,7 @@ impl Root {
         if n == 0 {
             return false;
         }
-        let active = self.list_keys.active.filter(|&a| a < n);
+        let active = self.lit_list_row(cx).filter(|&a| a < n);
         let to = match key {
             "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
             "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
@@ -525,7 +552,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                focus_by_last_input(&self.toolbar_focus.effort, window, cx);
+                focus_by_last_input(&self.stop_focus(Stop::Effort, cx), window, cx);
                 return true;
             }
             // Radix's menu keeps the focus in it.
@@ -539,14 +566,15 @@ impl Root {
                     .iter()
                     .map(|l| l.name.as_str())
                     .chain(pickers.ultracode.map(|_| "Ultracode"));
-                match self.list_keys.typeahead(letter, names, MENU_TYPEAHEAD) {
+                match self.update_composer(cx, |composer| {
+                    composer.list_keys.typeahead(letter, names, MENU_TYPEAHEAD)
+                }) {
                     Some(hit) => hit,
                     None => return true,
                 }
             }
         };
-        self.list_keys.active = Some(to);
-        cx.notify();
+        self.light_list_row(Some(to), cx);
         true
     }
 
@@ -566,7 +594,7 @@ impl Root {
         if n == 0 {
             return false;
         }
-        let active = self.list_keys.active.filter(|&a| a < n);
+        let active = self.lit_list_row(cx).filter(|&a| a < n);
         let to = match key {
             "down" => active.map_or(0, |a| (a + 1).min(n - 1)),
             "up" => active.map_or(n - 1, |a| a.saturating_sub(1)),
@@ -580,7 +608,7 @@ impl Root {
             }
             "escape" => {
                 self.close_popover(cx);
-                focus_by_last_input(&self.toolbar_focus.tools, window, cx);
+                focus_by_last_input(&self.stop_focus(Stop::Tools, cx), window, cx);
                 return true;
             }
             "tab" => return true,
@@ -588,15 +616,17 @@ impl Root {
                 let Some(letter) = typed(keystroke) else {
                     return false;
                 };
-                let names = rows.iter().map(|(tool, _)| tool.name());
-                match self.list_keys.typeahead(letter, names, MENU_TYPEAHEAD) {
+                let names: Vec<_> = rows.iter().map(|(tool, _)| tool.name()).collect();
+                let names = names.iter().map(|name| &**name);
+                match self.update_composer(cx, |composer| {
+                    composer.list_keys.typeahead(letter, names, MENU_TYPEAHEAD)
+                }) {
                     Some(hit) => hit,
                     None => return true,
                 }
             }
         };
-        self.list_keys.active = Some(to);
-        cx.notify();
+        self.light_list_row(Some(to), cx);
         true
     }
 }

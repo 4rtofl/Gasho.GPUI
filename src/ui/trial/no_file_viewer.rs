@@ -22,11 +22,15 @@ pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
     false
 }
 
-pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window) -> bool {
+pub(in crate::ui) fn viewing_mail(_: &Detail) -> bool {
     false
 }
 
-pub(in crate::ui) fn file_field(_: &Root) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_field<'a>(_: &'a Root, _: &'a App) -> Option<&'a Entity<TextInput>> {
     None
 }
 
@@ -34,7 +38,7 @@ pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &mut Window
     false
 }
 
-pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
+pub(in crate::ui) fn picked_of_viewed_file(_: &Root, _: &App) -> Option<String> {
     None
 }
 
@@ -42,6 +46,14 @@ pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
 pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
+
+pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_viewer_focus(_: &mut Detail) -> Option<SharedString> {
+    None
+}
 
 pub(in crate::ui) fn file_viewer(
     _: &Root,
@@ -63,7 +75,7 @@ pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, _: &Entity<Root
 /// …and the file panel says why it does not show one, and no more.
 pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str, _: &App) {}
 
-pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
+pub(in crate::ui) fn panel_file_read_again(_: &mut Root, _: &App) {}
 
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
@@ -82,7 +94,7 @@ impl PanelView {
         _text: Option<&SharedString>,
         _: &Stops,
         _: &ScrollHandle,
-        _: &mut Context<Root>,
+        _: &mut App,
     ) {
     }
 

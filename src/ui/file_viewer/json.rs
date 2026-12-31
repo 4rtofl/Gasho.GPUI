@@ -124,10 +124,10 @@ fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
                     why: Why::BrokenJson { line },
                 }
             } else {
-                Contents::Refused(Why::BrokenLargeJson { line })
+                Contents::Broken(Why::BrokenLargeJson { line })
             }
         }
-        Err(Halt::TooMany) => Contents::Refused(Why::TooManyValues),
+        Err(Halt::TooMany) => Contents::Refused("viewer-json-too-many".into()),
     }
 }
 

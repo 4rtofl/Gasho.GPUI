@@ -353,7 +353,7 @@ fn a_json_that_breaks_the_grammar_is_a_text_with_the_line_it_breaks_it_on() {
     };
     assert_eq!(why, Why::BrokenJson { line: 2 });
     // Too large to be shown as a text.
-    let Contents::Refused(why) = read(format!("[\n{}", " ".repeat(MAX_TEXT)).into()) else {
+    let Contents::Broken(why) = read(format!("[\n{}", " ".repeat(MAX_TEXT)).into()) else {
         panic!("it is refused");
     };
     assert_eq!(why, Why::BrokenLargeJson { line: 1 });

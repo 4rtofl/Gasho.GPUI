@@ -5,23 +5,25 @@
 //! The worktree landing page, the page of a session that is not shown, the bands above the page, and the padding of
 //! the pages.
 
-use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
+use gasho_gpui::i18n;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gasho_gpui_ui_kit::inline_notice::InlineNotice;
+use gpui::{AnyElement, App, Context, FontWeight, Pixels, SharedString, Window, div, prelude::*, px};
+use std::borrow::Cow;
 use std::time::Duration;
 
-use super::anim::{HoverColorsExt, Hovered, spinner};
-use super::devices::DEVICE_GONE;
+use super::anim::{HoverColorsExt, Slots, spinner};
+use super::devices::device_gone;
 use super::icons::icon;
-use super::parts::RootLayers;
+use super::parts::{Parts, under_tabs};
 use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs, window_controls};
+use super::{Live, OutsideBanner, Root, Route, session_tabs, traffic_lights, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -29,17 +31,14 @@ pub(super) fn padding(narrow: bool) -> f32 {
     if narrow { 16. } else { 24. }
 }
 
-/// The page of a worktree, in a window `narrow` or not.
-#[allow(clippy::too_many_arguments)]
+/// The page of a worktree. Its tabs go where `parts` has them ([`Parts::tabs`]).
 pub(super) fn render_worktree(
     live: &Live,
     route_machine: &str,
     entry: Option<&WorktreeEntry>,
     tabs: &TabSort,
-    popover: Option<Popover>,
+    parts: &Parts,
     outside_banner: Option<OutsideBanner>,
-    layers: RootLayers,
-    narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let machine = entry
@@ -72,11 +71,11 @@ pub(super) fn render_worktree(
                             .tw_text_sm()
                             .text_color(MUTED_FG())
                             .child(home_link("worktree-home", LINE, &tabs.stops, cx))
-                            .child(if live.machines.received {
-                                "この worktree はサイドバーにありません。"
+                            .child(i18n::text(if live.machines.received {
+                                "app-worktree-not-listed"
                             } else {
-                                "読み込み中…"
-                            }),
+                                "common-loading"
+                            })),
                     )
                     .scrollbars(),
             )
@@ -90,31 +89,69 @@ pub(super) fn render_worktree(
     });
     let key = entry.key.clone();
     let forget = act(cx, move |this, _, cx| {
-        this.forget_worktree(&key);
+        this.forget_worktree(&key, cx);
         this.replacing(cx, |this, cx| this.go(Route::Home, cx));
     });
     div()
-        .flex_1().min_w_0().h_full().flex().flex_col()
-        .when_some(outside_banner, |b, banner| b.child(session_tabs::render_outside_banner(banner, super::window_controls::shown(), cx)))
-        .when_some(machine, |b, machine| b.child(session_tabs::render_worktree_tabs(live, machine, tabs, popover, layers, narrow, cx)))
-        .child(div().id("worktree-page").flex_1().min_h_0().scroll_down().child(
-            div().mx_auto().w_full().max_w(px(768.)).p_6().flex().flex_col().gap_4().tw_text_sm().text_color(MUTED_FG())
-                .child(home_link("worktree-home", SPACED, &tabs.stops, cx))
-                .child(div().min_w_0().debug_selector(|| "worktree-name".into())
-                    .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
-                    .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
-                .children(super::trial::no_session(live, machine, tabs, cx))
-                .map(|b| match registered {
-                    Some(_) => {
-                        let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
-                        b.child(format!("登録したリポジトリ{repo}の worktree なので、git の一覧にあるあいだはサイドバーに出ます。"))
-                    }
-                    None => b.child(div().flex().child(tabs.stops.stop("worktree-forget", cx).button(
-                        super::dialogs::secondary("worktree-forget", "サイドバーから外す", true),
-                        Some(forget),
-                    ))),
-                })
-        ).scrollbars())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .when_some(outside_banner, |b, banner| {
+            b.child(session_tabs::render_outside_banner(
+                banner,
+                super::window_controls::shown(),
+                cx,
+            ))
+        })
+        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .child(under_tabs(
+            div()
+                .id("worktree-page")
+                .flex_1()
+                .min_h_0()
+                .scroll_down()
+                .child(
+                    div()
+                        .mx_auto()
+                        .w_full()
+                        .max_w(px(768.))
+                        .p_6()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .tw_text_sm()
+                        .text_color(MUTED_FG())
+                        .child(home_link("worktree-home", SPACED, &tabs.stops, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .debug_selector(|| "worktree-name".into())
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .tw_text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(FOREGROUND())
+                                        .child(entry.title().to_owned()),
+                                )
+                                .child(div().truncate().tw_text_xs().child(worktree_place(entry))),
+                        )
+                        .children(super::trial::no_session(live, machine, tabs, cx))
+                        .map(|b| match registered {
+                            Some(_) => b.child(entry.repo.as_deref().map_or_else(
+                                || i18n::text("app-worktree-of-registered").into(),
+                                |repo| i18n::text_with("app-worktree-of-registered-named", [("repo", repo.into())]),
+                            )),
+                            None => b.child(div().flex().child(tabs.stops.stop("worktree-forget", cx).button(
+                                super::dialogs::secondary("worktree-forget", i18n::text("app-worktree-forget"), true),
+                                Some(forget),
+                            ))),
+                        }),
+                )
+                .scrollbars(),
+        ))
         .into_any_element()
 }
 
@@ -131,27 +168,26 @@ pub(super) enum NotShown {
 }
 
 /// The page of a session that is not shown (gasho-web's `SessionNotShown`): 「ホーム」, and why.
-pub(super) fn render_session_not_shown(
-    why: &NotShown,
-    stops: &Stops,
-    layers: &RootLayers<'_>,
-    cx: &Context<Root>,
-) -> AnyElement {
+pub(super) fn render_session_not_shown(why: &NotShown, stops: &Stops, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     let said = match why {
         NotShown::Starting(_) => div()
             .debug_selector(|| "session-starting".into())
             .flex()
             .items_center()
             .gap_2()
-            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layers.root))
-            .child("セッションを起動しています。まもなく表示されます。"),
+            .child(spinner("session-starting", "loader-circle", 16., MUTED_FG()).over(layer))
+            .child(i18n::text("app-session-starting")),
         NotShown::NotGasho => div()
             .debug_selector(|| "session-not-gasho".into())
-            .child("このセッションは Gasho から起動したものではないので、表示しません。"),
-        NotShown::Missing(name) => div().debug_selector(|| "session-missing".into()).child(format!(
-            "このセッションは見つかりません。終了したか、{} の gasho-daemon が接続していません。",
-            name.as_deref().unwrap_or("この working server")
-        )),
+            .child(i18n::text("app-session-not-gasho")),
+        NotShown::Missing(name) => {
+            div()
+                .debug_selector(|| "session-missing".into())
+                .child(name.as_deref().map_or_else(
+                    || i18n::text("app-session-missing").into(),
+                    |server| i18n::text_with("app-session-missing-on", [("server", server.into())]),
+                ))
+        }
     };
     div()
         .flex_1()
@@ -201,7 +237,7 @@ fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> 
             .tw_text_xs()
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(icon("arrow-left", 14., MUTED_FG()))
-            .child("ホーム")
+            .child(i18n::text("app-home"))
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)))
             .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.go(Route::Home, cx)))
             .button_outline(),
@@ -209,74 +245,46 @@ fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> 
 }
 
 fn worktree_place(entry: &WorktreeEntry) -> String {
-    let place = format!("{} · {}", entry.machine_name, entry.path);
+    let place = i18n::in_a_row([&entry.machine_name, &entry.path]);
     match &entry.name {
         None => place,
-        Some(_) => format!("{} · {place}", entry.origin()),
+        Some(_) => i18n::in_a_row([entry.origin().as_str(), &entry.machine_name, &entry.path]),
     }
 }
 
-/// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`. Its
-/// ground and its line are those of any card: what it tells of colors only its icon (4rtofl/Gasho.Epic#1753).
-pub(super) fn band(narrow: bool) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px(px(if narrow { 12. } else { 16. }))
+/// A band above the page that says `text`, something that went wrong or is to be seen to.
+fn warning_band(id: &'static str, text: impl Into<SharedString>, narrow: bool) -> InlineNotice {
+    InlineNotice::band(id, text)
+        .warning()
+        .narrow(narrow)
         // Atop the page's column, it ends where the window's buttons begin.
-        .when(super::window_controls::shown(), |b| {
-            b.pr(px(super::window_controls::WIDTH + if narrow { 12. } else { 16. }))
-        })
-        .py_2()
-        .border_b_1()
-        .border_color(border())
-        .bg(SURFACE())
-        .text_color(FOREGROUND())
-        .tw_text_xs()
+        .when(window_controls::shown(), |b| b.room(px(window_controls::WIDTH)))
+        .when_some(past_traffic_lights(narrow), InlineNotice::starts_at)
 }
 
-/// A [`band`] of something that went wrong or is to be seen to, `id` its selector, after an amber icon.
-fn warning_band(id: &'static str, narrow: bool) -> Div {
-    band(narrow)
-        .debug_selector(move || id.into())
-        .child(icon("circle-alert", 15., rgb(AMBER_400)).debug_selector(move || format!("{id}-icon")))
+/// Where a band begins in a narrow window on macOS: past its three buttons, which lie over the window's top left.
+fn past_traffic_lights(narrow: bool) -> Option<Pixels> {
+    (narrow && traffic_lights::over_window()).then(|| px(traffic_lights::ROOM))
+}
+
+/// What a press of a band's button does.
+fn on_press(cx: &Context<Root>, act: fn(&mut Root, &mut Context<Root>)) -> impl Fn(&mut Window, &mut App) + 'static {
+    let listener = cx.listener(move |root, _: &(), _, cx| act(root, cx));
+    move |window, cx| listener(&(), window, cx)
 }
 
 /// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app's
 /// newer version is got from its releases here, as a build that does not look for one has none in the 端末 screen.
-fn protocol_text(mismatch: ProtocolMismatch) -> &'static str {
-    match mismatch {
-        ProtocolMismatch::HubTooOld(_) => {
-            "Gasho サーバー（gasho-hub）が、このアプリより古いバージョンです。うまく動かないところがあります。「端末」の画面から Gasho サーバーを上げてください。"
-        }
-        ProtocolMismatch::HubTooNew(_) => {
-            "GPUI アプリ（gasho-gpui）が、Gasho サーバーより古いバージョンです。うまく動かないところがあります。GPUI アプリを上げてください。"
-        }
-    }
+fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
+    i18n::text(match mismatch {
+        ProtocolMismatch::HubTooOld(_) => "app-hub-outdated",
+        ProtocolMismatch::HubTooNew(_) => "app-outdated",
+    })
 }
 
-/// A band's button, `id` its selector too.
-fn band_button(id: &'static str, label: &'static str) -> Hovered<Stateful<Div>> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_none()
-        .px(px(10.))
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(input_border())
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_HOVER()))
-        .child(label)
-}
-
-/// [`band_button`] to this app's releases.
-fn releases_button(id: &'static str) -> Hovered<Stateful<Div>> {
-    band_button(id, "GPUI アプリのリリースを開く").on_click(|_, _, cx| cx.open_url(edition::RELEASES))
+/// `band` with a button to this app's releases.
+fn to_releases(band: InlineNotice) -> InlineNotice {
+    band.action(i18n::text("app-open-releases"), |_, cx| cx.open_url(edition::RELEASES))
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
@@ -287,110 +295,87 @@ pub(super) fn render_protocol(
     narrow: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let id = "protocol-action";
-    let action = match mismatch {
-        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
-            .then(|| band_button(id, "端末の画面を開く").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
-        ProtocolMismatch::HubTooNew(_) => Some(releases_button(id)),
-    };
-    warning_band("protocol", narrow)
-        .flex_wrap()
-        .gap_y_1()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(|| "protocol-text".into())
-                .child(protocol_text(mismatch)),
-        )
-        .children(action)
+    let band = warning_band("protocol", protocol_text(mismatch), narrow).wraps();
+    match mismatch {
+        ProtocolMismatch::HubTooOld(_) => band.when(*route != Route::Devices, |b| {
+            b.action(
+                i18n::text("app-open-devices"),
+                on_press(cx, |root, cx| root.open_updates(cx)),
+            )
+        }),
+        ProtocolMismatch::HubTooNew(_) => to_releases(band),
+    }
 }
-
-/// In place of the list, or of saying that there is none to come, where it could not be read.
-pub(super) const LIST_UNREAD: &str = "一覧を読めませんでした。";
 
 /// What [`render_list_unread`] says: over the list `received` before, if one was; what to update is left to the band
 /// that tells the versions do not go together, where it is `beside` this one.
 fn list_unread_text(received: bool, beside: bool) -> String {
-    let told = if received {
-        "Gasho サーバー（gasho-hub）から届いた新しい一覧を読めませんでした。前に届いた一覧を出しているので、古いところがあります。"
+    let told = i18n::text(if received {
+        "app-list-unread-newer"
     } else {
-        "Gasho サーバー（gasho-hub）から届いた一覧を読めませんでした。working server とセッションを出せません。"
-    };
-    let update = "GPUI アプリと Gasho サーバーを、最新のバージョンに上げてください。";
-    format!("{told}{}", if beside { "" } else { update })
+        "app-list-unread-first"
+    });
+    if beside {
+        told.into()
+    } else {
+        i18n::text_with("app-list-unread-update", [("told", told.into())])
+    }
 }
 
 /// The band that tells the list gasho-hub sent could not be read, until one is or the connection ends. Its button opens
 /// this app's releases alone: without the list, the 端末 screen does not know what to update gasho-hub from.
 pub(super) fn render_list_unread(live: &Live, narrow: bool) -> impl IntoElement + use<> {
     let beside = live.protocol.is_some();
-    warning_band("list-unread", narrow)
-        .flex_wrap()
-        .gap_y_1()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(list_unread_text(live.machines.received, beside)),
-        )
-        .children((!beside).then(|| releases_button("list-unread-action")))
+    warning_band("list-unread", list_unread_text(live.machines.received, beside), narrow)
+        .wraps()
+        .when(!beside, to_releases)
 }
 
 /// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
 /// time, as gasho-web's `showNotice`. One with something to do next has a button that does it.
 pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let action = (notice.as_ref() == DEVICE_GONE).then(|| {
-        band_button("notice-action", "一覧を読み込み直す")
-            .on_click(cx.listener(|this, _, _, cx| this.read_devices_again(cx)))
-    });
-    warning_band("notice", narrow)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(|| "notice-text".into())
-                .child(notice),
-        )
-        .children(action)
-        .child(
-            div()
-                .id("notice-close")
-                .debug_selector(|| "notice-close".into())
-                .flex_none()
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_MD))
-                .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_HOVER()))
-                .child(icon("x", 14., MUTED_FG()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.notice = None;
-                    cx.notify();
-                })),
-        )
+    let gone = notice.as_ref() == device_gone();
+    warning_band("notice", notice, narrow)
+        .when(gone, |b| {
+            b.action(
+                i18n::text("devices-reload"),
+                on_press(cx, |root, cx| root.read_devices_again(cx)),
+            )
+        })
+        .on_close(on_press(cx, |root, cx| {
+            root.notice = None;
+            cx.notify();
+        }))
 }
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-#[cfg(feature = "just-chat")]
 pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    warning_band("chat-stopped", narrow)
-        .child(div().flex_1().min_w_0().child(text))
-        .child(
-            band_button("chat-stopped-action", "プラグインを開く")
-                .on_click(cx.listener(|this, _, _, cx| this.go(Route::Plugins, cx))),
-        )
+    warning_band("chat-stopped", text, narrow).action(
+        i18n::text("chat-open-plugins"),
+        on_press(cx, |root, cx| root.go(Route::Plugins, cx)),
+    )
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod band_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // On macOS too, where no test opens a window.
+    #[test]
+    fn a_band_begins_past_the_three_buttons_of_macos_in_a_narrow_window_alone() {
+        traffic_lights::place_for_test(Some(traffic_lights::Place::TopBar));
+        assert_eq!(past_traffic_lights(true), Some(px(68.)));
+        assert_eq!(past_traffic_lights(false), None);
+        // In full screen, and on other systems.
+        traffic_lights::place_for_test(None);
+        assert_eq!(past_traffic_lights(true), None);
+    }
 
     #[test]
     fn worktree_place_includes_the_original_branch_or_folder_only_when_named() {
@@ -557,7 +542,7 @@ mod not_shown_tests {
                 machine: "m1".into(),
                 path: "/work/docs".into(),
             };
-            root.sidebar.kept = kept;
+            root.sidebar_view.as_mut(cx).kept = kept;
             cx.notify();
         });
         cx.run_until_parked();
