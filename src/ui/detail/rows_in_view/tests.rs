@@ -4,12 +4,14 @@
 
 use gasho_gpui::i18n::ARABIC;
 use gpui::{
-    ClipboardItem, Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    ClipboardItem, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext,
 };
 use serde_json::{Value, json};
 
+use super::super::super::input::InputEvent;
 use super::super::super::parts::window_for_test;
-use super::super::super::scrollbar::thumbs_on;
+use super::super::super::scrollbar::{painted_ids, thumbs_on};
 use super::super::super::tab_stops::session_tests::{at, settle, tab};
 use super::super::super::tests::{hub_event, root_for_test};
 use super::super::super::{INPUT, Root, Screen};
@@ -107,6 +109,12 @@ fn wheel(cx: &mut VisualTestContext, by: f32) {
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         ..Default::default()
     });
+    cx.run_until_parked();
+}
+
+/// The next frame, with nothing asked to be drawn again but what asked for it itself.
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
 }
 
@@ -324,7 +332,6 @@ fn the_thumb_dragged_shows_the_rows_it_goes_to() {
         let to = from - point(px(0.), px(up));
         cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
         cx.run_until_parked();
-        redraw(&root, cx);
         assert!(in_part(&root, cx), "{up} up");
         assert!(read(&root, cx, |detail| detail.scroll.offset().y) > -max, "{up} up");
         has_its_text(&root, cx, 0, &format!("{up} up"));
@@ -346,10 +353,13 @@ fn a_row_that_turns_out_otherwise_than_it_was_measured_puts_the_others_right() {
             heights,
             still: measured.still.clone(),
             cards: measured.cards.clone(),
+            texts: measured.texts.clone(),
         }));
     });
-    scroll_to(&root, cx, whole.0[42].top() - whole.0[0].top() - px(100.));
-    redraw(&root, cx);
+    let to = whole.0[42].top() - whole.0[0].top() - px(100.);
+    read(&root, cx, |detail| detail.scroll.set_offset(point(px(0.), -to)));
+    wheel(cx, 1.);
+    next_frame(cx);
     assert!(in_part(&root, cx));
     let restless = read(&root, cx, |detail| detail.row_heights.0.borrow().restless.clone());
     assert_eq!(restless, BTreeSet::from([41]));
@@ -505,4 +515,248 @@ fn a_figure_a_picture_and_what_is_open_are_drawn_out_of_view_too() {
     let still = &measured.expect("measured").still;
     let moving: Vec<usize> = (0..still.len()).filter(|&row| !still[row]).collect();
     assert_eq!(moving, [41, 79], "the figure's, and the latest");
+}
+
+#[test]
+fn it_goes_on_to_a_message_sent_by_the_frames_it_asks_for() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| super::super::super::anim::set_motion_reduced(cx, false));
+    let (root, cx) = window(&mut app, turns(0..40));
+    let max = places(&root, cx).1;
+    scroll_to(&root, cx, max);
+    root.update(cx, |root, cx| root.pick_sent_prompt(5, cx));
+    cx.run_until_parked();
+    for step in 0..40 {
+        cx.executor().advance_clock(Duration::from_millis(25));
+        next_frame(cx);
+        assert!(in_part(&root, cx), "at step {step}");
+        has_its_text(&root, cx, 0, &format!("at step {step}"));
+    }
+    let (bounds, _) = places(&root, cx);
+    let (view, offset) = read(&root, cx, |detail| (detail.scroll.bounds(), detail.scroll.offset().y));
+    let there = bounds[5].top() + offset - view.top();
+    assert!(there >= px(0.) && there < px(100.), "{there:?}");
+}
+
+#[test]
+fn the_keys_come_into_the_conversation_and_all_of_its_rows_are_made_at_once() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..40));
+    wheel(cx, 200.);
+    assert!(in_part(&root, cx));
+    let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| window.focus(&message, cx));
+    let in_it = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let detail = root.read(cx).detail_ref().expect("the session is open");
+            detail.stops.focused_stop(window).is_some()
+        })
+    };
+    // Back from the message box, by what is between.
+    let mut presses = 0;
+    while !in_it(cx) {
+        assert!(presses < 20, "the keys do not come to it");
+        presses += 1;
+        // The tests' window does not hear it from the message box.
+        let from_box = cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                let focused = root.focus(INPUT, cx).is_focused(window);
+                if focused {
+                    root.input_event(INPUT, &InputEvent::Tab { back: true }, window, cx);
+                }
+                focused
+            })
+        });
+        if !from_box {
+            cx.simulate_keystrokes("shift-tab");
+        }
+        cx.run_until_parked();
+    }
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    assert!(in_it(cx) && !in_part(&root, cx));
+}
+
+#[test]
+fn what_is_not_drawn_by_rows_does_not_keep_its_boxes() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..4));
+    let by_rows = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.text_picks.row_bars().is_some());
+    assert!(by_rows(cx));
+    // Waited for, it is shown by its pages.
+    root.update(cx, |root, _| {
+        (root.detail_mut().expect("the session is open")).set_awaited(super::super::super::Page::Older);
+    });
+    redraw(&root, cx);
+    let pages = root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.pages().is_some()
+    });
+    assert!(pages);
+    assert!(!by_rows(cx));
+}
+
+#[test]
+fn a_bar_held_across_goes_on_once_its_row_is_in_view_again() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..40));
+    let max = places(&root, cx).1;
+    let code = |n: usize| format!("let code_{n} = \"{}\";", "x".repeat(200));
+    let place =
+        |cx: &mut VisualTestContext, n: usize| read(&root, cx, |detail| detail.text_picks.place_in(&code(n), 0));
+    // With all of the rows made, for each bar to be where it was painted last.
+    read(&root, cx, |detail| {
+        *detail.row_heights.0.borrow_mut() = State::default()
+    });
+    scroll_to(&root, cx, max * 0.5);
+    assert!(!in_part(&root, cx));
+    let (n, at) = (0..40)
+        .find_map(|n| Some((n, place(cx, n).filter(|at| at.y > px(200.) && at.y < px(600.))?)))
+        .expect("a turn's code in view");
+    let thumb = painted_ids()
+        .iter()
+        .filter_map(|id| thumbs_on(id.strip_suffix("-scrollbars")?)?.first().copied())
+        .find(|thumb| thumb.size.width > thumb.size.height && thumb.top() > at.y && thumb.top() < at.y + px(50.))
+        .expect("the bar of the code");
+    cx.executor().advance_clock(SETTLES * 2);
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(in_part(&root, cx));
+    assert_eq!(place(cx, n), Some(at));
+
+    let from = thumb.center();
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for by in [2000., -2000.] {
+        wheel(cx, by);
+        assert!(in_part(&root, cx));
+    }
+    assert_eq!(place(cx, n), Some(at));
+    let to = from + point(px(60.), px(0.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    let dragged = place(cx, n).expect("in view");
+    assert!(dragged.x < at.x - px(20.), "{dragged:?}, from {at:?}");
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    wheel(cx, 2000.);
+    assert_eq!(place(cx, n), None, "let go of, it is left out");
+}
+
+#[test]
+fn rows_without_text_are_not_made_out_of_view_for_a_pick_to_end_in() {
+    let mut app = TestAppContext::single();
+    let entries = (0..100)
+        .flat_map(|n| {
+            [
+                said(format!("u{n}"), "user", "***".into()),
+                said(format!("a{n}"), "assistant", "***".into()),
+            ]
+        })
+        .collect();
+    let (root, cx) = window(&mut app, entries);
+    scroll_to(&root, cx, px(0.));
+    assert!(in_part(&root, cx));
+    let texts = read(&root, cx, |detail| {
+        let measured = detail.row_heights.0.borrow().measured.clone();
+        measured.expect("measured").texts.iter().filter(|text| **text).count()
+    });
+    assert!(texts < 200, "some have no text");
+    MADE.set(0);
+    wheel(cx, -100.);
+    let made = MADE.get();
+    assert!(made <= 60, "{made} rows made");
+}
+
+#[test]
+fn a_paragraph_picked_by_a_triple_click_is_copied_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..40));
+    let max = places(&root, cx).1;
+    scroll_to(&root, cx, max * 0.5);
+    assert!(in_part(&root, cx));
+    let last = |n: usize| format!("終わり {n}。");
+    let (n, at) = (0..40)
+        .filter_map(|n| Some((n, read(&root, cx, |detail| detail.text_picks.place_in(&last(n), 0))?)))
+        .filter(|(_, at)| at.y > px(100.) && at.y < px(650.))
+        .last()
+        .expect("the end of a turn in view");
+    let at = at + point(px(3.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    for clicks in 1..=3 {
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            click_count: clicks,
+            button: MouseButton::Left,
+            ..Default::default()
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: at,
+            click_count: clicks,
+            button: MouseButton::Left,
+            ..Default::default()
+        });
+    }
+    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes("ctrl-c");
+    let copied = (cx.read_from_clipboard().and_then(|item| item.text())).expect("a text");
+    assert_eq!(copied.trim_end(), last(n));
+}
+
+/// The plugins are given what is picked, with what is between its ends, though it is let go of before a frame.
+#[cfg(feature = "canary")]
+#[test]
+fn the_plugins_are_offered_all_that_is_picked_between_two_frames() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, turns(0..40));
+    root.update(cx, |root, _| {
+        root.live_mut().expect("connected").machines.plugins = serde_json::from_value(json!([{"id": "p",
+            "enabled": true, "daemon": {"m1": {"state": "running", "wasm": true}}, "manifest": {"id": "p", "name": "p",
+            "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "daemon": "daemon.wasm",
+            "contributes": {"answerSelection": [{"id": "v", "label": "p の画面"}]}}}}]))
+        .expect("a plugin");
+    });
+    let max = places(&root, cx).1;
+    let place = |cx: &mut VisualTestContext, text: &str| -> Point<Pixels> {
+        read(&root, cx, |detail| detail.text_picks.place_in(text, 0)).unwrap_or_else(|| panic!("{text} is not drawn"))
+    };
+    scroll_to(&root, cx, px(0.));
+    let from = place(cx, "お願い 1");
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_click(from, Modifiers::none());
+    scroll_to(&root, cx, max);
+    assert!(in_part(&root, cx));
+    let to = place(cx, "お願い 39");
+    cx.simulate_mouse_move(to, None, Modifiers::none());
+    cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            position: to,
+            modifiers: Modifiers::shift(),
+            click_count: 1,
+            button: MouseButton::Left,
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            position: to,
+            modifiers: Modifiers::shift(),
+            click_count: 1,
+            button: MouseButton::Left,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+    for _ in 0..3 {
+        next_frame(cx);
+    }
+    let offered = root
+        .update(cx, |root, _| root.offered_for_pick())
+        .expect("the plugins' menu");
+    for n in 1..39 {
+        assert!(
+            offered.contains(&format!("終わり {n}。")),
+            "turn {n} is not in {offered}"
+        );
+    }
 }
