@@ -212,6 +212,12 @@ impl Tools {
         .filter_map(|(tool, switch)| Some((tool, switch?)))
     }
 
+    /// Whether those of every agent (Gasho Canary's) are among them: the row may have no room for the icons of all that
+    /// are on beside the names, in a wide window too.
+    pub(super) fn crowd(self) -> bool {
+        self.plan.or(self.goal).or(self.orchestration).is_some()
+    }
+
     pub(super) fn pending(self) -> bool {
         self.rows().any(|(_, switch)| switch.pending())
     }
@@ -808,9 +814,10 @@ pub(super) fn in_row(row: Row, pickers: &Pickers, buttons: Vec<AnyElement>, name
     if pickers.efforts.is_some()
         && let Some(effort) = buttons.next()
     {
-        // The gauge 6px before the level, and ultracode's icon 6px after it.
+        // The gauge 6px before the level, and ultracode's icon and the chevron 6px after it.
         let ultracode = pickers.menu && pickers.ultracode.is_some_and(|switch| switch.value);
-        let beside = side(names.wide) * 2. + 16. + 6. + if ultracode { 6. + 14. } else { 0. };
+        let after = f32::from(u8::from(ultracode) + u8::from(names.wide));
+        let beside = side(names.wide) * 2. + 16. + 6. + after * (6. + 14.);
         row = row.named(effort, &names.effort, beside, 0.);
     }
     row.children(buttons)
