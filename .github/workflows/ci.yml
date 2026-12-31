@@ -24,6 +24,12 @@
 # (4rtofl/Gasho.GPUI#915). Windows's job links with Rust's own lld too, in place of Visual Studio's link.exe; Linux's Rust
 # links with it already. Both are set here, not in Cargo.toml or .cargo/, so that the release and a developer's own build
 # stay as they are.
+#
+# Linux's test builds the dependencies optimized (opt-level 1), and the workspace's own crates as before:
+# the tests run the dependencies' code (GPUI's layout and text, wasmtime), and a pull request builds only the workspace's
+# crates, the dependencies being in the cache (4rtofl/Gasho.GPUI#1078). Cargo takes a profile of the packages from no
+# variable of the environment, so a step writes it to the runner's Cargo home, which every cargo of the job reads;
+# CARGO_CI_DEPS_OPT_LEVEL is no setting of Cargo's, and is in the job's env so that rust-cache's key has it.
 name: CI
 
 on:
@@ -63,6 +69,7 @@ jobs:
     container: ubuntu:22.04
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_CI_DEPS_OPT_LEVEL: ${{ matrix.command == 'test' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +106,11 @@ jobs:
           workspaces: |
             .
             wasm-probe
+      # The dependencies' opt-level, for every cargo of the job after it (the comment at the top).
+      - if: matrix.command == 'test'
+        name: the dependencies' optimization
+        shell: bash
+        run: printf '[profile.dev.package."*"]\nopt-level = %s\n' "$CARGO_CI_DEPS_OPT_LEVEL" >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
       # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
       # Cargo.lock pins, and once more with that of plugin API 2.0: crates/core/tests/app_part.rs runs them (GASHO_APP_PROBE,
       # GASHO_APP_PROBE_2_0), and fails without them in CI.

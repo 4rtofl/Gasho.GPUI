@@ -2,12 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree: 「表示」 shows that and
-//! 「テキスト」 the text, in the Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what
-//! draws it, in [`View`].
+//! A text that is also drawn as what it says, as a CSV is as a table, a JSON as a tree and a Jupyter Notebook as its
+//! cells: 「表示」 shows that and 「テキスト」 the text, in the Viewer and in the file panel. To add one: its format in
+//! [`PANEL_FORMATS`], and what draws it, in [`View`].
 
-use gpui::{AnyElement, App, Div, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Div, Entity, FocusHandle, Keystroke, ScrollHandle, SharedString, WeakEntity, Window, div,
+    prelude::*, px,
+};
 
+use super::super::Root;
 use super::super::focus_ring::watch_pointer;
 use super::super::input::TextInput;
 use super::super::tab_stops::{Stop, Stops};
@@ -16,11 +20,14 @@ use super::formats::{Contents, Format, Reads};
 use super::grid::{self, Keys, TablePane};
 use super::json::{Document, Tree};
 use super::json_pane::{JsonPane, Place};
+use super::notebook::Notebook;
+use super::notebook_pane::NotebookPane;
 use super::table::Table;
+use super::text::scroll_by_keystroke;
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
 /// the app: these take no longer than the text is long, and nothing in it crashes them.
-const PANEL_FORMATS: [&str; 4] = ["csv", "tsv", "json", "jsonl"];
+const PANEL_FORMATS: [&str; 5] = ["csv", "tsv", "json", "jsonl", "notebook"];
 
 /// What a file is drawn as.
 pub(super) enum View {
@@ -33,6 +40,14 @@ pub(super) enum View {
         pane: Entity<JsonPane>,
         /// The field it has.
         search: Entity<TextInput>,
+        /// What it scrolls by.
+        scroll: ScrollHandle,
+    },
+    /// Its text is picked out with the mouse, as that of a Markdown is.
+    Notebook {
+        pane: Entity<NotebookPane>,
+        /// What has the keys in the Viewer once the text is pressed.
+        focus: FocusHandle,
         /// What it scrolls by.
         scroll: ScrollHandle,
     },
@@ -57,25 +72,62 @@ impl View {
         View::Tree { pane, search, scroll }
     }
 
+    /// `root` draws its Markdown and its code.
+    pub(super) fn notebook(notebook: Notebook, place: Place, root: WeakEntity<Root>, cx: &mut App) -> Self {
+        let pane = cx.new(|cx| NotebookPane::new(notebook, place, root, cx));
+        let cells = pane.read(cx);
+        let (focus, scroll) = (cells.focus().clone(), cells.scroll().clone());
+        View::Notebook { pane, focus, scroll }
+    }
+
     pub(super) fn as_table(&self) -> Option<&Entity<TablePane>> {
         match self {
             View::Table { table, .. } => Some(table),
-            View::Tree { .. } => None,
+            View::Tree { .. } | View::Notebook { .. } => None,
         }
     }
 
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {
         match self {
             View::Tree { search, .. } => Some(search),
-            View::Table { .. } => None,
+            View::Table { .. } | View::Notebook { .. } => None,
         }
     }
 
     /// What the keys that scroll a page scroll, of one that takes none of them itself.
-    pub(super) fn scroll(&self) -> Option<&ScrollHandle> {
+    fn scroll(&self) -> Option<&ScrollHandle> {
         match self {
-            View::Tree { scroll, .. } => Some(scroll),
+            View::Tree { scroll, .. } | View::Notebook { scroll, .. } => Some(scroll),
             View::Table { .. } => None,
+        }
+    }
+
+    /// Whether the text of it pressed has the keys.
+    pub(super) fn text_focused(&self, window: &Window) -> bool {
+        matches!(self, View::Notebook { focus, .. } if focus.is_focused(window))
+    }
+
+    /// What is picked of its text, to be copied.
+    pub(super) fn picked(&self, cx: &App) -> Option<String> {
+        match self {
+            View::Notebook { pane, .. } => pane.read(cx).picked(),
+            View::Table { .. } | View::Tree { .. } => None,
+        }
+    }
+
+    /// The keys that scroll a page in a browser scroll it, but Space while it presses the button that has the focus
+    /// (`on_button`), and, where its text is picked out, Ctrl+A (⌘A) picks all of that: whether `keystroke` was one of
+    /// them.
+    pub(super) fn key(&self, keystroke: &Keystroke, on_button: bool, cx: &mut App) -> bool {
+        let modifiers = keystroke.modifiers;
+        match self {
+            View::Notebook { pane, .. }
+                if keystroke.key == "a" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift =>
+            {
+                pane.update(cx, NotebookPane::pick_all);
+                true
+            }
+            _ => (self.scroll()).is_some_and(|scroll| scroll_by_keystroke(scroll, keystroke, on_button)),
         }
     }
 
@@ -84,6 +136,7 @@ impl View {
         match self {
             View::Table { table, stop } => grid::with_keys(table, stop).into_any_element(),
             View::Tree { pane, .. } => pane.clone().into_any_element(),
+            View::Notebook { pane, .. } => pane.clone().into_any_element(),
         }
     }
 }
@@ -104,8 +157,8 @@ pub(super) fn only_text(why: &SharedString) -> Div {
 pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
-    /// What that file was drawn as last, also while its text is no table or no JSON: written anew, it is empty at first,
-    /// and it may be written in parts, or saved with a mistake.
+    /// What that file was drawn as last, also while its text is no table, no JSON or no notebook: written anew, it is
+    /// empty at first, and it may be written in parts, or saved with a mistake.
     view: Option<View>,
     is_drawn: bool,
     /// Why the text is shown only as one.
@@ -114,14 +167,15 @@ pub(in crate::ui) struct PanelView {
 
 impl PanelView {
     /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
-    /// file at `path`, or none. The same as before is left as it is, and so is as much as there is of it in the same file
-    /// written since.
+    /// file at `path`, or none; `root` draws the Markdown and the code of a notebook. The same as before is left as it
+    /// is, and so is as much as there is of it in the same file written since.
     pub(in crate::ui) fn read(
         &mut self,
         path: &str,
         text: Option<&SharedString>,
         stops: &Stops,
         scroll: &ScrollHandle,
+        root: &WeakEntity<Root>,
         cx: &mut App,
     ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
@@ -141,7 +195,7 @@ impl PanelView {
             return;
         };
         let read = read(text.as_bytes().to_vec(), 0);
-        self.is_drawn = matches!(read, Contents::Table(_) | Contents::Json(_));
+        self.is_drawn = matches!(read, Contents::Table(_) | Contents::Json(_) | Contents::Notebook(_));
         self.why = match &read {
             Contents::OnlyText { why, .. } => Some(why.said().into()),
             _ => None,
@@ -171,6 +225,16 @@ impl PanelView {
                     self.view = Some(View::json(document, place, cx));
                 }
             },
+            Contents::Notebook(notebook) => match &self.view {
+                Some(View::Notebook { pane, .. }) => pane.update(cx, |pane, cx| pane.read_again(notebook, cx)),
+                _ => {
+                    let place = Place {
+                        stops: stops.clone(),
+                        within: Some(scroll.clone()),
+                    };
+                    self.view = Some(View::notebook(notebook, place, root.clone(), cx));
+                }
+            },
             _ => {}
         }
         self.of = Some((path.to_owned(), text.clone()));
@@ -188,6 +252,22 @@ impl PanelView {
 
     pub(in crate::ui) fn is_drawn(&self) -> bool {
         self.is_drawn
+    }
+
+    /// What is picked of the text of what it is drawn as.
+    pub(in crate::ui) fn picked_text(&self, cx: &App) -> Option<String> {
+        self.view()?.picked(cx)
+    }
+
+    /// Lets go of what is picked of it.
+    pub(in crate::ui) fn let_go(&self, cx: &mut App) {
+        if let Some(View::Notebook { pane, .. }) = &self.view {
+            pane.update(cx, |pane, cx| {
+                if pane.let_go() {
+                    cx.notify();
+                }
+            });
+        }
     }
 
     /// What the text is drawn as, in a box at most `height` high, which it scrolls in.

@@ -12,8 +12,10 @@
 //! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
 //! the Viewer stops both. A video is played while its bytes are read, a part at a time (`video.rs`).
 //!
-//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file panel too (`views.rs`).
+//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file
+//! panel too (`views.rs`).
 
+mod ansi;
 mod archive;
 mod archive_pane;
 mod audio;
@@ -34,6 +36,10 @@ mod local;
 mod mail;
 mod mail_pane;
 mod memory;
+mod model;
+mod model_pane;
+mod notebook;
+mod notebook_pane;
 mod office;
 mod output;
 mod page_layout;
@@ -79,12 +85,14 @@ use self::archive_pane::ArchivePane;
 use self::book::BookPane;
 use self::database::DatabasePane;
 use self::font_pane::FontPane;
-use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
+use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_model, is_text_name, kind};
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
 use self::json_pane::Place;
 use self::mail_pane::MailPane;
+use self::model::has_surface;
+use self::model_pane::ModelPane;
 use self::page_pane::PagePane;
 use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
@@ -190,7 +198,7 @@ struct PanelFile {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelFileAt {
-    /// The panel is reading it. The Viewer opens unless the panel can show it.
+    /// The panel is reading it. The Viewer opens unless the panel can show it as what it is.
     Asked,
     /// The panel cannot show it, and gasho-hub is asked whether the Viewer can read it: an older gasho-daemon refuses.
     /// The Viewer then opens (`opens`), but not for a file the panel went back to.
@@ -234,6 +242,7 @@ enum Stage {
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
     Sound(Box<SoundPane>),
+    Model(Box<ModelPane>),
     Video(Box<VideoPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
@@ -455,7 +464,10 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
             Stage::Book(pane) => pane.is_focused(window),
             Stage::Pages(pane) => pane.is_focused(window),
             Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
-            stage => stage.text(source).is_some_and(|pane| pane.is_focused(window)),
+            stage => {
+                stage.text(source).is_some_and(|pane| pane.is_focused(window))
+                    || stage.view(source).is_some_and(|view| view.text_focused(window))
+            }
         },
         None => {
             !source
@@ -501,6 +513,9 @@ pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
         // Under an image of the mail, it is not seen.
         let seen = viewing.image.is_none().then(|| pane.text()).flatten();
         return seen?.picked(false, true);
+    }
+    if let Some(text) = viewer.stage.view(files.source).and_then(|view| view.picked(cx)) {
+        return Some(text);
     }
     // An empty cell leaves what was copied before.
     Some(viewer.stage.table(files.source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
@@ -697,6 +712,7 @@ impl Root {
             over_tabs: false,
             beside_list: false,
         };
+        let root = cx.weak_entity();
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
@@ -728,6 +744,14 @@ impl Root {
                 };
                 Stage::Drawn(View::json(document, place, cx), text)
             }
+            Ok(ReadFile::Whole(Contents::Notebook(notebook), _)) => {
+                let text = notebook.text().map(|text| Box::new(TextPane::new(text, cx)));
+                let place = Place {
+                    stops: keys.stops.clone(),
+                    within: None,
+                };
+                Stage::Drawn(View::notebook(notebook, place, root, cx), text)
+            }
             Ok(ReadFile::Whole(Contents::Archive(listing), _)) if listing.rows.is_empty() => {
                 Stage::Said(i18n::text("viewer-archive-empty").into())
             }
@@ -737,6 +761,8 @@ impl Root {
             Ok(ReadFile::Whole(Contents::Mail(mail), bytes)) => {
                 Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx)))
             }
+            Ok(ReadFile::Whole(Contents::Model(model), _)) => Stage::Model(Box::new(ModelPane::new(*model))),
+            Ok(ReadFile::Whole(Contents::Declined(why), _)) => Stage::Said(why.said().into()),
             Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
                 Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, keys, cx)))
             }
@@ -801,18 +827,17 @@ impl Root {
         }
     }
 
-    /// The keys that scroll the text of a file scroll a font too, and what a text is drawn as, while no part of that
-    /// takes them: whether `keystroke` was one of them.
+    /// The keys that scroll the text of a file, and pick all of it, do that to what it is drawn as too, and those that
+    /// scroll it scroll a font, while no part of that takes them: whether `keystroke` was one of them.
     pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
         let on_button = self.presses_in_viewer("space", window);
         let source = self.dock.read(cx).files.source;
         let viewer = (self.detail_ref()).and_then(|detail| detail.file_viewing.open.as_ref());
-        let scroll = match viewer.map(|viewer| &viewer.stage) {
-            Some(Stage::Font(pane, _)) => Some(pane.read(cx).scroll.clone()),
-            Some(stage) => stage.view(source).and_then(View::scroll).cloned(),
-            None => None,
+        let taken = match viewer.map(|viewer| &viewer.stage) {
+            Some(Stage::Font(pane, _)) => scroll_by_keystroke(&pane.read(cx).scroll, keystroke, on_button),
+            Some(stage) => (stage.view(source)).is_some_and(|view| view.key(keystroke, on_button, cx)),
+            None => false,
         };
-        let taken = scroll.is_some_and(|scroll| scroll_by_keystroke(&scroll, keystroke, on_button));
         if taken {
             cx.notify();
         }
@@ -1020,7 +1045,8 @@ impl Root {
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
     /// panel's all the same, which says why it does not show it. One with pages is opened for them, also where all that
-    /// is in it is text, which the panel shows; and so is an eml ([`Format::opens_over_text`]), unless it is empty.
+    /// is in it is text, which the panel shows; and so are an eml and a 3D model ([`Format::opens_over_text`]), but
+    /// not one that is empty, nor a model with no surface in it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -1051,7 +1077,8 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
-        let is_empty = text.is_some_and(|text| nothing_in(path, text));
+        // Over a model's text with no surface in it, the Viewer would only say so.
+        let is_empty = text.is_some_and(|text| nothing_in(path, text) || is_model(path) && !has_surface(path, text));
         let checking = PanelFileAt::Checking {
             opens: asked == Some(PanelFileAt::Asked) && !is_empty,
         };
@@ -1126,8 +1153,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, or shows no more than its text, back to the Viewer,
-/// which was closed over it: a button the keys come to by `stop`.
+/// The way from the file panel, which cannot show the file at `path` as what it is, or shows no more than its text, back
+/// to the Viewer, which was closed over it: a button the keys come to by `stop`.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
@@ -1311,6 +1338,7 @@ fn render_stage(
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
         Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        Stage::Model(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Font(pane, _) => {
             // Pressed, it has the keys, as a text does: Space then scrolls it and presses no button.
             let pressed = detail.viewer_stops.get(FONT, cx).tab_stop(false);
@@ -1376,7 +1404,7 @@ fn render_note(viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     )
 }
 
-/// Under the box: the file's kind and size, how its text or its pages are shown, 「別のアプリで開く」 and 「保存」.
+/// Under the box: the file's kind and size, how what is in it is shown, 「別のアプリで開く」 and 「保存」.
 fn render_info(
     root: &Root,
     detail: &Detail,
@@ -1393,6 +1421,7 @@ fn render_info(
     let options = match &viewer.stage {
         Stage::Text(_) | Stage::OnlyText(..) => Some(text_options(is_markdown(&viewer.name))),
         Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),
+        Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
         Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,
     };

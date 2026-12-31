@@ -350,6 +350,23 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
 }
 
 #[test]
+fn answers_the_cells_of_a_notebook() {
+    let text = r#"{"cells":[{"cell_type":"code","execution_count":3,"source":"1","outputs":[]}]}"#;
+    let read = read(&["notebook", GIB, "0"], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"notebook": {
+            "text": text,
+            "language": "text",
+            "cells": [{"kind": {"code": {"number": 3}}, "source": "1", "outputs": []}],
+            "leftOut": 0,
+        }})
+    );
+}
+
+#[test]
 fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
     for file in [
         &include_bytes!("fixtures/font/sample.ttf")[..],
@@ -468,6 +485,40 @@ fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
+}
+
+// 4rtofl/Gasho.GPUI#732, condition 5: the largest model there is to be, whose triangles have no corner in common.
+#[test]
+fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_may() {
+    let mut stl = vec![0; 80];
+    stl.extend(1_000_000u32.to_le_bytes());
+    for at in 0..1_000_000 {
+        let (x, y) = ((at % 1000) as f32, (at / 1000) as f32);
+        let corners = [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 1.]];
+        stl.extend([0; 12]);
+        stl.extend(corners.iter().flatten().flat_map(|side| side.to_le_bytes()));
+        stl.extend([0; 2]);
+    }
+    let read = read(&["stl", GIB, "0"], &stl);
+    assert!(read.status.success(), "{:?}", read.status);
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let model = &answer["model"];
+    // Each of its 3,000,000 corners and of its triangles is 12 bytes, 16 as base64.
+    for (list, count) in [("points", 3_000_000), ("triangles", 1_000_000)] {
+        assert_eq!(model[list].as_str().map(str::len), Some(count * 16), "{list}");
+    }
+    // What is taken of it (`MAX_ANSWER`).
+    assert!(read.stdout.len() <= 64 * 1024 * 1024, "{}", read.stdout.len());
+}
+
+// #732, condition 6.
+#[test]
+fn answers_why_a_broken_model_is_not_read() {
+    for format in ["stl", "glb"] {
+        let read = read(&[format, GIB, "0"], b"glTF");
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"declined":"broken"}"#);
+    }
 }
 
 #[test]

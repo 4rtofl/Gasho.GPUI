@@ -28,6 +28,29 @@ viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zaw
 viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
 viewer-given-up = Odczyt pliku przerwano.
 
+## A 3D model
+
+viewer-model-broken = Nie udało się otworzyć pliku, bo jest uszkodzony.
+viewer-model-empty = Nie można wyświetlić, bo plik nie zawiera powierzchni 3D.
+viewer-model-too-fine = Nie można wyświetlić, bo model jest zbyt szczegółowy.
+viewer-model-too-complex = Nie można wyświetlić, bo model jest zbyt złożony.
+viewer-model-version = Nie można wyświetlić plików glTF { $version }. Obsługiwana jest tylko wersja 2.
+viewer-model-needs = Nie można wyświetlić, bo plik używa nieobsługiwanego rozszerzenia { $name }.
+viewer-model-elsewhere = Nie można wyświetlić, bo część zawartości jest w innym pliku.
+viewer-model-size = Głębokość { $depth } × szerokość { $width } × wysokość { $height }
+viewer-model-size-meters = Głębokość { $depth } × szerokość { $width } × wysokość { $height } m
+viewer-model-size-tip = Plik nie podaje jednostki długości ani tego, gdzie jest góra. Większość programów do druku 3D odczytuje długości w mm. Model jest wyświetlany z osią { $up } w górę.
+viewer-model-size-meters-tip = Długości są odczytywane w metrach, jak określa glTF. Niektóre programy eksportują je w mm bez przeliczania.
+viewer-model-triangles = Trójkąty: { $count }
+viewer-model-pictures-missing = Tekstury, których nie można odczytać, są wyświetlane jako jednolite kolory.
+viewer-model-front = Przód
+viewer-model-front-tip = Pokaż z przodu, z całym modelem w widoku
+viewer-model-top = Góra
+viewer-model-top-tip = Pokaż z góry, z całym modelem w widoku
+viewer-model-side = Bok
+viewer-model-side-tip = Pokaż z prawej, z całym modelem w widoku
+viewer-model-flat-tip = Model jest płaski i z tej strony go nie widać
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nie podano nazwy
 viewer-font-weight = Grubość
@@ -80,6 +103,40 @@ viewer-json-broken = Błędna składnia JSON w wierszu { $line }. Plik jest wyś
 viewer-json-broken-large = Błędna składnia JSON w wierszu { $line }. Jako tekst można wyświetlić tylko pliki do 1 MB.
 viewer-json-too-many = Plik ma ponad 600 000 elementów, więc jego zawartość nie jest wyświetlana.
 viewer-json-too-large = Plik jest zbyt duży, więc jego zawartość nie jest wyświetlana. JSON może mieć do 10 MB.
+viewer-notebook-not-one = To nie jest poprawny Jupyter Notebook. Plik jest wyświetlany jako tekst.
+viewer-notebook-not-one-large = To nie jest poprawny Jupyter Notebook. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-old = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Plik jest wyświetlany jako tekst.
+viewer-notebook-old-large = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-empty = Ten notatnik nie ma komórek.
+viewer-notebook-more-cells = { $count ->
+    [one] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+    [few] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+    [many] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+   *[other] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+}
+viewer-notebook-large-cell = Ta komórka jest za duża, więc nie jest wyświetlana.
+viewer-notebook-more-results = { $count ->
+    [one] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+    [few] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+    [many] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+   *[other] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+    [few] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+    [many] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+   *[other] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+}
+viewer-notebook-html-cell = Ta komórka to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-cell-pictures = Ta komórka to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-attachment = Ten załącznik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-attachment-pictures = Ten załącznik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-result = Ten wynik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-result-pictures = Ten wynik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-attachment-not-shown = Tego załącznika ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-result-not-shown = Tego wyniku ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-picture-too-large = Obraz jest za duży, aby go wyświetlić.
+viewer-notebook-picture-not-read = Nie udało się wyświetlić obrazu.
 viewer-frames-play = Odtwórz
 viewer-frames-stop = Zatrzymaj
 viewer-frame-previous = Poprzednia klatka

@@ -6,9 +6,10 @@ use gasho_gpui_core::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
     CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS, MAX_NOTIFICATIONS,
     MachineAgents as _, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
-    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo,
-    SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry,
-    TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SentImage as _,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_of, agent_speaker, display_name,
 };
 #[cfg(feature = "canary")]
 use gasho_gpui_core::state::{agent_login_command, agent_name};
@@ -2092,6 +2093,26 @@ fn reads_sent_files_without_caption_and_attach() {
     assert_eq!((sent.caption, sent.attach, sent.files.len()), (None, false, 1));
     let empty = sent_of(tool_use(r#"{"type":"tool_use","name":"SendUserFile","sent":{}}"#)).unwrap();
     assert!(empty.files.is_empty());
+}
+
+// 4rtofl/Gasho.GPUI#695 (完了の条件 1 and 8): gasho-daemon lists an ICO, a TIFF and a HEIC as files, which only Gasho
+// Canary shows as images.
+#[test]
+fn a_file_claude_sent_is_an_image_by_its_kind_or_in_gasho_canary_by_its_extension() {
+    let image = |path: &str, kind| {
+        SentFile {
+            path: path.into(),
+            kind,
+        }
+        .is_image()
+    };
+    assert!(image("/a/shot.png", SentFileKind::Image));
+    assert!(!image("/a/demo.mp4", SentFileKind::Video));
+    for path in ["/a/b.ICO", "/a/c.tif", "/a/d.TIFF", "/a/e.heic", "/a/f.HEIF"] {
+        assert_eq!(image(path, SentFileKind::File), cfg!(feature = "canary"), "{path}");
+    }
+    assert!(!image("/a/notes.txt", SentFileKind::File));
+    assert!(!image("/a/d.tiff/notes", SentFileKind::File));
 }
 
 // An older gasho-daemon does not say, and a call that sent nothing may say null.
