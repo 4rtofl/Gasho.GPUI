@@ -40,6 +40,20 @@ fn turns(turns: Range<usize>) -> Vec<Value> {
         .collect()
 }
 
+/// As [`turns`], without boxes that scroll sideways: the room of their bars comes a frame after the rows, which moves
+/// what is read by as much, whether it is drawn in part or not.
+fn plain(turns: Range<usize>) -> Vec<Value> {
+    turns
+        .flat_map(|n| {
+            let reply = format!("{}終わり {n}。", "段落。\n\n".repeat(8));
+            [
+                said(format!("u{n}"), "user", format!("お願い {n}")),
+                said(format!("a{n}"), "assistant", reply),
+            ]
+        })
+        .collect()
+}
+
 /// A window on the session s1, idle, with the conversation `entries`, read at its end.
 fn window(app: &mut TestAppContext, entries: Vec<Value>) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = window_for_test(app, move |cx| {
@@ -237,20 +251,7 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     let (before, max) = places(&root, cx);
     let room = view(cx);
     let before = tops(&before, offset(cx));
-    // Without boxes that scroll sideways: the room of their bars comes a frame after the rows are put back in place.
-    let older: Vec<Value> = (0..10)
-        .flat_map(|n| {
-            [
-                said(format!("u{n}"), "user", format!("お願い {n}")),
-                said(
-                    format!("a{n}"),
-                    "assistant",
-                    format!("{}終わり {n}。", "段落。\n\n".repeat(8)),
-                ),
-            ]
-        })
-        .collect();
-    let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": older,
+    let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": plain(0..10),
         "start": 0, "total": 100, "before": 20});
     root.update_in(cx, |root, _, cx| {
         (root.detail_mut().expect("the session is open")).set_awaited(super::super::super::Page::Older);
@@ -275,7 +276,7 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
 
     scroll_to(&root, cx, longer);
     assert!(in_part(&root, cx));
-    let event = json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": turns(50..51)});
+    let event = json!({"type": "transcript.append", "machine": "m1", "sessionId": "s1", "entries": plain(50..51)});
     root.update_in(cx, |root, _, cx| root.ws_event(hub_event(event), cx));
     cx.run_until_parked();
     rest(&root, cx);
