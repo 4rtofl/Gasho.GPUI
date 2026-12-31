@@ -4,8 +4,7 @@
 
 use gasho_gpui::i18n::ARABIC;
 use gpui::{
-    ClipboardItem, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext,
+    ClipboardItem, Entity, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
 };
 use serde_json::{Value, json};
 
@@ -344,6 +343,10 @@ fn a_row_that_turns_out_otherwise_than_it_was_measured_puts_the_others_right() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, turns(0..40));
     let whole = places(&root, cx);
+    // What was asked for before is no help to it.
+    for _ in 0..3 {
+        next_frame(cx);
+    }
     read(&root, cx, |detail| {
         let mut state = detail.row_heights.0.borrow_mut();
         let measured = state.measured.take().expect("measured");
@@ -580,7 +583,14 @@ fn the_keys_come_into_the_conversation_and_all_of_its_rows_are_made_at_once() {
 #[test]
 fn what_is_not_drawn_by_rows_does_not_keep_its_boxes() {
     let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(0..4));
+    let (root, cx) = window(&mut app, turns(10..50));
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript_mut().start = 20;
+        detail.transcript_mut().total = 100;
+    });
+    settle(&root, cx);
+    rest(&root, cx);
     let by_rows = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.text_picks.row_bars().is_some());
     assert!(by_rows(cx));
     // Waited for, it is shown by its pages.
@@ -596,6 +606,12 @@ fn what_is_not_drawn_by_rows_does_not_keep_its_boxes() {
     });
     assert!(pages);
     assert!(!by_rows(cx));
+
+    // Its boxes start anew: its rows are measured again.
+    root.update(cx, |root, _| root.detail_mut().expect("the session is open").set_idle());
+    redraw(&root, cx);
+    assert!(by_rows(cx) && !in_part(&root, cx));
+    rest(&root, cx);
 }
 
 #[test]
@@ -613,7 +629,7 @@ fn a_bar_held_across_goes_on_once_its_row_is_in_view_again() {
     scroll_to(&root, cx, max * 0.5);
     assert!(!in_part(&root, cx));
     let (n, at) = (0..40)
-        .find_map(|n| Some((n, place(cx, n).filter(|at| at.y > px(200.) && at.y < px(600.))?)))
+        .find_map(|n| Some((n, place(cx, n).filter(|at| at.y > px(100.) && at.y < px(650.))?)))
         .expect("a turn's code in view");
     let thumb = painted_ids()
         .iter()
@@ -666,7 +682,7 @@ fn rows_without_text_are_not_made_out_of_view_for_a_pick_to_end_in() {
     MADE.set(0);
     wheel(cx, -100.);
     let made = MADE.get();
-    assert!(made <= 60, "{made} rows made");
+    assert!((1..=60).contains(&made), "{made} rows made");
 }
 
 #[test]
@@ -677,39 +693,28 @@ fn a_paragraph_picked_by_a_triple_click_is_copied_alone() {
     scroll_to(&root, cx, max * 0.5);
     assert!(in_part(&root, cx));
     let last = |n: usize| format!("終わり {n}。");
+    let place =
+        |cx: &mut VisualTestContext, n: usize| read(&root, cx, |detail| detail.text_picks.place_in(&last(n), 0));
     let (n, at) = (0..40)
-        .filter_map(|n| Some((n, read(&root, cx, |detail| detail.text_picks.place_in(&last(n), 0))?)))
-        .filter(|(_, at)| at.y > px(100.) && at.y < px(650.))
-        .last()
+        .find_map(|n| Some((n, place(cx, n).filter(|at| at.y > px(100.) && at.y < px(650.))?)))
         .expect("the end of a turn in view");
-    let at = at + point(px(3.), px(0.));
-    cx.simulate_mouse_move(at, None, Modifiers::none());
-    for clicks in 1..=3 {
-        cx.simulate_event(MouseDownEvent {
-            position: at,
-            click_count: clicks,
-            button: MouseButton::Left,
-            ..Default::default()
-        });
-        cx.simulate_event(MouseUpEvent {
-            position: at,
-            click_count: clicks,
-            button: MouseButton::Left,
-            ..Default::default()
-        });
-    }
-    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
-    cx.simulate_keystrokes("ctrl-c");
-    let copied = (cx.read_from_clipboard().and_then(|item| item.text())).expect("a text");
+    // What comes after it is out of view, below.
+    let (view, offset) = read(&root, cx, |detail| (detail.scroll.bounds(), detail.scroll.offset().y));
+    scroll_to(&root, cx, at.y - offset - (view.bottom() - px(12.)));
+    assert!(in_part(&root, cx));
+    let at = place(cx, n).expect("in view") + point(px(3.), px(0.));
+    read(&root, cx, |detail| detail.text_picks.press(at, false, 3));
+    redraw(&root, cx);
+    assert!(!in_part(&root, cx), "more is picked than is in view");
+    let copied = read(&root, cx, |detail| detail.text_picks.text()).expect("a text");
     assert_eq!(copied.trim_end(), last(n));
 }
 
-/// The plugins are given what is picked, with what is between its ends, though it is let go of before a frame.
+/// A window on a long conversation read at its end, picked from its second message to its last with Shift and a press
+/// that is let go of before a frame, with a plugin that adds to what is picked.
 #[cfg(feature = "canary")]
-#[test]
-fn the_plugins_are_offered_all_that_is_picked_between_two_frames() {
-    let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app, turns(0..40));
+fn picked_between_two_frames(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, turns(0..40));
     root.update(cx, |root, _| {
         root.live_mut().expect("connected").machines.plugins = serde_json::from_value(json!([{"id": "p",
             "enabled": true, "daemon": {"m1": {"state": "running", "wasm": true}}, "manifest": {"id": "p", "name": "p",
@@ -730,23 +735,30 @@ fn the_plugins_are_offered_all_that_is_picked_between_two_frames() {
     let to = place(cx, "お願い 39");
     cx.simulate_mouse_move(to, None, Modifiers::none());
     cx.update(|window, cx| {
-        let down = MouseDownEvent {
+        let down = gpui::MouseDownEvent {
             position: to,
             modifiers: Modifiers::shift(),
             click_count: 1,
             button: MouseButton::Left,
             ..Default::default()
         };
-        let up = MouseUpEvent {
+        let up = gpui::MouseUpEvent {
             position: to,
             modifiers: Modifiers::shift(),
             click_count: 1,
             button: MouseButton::Left,
-            ..Default::default()
         };
         window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
         window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
     });
+    (root, cx)
+}
+
+#[cfg(feature = "canary")]
+#[test]
+fn the_plugins_are_offered_all_that_is_picked_between_two_frames() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = picked_between_two_frames(&mut app);
     for _ in 0..3 {
         next_frame(cx);
     }
@@ -759,4 +771,19 @@ fn the_plugins_are_offered_all_that_is_picked_between_two_frames() {
             "turn {n} is not in {offered}"
         );
     }
+}
+
+#[cfg(feature = "canary")]
+#[test]
+fn the_plugins_are_not_offered_another_pick_begun_since() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = picked_between_two_frames(&mut app);
+    let at = read(&root, cx, |detail| detail.text_picks.place_in("お願い 39", 0)).expect("in view");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at + point(px(40.), px(0.)), Some(MouseButton::Left), Modifiers::none());
+    assert!(read(&root, cx, |detail| detail.text_picks.picked()));
+    for _ in 0..3 {
+        next_frame(cx);
+    }
+    assert_eq!(root.update(cx, |root, _| root.offered_for_pick()), None);
 }
