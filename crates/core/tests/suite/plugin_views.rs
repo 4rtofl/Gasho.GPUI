@@ -1169,10 +1169,11 @@ fn a_plugin_before_plugin_api_2_3_has_no_groups() {
 /// 4rtofl/Gasho.GPUI#852 (2): the tabs of a worktree in a plugin's tree, whatever holds them.
 #[test]
 fn the_tabs_of_a_worktree_are_read_from_a_tree() {
+    use gasho_gpui_core::plugin_tree::Tone;
     use gasho_gpui_core::plugin_views::{AddedTab, added_tabs};
     let tree = json!({"fill": false, "nodes": [
         {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [["tab", "a"]], "label": "カンバン",
-            "icon": {"name": "list", "tone": "neutral"}, "badge": "3", "tooltip": "3 件"}}},
+            "icon": {"name": "list", "tone": "merged"}, "badge": "3", "tooltip": "3 件"}}},
         {"part": {"tag": "worktree-tab", "val": {"view": "board", "params": [], "label": "一覧"}}},
         {"part": {"tag": "worktree-tab", "val": {"view": "board"}}},
         {"part": {"tag": "text", "val": {"text": "文"}}},
@@ -1186,6 +1187,7 @@ fn the_tabs_of_a_worktree_are_read_from_a_tree() {
                 params: [("tab".to_owned(), "a".to_owned())].into(),
                 label: "カンバン".into(),
                 icon: Some("list".into()),
+                tone: Tone::Merged,
                 badge: Some("3".into()),
                 tooltip: Some("3 件".into()),
             },
