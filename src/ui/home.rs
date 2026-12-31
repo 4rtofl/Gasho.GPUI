@@ -1854,11 +1854,13 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
             .child(i18n::text("home-operations-none"))
             .into_any_element();
     }
-    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. A call
-    // in an open row is a little tighter, its words wrapped rather than cut, for what came of it is at their end.
+    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. Its words
+    // are wrapped rather than cut, as gasho-web cuts them: what it was done to is at their end, and a phone has no
+    // tooltip to tell it. A call in an open row is a little tighter.
     let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .flex()
             .items_start()
             .gap(px(10.))
@@ -1870,14 +1872,8 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .when(!call, |b| b.truncate())
-                            .tw_text_sm()
-                            .text_color(FOREGROUND())
-                            .child(text),
-                    )
-                    .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
+                    .child(div().tw_text_sm().text_color(FOREGROUND()).child(text))
+                    .child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
     let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<SessionPlace>| match opens {
