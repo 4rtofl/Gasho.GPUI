@@ -28,7 +28,7 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 
 新しい `.ftl` を作ったときは、`crates/core/src/i18n.rs` の `language!` にも足します。
 
-どのファイルでも、`src/`・`crates/core/src/`・`crates/primitives/src/`・`crates/ui-kit/src/` に日本語を直接書くと検査が落ちます。利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけは、`not_shown!( … )`（`crates/core/src/i18n.rs`）に入れます。
+どのファイルでも、`src/`・`crates/core/src/`・`crates/primitives/src/`・`crates/protocol/src/`・`crates/ui-kit/src/` に日本語を直接書くと検査が落ちます。利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけは、`not_shown!( … )`（`crates/core/src/i18n.rs`）に入れます。
 
 よく使う書き方は、`crates/core/src/i18n.rs` にあります。
 
@@ -36,7 +36,7 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 - 並べるとき：「a、b」は `i18n::listed`、「a・b」は `i18n::dotted`
 - 日付：`i18n::dates`。何分前・かかった時間は `usage::relative_time`・`usage::elapsed_time`
 - 数：`{ $count }` に整数を渡すと 3 桁ごとに区切ります。区切らないときは `i18n::plain(n)` を渡します
-- 入力欄が空のときの文：`Placeholder::Text("<id>")`（`src/ui/input.rs`）。言語を変えると、欄を作り直さずに変わります
+- 入力欄が空のときの文：`Placeholder::Text("<id>")`（`crates/ui-kit/src/input.rs`）。言語を変えると、欄を作り直さずに変わります
 
 言語はアプリを動かしたまま変わるので、引いた文を `static` や `LazyLock` に入れません。文の一致で動きを決めず、値や id で決めます。
 

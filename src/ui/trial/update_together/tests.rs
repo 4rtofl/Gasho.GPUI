@@ -71,14 +71,7 @@ fn devices_root(cx: &mut Context<Root>) -> Root {
 
 /// 「更新する」 of the dialog that asks `ask`.
 fn run(root: &mut Root, ask: UpdateAsk, cx: &mut Context<Root>) {
-    root.open_dialog(
-        Dialog::DeviceUpdate(UpdateDialog {
-            ask,
-            request: None,
-            error: None,
-        }),
-        cx,
-    );
+    root.open_dialog(Dialog::DeviceUpdate(UpdateDialog { ask, busy: None }), cx);
     root.run_device_update(cx);
 }
 
@@ -515,7 +508,7 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
     }
     assert!(!drawn(cx, "update-together-line-2"), "nothing of this app");
 
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     let sent: Vec<Value> = (0..4).map(|_| next()).collect();
     for part in [
         "update-lock",
@@ -530,7 +523,7 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
     ] {
         assert!(drawn(cx, part), "{part}");
     }
-    assert!(!drawn(cx, "device-update-run"));
+    assert!(!drawn(cx, "confirm-run"));
     assert!(!drawn(cx, "update-lock-close"), "no button while they are updated");
     let panel = cx.debug_bounds("update-lock-panel").unwrap();
     assert_eq!(panel.size.width, px(PANEL_WIDTH));

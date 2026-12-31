@@ -78,3 +78,5 @@ conversation-subtask-done = Kész
 conversation-subtask-stopped = Leállítva
 conversation-subtask-unfinished = Nem fejeződött be
 conversation-subtask-not-started = Nem sikerült elindítani: { $error }
+conversation-subtasks-used = Megbízott ügynökök
+conversation-subtasks-more = Még { $count }

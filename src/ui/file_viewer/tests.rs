@@ -1962,7 +1962,7 @@ pub(in crate::ui) mod window {
     /// The conversation has `entry` alone.
     fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![entry];
             transcript.revision += 1;
         });
@@ -1976,6 +1976,7 @@ pub(in crate::ui) mod window {
             role: TranscriptRole::User,
             blocks: [TranscriptBlock::Text {
                 text: format!("見て\n@{ATTACHED}{name}"),
+                cards: Vec::new(),
             }]
             .into(),
             ..TranscriptEntry::default()
@@ -4964,7 +4965,7 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         let place = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
@@ -6036,7 +6037,7 @@ pub(in crate::ui) mod window {
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
         ]}));
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = std::iter::once(entry(
                 json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
             ))
@@ -6141,7 +6142,7 @@ pub(in crate::ui) mod window {
                 unreachable!("the tests' window is connected")
             };
             // On its pages, a question's card over the message box takes the keys.
-            live.detail.as_mut().unwrap().transcript.turns =
+            live.detail.as_mut().unwrap().transcript_mut().turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
         });
         settle(&root, cx);
@@ -6649,7 +6650,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });

@@ -26,9 +26,12 @@ use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
+use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
@@ -416,6 +419,23 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where
+/// it has none…
+pub(in crate::ui) fn reply_cards(md: &Md, reply: &Reply, paragraph: &Paragraph) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, paragraph)
+}
+
+/// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.
+pub(in crate::ui) fn card_answered(
+    root: &mut Root,
+    session: &(String, String),
+    card: &str,
+    error: Option<&NotSent>,
+    cx: &mut Context<Root>,
+) {
+    g2rusl::sent(root, session, card, error, cx);
 }
 
 /// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is

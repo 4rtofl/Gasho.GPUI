@@ -17,10 +17,12 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
+use gasho_gpui::session_ui_state::{page_placeholder, queued_next};
 use gasho_gpui::state::{
-    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
+    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionProfile, SessionStatus,
+    SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
+use gasho_gpui::store::conversation::Page;
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
@@ -439,30 +441,6 @@ pub(super) struct ComposerPages<'a> {
     pub next_number: usize,
 }
 
-/// What the message box says on the pages, among `total` pages, of which the latest turn's is the `live_turn`th (a
-/// post may come after it): on the latest page or another, while the latest turn works (or waits) or not. `after_work`:
-/// for an agent that keeps what is sent while it works until the work is done, and sends it then as the next turn
-/// (Codex), the instructions that wait so already ([`queued_next`]).
-fn page_placeholder(total: usize, live_turn: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
-    let to_turn = |id: &str, turn: usize| i18n::text_with(id, [("turn", i18n::plain(turn))]);
-    match (working, latest, after_work) {
-        (true, true, Some(_)) => i18n::text("turns-placeholder-after-work").into(),
-        (true, false, Some(queued)) => to_turn("turns-placeholder-after-work-number", total + queued + 1),
-        (true, true, None) => i18n::text("turns-placeholder-interrupt").into(),
-        (true, false, None) => to_turn("turns-placeholder-interrupt-number", live_turn),
-        (false, true, _) => i18n::text("turns-placeholder-next").into(),
-        (false, false, _) => to_turn("turns-placeholder-next-number", total + 1),
-    }
-}
-
-/// What waits to be sent as an instruction of its own once the work is done (gasho-web's `queuedNext`).
-fn queued_next(session: &SessionInfo) -> usize {
-    session
-        .queued_inputs
-        .as_ref()
-        .map_or(0, |queued| queued.iter().filter(|w| w.next).count())
-}
-
 impl Live {
     /// The turns of the open conversation while the screen shows it a turn at a time, whatever agent's session it is.
     /// Before they are read, there are none, and the pages say why ([`no_page`]); a conversation read with them asked
@@ -477,9 +455,9 @@ impl Live {
         // A session no longer listed has no screen to show them on.
         self.open_session()?;
         let detail = self.detail.as_ref()?;
-        match detail.transcript.turns.as_deref() {
+        match detail.transcript().turns.as_deref() {
             Some(turns) => Some(turns),
-            None if asked(detail) && detail.loading.is_none() && detail.transcript.asked_turns => None,
+            None if asked(detail) && detail.awaited().is_none() && detail.transcript().asked_turns => None,
             None => Some(&[]),
         }
     }
@@ -542,9 +520,13 @@ impl Live {
             return None;
         }
         let detail = self.detail.as_ref()?;
-        let machine = self.machines.list.iter().find(|m| m.id == detail.transcript.machine)?;
+        let machine = self
+            .machines
+            .list
+            .iter()
+            .find(|m| m.id == detail.transcript().machine)?;
         let a = (machine.automations.iter().flatten())
-            .find(|a| a.chat_session_id.as_deref() == Some(detail.transcript.session_id.as_str()))?;
+            .find(|a| a.chat_session_id.as_deref() == Some(detail.transcript().session_id.as_str()))?;
         Some((machine, a))
     }
 
@@ -573,7 +555,7 @@ impl Live {
         else {
             return false;
         };
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let Some(range) = turns::turn_range(turns, i, transcript.start, transcript.entries.len()) else {
             return false;
         };
@@ -640,7 +622,7 @@ impl Live {
     /// Whether a message sent now begins a turn shown as the newest page at once (gasho-web's `newPage`): on the pages,
     /// while the latest turn neither works nor waits.
     pub(super) fn sends_new_page(&self) -> bool {
-        self.detail.as_ref().is_some_and(|d| d.transcript.turns.is_some())
+        self.detail.as_ref().is_some_and(|d| d.transcript().turns.is_some())
             && self.pages().is_some_and(|pages| !self.latest_works(&pages))
     }
 
@@ -653,8 +635,16 @@ impl Live {
         self.open_session().map_or(SessionStatus::Unknown, |(_, s)| s.status)
     }
 
-    /// Reads back to the page shown when its entries are not loaded yet.
+    /// Reads back to the page shown when its entries are not loaded yet, unless they could not be read: they are asked
+    /// for again only as the person does ([`Self::load_page_shown`]).
     pub(super) fn load_for_page(&mut self) {
+        if (self.detail.as_ref()).is_some_and(|detail| detail.not_read(Page::Older).is_none()) {
+            self.load_page_shown();
+        }
+    }
+
+    /// Reads back to the page shown when its entries are not loaded yet.
+    fn load_page_shown(&mut self) {
         let Some(Pages { turns, .. }) = self.pages() else {
             return;
         };
@@ -664,8 +654,8 @@ impl Live {
         let Some(turn) = turns.get(detail.paging.current(turns.len())) else {
             return;
         };
-        let start = detail.transcript.start;
-        if turn.index >= start || !detail.can_load_older() || detail.older_error.is_some() {
+        let start = detail.transcript().start;
+        if turn.index >= start || !detail.can_load_older() {
             return;
         }
         let limit = (start - turn.index).clamp(super::PAGE, MAX_PAGE);
@@ -696,7 +686,7 @@ impl Live {
     pub(super) fn page_key(&self) -> Option<PageKey> {
         let pages = self.pages()?;
         let detail = self.detail.as_ref()?;
-        let (turns, paging, transcript) = (&*pages.turns, &detail.paging, &detail.transcript);
+        let (turns, paging, transcript) = (&*pages.turns, &detail.paging, detail.transcript());
         let page = paging.current(turns.len());
         let next = turn_after(turns, page);
         let at = |i: usize| turns.get(i).and_then(|t| t.ts.as_deref()).and_then(parse_iso);
@@ -854,10 +844,13 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         let pending = self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice);
         let sent = detail
-            .transcript
+            .transcript()
             .turns
             .as_deref()
             .and_then(|turns| sent_page(pending, turns));
@@ -1121,7 +1114,7 @@ impl Root {
 
 /// Whether the conversation was asked for (gasho-web's `state`): read, being read, or failed to be.
 fn asked(detail: &Detail) -> bool {
-    detail.transcript.loaded || detail.loading.is_some() || detail.transcript_error.is_some()
+    detail.transcript().loaded || detail.awaited().is_some() || detail.not_read(Page::Latest).is_some()
 }
 
 /// Why the pages have no page to show (gasho-web's `SessionPages`).
@@ -1152,11 +1145,11 @@ impl NoPage {
 
 /// Why `detail` has no page to show, the working server `online` or not.
 fn no_page(detail: &Detail, online: bool) -> NoPage {
-    if detail.transcript.turns.is_some() {
+    if detail.transcript().turns.is_some() {
         return NoPage::Empty;
     }
-    match &detail.transcript_error {
-        Some(error) if detail.loading.is_none() => NoPage::Failed(error.clone()),
+    match detail.not_read(Page::Latest) {
+        Some(error) => NoPage::Failed(error.to_owned().into()),
         _ if !asked(detail) && !online => NoPage::Offline,
         _ => NoPage::Loading,
     }
@@ -1554,7 +1547,7 @@ fn texts(entry: &TranscriptEntry) -> String {
         .blocks
         .iter()
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -1659,7 +1652,7 @@ fn page_view(
         clock,
         ..
     } = *shown;
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let turn = &turns[i];
     let next = turn_after(turns, i);
     let state = states[i];
@@ -1746,14 +1739,11 @@ fn page_view(
     });
     let (Some(entries), Some(parts), Some(range)) = (entries, parts, range) else {
         // Its entries are older than those loaded: they are read.
-        let older_error = detail.older_error.clone().filter(|_| detail.can_load_older());
+        let not_read = detail.not_read(Page::Older).filter(|_| detail.can_load_older());
         let retry_stop = detail.stops.stop(format!("page-retry-{i}"), cx);
         let retry = act(cx, |this, _, cx| {
             if let Screen::Connected(live) = &mut this.screen {
-                if let Some(detail) = &mut live.detail {
-                    detail.older_error = None;
-                }
-                live.load_for_page();
+                live.load_page_shown();
             }
             cx.notify();
         });
@@ -1766,7 +1756,7 @@ fn page_view(
                     .child(turn.prompt.clone()),
             )
             .children(answered)
-            .child(match older_error {
+            .child(match not_read {
                 Some(error) => div()
                     .debug_selector(|| "page-failed".into())
                     .flex()
@@ -1780,7 +1770,7 @@ fn page_view(
                             .min_w_0()
                             .max_w_full()
                             .text_color(DESTRUCTIVE())
-                            .child(NoPage::Failed(error).text()),
+                            .child(NoPage::Failed(error.to_owned().into()).text()),
                     )
                     .child(
                         retry_stop
@@ -1839,7 +1829,7 @@ fn page_view(
                 .iter()
                 .enumerate()
                 .filter_map(|(b, block)| match block {
-                    TranscriptBlock::Text { text } => Some(detail::user_text(
+                    TranscriptBlock::Text { text, .. } => Some(detail::user_text(
                         &format!("{key}-{}-{b}", first + at as u64),
                         text,
                         true,
@@ -2098,7 +2088,8 @@ struct PageOf<'a> {
     uses: &'a [SkillUse<'a>],
 }
 
-/// A page's answer in a card of Claude's reply (`PageReplyCard`), or what Claude does while it works on it; then the skills it used and the way to the page that answers what it asks.
+/// A page's answer in a card of Claude's reply (`PageReplyCard`), or what Claude does while it works on it; then the
+/// subtasks and the skills it used, and the way to the page that answers what it asks.
 fn page_card(
     page: &PageOf<'_>,
     cards: &CardsOf,
@@ -2140,7 +2131,7 @@ fn page_card(
     // loaded, oldest first. Their calls are as their results say in them or in this page. Over the agent's wait, the
     // card shows with the steps beside it, if some are not done.
     if latest && working {
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let mut before: Vec<&[TranscriptEntry]> = (i.saturating_sub(reply_card::CARRIED)..i)
             .rev()
             .map_while(|k| {
@@ -2194,10 +2185,16 @@ fn page_card(
     let link = turn_after(turns, i)
         .filter(|_| state == TurnState::Ask)
         .map(|next| answer_link(&turns[next], next, &answer_stop(i, detail, cx), shown.scale, cx).into_any_element());
-    [Some(reply_card::render(&card, body, &drawn, cx)), skills, link]
-        .into_iter()
-        .flatten()
-        .collect()
+    let subtasks = trial::used_subtasks(&card, &drawn, cx);
+    [
+        Some(reply_card::render(&card, body, &drawn, cx)),
+        subtasks,
+        skills,
+        link,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A page's answers, whole: Claude's answer before each place a Stop hook kept it going, then its last. `mark`: the
@@ -3428,20 +3425,20 @@ mod tests {
         assert_eq!(no_page(&detail, false), NoPage::Offline);
         assert_eq!(NoPage::Offline.text(), "", "the note over the message box says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
-        detail.loading = Some(super::super::Loading::Last);
+        detail.set_awaited(Page::Latest);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
         assert_eq!(NoPage::Loading.text(), "読み込み中…");
 
-        detail.transcript_error = Some("見つかりません".into());
-        assert_eq!(no_page(&detail, true), NoPage::Loading, "asked for again");
-        detail.loading = None;
+        detail.set_not_read(Page::Latest, "見つかりません");
         assert_eq!(no_page(&detail, true), NoPage::Failed("見つかりません".into()));
+        detail.set_awaited(Page::Latest);
+        assert_eq!(no_page(&detail, true), NoPage::Loading, "asked for again");
         assert_eq!(
             NoPage::Failed("見つかりません".into()).text(),
             "会話を読み込めませんでした：見つかりません"
         );
 
-        detail.transcript.turns = Some(Vec::new());
+        detail.transcript_mut().turns = Some(Vec::new());
         assert_eq!(no_page(&detail, true), NoPage::Empty);
         assert_eq!(NoPage::Empty.text(), "まだ会話がありません");
     }
@@ -3586,9 +3583,9 @@ mod layer_tests {
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, size};
     use serde_json::json;
 
+    use super::super::Sending;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
-    use super::super::{Loading, Sending};
     use super::*;
 
     /// How many moving parts the conversation laid out for the layer over it.
@@ -3617,7 +3614,7 @@ mod layer_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [s1]
             }]))
             .unwrap();
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.start = 100;
             transcript.entries = serde_json::from_value(json!(
@@ -3631,6 +3628,7 @@ mod layer_tests {
                 {"index": 105, "uuid": "e105", "prompt": "最新"}
             ]))
             .unwrap();
+            drop(transcript);
             root
         })
     }
@@ -3656,7 +3654,7 @@ mod layer_tests {
 
         // A turn more: the ticks end where they did, and the pointer is on the new last one.
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript
                 .turns
                 .as_mut()
@@ -3994,7 +3992,7 @@ mod layer_tests {
             for i in 0..40 {
                 text.push_str(&format!("\n段落 {i}\n"));
             }
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries[6] = serde_json::from_value(
                 json!({"uuid": "e106", "role": "assistant", "blocks": [{"type": "text", "text": text}]}),
             )
@@ -4287,7 +4285,7 @@ mod layer_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = swiping(&mut app);
         root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.turns = Some(
                 serde_json::from_value(json!([
                     {"index": 0, "uuid": "e0", "prompt": "最初"},
@@ -4492,16 +4490,16 @@ mod layer_tests {
         };
         root.update(cx, |root, _| {
             let detail = root.detail_mut().unwrap();
-            detail.transcript.turns = None;
-            detail.transcript.asked_turns = true;
-            detail.loading = Some(Loading::Last);
+            detail.transcript_mut().turns = None;
+            detail.transcript_mut().asked_turns = true;
+            detail.set_awaited(Page::Latest);
         });
         redraw(&root, cx);
         assert!(cx.debug_bounds("no-page").is_some(), "読み込み中…");
         assert!(cx.debug_bounds("session-page").is_some());
         assert!(cx.debug_bounds("page-controls").is_none(), "no turn to tick yet");
 
-        root.update(cx, |root, _| root.detail_mut().unwrap().loading = None);
+        root.update(cx, |root, _| root.detail_mut().unwrap().set_idle());
         redraw(&root, cx);
         assert!(cx.debug_bounds("no-page").is_none());
         assert!(cx.debug_bounds("session-page").is_none());
@@ -4513,7 +4511,8 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             turns[0].ts = Some("2026-12-13T03:00:00Z".into());
             turns[0].end_ts = Some("2026-12-13T03:10:00Z".into());
             turns[1].ts = Some("2026-12-13T05:00:00Z".into());
@@ -4550,8 +4549,7 @@ mod layer_tests {
             root.go_page(0, cx);
             // As if the older entries were asked for (there is no gasho-hub to ask here).
             let detail = root.detail_mut().unwrap();
-            detail.older_error = None;
-            detail.loading = Some(Loading::Older);
+            detail.set_awaited(Page::Older);
         });
         cx.run_until_parked();
         assert_eq!(laid_out(&root, cx), 1);
@@ -4610,12 +4608,12 @@ mod layer_tests {
                         "title": {"text": format!("{i}"), "state": state, "by": "mark"}})
                 })
                 .collect::<Vec<_>>();
-            root.detail_mut().unwrap().transcript.turns = serde_json::from_value(json!(turns)).unwrap();
+            root.detail_mut().unwrap().transcript_mut().turns = serde_json::from_value(json!(turns)).unwrap();
             cx.notify();
         });
         cx.run_until_parked();
         let states = root.read_with(cx, |root, _| {
-            let turns = root.detail_ref().unwrap().transcript.turns.as_ref().unwrap();
+            let turns = root.detail_ref().unwrap().transcript().turns.as_ref().unwrap();
             [1, 2].map(|i| turns::turn_state(&turns[i], false, SessionStatus::Busy))
         });
         assert_eq!(states, [TurnState::Ask, TurnState::Done]);
@@ -4739,7 +4737,7 @@ mod layer_tests {
         assert_eq!(placeholder(&root, cx), "送ると 2 件目の作業に届きます");
         // Asked for with its turns, it came without (gasho-daemon lists none): the conversation is not in pages.
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.turns = None;
             transcript.asked_turns = true;
         });
@@ -4786,7 +4784,7 @@ mod layer_tests {
     /// not answered: `page`, sent as the newest page.
     fn send(root: &Entity<Root>, cx: &mut VisualTestContext, request_id: &str, text: &str, page: bool) {
         root.update(cx, |root, cx| {
-            let transcript = &root.detail_ref().unwrap().transcript;
+            let transcript = root.detail_ref().unwrap().transcript();
             let after = transcript.start + transcript.entries.len() as u64;
             root.pending_inputs
                 .entry(("m1".into(), "s1".into()))
@@ -4874,7 +4872,8 @@ mod layer_tests {
 
         // Its turn came: its page is in the place of the one sent, which does not come in again.
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             turns.push(serde_json::from_value(json!({"index": 110, "uuid": "e110", "prompt": "直して"})).unwrap());
             cx.notify();
         });
@@ -4926,7 +4925,8 @@ mod layer_tests {
         let (root, cx) = paged(&mut cx);
         let push = |root: &Entity<Root>, cx: &mut VisualTestContext, n: usize| {
             root.update(cx, |root, cx| {
-                let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+                let mut transcript = root.detail_mut().unwrap().transcript_mut();
+                let turns = transcript.turns.as_mut().unwrap();
                 for i in 0..n {
                     turns.push(
                         serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"}))
@@ -4953,7 +4953,8 @@ mod layer_tests {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged(&mut cx);
         root.update(cx, |root, cx| {
-            let turns = root.detail_mut().unwrap().transcript.turns.as_mut().unwrap();
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            let turns = transcript.turns.as_mut().unwrap();
             for i in 0..turns::MAX_TICKS {
                 turns.push(
                     serde_json::from_value(json!({"index": 200 + i, "uuid": format!("t{i}"), "prompt": "次"})).unwrap(),
@@ -5003,7 +5004,7 @@ mod card_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [session]
             }]))
             .unwrap();
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -5020,6 +5021,7 @@ mod card_tests {
                 "endTs": "2026-12-13T03:40:00Z", "title": {"text": "直した", "state": "done", "by": "haiku"}
             }]))
             .unwrap();
+            drop(transcript);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -5058,7 +5060,7 @@ mod card_tests {
                     {"type": "tool_result", "toolUseId": id, "content": "x", "isError": error}
                 ]})
             };
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "出して"}]},
                 call("e1", "s1", "mcp__gasho__set_steps", steps.to_string()),
@@ -5076,6 +5078,7 @@ mod card_tests {
                 {"index": 7, "uuid": "e7", "prompt": "CI が終わりました", "ts": "2026-12-13T03:10:00Z"}
             ]))
             .unwrap();
+            drop(transcript);
             root.redraw_conversation(cx);
             cx.notify();
         });
@@ -5237,7 +5240,7 @@ mod card_tests {
                     turn
                 })
                 .collect();
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.entries = serde_json::from_value(json!(turns.concat())).unwrap();
             transcript.turns = serde_json::from_value(json!(listed)).unwrap();
             transcript.revision += 1;
@@ -5547,7 +5550,7 @@ mod card_tests {
                 "id": "m1", "name": "box", "connected": true, "sessions": [session]
             }]))
             .unwrap();
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -5563,6 +5566,7 @@ mod card_tests {
                     "endTs": "2026-12-13T03:40:00Z", "title": {"text": "A で直した", "state": "done", "by": "mark"}}
             ]))
             .unwrap();
+            drop(transcript);
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -5622,8 +5626,8 @@ mod card_tests {
             root.update(cx, |root, _| {
                 let detail = root.detail_mut().unwrap();
                 detail.paging.list_open = false;
-                detail.transcript.turns = None;
-                detail.transcript.asked_turns = true;
+                detail.transcript_mut().turns = None;
+                detail.transcript_mut().asked_turns = true;
             });
             redraw(&root, cx);
             assert!(!drawn(cx, "session-page"), "{agent:?}");
@@ -5668,9 +5672,9 @@ mod content_tests {
                 name: "pdf".into(),
                 description: Some("PDF を読む".into()),
             }]);
-            detail.transcript.loaded = true;
-            detail.transcript.entries = serde_json::from_value(entries).unwrap();
-            detail.transcript.turns = serde_json::from_value(turns).unwrap();
+            detail.transcript_mut().loaded = true;
+            detail.transcript_mut().entries = serde_json::from_value(entries).unwrap();
+            detail.transcript_mut().turns = serde_json::from_value(turns).unwrap();
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -5721,8 +5725,8 @@ mod content_tests {
         let mut read_wrong = |why: String| {
             root.update(cx, |root, cx| {
                 let detail = root.detail_mut().unwrap();
-                detail.transcript.start = 9;
-                detail.older_error = Some(why.into());
+                detail.transcript_mut().start = 9;
+                detail.set_not_read(Page::Older, &why);
                 root.go_page(0, cx);
             });
             // Until the page has come in.

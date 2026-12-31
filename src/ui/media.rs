@@ -184,7 +184,7 @@ impl Root {
             return;
         }
         let mut reads = Vec::new();
-        for entry in &detail.transcript.entries {
+        for entry in &detail.conversation.transcript().entries {
             let attached = files.thumbnails.then(|| attached_images(entry)).into_iter().flatten();
             for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
                 if detail.media.get(path).is_none() {

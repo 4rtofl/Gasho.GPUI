@@ -416,7 +416,7 @@ fn gasho_opens_no_viewer_of_a_file() {
         };
         root.connection.move_for_test(url);
         let detail = live.detail.as_mut().expect("the session is open");
-        detail.transcript.entries = [
+        detail.transcript_mut().entries = [
             json!({"uuid": "u", "role": "user", "blocks": [
                 {"type": "text", "text": "見て\n@/home/me/gasho/attachments/s1/20261222T123456-1-a.zip"}
             ]}),
@@ -427,7 +427,7 @@ fn gasho_opens_no_viewer_of_a_file() {
         ]
         .map(|entry| serde_json::from_value(entry).expect("an entry"))
         .to_vec();
-        detail.transcript.revision += 1;
+        detail.transcript_mut().revision += 1;
     });
     redraw(&root, cx);
 
@@ -758,6 +758,23 @@ fn gasho_canary_plays_a_gif() {
     assert_eq!(gif_parts(&mut TestAppContext::single()), [true; 5]);
 }
 
+/// Gasho: a reply with a card (g2rusl) shows the card's ticket as the line it is written as, and no message is a card's.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_ticket_as_the_line_it_is() {
+    let reply = json!([{"uuid": "a1", "role": "assistant", "blocks": [{
+        "type": "text",
+        "text": "前の文\n\n[g2:abc123]\n\n後の文",
+        "cards": [{"ticket": "abc123", "source": "<Card title=\"x\"><Text>y</Text></Card>", "words": "x"}]
+    }]}]);
+    let mut app = TestAppContext::single();
+    let (_, cx) = super::super::tab_stops::session_tests::session(&mut app, true, reply, json!([]));
+    assert!(drawn(cx, "reply-card-body"));
+    for card in ["g2-card", "g2-words-only", "g2-copy"] {
+        assert!(!drawn(cx, card), "{card}");
+    }
+}
+
 /// How many colors the code block of a reply and a line of a file are drawn in, both of Rust.
 fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
     let colors = |text: &str| {
@@ -776,7 +793,7 @@ fn colors_of_code(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, us
     });
     laid_out::take();
     root.update(cx, |root, cx| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let entries = vec![serde_json::from_value(entry).expect("an entry")];
         assert!(transcript.apply_page("m1", "s1", entries, 0, 1, None, false));
         transcript.loaded = true;

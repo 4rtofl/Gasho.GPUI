@@ -25,19 +25,17 @@ gasho-gpui-core = { path = "crates/core" }
 gasho-gpui-primitives = { path = "crates/primitives" }
 # What every screen looks like and moves with (crates/ui-kit).
 gasho-gpui-ui-kit = { path = "crates/ui-kit" }
+# The trees of the cards of an agent's reply (src/ui/g2rusl), which gasho-gpui-core's src/reply_visual/cards.rs reads
+# too: at the same commit as there. Gasho Canary's alone.
+g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff", optional = true }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
-# The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
-# Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
 # For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
 # how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs). The
 # version and the formats gpui 0.3.0 already brings in Cargo.lock.
 image = { version = "0.25", default-features = false, features = ["gif"] }
-# The tree of the text in the input (src/ui/input.rs), with the fix of [patch.crates-io.markdown] below.
-markdown = "1.0.0"
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
@@ -166,6 +164,7 @@ path = "tests/self_update/app.rs"
 # gasho-gpui-core's are turned on with the root's: src/gasho_gpui.rs does not build when they differ.
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 canary = [
+    "dep:g2rusl",
     "dep:syntect",
     "dep:two-face",
     "dep:encoding_rs",
@@ -192,7 +191,7 @@ canary = [
 ]
 
 [workspace]
-members = ["crates/core", "crates/primitives", "crates/test-support", "crates/ui-kit"]
+members = ["crates/core", "crates/primitives", "crates/protocol", "crates/test-support", "crates/ui-kit"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]

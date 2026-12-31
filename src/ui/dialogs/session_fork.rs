@@ -16,13 +16,13 @@ use gasho_gpui::launch::account_choices;
 use gasho_gpui::state::{AgentAccount, CODEX, ClientToHub, CommandResult, MachineInfo, SessionInfo};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*};
 
-use super::super::FORK_NAME;
 use super::super::accounts::account_choice_name;
 use super::super::fonts::mono_text;
 use super::super::input::TextInput;
-use super::super::select::{OnPick, SelectOption, select};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::{FORK_NAME, ScrollFocus};
 use super::{Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary};
 
 /// The most a session's name takes, as gasho-daemon and the Gasho server check it (gasho-web's `MAX_SESSION_NAME`).
@@ -200,11 +200,9 @@ pub(super) fn render(
     });
     let account = (!d.accounts.is_empty()).then(|| {
         div().mt_3().child(
-            field_label(i18n::text("common-account")).child(select(
+            field_label(i18n::text("common-account")).child(select_in_dialog(
                 "session-fork-account",
-                focus
-                    .get(&Control::LaunchAccount)
-                    .map_or_else(|| cx.focus_handle(), |f| f.handle.clone()),
+                (focus.get(&Control::LaunchAccount).cloned()).unwrap_or_else(|| ScrollFocus::new(cx.focus_handle())),
                 d.accounts
                     .iter()
                     .map(|(_, label)| SelectOption::new(label.clone()))

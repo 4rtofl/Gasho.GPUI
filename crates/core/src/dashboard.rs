@@ -12,7 +12,9 @@ pub use crate::calendar::civil_from_days;
 
 use crate::calendar::iso_date;
 use crate::i18n::{self, grouped, number_units, plain};
-use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
+use crate::state::{
+    CODEX, MachineAgents as _, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage,
+};
 use crate::usage::{memory_amount, memory_percent};
 use crate::worktree::{basename, shown_status};
 

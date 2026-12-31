@@ -123,15 +123,22 @@ impl RenderOnce for Head {
         let mark = (header.icon.as_ref()).and_then(header_icon);
         // Over a page and a view, a line longer than the room goes on in the next, as gasho-web's; a bar has one line.
         let wraps = matches!(self.look, Look::Page | Look::View);
-        let line = move || div().when(!wraps, |line| line.truncate());
-        let title = line().child(header.title.clone());
+        let line = move |said: String| {
+            if wraps {
+                return div().child(said);
+            }
+            // gpui begins another line at a line break, in a text it truncates too.
+            let parts: Vec<&str> = said.lines().filter(|part| !part.is_empty()).collect();
+            div().truncate().child(parts.join(" "))
+        };
+        let title = line(header.title.clone());
         let title = match self.look {
             Look::Panel | Look::View => title.tw_text_base(),
             Look::Page => title.tw_text_xl(),
             Look::TopBar | Look::Bar | Look::Tile => title.tw_text_sm(),
         };
         let subtitle = header.subtitle.clone().map(|said| {
-            let line = line().text_color(MUTED_FG()).child(said);
+            let line = line(said).text_color(MUTED_FG());
             match self.look {
                 Look::TopBar => line.text_size(px(11.)).line_height(px(11. * 1.25)),
                 Look::Page => line.tw_text_sm(),
