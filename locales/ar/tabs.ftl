@@ -35,6 +35,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = تعذّر حفظ ترتيب علامات التبويب. { $error }
 tabs-not-pinned = تعذّر تثبيت علامة التبويب.
 tabs-not-unpinned = تعذّر إلغاء تثبيت علامة التبويب.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

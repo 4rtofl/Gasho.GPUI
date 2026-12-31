@@ -20,12 +20,12 @@ fn on_subtask<'a>(
     (root, cx)
 }
 
-fn open(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
+pub(super) fn open(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
     root.update(cx, |root, cx| root.open_session("m1", id, cx));
     settle(root, cx);
 }
 
-fn opened(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+pub(super) fn opened(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, _| match &root.screen {
         Screen::Connected(live) => match &live.route {
             Route::Session { session_id, .. } => session_id.clone(),
@@ -48,14 +48,14 @@ fn three_and_subtask() -> Vec<Value> {
 const ALL: [&str; 4] = ["s1", "c1", "s2", "s3"];
 
 /// That c1's tab lies right after s1's, as far from it as the tabs are from each other.
-fn assert_beside(cx: &mut VisualTestContext) {
+pub(super) fn assert_beside(cx: &mut VisualTestContext) {
     let (orchestrator, subtask) = (tab(cx, "s1"), tab(cx, "c1"));
     let gap = f32::from(subtask.left() - orchestrator.right());
     assert!((gap - 4.).abs() < 0.5, "{orchestrator:?} {subtask:?}");
     assert_eq!(subtask.top(), orchestrator.top());
 }
 
-fn done(path: &Path) {
+pub(super) fn done(path: &Path) {
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -120,10 +120,18 @@ fn a_subtask_s_tab_is_after_its_orchestrator_s_pinned_or_started_by_a_reaction()
     assert_beside(cx);
 
     let mut app = TestAppContext::single();
-    let (_, cx) = on_subtask(&mut app, &path, &like_s1(json!({"reactionId": "r1"})));
-    assert_eq!(shown(cx, &ALL), ["s3", "s1", "c1", "s2"]);
-    assert!(plus_between(cx, "s3", "s1"));
-    assert_beside(cx);
+    let (root, cx) = on_subtask(&mut app, &path, &like_s1(json!({"reactionId": "r1"})));
+    // The Reaction tab shows its orchestrator's run, though another started since (4rtofl/Gasho.Epic#2135).
+    assert_eq!(shown(cx, &["s3", "reaction", "c1"]), ["s3", "reaction", "c1"]);
+    assert!(plus_between(cx, "s3", "reaction"));
+    let gap = f32::from(tab(cx, "c1").left() - tab(cx, "reaction").right());
+    assert!((gap - 4.).abs() < 0.5, "{gap}");
+    assert!(!has(cx, "tab-s1".into()) && !has(cx, "tab-s2".into()));
+    assert!(!has(cx, "tab-active-reaction".into()) && !has(cx, "reaction-runs".into()));
+    let to = tab(cx, "reaction").center();
+    cx.simulate_click(to, Modifiers::none());
+    settle(&root, cx);
+    assert_eq!(opened(&root, cx), "s1");
     done(&path);
 }
 
@@ -149,12 +157,14 @@ fn a_subtask_s_tab_says_its_name_under_the_pointer_and_opens_its_own_menu() {
     done(&path);
 }
 
-// 完了の条件 5.
+// 完了の条件 5, of one that is over: one at work stays (4rtofl/Gasho.Epic#2083).
 #[test]
 fn a_subtask_s_tab_goes_as_another_tab_is_opened_and_leaves_the_others_where_they_were() {
     let path = config_file(BTreeMap::from([(repo(), ids(&["s3", "s1", "s2"]))]));
     let mut app = TestAppContext::single();
-    let (root, cx) = window_of(&mut app, &path, &three_and_subtask(), 1400.);
+    let mut sessions = three_and_subtask();
+    sessions[1] = subtask(json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}}));
+    let (root, cx) = window_of(&mut app, &path, &sessions, 1400.);
     let others = ["s3", "s1", "s2"];
     let before = others.map(|id| tab(cx, id));
     open(&root, cx, "c1");
@@ -228,10 +238,20 @@ fn the_keys_go_over_the_tabs_as_they_show_with_a_subtask_s_among_them() {
         assert!(root.update(cx, |root, cx| root.open_tab(key, cx)), "{key:?}");
         assert_eq!(opened(&root, cx), to, "{key:?}");
     }
-    // Gone once another is open, it is passed over.
+    // At work, it shows once another is open too, and is passed over (4rtofl/Gasho.Epic#2083).
     open(&root, cx, "s1");
-    root.update(cx, |root, cx| root.open_tab(TabKey::Step { back: false }, cx));
-    assert_eq!(opened(&root, cx), "s2");
+    assert_beside(cx);
+    for (key, to) in [
+        (TabKey::Step { back: false }, "s2"),
+        (TabKey::Step { back: true }, "s3"),
+        (TabKey::At(1), "s1"),
+        (TabKey::At(2), "s2"),
+        (TabKey::Last, "s2"),
+    ] {
+        open(&root, cx, "s1");
+        root.update(cx, |root, cx| root.open_tab(key, cx));
+        assert_eq!(opened(&root, cx), to, "{key:?} from s1");
+    }
     done(&path);
 }
 

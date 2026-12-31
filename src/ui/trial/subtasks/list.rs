@@ -15,7 +15,7 @@ use super::super::super::agent_activity::asking_label;
 use super::super::super::anim::{self, Slots};
 use super::super::super::clock::Clock;
 use super::super::super::detail::{chat_px, place};
-use super::super::super::reply_card::{Drawn, Turn, list_heading, row_button};
+use super::super::super::reply_card::{CardsOf, Drawn, Turn, list_heading, row_button};
 use super::super::super::scrollbar::ScrollbarsExt as _;
 use super::super::super::session_tabs::agent_mark_sized;
 use super::super::super::tab_stops::{Stop, act};
@@ -339,6 +339,11 @@ fn open_button(
     .into_any_element()
 }
 
+/// Whether the reply of `turn` lists the sessions it handed work to ([`with_delegated`]).
+pub(in crate::ui) fn lists_delegated(turn: &Turn<'_>, cards: &CardsOf) -> bool {
+    cards.live.delegated.orchestrator.is_some() && !turn.delegated_answers().is_empty()
+}
+
 /// `body`, the rows of `turn` that are not steps, under the line of the subtasks handed out in it, if any were: folded,
 /// it says how many; open, it lists them all, those over too. Not where they are listed under the turn's card.
 pub(in crate::ui) fn with_delegated(
@@ -404,7 +409,7 @@ pub(in crate::ui) fn with_delegated(
 }
 
 /// How a subtask goes, in words, which the tests find by what `selector` makes of it.
-pub(super) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
+pub(in crate::ui) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
     let (part, said) = match doing {
         Doing::Asking => ("asking", None),
         Doing::Working => ("working", Some("conversation-subtask-working")),

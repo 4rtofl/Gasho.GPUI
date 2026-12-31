@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n;
-use crate::state::{MachineInfo, SessionInfo, SessionStatus};
+use crate::state::{CommandResult, MachineInfo, SessionInfo, SessionStatus};
 
 pub mod grouping;
 
@@ -408,13 +408,204 @@ impl Kept {
         })
     }
 
-    /// What is kept once the worktree `key` was removed: it is no longer listed while it has no session.
-    pub fn without(&self, key: &str) -> Option<Self> {
-        let worktrees: Vec<Remembered> = self.worktrees.iter().filter(|r| r.key() != key).cloned().collect();
+    /// What is kept once the worktrees `keys` were removed: they are no longer listed while they have no session. `None`
+    /// when none of them is kept.
+    pub fn without(&self, keys: &[String]) -> Option<Self> {
+        let worktrees: Vec<Remembered> = (self.worktrees.iter())
+            .filter(|r| !keys.contains(&r.key()))
+            .cloned()
+            .collect();
         (worktrees.len() != self.worktrees.len()).then(|| Self {
             worktrees,
             parents: self.parents.clone(),
         })
+    }
+}
+
+/// The folder of the worktree a session is in, or the one it runs in.
+fn folder(s: &SessionInfo) -> &str {
+    s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str())
+}
+
+/// Whether `r` is in a repository registered with `machine`, whose list tells whether it is still there.
+fn is_registered(machine: &MachineInfo, r: &Remembered) -> bool {
+    machine
+        .repos
+        .iter()
+        .flatten()
+        .any(|repo| Some(&repo.path) == r.repo_folder.as_ref() || repo.worktrees.iter().any(|t| t.path == r.path))
+}
+
+/// The most worktrees gasho-hub takes in a `worktree.check` (its `maxChecked`): no more are kept ([`MAX_REMEMBERED`]),
+/// but by settings written by hand.
+const MAX_CHECKED: usize = 100;
+
+/// Whether gasho-hub takes `path` in a `worktree.check` (its `absolute` and `maxPath`, in UTF-16 units): for one it does
+/// not, it refuses the question whole.
+fn is_checkable(path: &str) -> bool {
+    path.starts_with('/') && path.encode_utf16().count() <= 1024
+}
+
+/// Which of the worktrees kept the working servers are asked about (`worktree.check`), and which they say are gone
+/// (4rtofl/Gasho.Epic#1082). That answer alone has a worktree forgotten, and only while nothing came since the question
+/// that it may not know of: a session in the worktree, its repository registered, or the connection or a change of the
+/// sessions lost. `worktree.removed` is but a reason to ask.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Checks {
+    /// A snapshot has come on the connection open now: before it, the list is that of the connection before.
+    told: bool,
+    /// By working server: those connected that answer `worktree.check`, whose sessions are all known here.
+    servers: HashMap<String, Check>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Check {
+    /// It is to be asked, once it has answered what it was asked before.
+    due: bool,
+    /// The folders its sessions are in.
+    in_use: HashSet<String>,
+    /// Those of the worktrees kept alone since it was last due: another one is a reason to ask.
+    settled: HashSet<String>,
+    asked: Option<Asked>,
+    /// What it said is gone, until [`Checks::take_gone`].
+    gone: HashSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Asked {
+    request_id: String,
+    /// Without those that were not kept alone since, if only for a while.
+    paths: HashSet<String>,
+}
+
+impl Check {
+    /// Whether `r` is one the sidebar lists on this working server for being kept alone.
+    fn is_only_kept(&self, machine: &MachineInfo, r: &Remembered) -> bool {
+        r.machine == machine.id && !self.in_use.contains(&r.path) && !is_registered(machine, r)
+    }
+
+    /// The folders of the worktrees `kept` alone on this working server, which it can be asked about.
+    fn kept_alone<'a>(&self, machine: &MachineInfo, kept: &'a Kept) -> Vec<&'a str> {
+        (kept.worktrees.iter())
+            .filter(|r| self.is_only_kept(machine, r) && is_checkable(&r.path))
+            .map(|r| r.path.as_str())
+            .collect()
+    }
+}
+
+impl Checks {
+    /// As a snapshot begins what a connection tells: each working server is to be asked.
+    pub fn begin() -> Self {
+        Self {
+            told: true,
+            ..Self::default()
+        }
+    }
+
+    /// Follows the working servers, but those `behind`, whose sessions are to be told again whole. To be told of each
+    /// change alone: one offline and back, or a session come and gone, between two of them would be missed, and an
+    /// answer from before it used.
+    pub fn follow(&mut self, machines: &[MachineInfo], kept: &Kept, behind: &HashSet<String>) {
+        if !self.told {
+            return;
+        }
+        let answering: Vec<&MachineInfo> = (machines.iter())
+            .filter(|m| m.connected && m.can_check_worktrees && !behind.contains(&m.id))
+            .collect();
+        self.servers.retain(|id, _| answering.iter().any(|m| m.id == *id));
+        for machine in answering {
+            let check = self.servers.entry(machine.id.clone()).or_insert_with(|| Check {
+                due: true,
+                ..Check::default()
+            });
+            check.in_use = machine.sessions.iter().map(|s| folder(s).to_owned()).collect();
+            let alone: HashSet<&str> = check.kept_alone(machine, kept).into_iter().collect();
+            let still_alone = |path: &String| alone.contains(path.as_str());
+            check.settled.retain(still_alone);
+            check.gone.retain(still_alone);
+            if let Some(asked) = &mut check.asked {
+                asked.paths.retain(still_alone);
+            }
+            check.due |= alone.iter().any(|&path| !check.settled.contains(path));
+        }
+    }
+
+    /// A change of the sessions of `machine` was missed: what it was asked, or said, is over, until [`Self::follow`] has
+    /// them all again.
+    pub fn missed(&mut self, machine: &str) {
+        self.servers.remove(machine);
+    }
+
+    /// `machine` removed a worktree.
+    pub fn removed(&mut self, machine: &str) {
+        if let Some(check) = self.servers.get_mut(machine) {
+            check.due = true;
+        }
+    }
+
+    /// What to ask now: each working server that is due, with the worktrees `kept` there without a session. Once sent,
+    /// a question is told by [`Self::asked`].
+    pub fn questions(&mut self, machines: &[MachineInfo], kept: &Kept) -> Vec<(String, Vec<String>)> {
+        let mut questions = Vec::new();
+        for machine in machines {
+            let Some(check) = self.servers.get_mut(&machine.id) else {
+                continue;
+            };
+            if !check.due || check.asked.is_some() {
+                continue;
+            }
+            let alone = check.kept_alone(machine, kept);
+            check.settled = alone.iter().map(|&path| path.to_owned()).collect();
+            if alone.is_empty() {
+                check.due = false;
+            } else {
+                let paths = alone.into_iter().take(MAX_CHECKED).map(str::to_owned).collect();
+                questions.push((machine.id.clone(), paths));
+            }
+        }
+        questions
+    }
+
+    /// `machine` was asked about `paths` by the command `request_id`.
+    pub fn asked(&mut self, machine: &str, request_id: String, paths: Vec<String>) {
+        if let Some(check) = self.servers.get_mut(machine) {
+            check.due = false;
+            check.asked = Some(Asked {
+                request_id,
+                paths: paths.into_iter().collect(),
+            });
+        }
+    }
+
+    /// Takes the answer of `machine` to `request_id`. Returns whether that is what it was asked last.
+    pub fn answered(&mut self, machine: &str, request_id: &str, result: &CommandResult) -> bool {
+        let Some(check) = self.servers.get_mut(machine) else {
+            return false;
+        };
+        let Some(asked) = check.asked.take_if(|asked| asked.request_id == request_id) else {
+            return false;
+        };
+        if result.ok {
+            let gone = result.gone.iter().filter(|path| asked.paths.contains(*path));
+            check.gone.extend(gone.cloned());
+        }
+        true
+    }
+
+    /// The keys of the worktrees `kept` to forget now, each told once.
+    pub fn take_gone(&mut self, machines: &[MachineInfo], kept: &Kept) -> Vec<String> {
+        let mut keys = Vec::new();
+        for machine in machines {
+            let Some(check) = self.servers.get_mut(&machine.id) else {
+                continue;
+            };
+            let gone = std::mem::take(&mut check.gone);
+            let forgotten = (kept.worktrees.iter())
+                .filter(|r| gone.contains(&r.path) && check.is_only_kept(machine, r))
+                .map(Remembered::key);
+            keys.extend(forgotten);
+        }
+        keys
     }
 }
 
@@ -509,7 +700,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
         // Those Gasho started, as gasho-web's `shownSessions`: one started outside it is told of only in a worktree
         // listed otherwise (`outside`).
         for s in machine.sessions.iter().filter(|s| s.managed && machine.lists(s)) {
-            let path = s.worktree.as_ref().map_or(s.cwd.as_str(), |w| w.path.as_str());
+            let path = folder(s);
             let k = (machine.id.as_str(), path);
             let session = WorktreeSession {
                 session_id: s.session_id.clone(),
@@ -595,12 +786,7 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
         let Some(machine) = machines.iter().find(|m| m.id == r.machine) else {
             continue;
         };
-        let registered = machine
-            .repos
-            .iter()
-            .flatten()
-            .any(|repo| Some(&repo.path) == r.repo_folder.as_ref());
-        if at.contains_key(&k) || registered || is_reaction_folder(machine, &r.path) {
+        if at.contains_key(&k) || is_registered(machine, r) || is_reaction_folder(machine, &r.path) {
             continue;
         }
         at.insert(k, list.len());

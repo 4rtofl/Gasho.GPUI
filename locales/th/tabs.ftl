@@ -21,6 +21,7 @@ tabs-background = มี { $count } งานรันเบื้องหล�
 tabs-order-not-saved = บันทึกลำดับของแท็บไม่ได้ { $error }
 tabs-not-pinned = ปักหมุดแท็บไม่ได้
 tabs-not-unpinned = เลิกปักหมุดแท็บไม่ได้
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

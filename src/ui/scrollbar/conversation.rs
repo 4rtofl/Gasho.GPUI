@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
 use super::super::tests::{bmp, root_for_test};
+use super::super::theme::{RADIUS_LG, RADIUS_MD};
 use super::super::{Popover, Root, Screen};
 use super::*;
 use gasho_gpui::media_controller::Outcome;
@@ -337,4 +338,36 @@ fn the_list_of_the_work_in_the_background_has_a_thumb_where_it_overflows() {
     });
     settle(&root, cx);
     has_one_down("background-tasks");
+}
+
+// 4rtofl/Gasho.Epic#1907.
+#[test]
+fn the_thumbs_of_a_plan_and_of_a_summary_stay_inside_the_round_corners_of_their_boxes() {
+    let inside = |cx: &mut VisualTestContext, id: &str, selector: &'static str, radius: f32| {
+        let panel = bounds(cx, selector);
+        let out = out_at_ends(cx, id, panel, radius);
+        assert!(out.iter().all(|out| *out < 0.01), "{id}: {out:?}px out of {panel:?}");
+    };
+
+    let mut app = TestAppContext::single();
+    let request = json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": paragraphs(60)});
+    let asked = json!({"status": "waiting", "permissionRequests": [request]});
+    let (_, cx) = window(&mut app, asked, json!([]), 900.);
+    inside(cx, "plan-0", "plan-0", RADIUS_LG);
+
+    let mut app = TestAppContext::single();
+    let summary = json!([{"uuid": "s", "role": "user", "compaction": "summary",
+        "blocks": [{"type": "text", "text": paragraphs(60)}]}]);
+    let (root, cx) = window(&mut app, json!({}), summary, 900.);
+    let line = bounds(cx, "compaction").center();
+    cx.simulate_click(line, Modifiers::none());
+    settle(&root, cx);
+    let painted = painted_ids();
+    let id = (painted.iter())
+        .find_map(|id| {
+            id.strip_suffix("-body-scrollbars")
+                .filter(|id| id.starts_with("compaction"))
+        })
+        .unwrap_or_else(|| panic!("no scrollbar on the summary: {painted:?}"));
+    inside(cx, &format!("{id}-body"), "compaction-summary", RADIUS_MD);
 }

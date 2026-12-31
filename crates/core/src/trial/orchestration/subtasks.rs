@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions an orchestrator hands work to with its tool `orchestration_delegate` (4rtofl/Gasho.Epic#1941): which of
-//! them its conversation shows and what is said of each, those stopped from here ([`Stops`]), what a call of the tool
-//! answered ([`tasks`]), and those a turn used ([`used`]).
+//! them its conversation shows and what is said of each, those with a tab beside its own ([`tabs`]), those stopped from
+//! here ([`Stops`]), what a call of the tool answered ([`tasks`]), and those a turn used ([`used`]).
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 pub use gasho_gpui_protocol::orchestration::subtasks::*;
@@ -24,6 +25,23 @@ pub enum Doing {
     /// Stopped from here, its outcome not told yet: Claude Code's takes half a minute.
     Stopped,
     Ended(Outcome),
+}
+
+impl Doing {
+    /// What the subtask `session` does, `stop` the stop of it sent from here.
+    fn of(session: &SessionInfo, subtask: &Subtask, stop: Option<&Stop>) -> Self {
+        match subtask.outcome {
+            Some(outcome) => Self::Ended(outcome),
+            None if stop.is_some_and(Stop::is_over) => Self::Stopped,
+            None if asks(session) => Self::Asking,
+            None => Self::Working,
+        }
+    }
+
+    /// It is not over: the orchestrator's conversation lists it.
+    fn at_work(self) -> bool {
+        matches!(self, Self::Asking | Self::Working)
+    }
 }
 
 /// What is shown of a subtask, in the rows of its orchestrator's conversation and at the head of its panel.
@@ -51,7 +69,7 @@ pub struct Row {
 impl Row {
     /// It is not over: the orchestrator's conversation lists it.
     pub fn at_work(&self) -> bool {
-        matches!(self.doing, Doing::Asking | Doing::Working)
+        self.doing.at_work()
     }
 }
 
@@ -72,6 +90,60 @@ pub fn in_tabs(machine: &MachineInfo, session: &SessionInfo) -> bool {
     orchestrator_beside(machine, session).is_none()
 }
 
+/// How many subtasks have tabs beside their orchestrator's.
+const TABS: usize = 3;
+
+/// The subtasks beside the tab of their orchestrator, in the order its conversation lists them.
+#[derive(Debug, Default)]
+pub struct Tabs<'a> {
+    /// Those with a tab of their own.
+    pub shown: Vec<&'a SessionInfo>,
+    /// The others, at work too, with what each does.
+    pub more: Vec<(&'a SessionInfo, Doing)>,
+}
+
+/// The subtasks on `machine` with a place beside their orchestrator's tab, by the orchestrator's id, whichever worktree
+/// they are in: those at work which are not pinned, and the one `open` over the whole window, which is always among those
+/// with a tab. Each time the tabs are drawn: unlike [`rows`], it does not go over the hook events.
+pub fn tabs<'a>(machine: &'a MachineInfo, stops: &Stops, open: Option<&str>) -> HashMap<&'a str, Tabs<'a>> {
+    let is_open = |session: &SessionInfo| open == Some(session.session_id.as_str());
+    let mut beside: HashMap<&str, Vec<(&SessionInfo, Doing)>> = HashMap::new();
+    for session in &machine.sessions {
+        let (Some(subtask), Some(by)) = (&session.subtask, &session.launched_by) else {
+            continue;
+        };
+        let doing = Doing::of(session, subtask, stops.of(&machine.id, &session.session_id));
+        let goes_on = subtask.replaced_by.is_none() && doing.at_work();
+        let listed = session.managed && machine.lists(session);
+        if !session.pinned && (is_open(session) || goes_on && listed) {
+            let all = beside.entry(by.session_id.as_str()).or_default();
+            all.push((session, doing));
+        }
+    }
+    (beside.into_iter())
+        .map(|(orchestrator, mut all)| {
+            all.sort_by(|(a, _), (b, _)| listed_before(a, b));
+            if let Some(at) = all.iter().position(|(session, _)| is_open(session))
+                && at >= TABS
+            {
+                let open = all.remove(at);
+                all.insert(TABS - 1, open);
+            }
+            let more = all.split_off(all.len().min(TABS));
+            let shown = all.into_iter().map(|(session, _)| session).collect();
+            (orchestrator, Tabs { shown, more })
+        })
+        .collect()
+}
+
+/// The order subtasks are listed in: the ones that ask first, then as they started.
+fn listed_before(a: &SessionInfo, b: &SessionInfo) -> Ordering {
+    let started = |s: &SessionInfo| s.started_at.unwrap_or(0.);
+    (asks(b).cmp(&asks(a)))
+        .then_with(|| started(a).total_cmp(&started(b)))
+        .then_with(|| a.session_id.cmp(&b.session_id))
+}
+
 /// The subtasks on `machine`, but those another took over: the ones that ask first, then in the order they started.
 /// `hooks`: the hook events, for what each does.
 pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) -> Vec<Row> {
@@ -89,21 +161,10 @@ pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) ->
             sessions.push((session, subtask));
         }
     }
-    sessions.sort_by(|(a, _), (b, _)| {
-        let started = |s: &SessionInfo| s.started_at.unwrap_or(0.);
-        (asks(b).cmp(&asks(a)))
-            .then_with(|| started(a).total_cmp(&started(b)))
-            .then_with(|| a.session_id.cmp(&b.session_id))
-    });
+    sessions.sort_by(|(a, _), (b, _)| listed_before(a, b));
     (sessions.into_iter())
         .map(|(session, subtask)| {
             let stop = stops.of(&machine.id, &session.session_id);
-            let doing = match subtask.outcome {
-                Some(outcome) => Doing::Ended(outcome),
-                None if stop.is_some_and(Stop::is_over) => Doing::Stopped,
-                None if asks(session) => Doing::Asking,
-                None => Doing::Working,
-            };
             let work = working::shown(machine, session, hooks, &[]);
             let first = &subtask.first_session_id;
             let had = by_first.get(first.as_str()).into_iter().flatten().copied();
@@ -113,7 +174,7 @@ pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) ->
                 orchestrator: session.launched_by.as_ref().map(|by| by.session_id.clone()),
                 agent: session.agent().to_owned(),
                 name: display_name(session),
-                doing,
+                doing: Doing::of(session, subtask, stop),
                 tool: work.and_then(|work| work.tool),
                 since: session.work.as_ref().map(|work| work.started_at).or(session.started_at),
                 stopping: stop.is_some_and(|stop| matches!(stop.is, Is::Sent { .. } | Is::Taken { idle: false })),
@@ -485,6 +546,58 @@ mod tests {
             ("c6", Doing::Working),
         ];
         assert_eq!(listed, expected.map(|(id, doing)| (id.to_owned(), doing)));
+    }
+
+    // 4rtofl/Gasho.GPUI#1209 の完了の条件 4・5・9.
+    #[test]
+    fn three_subtasks_have_tabs_beside_their_orchestrator_s_the_ones_that_ask_and_the_one_open_among_them() {
+        let ended = json!({"status": "idle", "startedAt": 0, "subtask": {"firstSessionId": "c9", "outcome": "done"}});
+        let took_over = json!({"status": "idle", "subtask": {"firstSessionId": "c8", "replacedBy": "c1"}});
+        let mut sessions = vec![
+            orchestrator(),
+            session("c4", json!({"startedAt": 4, "cwd": "/repo-fix"})),
+            session("c1", json!({"startedAt": 1})),
+            session("c2", json!({"startedAt": 2})),
+            session("c3", json!({"startedAt": 3})),
+            session("c5", json!({"startedAt": 5, "status": "waiting"})),
+            session("c6", json!({"startedAt": 6, "pinned": true})),
+            session("c7", json!({"launchedBy": {"sessionId": "s2", "cwd": "/repo"}})),
+            session("c8", took_over),
+            session("c9", ended),
+        ];
+        let beside_s1 = |sessions: &[Value], stops: &Stops, open: Option<&str>| {
+            let machines = machines(sessions.to_vec());
+            let tabs = tabs(&machines[0], stops, open).remove("s1").unwrap_or_default();
+            let id = |session: &SessionInfo| session.session_id.clone();
+            let shown: Vec<String> = tabs.shown.into_iter().map(id).collect();
+            let more: Vec<String> = tabs.more.into_iter().map(|(session, _)| id(session)).collect();
+            (shown.join(" "), more.join(" "))
+        };
+        let none = Stops::default();
+        for (open, shown, more) in [
+            (None, "c5 c1 c2", "c3 c4"),
+            (Some("s1"), "c5 c1 c2", "c3 c4"),
+            (Some("c1"), "c5 c1 c2", "c3 c4"),
+            (Some("c3"), "c5 c1 c3", "c2 c4"),
+            (Some("c4"), "c5 c1 c4", "c2 c3"),
+            (Some("c9"), "c5 c9 c1", "c2 c3 c4"),
+            (Some("c8"), "c5 c8 c1", "c2 c3 c4"),
+            (Some("c6"), "c5 c1 c2", "c3 c4"),
+        ] {
+            let expected = (shown.to_owned(), more.to_owned());
+            assert_eq!(beside_s1(&sessions, &none, open), expected, "{open:?} open");
+        }
+        sessions.truncate(4);
+        assert_eq!(beside_s1(&sessions, &none, None), ("c1 c2 c4".into(), String::new()));
+
+        // Stopped from here, how it went not told yet.
+        let mut stops = Stops::default();
+        let list = machines(vec![session("c1", json!({"status": "idle"}))]);
+        stops.sent("m1", &list[0].sessions[0], Ok("r1".into()));
+        stops.answered("r1", None);
+        stops.follow(&list);
+        assert_eq!(beside_s1(&sessions, &stops, None), ("c2 c4".into(), String::new()));
+        assert!(beside_s1(&sessions[..1], &none, None).0.is_empty());
     }
 
     #[test]

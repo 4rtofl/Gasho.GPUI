@@ -282,7 +282,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 FilterItem::Manage,
             )))
         })
-        .scrollbars();
+        .scrollbars()
+        .inside_corners(RADIUS_XL, RADIUS_XL, 1.);
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {

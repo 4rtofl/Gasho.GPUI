@@ -438,7 +438,7 @@ pub(in crate::ui) fn plugin_status(
     status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
 ) -> Vec<(String, Tone)> {
     if themes::is_theme(entry) {
-        return themes::plugin_status(status(None));
+        return themes::plugin_status(entry, status(None));
     }
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())

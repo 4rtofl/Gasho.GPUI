@@ -1233,6 +1233,8 @@ struct Detail {
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
+    /// Where it was scrolled to as its working server went, above its end ([`Self::images_go`]).
+    read_above: Cell<Option<Pixels>>,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
     scrolled: u64,
@@ -1347,6 +1349,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// How high the rows of its conversation are, for those out of view to be left out.
+    row_heights: detail::rows_in_view::RowHeights,
     /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
     card_picks: conversation_pick::TextPicks,
 }
@@ -1424,6 +1428,7 @@ impl Detail {
             unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
+            read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
@@ -1488,6 +1493,7 @@ impl Detail {
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
+            row_heights: detail::rows_in_view::RowHeights::default(),
             card_picks: conversation_pick::TextPicks::default(),
         }
     }
@@ -1741,6 +1747,7 @@ impl Live {
     }
 
     fn connection_lost(&mut self, cx: &mut App) {
+        self.machines.connection_lost();
         // The dialog open tells how it went.
         self.removing.clear();
         self.worktree_history.connection_lost();
@@ -2951,6 +2958,8 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
+        // Once those kept in the settings are in the list ([`Self::remember_worktrees`]).
+        self.check_worktrees(cx);
         self.chat_sync(cx);
         // Before the open session's, which may be such a subtask: each is sent once.
         if after.sync_notification_reads {
@@ -2995,6 +3004,10 @@ impl Root {
             _ => MediaState::default(),
         };
         let asked = std::mem::take(&mut after.media);
+        let gone = !media_now.online && media_was.online;
+        if gone && let Some(detail) = self.detail_ref() {
+            detail.images_go();
+        }
         if media_now.online && !media_was.online {
             self.read_failed_media_again(cx);
         } else if asked || media_now != media_was {
@@ -3812,6 +3825,9 @@ impl Root {
         }
         if let Some(panel) = carried {
             self.panel = panel;
+        }
+        if ordinary {
+            self.remember_run(machine, session_id, cx);
         }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
@@ -4956,6 +4972,10 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
+        // Drawn without its rows out of view, it goes on with those that the pick, or the focus just given, needs.
+        if let Some(conversation) = detail.text_picks.drawn_in_part() {
+            App::notify(cx, conversation);
+        }
         if self.terminal_focused(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
@@ -4963,8 +4983,25 @@ impl Root {
 
     /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
     /// wasm-plugins).
-    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        trial::text_picked(self, event.position, cx);
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = event.position;
+        let in_part = (self.detail_ref().map(|detail| detail.text_picks.clone()))
+            .filter(|picks| picks.picked() && picks.drawn_in_part().is_some());
+        let Some(picks) = in_part else {
+            trial::text_picked(self, at, cx);
+            return;
+        };
+        // The rows between the pick's ends are drawn in the next frame, after which what is picked is known: unless
+        // something else is by then, or another conversation is open.
+        let turn = picks.turn();
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |root, _, cx| {
+                let open = (root.detail_ref()).is_some_and(|detail| detail.text_picks.place() == picks.place());
+                if open && picks.turn() == turn {
+                    trial::text_picked(root, at, cx);
+                }
+            });
+        });
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
@@ -5535,7 +5572,8 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
+                let tabs = self.parts.tabs(session_tabs::reaction_tab::height(live));
+                detail::render(live, detail, view, tabs, conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -6118,16 +6156,62 @@ impl Root {
         self.write_sidebar(cx).ok();
     }
 
+    /// Forgets the worktrees kept whose working server says they are gone, and asks it about the others when something
+    /// came that may have removed one ([`worktree::Checks`]).
+    fn check_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        let gone = checks.take_gone(list, list.kept());
+        self.forget_worktrees(&gone, cx);
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        for (machine, paths) in checks.questions(list, list.kept()) {
+            let sent = self.send_command(|request_id| ClientToHub::WorktreeCheck {
+                request_id,
+                machine: machine.clone(),
+                paths: paths.clone(),
+            });
+            if let (Ok(request_id), Some(live)) = (sent, self.live_mut()) {
+                live.machines.checks.asked(&machine, request_id, paths);
+            }
+        }
+    }
+
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
     pub(super) fn forget_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.sidebar_view.read(cx).kept.without(key) else {
+        self.forget_worktrees(&[key.to_owned()], cx);
+    }
+
+    /// [`Self::forget_worktree`] of each of `keys`, the settings written once.
+    fn forget_worktrees(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let Some(kept) = self.sidebar_view.read(cx).kept.without(keys) else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
         self.sidebar_view.as_mut(cx).kept = kept;
-        self.write_sidebar(cx).ok();
+        // Those alone are taken off the settings as they are now, which another window may have written to since.
+        let Ok(path) = &self.path else {
+            return;
+        };
+        let Ok(Some(mut saved)) = config::load(path) else {
+            return;
+        };
+        if let Some(others) = saved.sidebar.kept.without(keys) {
+            saved.sidebar.kept = others;
+            if config::save(path, &saved).is_err() {
+                return;
+            }
+        }
+        // What could not be written before is still to be.
+        if let Some(written) = &mut self.kept_sidebar
+            && let Some(others) = written.kept.without(keys)
+        {
+            written.kept = others;
+        }
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
@@ -8351,7 +8435,10 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        // Told for the first time, as the conversation opened is first shown whole, its working server neither went nor came
+        // back.
+        let first = detail.composer_height == px(0.);
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online && !first;
         if detail.composer_height != height {
             if !turned && detail.near_end() {
                 detail.scroll_to_bottom();

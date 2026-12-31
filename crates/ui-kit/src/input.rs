@@ -10,7 +10,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 use gasho_gpui_primitives::md_looks::{self, LineStyle, Look};
 use gasho_gpui_primitives::text_edit::TextBuffer;
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, Context, CursorStyle, Element, ElementId,
+    App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight,
     GlobalElementId, HorizontalMap, Image, KeyDownEvent, Keystroke, LayoutDirection, LayoutId, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString,
@@ -249,6 +249,8 @@ pub struct TextInput {
     question: bool,
     /// It lies on a gray ground, which its placeholder is told apart from in Light ([`SUBTLE_ON_GRAY`]).
     on_gray: bool,
+    /// Its one line is wrapped to its width ([`Self::wrapped`]).
+    wrapped: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -742,6 +744,8 @@ impl Flow {
 struct PaintMetrics {
     flow: Flow,
     origin: Point<Pixels>,
+    /// How far the text of a field of one line went sideways ([`sent_across`]).
+    across: Pixels,
     width: Pixels,
     font_size: Pixels,
     line_height: Pixels,
@@ -759,6 +763,11 @@ struct Layout {
 }
 
 impl Layout {
+    /// The widest line, unwrapped.
+    fn width(&self) -> Pixels {
+        self.lines.iter().map(LayoutLine::width).max().unwrap_or_default()
+    }
+
     fn height(&self, line: &LayoutLine) -> Pixels {
         line.height(self.line_height)
     }
@@ -1096,6 +1105,7 @@ impl TextInput {
             read_only: false,
             question: false,
             on_gray: false,
+            wrapped: false,
             pass_tab: false,
             intercept: false,
             markdown: false,
@@ -1351,6 +1361,12 @@ impl TextInput {
         self.tab_stop()
     }
 
+    /// A field of one line that grows with its text, for all of it to show, instead of sending it sideways.
+    pub fn wrapped(mut self) -> Self {
+        self.wrapped = true;
+        self
+    }
+
     /// At most `max` characters typed or pasted in (HTML's `maxLength`).
     pub fn max_chars(mut self, max: usize) -> Self {
         self.buffer.set_max_chars(max);
@@ -1457,7 +1473,7 @@ impl TextInput {
         let Some(metrics) = self.last_paint.clone() else {
             return;
         };
-        let wrap = self.editor_wrap != Some(false);
+        let wrap = self.wraps();
         if wrap && metrics.width <= px(0.) {
             return;
         }
@@ -1471,10 +1487,65 @@ impl TextInput {
         self.layout = Some(Layout {
             lines: shaped.lines,
             flow: metrics.flow,
-            origin: metrics.origin,
+            origin: metrics.origin - point(metrics.across, px(0.)),
             line_height: metrics.line_height,
             placeholder: self.buffer.text().is_empty(),
         });
+    }
+
+    /// Whether its lines are wrapped to its width: not in a field of one line, but for one that is [`Self::wrapped`],
+    /// nor in a file's editor that does not.
+    fn wraps(&self) -> bool {
+        self.editor_wrap.unwrap_or(self.wrapped || self.buffer.is_multiline())
+    }
+
+    /// Whether it is a field of one line whose text, laid out as `layout`, is longer than its `room`.
+    fn goes_sideways(&self, layout: &Layout, room: Pixels) -> bool {
+        !self.wraps() && self.editor_wrap.is_none() && layout.width() + CURSOR > room
+    }
+
+    /// How far its text, laid out as `layout`, goes sideways in the field's `room` from where it was last painted
+    /// ([`sent_across`]): as it is painted, and as the IME is told of it before that.
+    fn across(&self, layout: &Layout, room: Pixels, focused: bool) -> Pixels {
+        // From its start away from the field, as in a browser, and while the place pressed is yet to be found in it.
+        if !focused || self.pressed.is_some() || !self.goes_sideways(layout, room) {
+            return px(0.);
+        }
+        let width = layout.width();
+        let was = self.last_paint.as_ref().map_or(px(0.), |metrics| metrics.across);
+        // What is being written shows too where there is room: its other end is past the cursor where it reads the
+        // other way than the text, as a word of English at the end of Arabic does.
+        let written = layout.position(self.being_written().start).x;
+        let was = sent_across(was, written, width, room);
+        let cursor = layout.position_with_row(self.buffer.cursor(), self.visual_line).0;
+        sent_across(was, cursor.x, width, room)
+    }
+
+    /// `bounds` of a part of the text of a field of one line, for the IME to show its candidates by: where they will
+    /// be painted, which may not be where [`Self::layout`] has them yet, and what is seen of them in the field. A part
+    /// out of view is at the end of the field it is past.
+    fn seen_by_ime(&self, bounds: Bounds<Pixels>, focused: bool) -> Bounds<Pixels> {
+        let (Some(layout), Some(metrics)) = (&self.layout, &self.last_paint) else {
+            return bounds;
+        };
+        if self.wraps() || self.editor_wrap.is_some() {
+            return bounds;
+        }
+        let sent = self.across(layout, metrics.width, focused) - metrics.across;
+        let (start, end) = (metrics.origin.x, metrics.origin.x + metrics.width);
+        let left = (bounds.left() - sent).min(end - px(2.)).max(start);
+        let right = (bounds.right() - sent).min(end).max(left + px(2.));
+        Bounds::from_corners(point(left, bounds.top()), point(right, bounds.bottom()))
+    }
+
+    /// What is being written at the cursor: the text being composed, or the word at the text's end.
+    fn being_written(&self) -> Range<usize> {
+        let cursor = self.buffer.cursor();
+        match self.buffer.marked_range() {
+            Some(marked) => marked,
+            None if cursor == self.buffer.text().len() => self.buffer.word_at(cursor),
+            None => cursor..cursor,
+        }
     }
 
     /// The text shaped as it is painted, wrapped to `wrap_width`: shaped again by `shape` only once the text, the
@@ -2449,7 +2520,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         self.ensure_layout(window);
-        self.bounds_for_utf16_range(range_utf16)
+        let bounds = self.bounds_for_utf16_range(range_utf16)?;
+        Some(self.seen_by_ime(bounds, self.focus.is_focused(window)))
     }
 
     fn character_index_for_point(
@@ -2623,6 +2695,16 @@ fn follow(offset: Pixels, top: Pixels, height: Pixels, view: Bounds<Pixels>, low
     offset.max(lowest).min(px(0.))
 }
 
+/// How wide the cursor is.
+const CURSOR: Pixels = px(1.5);
+
+/// How far the text of a field of one line, `width` wide, is sent sideways in the field's `room` for the cursor at
+/// `cursor` to show: no further than it has to from `was`, and not past the text's end.
+fn sent_across(was: Pixels, cursor: Pixels, width: Pixels, room: Pixels) -> Pixels {
+    let furthest = (width + CURSOR - room).max(px(0.));
+    was.max(cursor + CURSOR - room).min(cursor).clamp(px(0.), furthest)
+}
+
 /// The field's text, selection and cursor, painted where the field gives the IME its input.
 struct TextElement {
     input: Entity<TextInput>,
@@ -2630,6 +2712,9 @@ struct TextElement {
 
 struct Prepaint {
     lines: Rc<[LayoutLine]>,
+    /// How far the text goes sideways, and where it is cut then: at the ends of the field.
+    across: Pixels,
+    cut: Option<ContentMask<Pixels>>,
     cursor: Option<PaintQuad>,
 }
 
@@ -2652,14 +2737,17 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let wrap = self.input.read(cx).editor_wrap != Some(false);
+        let input = self.input.read(cx);
+        let wrap = input.wraps();
+        // A file's editor that does not wrap is as wide as its text; a field of one line is not.
+        let as_wide_as_text = input.editor_wrap == Some(false);
         let text_style = window.text_style();
         let font = text_style.font();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let direction = window.layout_direction();
         let mut style = Style::default();
-        if wrap {
+        if !as_wide_as_text {
             style.size.width = relative(1.).into();
         }
         let input = self.input.clone();
@@ -2671,10 +2759,10 @@ impl Element for TextElement {
             let shaped = input
                 .read(cx)
                 .shaped(window, font.clone(), font_size, width.filter(|_| wrap), direction);
-            let content_width = if wrap {
-                width.unwrap_or_default()
-            } else {
+            let content_width = if as_wide_as_text {
                 shaped.width + px(2.)
+            } else {
+                width.unwrap_or_default()
             };
             size(content_width, shaped.height(line_height))
         });
@@ -2694,7 +2782,7 @@ impl Element for TextElement {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
-        let wrap_width = (input.editor_wrap != Some(false)).then_some(bounds.size.width);
+        let wrap_width = input.wraps().then_some(bounds.size.width);
         let flow = Flow::of(window);
         let shaped = input.shaped(window, text_style.font(), font_size, wrap_width, flow.direction);
         let layout = Layout {
@@ -2704,15 +2792,23 @@ impl Element for TextElement {
             line_height,
             placeholder: input.buffer.text().is_empty(),
         };
+        let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
+        let room = bounds.size.width;
+        let across = input.across(&layout, room, input.focus.is_focused(window));
+        let cut = input.goes_sideways(&layout, room).then(|| {
+            let mut mask = window.content_mask();
+            mask.bounds.origin.x = bounds.left();
+            mask.bounds.size.width = room;
+            mask
+        });
         let cursor = input.buffer.selected_range().is_empty().then(|| {
-            let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
-            fill(
-                Bounds::new(bounds.origin + at, size(px(1.5), line_height)),
-                FOREGROUND(),
-            )
+            let origin = bounds.origin + at - point(across, px(0.));
+            fill(Bounds::new(origin, size(CURSOR, line_height)), FOREGROUND())
         });
         Prepaint {
             lines: layout.lines,
+            across,
+            cut,
             cursor,
         }
     }
@@ -2735,45 +2831,48 @@ impl Element for TextElement {
         let layout = Layout {
             lines: prepaint.lines.clone(),
             flow,
-            origin: bounds.origin,
+            origin: bounds.origin - point(prepaint.across, px(0.)),
             line_height,
             placeholder,
         };
-        let view = window.content_mask().bounds;
-        for (y, line) in layout.lines_between(bounds.origin.y, view.top(), view.bottom()) {
-            if let LayoutLine::Styled(styled) = line {
-                let height = line.height(line_height);
-                paint_styled(
-                    styled,
-                    point(bounds.origin.x, y),
-                    bounds.size.width,
-                    height,
-                    line_height,
-                    window,
-                    cx,
-                );
-                continue;
+        window.with_content_mask(prepaint.cut, |window| {
+            let view = window.content_mask().bounds;
+            for (y, line) in layout.lines_between(bounds.origin.y, view.top(), view.bottom()) {
+                if let LayoutLine::Styled(styled) = line {
+                    let height = line.height(line_height);
+                    paint_styled(
+                        styled,
+                        point(bounds.origin.x, y),
+                        bounds.size.width,
+                        height,
+                        line_height,
+                        window,
+                        cx,
+                    );
+                    continue;
+                }
+                let Some(line) = line.painted() else {
+                    continue;
+                };
+                let origin = point(layout.origin.x, y);
+                line.paint_background(origin, line_height, TextAlign::Left, None, window, cx)
+                    .ok();
+                line.paint(origin, line_height, TextAlign::Left, None, window, cx).ok();
             }
-            let Some(line) = line.painted() else {
-                continue;
-            };
-            let origin = point(bounds.origin.x, y);
-            line.paint_background(origin, line_height, TextAlign::Left, None, window, cx)
-                .ok();
-            line.paint(origin, line_height, TextAlign::Left, None, window, cx).ok();
-        }
-        if self.input.read(cx).masked && !placeholder {
-            paint_dots(&layout, self.input.read(cx).buffer.text(), line_height, window);
-        }
-        if focus.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+            if self.input.read(cx).masked && !placeholder {
+                paint_dots(&layout, self.input.read(cx).buffer.text(), line_height, window);
+            }
+            if focus.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
         let style = window.text_style();
         let metrics = PaintMetrics {
             flow,
             origin: bounds.origin,
+            across: prepaint.across,
             width: bounds.size.width,
             font_size: style.font_size.to_pixels(window.rem_size()),
             line_height,
@@ -2913,6 +3012,8 @@ fn paint_styled(
 
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod one_line_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod reading_tests;
 
@@ -3919,6 +4020,7 @@ mod tests {
                 p.last_paint = Some(PaintMetrics {
                     flow: Flow::default(),
                     origin: point(px(0.), px(0.)),
+                    across: px(0.),
                     width: glyph_w * 8.,
                     font_size: px(15.),
                     line_height,

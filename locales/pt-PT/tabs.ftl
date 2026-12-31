@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Não foi possível guardar a ordem dos separadores. { $error }
 tabs-not-pinned = Não foi possível afixar o separador.
 tabs-not-unpinned = Não foi possível desafixar o separador.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

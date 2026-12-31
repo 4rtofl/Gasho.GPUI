@@ -133,9 +133,15 @@ fn lists(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sessi
     );
 }
 
+/// What gasho-hub tells as the working server goes away, or is back.
+pub(super) fn working_server_told(connected: bool) -> Value {
+    let sessions = json!([session("s1", &[]), session("s3", &[])]);
+    json!({"type": "machine", "machine": machine(connected, sessions)})
+}
+
 /// The working server goes away, or is back.
 pub(super) fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
-    lists(root, cx, connected, json!([session("s1", &[]), session("s3", &[])]));
+    told(root, cx, working_server_told(connected));
 }
 
 /// gasho-hub's answer to the file.get of `path` in `session_id`: `file` over what every file has.

@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Kon de volgorde van de tabbladen niet opslaan. { $error }
 tabs-not-pinned = Kon het tabblad niet vastzetten.
 tabs-not-unpinned = Kon het tabblad niet losmaken.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
