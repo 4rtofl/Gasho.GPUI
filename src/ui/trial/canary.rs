@@ -18,7 +18,7 @@ use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -38,7 +38,7 @@ use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
-use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
+use super::super::settings::{self, Page, Settings, island, item_look, language, modal, ref_context, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
@@ -466,6 +466,30 @@ pub(in crate::ui) fn island_card(page: &Page, cx: &Context<Root>) -> Option<Div>
 
 pub(in crate::ui) fn island_words() -> String {
     island::words()
+}
+
+/// The card in 設定 › 表示 that toggles context-based `#number` repository inference, and its search words.
+pub(in crate::ui) fn ref_context_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(ref_context::card(page, cx))
+}
+
+pub(in crate::ui) fn ref_context_words() -> String {
+    ref_context::words()
+}
+
+/// Requests context-based `#number` repository inference for uncached messages in the open conversation.
+pub(in crate::ui) fn resolve_github_refs(root: &mut Root, cx: &mut Context<Root>) {
+    root.resolve_github_refs(cx);
+}
+
+/// Applies the answer to a `github.refs.resolve` request.
+pub(in crate::ui) fn github_refs_resolve_result(
+    root: &mut Root,
+    request_id: &str,
+    result: &CommandResult,
+    cx: &mut Context<Root>,
+) {
+    root.github_refs_resolve_result(request_id, result, cx);
 }
 
 pub(in crate::ui) fn language_field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {

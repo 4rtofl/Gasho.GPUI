@@ -40,6 +40,10 @@ settings-island-header = Hiển thị đầu trang dưới dạng Dynamic Island
 settings-island-header-description = Đầu trang trong màn hình của phiên nổi phía trên cuộc trò chuyện dưới dạng Dynamic Island. Bình thường đầu trang được thu gọn và mở ra khi bạn đưa con trỏ vào. Chỉ áp dụng trên thiết bị này.
 settings-island-header-not-saved = Không thể lưu cài đặt đầu trang. { $error }
 
+settings-github-ref-context = Suy đoán kho lưu trữ cho #số từ ngữ cảnh
+settings-github-ref-context-description = Dùng Claude Code (Haiku) và các lượt trao đổi trước để suy đoán kho lưu trữ của #số không kèm tên kho cho thẻ Issue và PR. Khi tắt, chỉ áp dụng quy tắc đơn giản. Chỉ áp dụng trên thiết bị này.
+settings-github-ref-context-not-saved = Không thể lưu cài đặt suy đoán theo ngữ cảnh. { $error }
+
 settings-text-size = Cỡ chữ cuộc trò chuyện
 settings-text-size-description = Chữ của cuộc trò chuyện trên màn hình phiên. Chữ trong ô nhập không thay đổi. Chỉ áp dụng trên thiết bị này.
 settings-text-size-description-plugins = Chữ của cuộc trò chuyện trên màn hình phiên và chữ bạn đọc trên màn hình plugin. Chữ trong ô nhập và nút không thay đổi. Chỉ áp dụng trên thiết bị này.

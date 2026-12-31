@@ -2919,6 +2919,7 @@ mod dragging {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -4314,6 +4315,7 @@ mod header_tests {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            github_ref_context: None,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

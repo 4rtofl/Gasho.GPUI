@@ -40,6 +40,10 @@ settings-island-header = 将顶栏显示为 Dynamic Island
 settings-island-header-description = 会话页面的顶栏以 Dynamic Island 的形式浮在对话上方。平时收起，将指针移到上面时展开。此设置仅适用于此设备。
 settings-island-header-not-saved = 无法保存顶栏的设置。{ $error }
 
+settings-github-ref-context = 根据上下文推断 #编号 的仓库
+settings-github-ref-context-description = 使用 Claude Code（Haiku）结合前文对话，为不带仓库名的 #编号 推断所属仓库并显示 Issue 和 PR 卡片。关闭后仅使用简单规则判断。此设置仅适用于此设备。
+settings-github-ref-context-not-saved = 无法保存上下文推断的设置。{ $error }
+
 settings-text-size = 对话文字大小
 settings-text-size-description = 会话页面中对话的文字。输入框的文字不变。此设置仅适用于此设备。
 settings-text-size-description-plugins = 会话页面中对话的文字，以及插件页面中阅读的文字。输入框和按钮的文字不变。此设置仅适用于此设备。

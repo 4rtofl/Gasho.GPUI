@@ -50,6 +50,10 @@ settings-island-header = הצגת שורת הכותרת כ-Dynamic Island
 settings-island-header-description = שורת הכותרת של מסך הסשן צפה מעל השיחה כ-Dynamic Island. בדרך כלל היא מכווצת, והיא נפתחת כשמצביעים עליה. ההגדרה הזאת חלה רק במכשיר הזה.
 settings-island-header-not-saved = שמירת ההגדרה של שורת הכותרת נכשלה. { $error }
 
+settings-github-ref-context = הסקת המאגר עבור #מספרים מההקשר
+settings-github-ref-context-description = משתמש ב-Claude Code ‏(Haiku) ובהודעות קודמות כדי להסיק לאיזה מאגר מתייחס #מספר ללא שם מאגר עבור כרטיסי Issue ו-PR. כשכבוי, נעשה שימוש בכללים הפשוטים בלבד. הגדרה זו חלה על מכשיר זה בלבד.
+settings-github-ref-context-not-saved = לא ניתן היה לשמור את הגדרת ההסקה מההקשר. { $error }
+
 settings-text-size = גודל הטקסט בשיחה
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = הטקסט של השיחה במסך הסשן. תיבת ההודעה לא משתנה. ההגדרה הזאת חלה רק במכשיר הזה.

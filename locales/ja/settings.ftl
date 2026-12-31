@@ -50,6 +50,10 @@ settings-island-header = ヘッダーを Dynamic Island にする
 settings-island-header-description = セッション画面のヘッダーを、会話の上に浮かぶ Dynamic Island にします。ふだんはたたまれていて、ポインターを乗せると開きます。この端末だけの設定です。
 settings-island-header-not-saved = ヘッダーの設定を保存できませんでした。{ $error }
 
+settings-github-ref-context = #番号 のリポジトリを文脈から推定する
+settings-github-ref-context-description = リポジトリ名の無い #番号 のリポジトリを、直前の会話から Claude Code（Haiku）で推定して Issue・PR のカードを出します。オフにすると、従来の簡易ルールだけで判定します。この端末だけの設定です。
+settings-github-ref-context-not-saved = 文脈推定の設定を保存できませんでした。{ $error }
+
 settings-text-size = 会話の文字の大きさ
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。

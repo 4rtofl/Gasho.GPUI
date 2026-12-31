@@ -1900,6 +1900,9 @@ settings-general 91e25f4d 91e25f4d
 settings-general-value-off 5d64efa1 3153a85d
 settings-general-value-on a48899a0 79774651
 settings-general-words e8571876 3532fd06
+settings-github-ref-context 3ce84fad b28169fc
+settings-github-ref-context-description 5698d87a e4735cb7
+settings-github-ref-context-not-saved 0a43e3e8 bacefb68
 settings-headings 2537f1a4 3bd96d96
 settings-headings-add 26f988b8 d18d2e48
 settings-headings-count bc2be790 106e5c80

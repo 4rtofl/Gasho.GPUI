@@ -40,6 +40,10 @@ settings-island-header = Visa sidhuvudet som en Dynamic Island
 settings-island-header-description = Sidhuvudet på sessionens sida svävar över konversationen som en Dynamic Island. Det är normalt ihopfällt och öppnas när du pekar på det. Inställningen gäller bara den här enheten.
 settings-island-header-not-saved = Kunde inte spara inställningen för sidhuvudet. { $error }
 
+settings-github-ref-context = Härled arkiv för #nummer från sammanhanget
+settings-github-ref-context-description = Använder Claude Code (Haiku) och tidigare meddelanden för att avgöra vilket arkiv ett #nummer utan namn hör till för Issue- och PR-kort. När det är av används bara de enkla reglerna. Inställningen gäller bara den här enheten.
+settings-github-ref-context-not-saved = Kunde inte spara inställningen för sammanhangshärledning. { $error }
+
 settings-text-size = Konversationstextens storlek
 settings-text-size-description = Texten i konversationen på sessionssidan. Meddelandefältet ändras inte. Inställningen gäller bara den här enheten.
 settings-text-size-description-plugins = Texten i konversationen på sessionssidan och texten du läser på insticksprogrammens sidor. Meddelandefältet och knapparna ändras inte. Inställningen gäller bara den här enheten.

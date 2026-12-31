@@ -2395,6 +2395,8 @@ fn render_entry(
             .into_any_element();
     }
     let key = format!("md-{number}");
+    let msg_key = gasho_gpui::github_refs::entry_key(number, 0, entry);
+    let ref_overrides = detail.ref_overrides(&msg_key);
     let system = entry.role == TranscriptRole::System;
     // In a card, Claude's own tool calls are in its activity.
     let own_calls_shown = !files.in_card || entry.is_sidechain;
@@ -2410,6 +2412,7 @@ fn render_entry(
                         Look::Card,
                         detail,
                         files,
+                        ref_overrides,
                         layer,
                         scale,
                         cx,
@@ -2421,15 +2424,24 @@ fn render_entry(
                     Look::Text,
                     detail,
                     files,
+                    ref_overrides,
                     layer,
                     scale,
                     cx,
                 ),
                 // The files sent from Gasho are in the user's text, which no one else's has. Claude Code's notes are as
                 // written.
-                TranscriptBlock::Text { text, .. } => {
-                    user_text(&format!("{key}-{b}"), text, !system, detail, files, px(8.), scale, cx)
-                }
+                TranscriptBlock::Text { text, .. } => user_text(
+                    &format!("{key}-{b}"),
+                    text,
+                    !system,
+                    detail,
+                    files,
+                    ref_overrides,
+                    px(8.),
+                    scale,
+                    cx,
+                ),
                 _ => image_mark(scale).into_any_element(),
             },
             Part::Call(call) => tool_fold(
@@ -2535,6 +2547,7 @@ pub(super) fn user_text(
     markdown: bool,
     detail: &Detail,
     files: Files,
+    ref_overrides: Option<&gasho_gpui::github_refs::Overrides>,
     gap: Pixels,
     scale: f32,
     cx: &Context<Root>,
@@ -2551,12 +2564,13 @@ pub(super) fn user_text(
                     .debug_selector(|| "user-said".into())
                     .flex()
                     .flex_col()
-                    .child(markdown_body(
+                    .child(user_markdown_body(
                         &key,
                         &detail.transcript_cache.user_markdown(&typed),
                         detail,
+                        files.github_refs,
+                        ref_overrides,
                         scale,
-                        &detail.text_picks,
                         cx,
                     ))
                     .into_any_element(),
@@ -3742,6 +3756,45 @@ fn markdown_in(
     )
 }
 
+/// A user's Markdown message: with Issue/PR links and hover cards when `github_refs` is on (Gasho Canary).
+#[allow(clippy::too_many_arguments)]
+fn user_markdown_body(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    github_refs: bool,
+    ref_overrides: Option<&gasho_gpui::github_refs::Overrides>,
+    scale: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
+    if !github_refs {
+        return markdown_body(key, blocks, detail, scale, &detail.text_picks, cx);
+    }
+    let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
+    markdown_view::body(
+        key,
+        &markdown_view::shown_with_overrides(blocks, Some(&detail.reading), ref_overrides, None),
+        &Md {
+            scale,
+            look: Look::Text,
+            stops: &detail.stops,
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            code: &code,
+            fence: None,
+            paragraph: None,
+            peeks: Some(super::ref_card::peeks_for(detail, cx)),
+            pictures: None,
+            layer: None,
+            picks: &detail.text_picks,
+            on_viewer: None,
+            of_book: false,
+            plugin: None,
+            cx,
+        },
+    )
+}
+
 /// An agent's reply: its `gasho-ui` blocks are figures, and its images pictures (`files.pictures`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_body(
@@ -3750,6 +3803,7 @@ pub(super) fn reply_body(
     look: Look,
     detail: &Detail,
     files: Files,
+    ref_overrides: Option<&gasho_gpui::github_refs::Overrides>,
     layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
@@ -3766,13 +3820,19 @@ pub(super) fn reply_body(
         detail,
         data_table: files.data_table,
         github_refs: files.github_refs,
+        ref_overrides,
         visual_turn: files.visual_turn,
         wide: files.wide,
         cx,
     };
     markdown_view::body(
         key,
-        &markdown_view::shown(blocks, reply.reading(), files.pictures.then_some(find)),
+        &markdown_view::shown_with_overrides(
+            blocks,
+            reply.reading(),
+            reply.overrides(),
+            files.pictures.then_some(find),
+        ),
         &Md {
             scale,
             look,

@@ -337,22 +337,27 @@ fn skeleton(repo: &str, number: &str, reduced: bool) -> AnyElement {
     .into_any_element()
 }
 
+/// Peek card callbacks shared by agent replies and user messages.
+pub(super) fn peeks_for(detail: &Detail, cx: &Context<Root>) -> Peeks {
+    let cache = detail.github_refs.clone();
+    let avatars = detail.ref_avatars.clone();
+    let root = cx.entity().downgrade();
+    Peeks {
+        content: Rc::new(move |key: &PeekKey, _: &mut Window, cx: &mut App| {
+            content(&ref_key(key), &cache, &avatars, cx)
+        }),
+        opened: Rc::new(move |keys: Vec<PeekKey>, cx: &mut App| {
+            let keys: Vec<GitHubRefKey> = keys.iter().map(ref_key).collect();
+            root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
+        }),
+    }
+}
+
 impl super::markdown_view::Reply<'_> {
     /// The cards of the numbers of a reply's text: what they hold as the session's screen knows it, and what reads
     /// them once one opens.
     pub(super) fn peeks(&self) -> Peeks {
-        let cache = self.detail.github_refs.clone();
-        let avatars = self.detail.ref_avatars.clone();
-        let root = self.cx.entity().downgrade();
-        Peeks {
-            content: Rc::new(move |key: &PeekKey, _: &mut Window, cx: &mut App| {
-                content(&ref_key(key), &cache, &avatars, cx)
-            }),
-            opened: Rc::new(move |keys: Vec<PeekKey>, cx: &mut App| {
-                let keys: Vec<GitHubRefKey> = keys.iter().map(ref_key).collect();
-                root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
-            }),
-        }
+        peeks_for(self.detail, self.cx)
     }
 }
 
@@ -405,6 +410,157 @@ impl Root {
         self.conversation_shows(cx);
     }
 
+    /// Requests context-based `#number` repository inference for uncached messages in the open conversation, bounded
+    /// to at most a few concurrent requests (newest messages first) so opening a long history does not flood Haiku.
+    #[cfg(feature = "canary")]
+    pub(super) fn resolve_github_refs(&mut self, cx: &mut Context<Self>) {
+        use gasho_gpui::attachment::{MessagePart, message_parts};
+        use gasho_gpui::state::{GitHubRefRepo, SessionStatus, TranscriptBlock, TranscriptRole};
+
+        const MAX_IN_FLIGHT: usize = 3;
+
+        let enabled = self.ref_context.on;
+        let (machine, session_id, default_repo, repos, pending) = {
+            let super::Screen::Connected(live) = &self.screen else {
+                return;
+            };
+            let Some(detail) = &live.detail else {
+                return;
+            };
+            let machine = detail.transcript().machine.clone();
+            let session_id = detail.transcript().session_id.clone();
+            if !github_refs::resolves_for(&live.machines, &machine, &session_id, enabled) {
+                return;
+            }
+            let remaining = MAX_IN_FLIGHT.saturating_sub(detail.ref_resolutions.in_flight_count());
+            if remaining == 0 {
+                return;
+            }
+            let busy = live
+                .machines
+                .session(&machine, &session_id)
+                .is_some_and(|(_, s)| s.status == SessionStatus::Busy);
+            let default_repo = detail.reading.home.as_ref().map(|h| GitHubRefRepo {
+                owner: h.owner.clone(),
+                repo: h.name.clone(),
+            });
+            let repos: Vec<GitHubRefRepo> = detail
+                .reading
+                .repos
+                .iter()
+                .take(github_refs::MAX_RESOLVE_REPOS)
+                .map(|r| GitHubRefRepo {
+                    owner: r.owner.clone(),
+                    repo: r.name.clone(),
+                })
+                .collect();
+            let transcript = detail.transcript();
+            let entries = &transcript.entries;
+            let start = transcript.start;
+            let mut pending = Vec::new();
+            for (idx, entry) in entries.iter().enumerate().rev() {
+                if pending.len() >= remaining {
+                    break;
+                }
+                if !matches!(entry.role, TranscriptRole::User | TranscriptRole::Assistant) {
+                    continue;
+                }
+                if busy && idx + 1 == entries.len() && entry.role == TranscriptRole::Assistant {
+                    continue;
+                }
+                let msg_key = github_refs::entry_key(start, idx, entry);
+                if !detail.ref_resolutions.needs_ask(&msg_key) {
+                    continue;
+                }
+                let mut numbers = Vec::new();
+                let mut raw_parts = Vec::new();
+                for block in &entry.blocks {
+                    let TranscriptBlock::Text { text, .. } = block else {
+                        continue;
+                    };
+                    raw_parts.push(text.as_str());
+                    if entry.role == TranscriptRole::User {
+                        for part in message_parts(text) {
+                            if let MessagePart::Text(typed) = part {
+                                let blocks = detail.transcript_cache.user_markdown(&typed);
+                                for n in github_refs::bare_numbers(&blocks) {
+                                    if numbers.len() < github_refs::MAX_REFS && !numbers.contains(&n) {
+                                        numbers.push(n);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let blocks = detail.transcript_cache.markdown(text);
+                        for n in github_refs::bare_numbers(&blocks) {
+                            if numbers.len() < github_refs::MAX_REFS && !numbers.contains(&n) {
+                                numbers.push(n);
+                            }
+                        }
+                    }
+                }
+                if numbers.is_empty() {
+                    continue;
+                }
+                let context = github_refs::context_before(entries, idx);
+                let text = github_refs::clip_resolve_text(&raw_parts.join("\n"));
+                pending.push((msg_key, text, numbers, context));
+            }
+            (machine, session_id, default_repo, repos, pending)
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for (message_key, text, numbers, context) in pending {
+            let request_id = self.request_id();
+            let Some(live) = self.live_mut() else {
+                break;
+            };
+            let sent = live.send(&ClientToHub::GitHubRefsResolve {
+                request_id: request_id.clone(),
+                machine: machine.clone(),
+                session_id: session_id.clone(),
+                message_key: message_key.clone(),
+                text,
+                numbers,
+                context,
+                default_repo: default_repo.clone(),
+                repos: repos.clone(),
+            });
+            let Some(detail) = &mut live.detail else {
+                break;
+            };
+            let resolutions = Rc::make_mut(&mut detail.ref_resolutions);
+            resolutions.asked(message_key, request_id);
+            if sent.is_err() {
+                resolutions.connection_lost();
+            }
+            changed = true;
+        }
+        if changed {
+            self.conversation_shows(cx);
+        }
+    }
+
+    /// Applies the answer to a `github.refs.resolve` request and redraws the conversation.
+    #[cfg(feature = "canary")]
+    pub(super) fn github_refs_resolve_result(
+        &mut self,
+        request_id: &str,
+        result: &CommandResult,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if !Rc::make_mut(&mut detail.ref_resolutions).answered(request_id, result) {
+            return;
+        }
+        self.resolve_github_refs(cx);
+        self.conversation_shows(cx);
+    }
+
     /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
     fn read_ref_avatar(&mut self, url: String, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
@@ -448,6 +604,14 @@ impl Detail {
     /// The connection to gasho-hub was lost: the numbers asked for fail, and are asked for again as their cards open.
     pub(super) fn github_refs_lost(&mut self) {
         Rc::make_mut(&mut self.github_refs).connection_lost();
+        Rc::make_mut(&mut self.ref_resolutions).connection_lost();
+    }
+
+    /// Context-resolved overrides for bare `#number` references of `message_key`, when context resolution is enabled.
+    pub(super) fn ref_overrides(&self, message_key: &str) -> Option<&github_refs::Overrides> {
+        self.ref_context
+            .then(|| self.ref_resolutions.overrides(message_key))
+            .flatten()
     }
 }
 
@@ -488,5 +652,161 @@ mod tests {
             );
             assert_eq!(written.cut(title), cut, "{title}");
         }
+    }
+
+    // 4rtofl/Gasho.GPUI#1166 conditions 1, 2: Canary sends github.refs.resolve for bare `#123` in replies and user
+    // messages and updates cached overrides when the answer arrives.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn context_resolution_requests_haiku_and_updates_links_in_reply_and_user_messages() {
+        use super::super::parts::window_for_test;
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::{connect_for_test, root_for_test};
+        use super::super::{Screen, detail};
+
+        let (url, next) = ws_hub(&["github.refs.resolve"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        let machine = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.170.0",
+            "canReadGitHubRefs": true, "canResolveGitHubRefs": true,
+            "repos": [{"path": "/gpui", "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"}}],
+            "sessions": [{
+                "sessionId": "s1", "cwd": "/epic", "managed": true, "status": "idle", "startedAt": 1,
+                "github": {"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"}
+            }]
+        });
+        root.update(cx, |root, cx| {
+            connect_for_test(root, &url, cx);
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("connected");
+            };
+            live.machines.list = vec![serde_json::from_value(machine).expect("machine")].into();
+            live.follow_open_session();
+            let entries = vec![
+                serde_json::from_value(json!({
+                    "uuid": "u1", "role": "user",
+                    "blocks": [{"type": "text", "text": "Gasho.GPUI の #123 を見て"}]
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({
+                    "uuid": "a1", "role": "assistant",
+                    "blocks": [{"type": "text", "text": "#123 と手順 #1 を確認しました"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", entries, 0, 2, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.resolve_github_refs(cx);
+        });
+
+        let req1 = next();
+        let req2 = next();
+        let mut by_key = std::collections::HashMap::new();
+        for req in [req1, req2] {
+            assert_eq!(req["type"], "github.refs.resolve");
+            assert_eq!(req["sessionId"], "s1");
+            by_key.insert(req["messageKey"].as_str().unwrap().to_owned(), req);
+        }
+        assert_eq!(by_key["u1"]["numbers"], json!([123]));
+        assert_eq!(by_key["a1"]["numbers"], json!([123, 1]));
+
+        let a1_req_id = by_key["a1"]["requestId"].as_str().unwrap().to_owned();
+        let answer: CommandResult = serde_json::from_value(json!({
+            "ok": true,
+            "resolvedGitHubRefs": [
+                {"number": 123, "repo": {"owner": "4rtofl", "repo": "Gasho.GPUI"}},
+                {"number": 1, "repo": null},
+            ],
+        }))
+        .unwrap();
+        root.update(cx, |root, cx| {
+            root.github_refs_resolve_result(&a1_req_id, &answer, cx);
+            let detail = root.detail_ref().unwrap();
+            let overrides = detail.ref_overrides("a1").expect("resolved overrides for a1");
+            assert_eq!(
+                overrides.get(&123),
+                Some(&Some(gasho_gpui::github_refs::Home {
+                    owner: "4rtofl".into(),
+                    name: "Gasho.GPUI".into(),
+                }))
+            );
+            assert_eq!(overrides.get(&1), Some(&None));
+            let _ = detail::Files::of(match &root.screen {
+                Screen::Connected(live) => live,
+                _ => unreachable!(),
+            });
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1166 conditions 3, 5, 6: explicit refs only, disabled setting, or unsupported daemon never
+    // sends github.refs.resolve.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn explicit_refs_and_disabled_or_unsupported_never_send_resolve() {
+        use super::super::Screen;
+        use super::super::parts::window_for_test;
+        use super::super::tests::root_for_test;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
+        let set_machine = |root: &mut Root, can_resolve: bool| {
+            let machine = json!({
+                "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.170.0",
+                "canReadGitHubRefs": true, "canResolveGitHubRefs": can_resolve,
+                "sessions": [{
+                    "sessionId": "s1", "cwd": "/epic", "managed": true, "status": "idle", "startedAt": 1,
+                    "github": {"owner": "4rtofl", "name": "Gasho.Epic", "url": "https://github.com/4rtofl/Gasho.Epic"}
+                }]
+            });
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("connected");
+            };
+            live.machines.list = vec![serde_json::from_value(machine).expect("machine")].into();
+            live.follow_open_session();
+        };
+
+        root.update(cx, |root, cx| {
+            set_machine(root, true);
+            // Condition 3: explicit refs and GitHub URLs only -> nothing queued in ResolveCache.
+            let entries = vec![
+                serde_json::from_value(json!({
+                    "uuid": "e1", "role": "user",
+                    "blocks": [{"type": "text", "text": "4rtofl/Gasho.GPUI#123 と https://github.com/4rtofl/Gasho.Epic/issues/2117"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", entries, 0, 1, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e1").is_none());
+
+            // Condition 5: setting OFF -> bare `#123` is not requested and overrides stay None.
+            let bare = vec![
+                serde_json::from_value(json!({
+                    "uuid": "e2", "role": "assistant",
+                    "blocks": [{"type": "text", "text": "#123 を直す"}]
+                }))
+                .unwrap(),
+            ];
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.apply_page("m1", "s1", bare, 0, 1, None, false);
+            transcript.loaded = true;
+            drop(transcript);
+            root.set_github_ref_context(false, cx);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e2").is_none());
+            assert!(root.detail_ref().unwrap().ref_overrides("e2").is_none());
+
+            // Condition 6: unsupported working server -> not requested even when setting is ON.
+            root.set_github_ref_context(true, cx);
+            set_machine(root, false);
+            root.resolve_github_refs(cx);
+            assert!(root.detail_ref().unwrap().ref_resolutions.state("e2").is_none());
+        });
     }
 }

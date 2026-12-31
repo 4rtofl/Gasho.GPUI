@@ -29,8 +29,22 @@ pub(in crate::ui) fn shown<'a>(
     refs: Option<&Reading>,
     find: Option<FindPicture>,
 ) -> Vec<Block<'a>> {
-    let line = |spans: &'a [markdown::Inline]| shown_line(spans, refs, find);
-    let cells = |row: &'a [Vec<markdown::Inline>]| row.iter().map(|cell| shown_line(cell, None, None)).collect();
+    shown_with_overrides(blocks, refs, None, find)
+}
+
+/// As [`shown`], applying optional per-number context `overrides` to bare `#number` references.
+pub(in crate::ui) fn shown_with_overrides<'a>(
+    blocks: &'a [markdown::Block],
+    refs: Option<&Reading>,
+    overrides: Option<&github_refs::Overrides>,
+    find: Option<FindPicture>,
+) -> Vec<Block<'a>> {
+    let line = |spans: &'a [markdown::Inline]| shown_line_with_overrides(spans, refs, overrides, find);
+    let cells = |row: &'a [Vec<markdown::Inline>]| {
+        row.iter()
+            .map(|cell| shown_line_with_overrides(cell, None, None, None))
+            .collect()
+    };
     blocks
         .iter()
         .map(|block| match block {
@@ -52,11 +66,11 @@ pub(in crate::ui) fn shown<'a>(
                     .map(|item| ListItem {
                         checked: item.checked,
                         mark: item.mark,
-                        blocks: shown(&item.blocks, refs, find),
+                        blocks: shown_with_overrides(&item.blocks, refs, overrides, find),
                     })
                     .collect(),
             }),
-            markdown::Block::Quote(blocks) => Block::Quote(shown(blocks, refs, find)),
+            markdown::Block::Quote(blocks) => Block::Quote(shown_with_overrides(blocks, refs, overrides, find)),
             markdown::Block::Table(table) => Block::Table(Table {
                 aligns: table.aligns.iter().map(|align| align.map(text_align)).collect(),
                 head: cells(&table.head),
@@ -77,9 +91,19 @@ fn text_align(align: Alignment) -> TextAlign {
 }
 
 /// `spans`, the text of a paragraph, a heading or a cell, as [`shown`] gives it.
+#[cfg(test)]
 fn shown_line<'a>(spans: &'a [markdown::Inline], refs: Option<&Reading>, find: Option<FindPicture>) -> Vec<Inline<'a>> {
+    shown_line_with_overrides(spans, refs, None, find)
+}
+
+fn shown_line_with_overrides<'a>(
+    spans: &'a [markdown::Inline],
+    refs: Option<&Reading>,
+    overrides: Option<&github_refs::Overrides>,
+    find: Option<FindPicture>,
+) -> Vec<Inline<'a>> {
     let mut line = Line {
-        numbers: refs.map(Paragraph::new),
+        numbers: refs.map(|r| Paragraph::with_overrides(r, overrides)),
         find,
         in_link: false,
     };
@@ -245,16 +269,23 @@ pub(in crate::ui) struct Reply<'a> {
     /// Its numbers of issues and pull requests are links with their cards (the trial feature `github-ref-cards`, on a
     /// working server that reads GitHub).
     pub(in crate::ui) github_refs: bool,
+    /// Resolved context overrides for bare `#number` references in this message.
+    pub(in crate::ui) ref_overrides: Option<&'a github_refs::Overrides>,
     pub(in crate::ui) visual_turn: VisualTurn,
     /// The window is at least 640px wide (Tailwind's `sm:`): a figure's tile has `sm:p-5`.
     pub(in crate::ui) wide: bool,
     pub(in crate::ui) cx: &'a Context<'a, Root>,
 }
 
-impl Reply<'_> {
+impl<'a> Reply<'a> {
     /// How its numbers of issues and pull requests are read: none where they are not links.
     pub(in crate::ui) fn reading(&self) -> Option<&Reading> {
         self.github_refs.then_some(&self.detail.reading)
+    }
+
+    /// Context overrides for bare `#number` references when links are enabled.
+    pub(in crate::ui) fn overrides(&self) -> Option<&'a github_refs::Overrides> {
+        self.github_refs.then_some(self.ref_overrides).flatten()
     }
 
     /// Its `gasho-ui` block as a figure, one being made or one that cannot be drawn (gasho-web's `FenceView` and
@@ -737,6 +768,7 @@ mod window_tests {
                     detail,
                     data_table: false,
                     github_refs,
+                    ref_overrides: None,
                     visual_turn: super::VisualTurn::Past,
                     wide: false,
                     cx: &*cx,
@@ -749,6 +781,48 @@ mod window_tests {
             assert_eq!(links(false, true, Look::Text), 0, "what the user said");
             assert_eq!(links(true, false, Look::Card), 0, "without the trial feature");
         });
+    }
+
+    // 4rtofl/Gasho.GPUI#1166 conditions 1, 2, 4: shown_with_overrides applies Haiku overrides to bare `#number`,
+    // drops null overrides to plain text, and resolves user messages when reading is provided.
+    #[test]
+    fn user_message_numbers_become_links_when_github_refs_is_on() {
+        use gasho_gpui::github_refs::{Home, Reading};
+        let reading = Reading {
+            home: Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.Epic".into(),
+            }),
+            ..Reading::default()
+        };
+        let blocks = gasho_gpui::markdown::parse("#123 と #1 と 4rtofl/Gasho.Hub#73", gasho_gpui::markdown::Html::Text);
+        let mut overrides = gasho_gpui::github_refs::Overrides::new();
+        overrides.insert(
+            123,
+            Some(Home {
+                owner: "4rtofl".into(),
+                name: "Gasho.GPUI".into(),
+            }),
+        );
+        overrides.insert(1, None);
+        let shown = super::shown_with_overrides(&blocks, Some(&reading), Some(&overrides), None);
+        let super::Block::Paragraph(inlines) = &shown[0] else {
+            panic!("expected paragraph");
+        };
+        let peeks: Vec<_> = inlines
+            .iter()
+            .filter_map(|inline| match inline {
+                super::Inline::Link { to: Some(to), .. } => to.peek.as_ref().map(|p| (&p.owner, &p.repo, p.number)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            peeks,
+            vec![
+                (&"4rtofl".to_string(), &"Gasho.GPUI".to_string(), 123),
+                (&"4rtofl".to_string(), &"Gasho.Hub".to_string(), 73),
+            ]
+        );
     }
 
     #[test]

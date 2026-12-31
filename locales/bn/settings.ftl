@@ -40,6 +40,10 @@ settings-island-header = হেডারটি Dynamic Island হিসেবে
 settings-island-header-description = সেশনের স্ক্রিনের হেডারটি Dynamic Island হিসেবে কথোপকথনের ওপরে ভাসে। সাধারণত এটি গুটানো থাকে, আর এর ওপর পয়েন্টার রাখলে খোলে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-island-header-not-saved = হেডারের সেটিংস সেভ করা যায়নি। { $error }
 
+settings-github-ref-context = প্রসঙ্গ থেকে #নম্বরের রিপোজিটরি অনুমান করুন
+settings-github-ref-context-description = রিপোজিটরির নাম ছাড়া #নম্বর কোন রিপোজিটরির তা আগের কথোপকথন থেকে Claude Code (Haiku) দিয়ে অনুমান করে Issue ও PR কার্ড দেখায়। বন্ধ থাকলে কেবল সহজ নিয়ম ব্যবহৃত হয়। এই সেটিংস শুধু এই ডিভাইসের জন্য।
+settings-github-ref-context-not-saved = প্রসঙ্গ অনুমানের সেটিংস সেভ করা যায়নি। { $error }
+
 settings-text-size = কথোপকথনের লেখার আকার
 settings-text-size-description = সেশনের স্ক্রিনে কথোপকথনের লেখা। মেসেজ বক্সের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-text-size-description-plugins = সেশনের স্ক্রিনে কথোপকথনের লেখা এবং প্লাগইনের স্ক্রিনে পড়ার লেখা। মেসেজ বক্স ও বোতামের লেখা আগের মতোই থাকে। এই সেটিংস শুধু এই ডিভাইসের জন্য।

@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gasho_gpui::github_refs::{Reading, RefCache};
+use gasho_gpui::github_refs::{Reading, RefCache, ResolveCache};
 use gasho_gpui::store::conversation;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::working::Working;
@@ -140,6 +140,8 @@ pub(in crate::ui) struct ConversationKey {
     reading: Reading,
     cwd: Option<String>,
     github_refs: Kept<RefCache>,
+    ref_context: bool,
+    ref_resolutions: Kept<ResolveCache>,
     ref_avatars: Kept<HashMap<String, Arc<RenderImage>>>,
     /// What the page shown is drawn from besides, where the turns are shown a page at a time.
     page: Option<PageKey>,
@@ -206,6 +208,8 @@ impl Root {
             reading: detail.reading.clone(),
             cwd: detail.cwd.clone(),
             github_refs: Kept(detail.github_refs.clone()),
+            ref_context: detail.ref_context,
+            ref_resolutions: Kept(detail.ref_resolutions.clone()),
             ref_avatars: Kept(detail.ref_avatars.clone()),
             page: live.page_key(),
             cards: reply_card::cards_of(live),

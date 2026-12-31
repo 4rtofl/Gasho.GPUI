@@ -40,6 +40,10 @@ settings-island-header = 헤더를 Dynamic Island로 표시
 settings-island-header-description = 세션 화면의 헤더를 대화 위에 떠 있는 Dynamic Island로 표시합니다. 평소에는 접혀 있고, 포인터를 올리면 열립니다. 이 기기에만 적용되는 설정입니다.
 settings-island-header-not-saved = 헤더 설정을 저장하지 못했습니다. { $error }
 
+settings-github-ref-context = 문맥에서 #번호의 저장소 추정하기
+settings-github-ref-context-description = 저장소 이름이 없는 #번호의 저장소를 직전 대화에서 Claude Code(Haiku)로 추정해 Issue·PR 카드를 표시합니다. 끄면 기존 단순 규칙으로만 판별합니다. 이 기기에만 적용되는 설정입니다.
+settings-github-ref-context-not-saved = 문맥 추정 설정을 저장하지 못했습니다. { $error }
+
 settings-text-size = 대화 글자 크기
 settings-text-size-description = 세션 화면에 표시되는 대화의 글자 크기입니다. 입력창의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.
 settings-text-size-description-plugins = 세션 화면의 대화와 플러그인 화면에서 읽는 글자의 크기입니다. 입력창과 버튼의 글자 크기는 바뀌지 않습니다. 이 기기에만 적용되는 설정입니다.

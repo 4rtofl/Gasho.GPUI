@@ -40,6 +40,10 @@ settings-island-header = A fejléc megjelenítése Dynamic Islandként
 settings-island-header-description = A munkamenet képernyőjének fejléce Dynamic Islandként lebeg a beszélgetés fölött. Általában össze van csukva, és akkor nyílik ki, ha rámutat. Ez a beállítás csak ezen az eszközön érvényes.
 settings-island-header-not-saved = Nem sikerült menteni a fejléc beállítását. { $error }
 
+settings-github-ref-context = Adattár kikövetkeztetése a #számokhoz a kontextusból
+settings-github-ref-context-description = A Claude Code (Haiku) és a korábbi üzenetek alapján kikövetkezteti a név nélküli #számok adattárát az Issue- és PR-kártyákhoz. Kikapcsolva csak az egyszerű szabályok működnek. Ez a beállítás csak erre az eszközre vonatkozik.
+settings-github-ref-context-not-saved = Nem sikerült menteni a kontextusalapú felismerés beállítását. { $error }
+
 settings-text-size = A beszélgetés szövegmérete
 settings-text-size-description = A munkamenet képernyőjén látható beszélgetés szövege. Az üzenetmező nem változik. Ez a beállítás csak ezen az eszközön érvényes.
 settings-text-size-description-plugins = A munkamenet képernyőjén látható beszélgetés és a bővítmények képernyőin olvasható szöveg. Az üzenetmező és a gombok nem változnak. Ez a beállítás csak ezen az eszközön érvényes.

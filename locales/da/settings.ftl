@@ -40,6 +40,10 @@ settings-island-header = Vis headeren som en Dynamic Island
 settings-island-header-description = Headeren på sessionens side svæver over samtalen som en Dynamic Island. Den er normalt foldet sammen og åbner, når du peger på den. Denne indstilling gælder kun for denne enhed.
 settings-island-header-not-saved = Kunne ikke gemme indstillingen for headeren. { $error }
 
+settings-github-ref-context = Udled repository for #numre ud fra sammenhængen
+settings-github-ref-context-description = Bruger Claude Code (Haiku) og de seneste beskeder til at udlede hvilket repository et #nummer uden navn hører til for Issue- og PR-kort. Når det er slået fra, bruges kun de enkle regler. Denne indstilling gælder kun for denne enhed.
+settings-github-ref-context-not-saved = Kunne ikke gemme indstillingen for sammenhængsudledning. { $error }
+
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på sessionens side. Beskedfeltet ændres ikke. Denne indstilling gælder kun for denne enhed.
 settings-text-size-description-plugins = Teksten i samtalen på sessionens side og den tekst, du læser på plugins’ sider. Beskedfeltet og knapperne ændres ikke. Denne indstilling gælder kun for denne enhed.

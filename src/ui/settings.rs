@@ -70,6 +70,8 @@ pub(super) mod orchestration;
 #[cfg(all(test, target_os = "linux"))]
 mod orchestration_tests;
 #[cfg(feature = "canary")]
+pub(super) mod ref_context;
+#[cfg(feature = "canary")]
 pub(super) mod themes;
 mod view;
 #[cfg(all(test, target_os = "linux"))]
@@ -962,6 +964,9 @@ pub(super) struct Page<'a> {
     /// The header as an island, and whether it is one (header-island).
     #[cfg(feature = "canary")]
     pub(super) island: &'a super::session_header::Island,
+    /// Context-based `#number` repository inference toggle (4rtofl/Gasho.Epic#2117).
+    #[cfg(feature = "canary")]
+    pub(super) ref_context: &'a ref_context::State,
     /// The theme picked on this device (theme-setting).
     #[cfg(feature = "canary")]
     pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
@@ -1065,6 +1070,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         shown.extend(trial::theme_card(page, cx));
         shown.extend(trial::language_card(page, cx));
         shown.extend(trial::island_card(page, cx));
+        shown.extend(trial::ref_context_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()

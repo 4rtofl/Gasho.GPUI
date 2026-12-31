@@ -934,3 +934,23 @@ fn gasho_canary_shows_a_code_in_its_colors() {
     // The comment, `let`, ` name = `, the string and `;`; without the comment in the file's line.
     assert_eq!(colors_of_code(&root, cx), (5, 4));
 }
+
+// 4rtofl/Gasho.GPUI#1166 condition 7: Stable build hides the context-resolution setting and leaves numbers plain.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_hides_github_ref_context_setting_and_leaves_user_numbers_plain() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        root.go(Route::Settings, cx);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Display));
+    });
+    cx.run_until_parked();
+    assert!(!drawn(cx, "settings-card-github-ref-context"));
+    assert!(!drawn(cx, "github-ref-context"));
+}

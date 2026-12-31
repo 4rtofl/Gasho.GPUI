@@ -498,6 +498,24 @@ pub enum ClientToHub {
         machine: String,
         refs: Vec<GitHubRefKey>,
     },
+    /// Resolves bare `#number` references in a message from preceding conversation context and known repositories using
+    /// the working server's Haiku ([`CommandResult::resolved_github_refs`]). Only where
+    /// [`MachineInfo::can_resolve_github_refs`] (the trial feature `GITHUB_REF_CARDS`).
+    #[serde(rename = "github.refs.resolve", rename_all = "camelCase")]
+    GitHubRefsResolve {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        message_key: String,
+        text: String,
+        numbers: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        context: Vec<GitHubRefContextTurn>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_repo: Option<GitHubRefRepo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<GitHubRefRepo>,
+    },
     /// Registers the repository the folder `path` is in, answered with the repository's folder (`path`).
     #[serde(rename = "repo.register", rename_all = "camelCase")]
     RepoRegister {
@@ -1248,6 +1266,10 @@ pub struct MachineInfo {
     /// `GITHUB_REF_CARDS` is enabled for it. Absent from an older one.
     #[serde(default, rename = "canReadGitHubRefs", deserialize_with = "null_as_default")]
     pub can_read_github_refs: bool,
+    /// Whether gasho-daemon resolves bare `#number` references from conversation context with Haiku
+    /// (`github.refs.resolve`). Absent from an older one.
+    #[serde(default, rename = "canResolveGitHubRefs", deserialize_with = "null_as_default")]
+    pub can_resolve_github_refs: bool,
     /// Whether gasho-daemon takes `session.launch`'s `tables` (4rtofl/Gasho.Daemon#352): an older one refuses a launch
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2853,6 +2875,39 @@ pub struct CommandResult {
     /// `github.refs`: why GitHub could not be read (with `error`, and without `github_refs`).
     #[serde(default)]
     pub github_error: Option<GitHubRefsError>,
+    /// `github.refs.resolve`: the repository resolved for each bare `#number` asked (`repo` none when not an issue/PR
+    /// or unknown).
+    #[serde(default, rename = "resolvedGitHubRefs")]
+    pub resolved_github_refs: Option<Vec<ResolvedGitHubRef>>,
+}
+
+/// A GitHub repository (`owner/repo`) used by `github.refs.resolve`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GitHubRefRepo {
+    pub owner: String,
+    pub repo: String,
+}
+
+/// Who spoke in a preceding turn of context for `github.refs.resolve`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitHubRefContextRole {
+    User,
+    Assistant,
+}
+
+/// A preceding turn of conversation context for `github.refs.resolve`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubRefContextTurn {
+    pub role: GitHubRefContextRole,
+    pub text: String,
+}
+
+/// What `github.refs.resolve` resolved for a bare `#number`: `repo` none when it is not an issue/PR or unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ResolvedGitHubRef {
+    pub number: u64,
+    pub repo: Option<GitHubRefRepo>,
 }
 
 /// An issue or a pull request of a GitHub repository, by its number (`github.refs`).

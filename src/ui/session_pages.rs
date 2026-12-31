@@ -1828,6 +1828,8 @@ fn page_view(
     };
     // Nothing spaces what the person sent on a page (gasho-web's `SentText` in a plain block).
     let user = |key: &str, at: usize| {
+        let msg_key = gasho_gpui::github_refs::entry_key(first, at, &entries[at]);
+        let ref_overrides = detail.ref_overrides(&msg_key);
         div().flex().flex_col().children(
             entries[at]
                 .blocks
@@ -1840,6 +1842,7 @@ fn page_view(
                         true,
                         detail,
                         files,
+                        ref_overrides,
                         Pixels::ZERO,
                         scale,
                         cx,
@@ -2226,6 +2229,8 @@ fn answers(
             (detail.transcript_cache.markdown(text), Look::Text)
         };
         let n = first + at as u64;
+        let msg_key = gasho_gpui::github_refs::entry_key(first, at, &entries[at]);
+        let ref_overrides = detail.ref_overrides(&msg_key);
         div()
             .debug_selector(move || format!("page-answer-{n}"))
             .tw_text_sm_by(scale)
@@ -2235,6 +2240,7 @@ fn answers(
                 look,
                 detail,
                 files,
+                ref_overrides,
                 layer,
                 scale,
                 cx,

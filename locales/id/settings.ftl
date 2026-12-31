@@ -40,6 +40,10 @@ settings-island-header = Tampilkan header sebagai Dynamic Island
 settings-island-header-description = Header di halaman sesi mengambang di atas percakapan sebagai Dynamic Island. Biasanya header ini terlipat, dan terbuka saat Anda mengarahkan pointer ke atasnya. Pengaturan ini hanya untuk perangkat ini.
 settings-island-header-not-saved = Gagal menyimpan pengaturan header. { $error }
 
+settings-github-ref-context = Tebak repositori untuk #nomor dari konteks
+settings-github-ref-context-description = Menggunakan Claude Code (Haiku) dan percakapan sebelumnya untuk menebak repositori dari #nomor tanpa nama repositori untuk kartu Issue dan PR. Saat nonaktif, hanya aturan sederhana yang digunakan. Pengaturan ini hanya untuk perangkat ini.
+settings-github-ref-context-not-saved = Tidak dapat menyimpan pengaturan tebakan konteks. { $error }
+
 settings-text-size = Ukuran teks percakapan
 settings-text-size-description = Teks percakapan di halaman sesi. Teks di kotak pesan tidak berubah. Pengaturan ini hanya untuk perangkat ini.
 settings-text-size-description-plugins = Teks percakapan di halaman sesi dan teks yang Anda baca di halaman plugin. Teks di kotak pesan dan tombol tidak berubah. Pengaturan ini hanya untuk perangkat ini.

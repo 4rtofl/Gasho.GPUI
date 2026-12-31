@@ -40,6 +40,10 @@ settings-island-header = हेडर को Dynamic Island के रूप म
 settings-island-header-description = सेशन की स्क्रीन का हेडर Dynamic Island के रूप में बातचीत के ऊपर तैरता है। आम तौर पर यह सिमटा रहता है और इस पर पॉइंटर ले जाने पर खुलता है। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-island-header-not-saved = हेडर की सेटिंग सेव नहीं हो सकी। { $error }
 
+settings-github-ref-context = संदर्भ से #नंबरों की रिपॉज़िटरी का अनुमान लगाएँ
+settings-github-ref-context-description = Issue और PR कार्ड दिखाने के लिए पिछले संवाद से Claude Code (Haiku) का उपयोग करके बिना नाम वाले #नंबर की रिपॉज़िटरी का अनुमान लगाता है। बंद होने पर केवल सरल नियम लागू होते हैं। यह सेटिंग केवल इस डिवाइस के लिए है।
+settings-github-ref-context-not-saved = संदर्भ अनुमान सेटिंग सहेजी नहीं जा सकी। { $error }
+
 settings-text-size = बातचीत के टेक्स्ट का साइज़
 settings-text-size-description = सेशन स्क्रीन पर बातचीत का टेक्स्ट। मैसेज बॉक्स का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-text-size-description-plugins = सेशन स्क्रीन पर बातचीत का टेक्स्ट और प्लगइन की स्क्रीन पर पढ़ा जाने वाला टेक्स्ट। मैसेज बॉक्स और बटन का टेक्स्ट नहीं बदलता। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।

@@ -40,6 +40,10 @@ settings-island-header = Näytä yläpalkki Dynamic Islandina
 settings-island-header-description = Istunnon sivun yläpalkki kelluu keskustelun päällä Dynamic Islandina. Se on yleensä pienennettynä ja avautuu, kun viet osoittimen sen päälle. Tämä asetus koskee vain tätä laitetta.
 settings-island-header-not-saved = Yläpalkin asetuksen tallennus ei onnistunut. { $error }
 
+settings-github-ref-context = Päättele #numeroiden tietovarasto asiayhteydestä
+settings-github-ref-context-description = Käyttää Claude Codea (Haiku) ja aiempia viestejä päätelläkseen tietovaraston pelkille #numeroille Issue- ja PR-kortteja varten. Kun asetus on pois päältä, käytetään vain yksinkertaisia sääntöjä. Tämä asetus koskee vain tätä laitetta.
+settings-github-ref-context-not-saved = Asiayhteyspäättelyn asetuksen tallennus ei onnistunut. { $error }
+
 settings-text-size = Keskustelun tekstikoko
 settings-text-size-description = Istuntosivulla näkyvän keskustelun teksti. Viestikenttä ei muutu. Tämä asetus koskee vain tätä laitetta.
 settings-text-size-description-plugins = Istuntosivulla näkyvän keskustelun teksti ja lisäosien sivuilla luettava teksti. Viestikenttä ja painikkeet eivät muutu. Tämä asetus koskee vain tätä laitetta.

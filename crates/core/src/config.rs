@@ -117,6 +117,11 @@ pub struct Config {
     /// header. Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub island_header: bool,
+    /// Whether bare `#number` references are resolved from conversation context with Haiku, as switched in 設定 › 表示 of
+    /// Gasho Canary (4rtofl/Gasho.Epic#2117, 4rtofl/Gasho.GPUI#1166); absent means on (the default). Gasho keeps it as
+    /// it is, and does not use it. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_ref_context: Option<bool>,
     /// The language picked in 「言語」 of 設定 › 表示 of Gasho Canary, by its tag ([`crate::i18n::Language::tag`]; the trial
     /// feature display-language, 4rtofl/Gasho.Epic#1286); absent, the OS's is followed. One the app does not offer is kept
     /// as it is, and the OS's followed meanwhile. Kept through a logout, as the sidebar is.
@@ -132,6 +137,13 @@ pub struct Config {
     #[cfg(feature = "canary")]
     #[serde(default, skip_serializing_if = "crate::plugin_drafts::OnDevice::is_empty")]
     pub plugin_views: crate::plugin_drafts::OnDevice,
+}
+
+impl Config {
+    /// Whether bare `#number` references are resolved from conversation context (on by default).
+    pub fn github_ref_context_enabled(&self) -> bool {
+        self.github_ref_context.unwrap_or(true)
+    }
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

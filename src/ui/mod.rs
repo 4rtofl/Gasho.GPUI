@@ -178,7 +178,7 @@ mod markdown_view {
     mod shown;
 
     pub(super) use gasho_gpui_ui_kit::markdown_view::*;
-    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown};
+    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown, shown_with_overrides};
 }
 
 /// gasho-gpui-ui-kit's scrollbars, tested on the conversation's boxes.
@@ -1272,6 +1272,10 @@ struct Detail {
     reading: Reading,
     /// What was read of the numbers of issues and pull requests in its replies, for their cards (`github.refs`).
     github_refs: Rc<gasho_gpui::github_refs::RefCache>,
+    /// Whether context-based `#number` repository inference is enabled on this device (Gasho Canary).
+    ref_context: bool,
+    /// Per-message context resolutions from Haiku (`github.refs.resolve`).
+    ref_resolutions: Rc<gasho_gpui::github_refs::ResolveCache>,
     /// The GitHub icons of those who opened them, by their address, once read.
     ref_avatars: Rc<HashMap<String, Arc<gpui::RenderImage>>>,
     /// The icons asked for, read or not.
@@ -1441,6 +1445,8 @@ impl Detail {
             cwd: None,
             reading: Reading::default(),
             github_refs: Rc::default(),
+            ref_context: gasho_gpui::trial::GITHUB_REF_CARDS,
+            ref_resolutions: Rc::default(),
             ref_avatars: Rc::default(),
             asked_avatars: HashSet::new(),
             picks: Picks::default(),
@@ -2422,6 +2428,9 @@ pub struct Root {
     /// The header over a session as an island, and whether it is one (header-island).
     #[cfg(feature = "canary")]
     island: session_header::Island,
+    /// Context-based `#number` repository inference toggle (4rtofl/Gasho.Epic#2117).
+    #[cfg(feature = "canary")]
+    ref_context: settings::ref_context::State,
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
@@ -2460,6 +2469,8 @@ impl Root {
         let picked_theme = settings::themes::picked(saved.as_ref());
         #[cfg(feature = "canary")]
         let island = session_header::Island::new(settings::island::chosen(saved.as_ref()), cx);
+        #[cfg(feature = "canary")]
+        let ref_context = settings::ref_context::State::new(settings::ref_context::chosen(saved.as_ref()));
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2727,6 +2738,8 @@ impl Root {
             ctrl_enter_send,
             #[cfg(feature = "canary")]
             island,
+            #[cfg(feature = "canary")]
+            ref_context,
             #[cfg(feature = "canary")]
             picked_theme,
             #[cfg(feature = "canary")]
@@ -3000,6 +3013,7 @@ impl Root {
         } else if asked || media_now != media_was {
             self.fetch_media(cx);
         }
+        trial::resolve_github_refs(self, cx);
         self.sync_terminal(cx);
     }
 
@@ -3378,6 +3392,7 @@ impl Root {
                     self.senju_result(&request_id, &result, cx);
                     self.clone_palette_result(&request_id, &result, cx);
                     self.github_refs_result(&request_id, &result, cx);
+                    trial::github_refs_resolve_result(self, &request_id, &result, cx);
                     self.panel_file_result(&request_id, &result, cx);
                     self.devices_result(&request_id, &result, cx);
                     self.plugins_result(&request_id, &result, cx);
@@ -3778,6 +3793,10 @@ impl Root {
         let mut opened = Detail::new(machine, session_id, awaiting);
         trial::share_code_colors(&self.dock.read(cx).files.colors, &mut opened);
         opened.background_open = self.background_open;
+        #[cfg(feature = "canary")]
+        {
+            opened.ref_context = self.ref_context.on;
+        }
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         opened.reading = (live.machines.session(machine, session_id))
             .map(|(machine, session)| Reading::of(machine, session))
@@ -6198,6 +6217,8 @@ impl Root {
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
             island: &self.island,
+            #[cfg(feature = "canary")]
+            ref_context: &self.ref_context,
             #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
             #[cfg(feature = "canary")]
@@ -8810,6 +8831,7 @@ mod tests {
                             ctrl_enter_send: false,
                             sent_cards: Vec::new(),
                             island_header: false,
+                            github_ref_context: None,
                             language: None,
                             plugin_kept: Default::default(),
                             #[cfg(feature = "canary")]
@@ -9205,6 +9227,8 @@ mod tests {
             ctrl_enter_send: false,
             #[cfg(feature = "canary")]
             island: session_header::Island::new(false, cx),
+            #[cfg(feature = "canary")]
+            ref_context: settings::ref_context::State::new(true),
             #[cfg(feature = "canary")]
             picked_theme: None,
             // On an OS in Japanese.
