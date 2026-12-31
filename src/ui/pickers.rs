@@ -164,7 +164,7 @@ impl Tool {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
-            Self::Plan => (BLUE_300, BLUE_400),
+            Self::Plan => (PINK_300, PINK),
             Self::Goal => (AMBER_300, AMBER),
             Self::Orchestration => (SKY_300, SKY),
         }

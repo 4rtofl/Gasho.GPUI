@@ -65,6 +65,8 @@ pub const VIOLET_300: Shade = Shade::washing(0xc4b4ff, 0x7008e7);
 pub const VIOLET_400: Shade = Shade::washing(0xa684ff, 0x7f22fe);
 pub const VIOLET_600: u32 = 0x7f22fe;
 pub const INDIGO_600: u32 = 0x4f39f6;
+pub const PINK: Shade = Shade::washing(0xf6339a, 0xe60076);
+pub const PINK_300: Shade = Shade::washing(0xfda5d5, 0xc6005c);
 pub const BLUE_300: Shade = Shade::washing(0x8ec5ff, 0x1447e6);
 pub const BLUE_400: Shade = Shade::washing(0x51a2ff, 0x155dfc);
 // red-400 is DESTRUCTIVE.
