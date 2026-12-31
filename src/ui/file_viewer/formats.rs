@@ -15,7 +15,7 @@ use super::archive::{self, Listing};
 use super::mail::{self, Mail};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, sqlite, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, powerpoint, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -95,8 +95,7 @@ pub(super) enum Reads {
     /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
     /// this number, from 0.
     Whole(fn(Vec<u8>, usize) -> Contents),
-    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
-    /// process that reads it does not know the language of the screens.
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
 }
 
@@ -169,6 +168,20 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(word::pdf_of_doc),
+    },
+    Format {
+        id: "pptx",
+        takes: |name| has_extension(name, &["pptx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_pptx),
+    },
+    Format {
+        id: "ppt",
+        takes: |name| has_extension(name, &["ppt"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_ppt),
     },
     Format {
         id: "audio",
@@ -269,7 +282,16 @@ impl Format {
 
     /// The id of what is said under the pages of a file that do not look as in the app that made it.
     pub(super) fn note(&self) -> Option<&'static str> {
-        (self.id == "doc").then_some("viewer-word-doc-note")
+        match self.id {
+            "doc" => Some("viewer-word-doc-note"),
+            "ppt" => Some("viewer-powerpoint-ppt-note"),
+            _ => None,
+        }
+    }
+
+    /// Whether its pages are slides, which are shown one at a time.
+    pub(super) fn has_slides(&self) -> bool {
+        matches!(self.id, "pptx" | "ppt")
     }
 }
 

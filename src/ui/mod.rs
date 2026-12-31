@@ -119,10 +119,14 @@ mod sheet;
 #[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
+#[cfg(feature = "canary")]
+mod simplify;
 mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
 mod sortable;
+#[cfg(feature = "canary")]
+mod sound_output;
 mod split_button;
 mod spotlight_card;
 mod stat_card;
@@ -733,8 +737,12 @@ pub enum Popover {
     /// The effort level on a slider, in a chat's message box.
     EffortSlider,
     SentPrompts,
-    /// The usage details, over the footer.
+    /// The usage limits details, over the footer.
     Usage,
+    /// The context window details, over the footer.
+    Context,
+    /// The connection and machine memory details, over a phone's footer.
+    Memory,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
@@ -748,6 +756,11 @@ pub enum Popover {
 }
 
 impl Popover {
+    /// Whether it is one of the details opened from the session footer.
+    pub(super) fn is_footer(self) -> bool {
+        matches!(self, Self::Usage | Self::Context | Self::Memory)
+    }
+
     /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
@@ -756,15 +769,15 @@ impl Popover {
             Self::PanelGroup => true,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
-            Self::History | Self::Usage | Self::Repos => false,
+            Self::History | Self::Usage | Self::Context | Self::Memory | Self::Repos => false,
         }
     }
 
-    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
-    /// goes through.
+    /// Whether Tab stays in it while it is open. The footer details only show, and what the header gathers is buttons
+    /// Tab goes through.
     fn holds_tab(self) -> bool {
         match self {
-            Self::Usage => false,
+            Self::Usage | Self::Context | Self::Memory => false,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
             _ => true,
@@ -794,11 +807,13 @@ pub struct Picks {
     ultracode: Option<bool>,
     /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
-    /// These three Gasho Canary alone offers ([`trial::agent_tools`]).
+    /// These four Gasho Canary alone offers ([`trial::agent_tools`]).
     plan: Option<bool>,
     /// Of the next message alone: gone as it is sent.
     goal: Option<bool>,
     orchestration: Option<bool>,
+    /// 「回答を簡略化」.
+    simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -828,6 +843,9 @@ impl Picks {
         }
         if self.orchestration == Some(session.orchestration) {
             self.orchestration = None;
+        }
+        if self.simplify == Some(session.simplify) {
+            self.simplify = None;
         }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
@@ -3921,10 +3939,11 @@ impl Root {
         let tools = trial::agent_tools(machine, session, picks);
         let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
         let fast = fast.or(switched(tools.fast));
-        let (plan, goal, orchestration) = (
+        let (plan, goal, orchestration, simplify) = (
             switched(tools.plan),
             switched(tools.goal),
             switched(tools.orchestration),
+            switched(tools.simplify),
         );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
@@ -3949,6 +3968,7 @@ impl Root {
             plan,
             goal,
             orchestration,
+            simplify,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -4106,6 +4126,10 @@ impl Root {
             }
         });
         if !text.is_empty() {
+            let empty = {
+                let input = self.message_box(cx).read(cx);
+                input.text().is_empty() && !input.is_composing()
+            };
             let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
@@ -4115,7 +4139,8 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
-            if let Some(detail) = self.detail_mut() {
+            if empty && let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal (matches `handle_input_result`).
                 detail.picks.goal = goal.or(detail.picks.goal);
             }
         }
@@ -7766,7 +7791,9 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model
+                Popover::Context
+                | Popover::Memory
+                | Popover::Model
                 | Popover::Effort
                 | Popover::Tools
                 | Popover::EffortSlider
@@ -8167,6 +8194,7 @@ impl Root {
                 pickers::Tool::Plan => &mut detail.picks.plan,
                 pickers::Tool::Goal => &mut detail.picks.goal,
                 pickers::Tool::Orchestration => &mut detail.picks.orchestration,
+                pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
         }

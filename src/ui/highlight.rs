@@ -161,6 +161,12 @@ impl Reading {
         })
     }
 
+    /// Fast path for a code block whose colors are already completely read: skips queue tracking and `in_view` updates.
+    fn read_lines_from(code: &Rc<Coloring>, first: usize) -> LineColors {
+        let code = code.clone();
+        Rc::new(move |line: usize| code.colors.borrow().line(first + line).map(in_color).collect())
+    }
+
     /// None of its `codes` is drawn now: those left are read on once they are again.
     fn stop(&self, codes: &[Rc<Coloring>]) {
         self.tasks.borrow_mut().clear();
@@ -274,6 +280,15 @@ impl BlockColors {
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
         let frame = self.frame.get();
+        if let Some(same) = blocks.get_mut(&key) {
+            let colors = same.coloring.colors.borrow();
+            if colors.is_read() && colors.text() == text {
+                drop(colors);
+                same.drawn = frame;
+                same.went_on = false;
+                return Reading::read_lines_from(&same.coloring, 0);
+            }
+        }
         let (coloring, read_in) = match blocks.remove(&key) {
             Some(same) if same.coloring.colors.borrow().is_read() => (same.coloring, same.read_in),
             // Another of the same code may not be read as far as this one was while it was written: out of view on the

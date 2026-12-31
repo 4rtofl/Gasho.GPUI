@@ -68,7 +68,7 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 - 切り抜きの枠（`CropBox`）の面積が 0 か、用紙（`MediaBox`）の外にあるページ：A4 の白紙になります
 - 半透明の切り抜き（ソフトマスク）が 1 ページに 100 個を超える図：切り抜きごとに、描く大きさと同じだけのメモリーを使うので、上限の 1 GiB を超えると、ページごと「表示できません」になります。縮小すると出ることがあります
 
-Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。Word の記号の書体（Symbol・Wingdings・Wingdings 2・Wingdings 3・Webdings）が端末に無ければ、箇条書きの記号・チェック・矢印・ギリシャ文字など、よく使うものだけを Gen Interface JP の字で出し、ほかは □ にします（`src/ui/file_viewer/office.rs`）。macOS に付いている Symbol は、Word と違う番号に字を持つので、無いものとして扱います。端末に無い記号の書体が docx に埋め込まれていれば、それを使います（macOS の Symbol と、太字・斜体の記号を除く）。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。⚠・⬆ など、端末の書体に無い記号も、Gen Interface JP にあればその字で出します。Gen Interface JP にも無い ☐・☑・☒・➢ などは、Arial Unicode MS も DejaVu Sans も無い端末では、□・✓・✗・► のような似た字か、□ で出ることがあります。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
+Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。Word の記号の書体（Symbol・Wingdings・Wingdings 2・Wingdings 3・Webdings）が端末に無ければ、箇条書きの記号・チェック・矢印・ギリシャ文字など、よく使うものだけを Gen Interface JP の字で出し、ほかは □ にします（`src/ui/file_viewer/office.rs`）。macOS に付いている Symbol は、Word と違う番号に字を持つので、無いものとして扱います。端末に無い記号の書体が docx に埋め込まれていれば、それを使います（macOS の Symbol と、太字・斜体の記号を除く）。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。⚠・⬆ など、端末の書体に無い記号も、Gen Interface JP にあればその字で出します。Gen Interface JP にも無い ☐・☑・☒・➢ などは、Arial Unicode MS も DejaVu Sans も無い端末では、□・✓・✗・► のような似た字か、□ で出ることがあります。docx を PDF に変える docxide-pdf と、pptx を PDF に変える rpptx は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
 
 Word のファイルのうち、次のものは、読むのに使うライブラリの作りのために、出ないか、違って出ます。
 
@@ -80,6 +80,29 @@ Word のファイルのうち、次のものは、読むのに使うライブラ
 - doc の変更履歴で消した、ルビと囲い文字：消していない文字と同じに出ます
 - doc の、番号を自動で振るフィールド（`AUTONUM`・`LISTNUM` など）：番号が出ません
 - Word 95 までの doc：日本語・中国語・韓国語のものは、開けないことがあります。ほかの言語のものは、段落番号が出ないことがあり、ヘブライ語・アラビア語のものは、英字の混ざる行で語の順が変わることがあります
+
+PowerPoint のファイルも PDF に変えてから描きます（`src/ui/file_viewer/powerpoint.rs`）。pptx の文字は、ファイルが指す書体が端末にあれば、それで描きます。無ければ、日本語は Gen Interface JP で、Calibri や Arial などは、字の幅を合わせて作られた Carlito・Liberation などで描きます。中国語・韓国語など、Gen Interface JP に無い字は、端末に入っている書体（Malgun Gothic や Hiragino Sans GB など）で描き、⋅・ℝ・❯ などの記号は Segoe UI Symbol・Apple Symbols・Zapf Dingbats・DejaVu Sans のうち端末にあるもので描きます。端末にも無ければ □ になります。絵文字は、どの OS でも白黒の Noto Emoji（SIL OFL 1.1。`assets/fonts/NotoEmoji-Regular.ttf`、作り方は `REUSE.toml` にある）で描きます（⋅ などの記号と続けて書いてあるものは、その記号の書体で出ることがあります）。Carlito などの書体は、pptx を PDF に変える rpptx の `oxml-layout` が持ちます。Caladea が Apache-2.0、Carlito・Gelasio・Liberation・Selawik・Noto が SIL OFL 1.1 です。使用許諾の文面は `assets/licenses/` の `caladea-Apache.txt`・`carlito-OFL.txt`・`gelasio-OFL.txt`・`liberation-OFL.txt`・`selawik-OFL.txt`・`noto-OFL.txt` にあり、リリースのアーカイブにも入ります。ppt の文字は、どの OS でも Gen Interface JP で描き、それに無いハングルなどの字は、端末に入っている書体で描きます。
+
+rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・背景やグループと同じ塗り・レイアウトが決めたプレースホルダーの塗りと線・多くのグラデーション・透けた画像の後ろの塗り・数式・PowerPoint 2007 で貼った Excel の表などの絵・Wingdings などの記号・𝑥 のような数学用の英字・リンクの色と下線・名前や色相で書いた色）と、rpptx が違う形で出すもの（かっこや立方体の部分ごとの塗りと線・上付きと下付きの文字の大きさ・文字枠の既定の書式・スタイルを決めていない表・結合したセルの罫線・色を書いていないセルの罫線・何も入っていないプレースホルダー・レイアウトに場所の無いプレースホルダー）は、rpptx に渡す前に、同じように見える図形や塗りに書き換えます（`src/ui/file_viewer/powerpoint/rewrites.rs`）。rpptx がファイルごと開けなくなる書き方（アニメーションと画面の切り替え・Keynote の表のスタイルなど）も、ここで消すか書き換えます。段組みの文を次の段へ送ること、縦書きの漢字やかなを立てること、文字の輪郭を描くこと、反転した図形の文を裏返さずに出すこと、細い線の矢印を見える大きさにすること、線を矢印の先の手前で止めること、端の丸い点線の間を空けることは、rpptx が行を組んだあとに行います（同じフォルダーの `texts.rs` と `shapes.rs`）。影・透けるグラデーション・中心から広がるグラデーション・模様の塗りは、PDF にそのまま書けないので、そのあとに画像にします（`paints.rs`）。Excel の表や数式を貼ると多くは EMF か WMF の画像になり、rpptx の PDF ではその文字と多くの塗りが消えるので、中の命令を読んで描きます（`metafiles.rs`）。次のものは、PowerPoint と違って出ます。
+
+- グラフ：文字の幅は見積もりなので、項目名が PowerPoint より早く折り返すことがあります。下に並ぶ長い項目名は、何行かに折り返すか少し小さくし、それでも入らなければ斜めにして、終わりを「…」にします。日付の軸の名前は、一定の間隔でなく、点のある日に出します。3D のグラフは平面で、補助円グラフ付きの円グラフは 1 つの円で描きます。近似曲線・誤差範囲・データ テーブルと、折れ線の高低線・降下線・ローソク、積み上げ棒の区分線は出ません
+- 株価・等高線・バブルのグラフ：「このグラフは表示できません。」と出ます
+- 読めない形式の画像（SVG など）：枠と × を出します
+- EMF と WMF の画像：中の線・塗り・文字・画像を 1 つずつ描き直します。グラデーションと、模様のブラシは 1 色で塗ります。領域の塗りや、別の画像で抜く画像など、使われることの少ない命令の分は出ません。GDI+ の命令だけで書いた部分も出ず、画像の全部がそうなら枠と × になります。点が 20 万を超えるものは、文字と多くの塗りが抜けるか、枠と × になります
+- 中心から広がるグラデーションのうち、中心が図形の真ん中に無いもの：その方向へ真っすぐ変わる塗りにします
+- タブ：段落に並べて決めたタブの位置は使わず、既定の間隔ごとの位置に置きます
+- 段組み：四角形とプレースホルダーのほかの図形の文と、縦書きの文は、1 段で出ます
+- 文字の影・変形（ワードアート）：出ません。文字の輪郭は、字の外側にだけ 1 色で出し、輪郭か字が透けるときは出しません。輪郭だけの文字は、輪郭の色で塗ります
+- 薄い画像に色を重ねた塗り（PowerPoint 2007 のテーマの表紙など）：画像を出さず、重ねた色だけで塗ります
+- 文字と表のセルのグラデーション：中ほどの色 1 色で塗ります。セルの画像の塗りは出ません
+- 数式：1 行の文字で出ます。分数は「a/b」、上付きと下付きは小さい字、根号は「√」です。数式を知らないアプリのための画像がファイルにあれば、それを出します（表の中の数式は、画像があっても文字で出します）
+- 影：塗りのある図形と、透ける所の無い画像にだけ付きます。線・文字・グループの影は出ません。立方体や円柱などを画像か透ける色で塗ったときは、正面などの 1 つの面の影だけが出ます
+- ほかの効果（光彩・ぼかし・反射・面取り・3D 回転など）：出ません
+- ActiveX の部品（ボタンや入力欄など）：出ません
+- 透けるグラデーションの線：まっすぐな実線のほかは、下にあるものの代わりに白と混ぜた色で出ます
+- 表のセルの斜めの罫線：出ません
+- 行をまたぐセルのある表：文が元の高さに収まらないと、行が、要る高さより高くなることがあります
+- レイアウトやマスターにある、背景と同じ塗りの図形：スライドが自分の背景を持つときも、レイアウトやマスターの背景で塗ります
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
@@ -102,3 +125,26 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 - mio 1.2.5 は libc 0.2.190 以上を求めます。mio を上げると、libc も一緒に上がります
 
 `cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
+
+### oxml-layout と oxml-drawing の写しを置いている理由
+
+`vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の、`vendor/oxml-drawing` は `oxml-drawing` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
+
+- `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。Gasho が直接使う `icu_normalizer` 2.4 は ICU の crate の 2.4 を求めるので、そのまま足すと、両方に合う版が無く、依存が決まりません（`cargo` がエラーで止まります）
+- `oxml-layout` で変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）と、次の所だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
+  - `src/font.rs` の `fontdb::Source` の `match`：`fontdb` に `memmap` を付けると、crate の `system-fonts` を付けない限りコンパイルできません
+  - `src/font.rs` の `face_style_adjustment`：可変の書体の太字でない文字を、書体の既定の太さでなく標準の太さ（400）で描きます（Noto Sans JP の既定は、いちばん細い 100）
+  - 文の書体に無い字を描く書体の選び方（`src/font.rs` の `resolve_font_for_text`・`font_for_multilingual_span`・`font_covering`・`uncovered`・`BROAD_COVERAGE_FAMILIES`）：元のままだと、「①AWS」の「①」のように書体に無い字が 1 つあるだけで、隣の英字まで別の書体になります。写しでは、無い字だけを別の書体で描きます。その書体は、その資料の東アジアの書体、アプリの書体（Gen Interface JP）、ほかの書体の順に探し、無い字を全部持つものがあれば、それで揃えます。文の書体が端末に無く、代わりの書体に「ế」のような英字と並ぶ文字が無いときと、幅の合う代わりの書体が決まっていないときは、文の全体を 1 つの書体で描きます。異体字セレクター（人の名前の「葛󠄀」のように、字の形を選ぶ符号）や幅の無い空白のような、何も描かない字は、書体に無くても数えません
+  - 両端揃えと均等割り付け（`src/line.rs` の `spread_rich_text`）：rpptx は、日本語やアラビア文字のある段落と、文の向きを指定した段落を左に寄せて描くので、行の字の間を広げます
+  - 右から左に書く段落（`src/line.rs` の `mirror_line` と `spread_rich_text`）：rpptx は、字下げを左に付け、箇条書きの記号を文に接して置き、両端揃えの最後の行を左に寄せるので、右から置き直します
+  - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を、既定の間隔（`defTabSz`。無ければ 1 インチ）ごとの位置に置き、下線や蛍光ペンもそこまで引きます。間隔は、`src/ui/file_viewer/powerpoint/rewrites.rs` が、タブの後ろに、描かれない数字（U+E0030〜U+E0039）で書いて渡します。`next_tab` では、計算の誤差で、続けて打ったタブが同じ位置から進まなくなるのを防ぎます
+  - 縦書きの漢字やかな（`src/font.rs` の `is_upright` と `shape_multilingual_with_levels`）：字の幅によらず、1 字分の長さを取ります。`src/ui/file_viewer/powerpoint/texts.rs` が、文の言語の後ろに `-x-upright`（半角の文字も立てる縦書きでは `-x-stacked`）と書いて渡します
+  - 枠より長い語（`src/line.rs` の `split_wide_word`）：元のままだと、長い URL などが枠の外まで続きます。写しでは、字の境目で次の行に送ります。代わりの書体の幅の違いで最後の字だけが送られないように、はみ出しが 1 割までの語は送りません。幅を見積もって置くグラフの文字も、`src/ui/file_viewer/powerpoint/charts.rs` が文の言語の後ろに `-x-whole` と書いて渡し、送りません
+  - 文字の無い行（`src/line.rs` の `break_multilingual_into_lines`）：タブだけの行の高さと下線の位置は、文字のある行と同じように、タブの書体と大きさで決めます。何も無い行の高さは前の行に、前に行が無ければ段落の最初の文字に合わせます
+  - 直角ごとの回転（`src/transform.rs` の `rotate_about`）：元のままだと、180° 回した変換に計算の誤差が残ります。PDF を描く hayro は、傾きがちょうど 0 の文字だけを画素に合わせるので、逆さの文字がぼやけます
+- `oxml-drawing` で変えたのは、名前のある図形（雲・吹き出し・歯車・曲がった矢印など）と、点を結んで描いた図形の、線と文字の場所の計算だけです
+  - `src/geometry.rs` の `flatten_arc`：弧の角度は中心から見た角度ですが、元のままだと円の角度として計算するので、縦と横の長さが違うと、雲や月の形が崩れます。長さが 0 の弧があるだけで図形ごと消えることもなくします
+  - `src/geometry.rs` の `QuadTo`：2 次の曲線（`quadBezTo`）を読みます。元のままだとその線が無くなり、しずくや、カーブしたリボンの形が崩れます
+  - `src/geometry.rs` の `evaluate_guides`：`avLst` と `gdLst` に同じ名前の式があれば、後のものを使います。元のままだと計算が失敗し、図形が外枠の四角になります
+  - `src/preset_shape_data.rs`：円弧の矢印の式に余分な項があり、元のままだと矢印が 1 つも出ないので、その項を消しました。部分円（`pie`）の文字の場所は、上と右が入れ替わっていて、元のままだと図形の外に出るので、直しました
+- rpptx を上げるときは、同じ版の `oxml-layout` と `oxml-drawing` で写しを作り直します。どれも要らない版が出たら、写しと、`Cargo.toml` のその crate の `[patch.crates-io]` を消します
