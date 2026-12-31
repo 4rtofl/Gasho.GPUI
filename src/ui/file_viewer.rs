@@ -643,7 +643,7 @@ impl Root {
     fn viewed_diagram(drawing: Arc<Drawing>, name: SharedString, stops: Stops, cx: &mut Context<Self>) -> View {
         let root = cx.weak_entity();
         let place = Place { stops, within: None };
-        View::diagram(&cx.new(|cx| DiagramPane::new(drawing, name, root, place, cx)))
+        View::Diagram(cx.new(|cx| DiagramPane::new(drawing, name, root, place, cx)))
     }
 
     /// Shows what the Viewer has as its text (`source`) or as what it says: a file's is as the file panel shows it too.

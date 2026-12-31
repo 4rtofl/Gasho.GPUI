@@ -622,7 +622,7 @@ impl Md<'_> {
     }
 
     /// The control `id` of the text.
-    fn stop(&self, id: String) -> Stop {
+    pub fn stop(&self, id: String) -> Stop {
         match self.on_viewer {
             Some(within) => self.stops.stop_in(id, within, self.cx),
             None => self.stops.stop(id, self.cx),

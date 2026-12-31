@@ -6487,7 +6487,7 @@ pub(in crate::ui) mod window {
     }
 
     /// A process that reads any archive as one of 200 files.
-    fn many() -> Command {
+    fn many_files() -> Command {
         sh(
             r#"cat > /dev/null; printf '{"archive":{"files":200,"size":200,"cut":false,"rows":['
             i=0
@@ -6504,7 +6504,7 @@ pub(in crate::ui) mod window {
     fn a_row_out_of_view_is_brought_into_it_as_the_keys_come_to_it() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
@@ -6542,7 +6542,7 @@ pub(in crate::ui) mod window {
     fn the_keys_gone_back_to_a_button_bring_its_whole_row_into_view() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
@@ -6914,7 +6914,7 @@ pub(in crate::ui) mod window {
     fn the_keys_scroll_the_list_of_an_archive() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         let (_, end) = list_scrolled(&root, cx);

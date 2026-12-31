@@ -158,7 +158,7 @@ pub(super) fn read_apart<T: 'static>(
     let executor = cx.background_executor().scheduler_executor();
     let read = executor.spawn_dedicated(move |_| async move {
         let bytes = Arc::new(text.as_bytes().to_vec());
-        match command.map(|command| reader::read(command, bytes, reader::WITHIN, &stopped)) {
+        match command.map(|command| reader::read(command(), bytes, reader::WITHIN, &stopped)) {
             Some(Ok(Contents::Mermaid(diagram))) => Ok(Drawing::new(diagram)),
             Some(Ok(Contents::OnlyText { why, .. })) => Err(why),
             Some(Err(failure)) => Err(not_drawn(&failure)),
