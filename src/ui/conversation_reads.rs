@@ -39,18 +39,52 @@ impl Detail {
         y <= -self.scroll.max_offset().y + px(1.)
     }
 
-    /// The working server goes: its images are but their names from the next frame on, and the conversation may be too
-    /// short to stay where it is read above its end.
-    pub(super) fn images_go(&mut self) {
-        let y = self.scroll.offset().y;
-        self.read_above = (self.glide.get().is_none() && !self.is_end(y)).then_some(y);
+    /// Whether the conversation is at its end only for want of room, its images but their names while the working server
+    /// is away: it was read above that.
+    fn is_cut_short(&self) -> bool {
+        self.read_above.get().is_some_and(|above| self.is_end(above))
     }
 
-    /// The working server is back: its images take their room again in the next frame, before any is read. At its end,
-    /// the conversation stays there; where it only ends there for want of room, it was read above, and is left alone.
+    /// The working server goes: its images are but their names from the next frame on, and the conversation may be too
+    /// short to stay where it is read above its end.
+    pub(super) fn images_go(&self) {
+        // Gone again before it was drawn with them, it is still where it was cut short.
+        if self.is_cut_short() {
+            return;
+        }
+        let y = self.scroll.offset().y;
+        let above = self.glide.get().is_none() && !self.is_end(y);
+        self.read_above.set(above.then_some(y));
+    }
+
+    /// The conversation is drawn, its working server `online` or not. It is read where it is from then on once it has its
+    /// room again, or was scrolled off the end it was cut short to.
+    pub(super) fn forget_cut_short(&self, online: bool) {
+        let over = if self.is_cut_short() {
+            !self.is_end(self.scroll.offset().y)
+        } else {
+            online
+        };
+        if over {
+            self.read_above.set(None);
+        }
+    }
+
+    /// The working server is back: its images take their room again in the next frame, before any is read. At its end or
+    /// on its way there, the conversation is at its end then; cut short, it was read above, and is left alone.
     pub(super) fn images_come_back(&mut self) {
-        let above = (self.read_above.take()).is_some_and(|above| self.is_end(above));
-        if !above && self.glide.get().is_none() && self.is_end(self.scroll.offset().y) {
+        if self.is_cut_short() {
+            return;
+        }
+        self.read_above.set(None);
+        let to_end = match self.glide.get() {
+            Some(_) => self.jumping.is_none(),
+            None => self.is_end(self.scroll.offset().y),
+        };
+        if to_end {
+            self.glide.set(None);
+            // The message box may grow as it is back: the conversation stays at its end then too.
+            self.composer_online = true;
             self.scroll_to_bottom();
         }
     }

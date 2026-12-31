@@ -313,7 +313,7 @@ impl Root {
         let gone = !media.online && live.subtasks.media.online;
         let changed = media != live.subtasks.media;
         live.subtasks.media = media;
-        if gone && let Some(detail) = &mut live.detail {
+        if gone && let Some(detail) = &live.detail {
             detail.images_go();
         }
         self.sync_forms(cx);
