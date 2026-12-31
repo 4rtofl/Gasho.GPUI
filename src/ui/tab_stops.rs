@@ -299,7 +299,7 @@ impl Root {
             if trial::plugin_dialog_opened_from(self, &opener) {
                 return;
             }
-            if self.focus_dialog_open(cx) {
+            if self.dialog_open(cx) {
                 self.dialog_opener = Some(opener);
             } else if !self.update_sidebar(cx, |sidebar| trial::sidebar_panel_opened_from(sidebar, &opener)) {
                 self.focus_back(&opener, window, cx);

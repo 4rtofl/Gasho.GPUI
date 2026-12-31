@@ -572,9 +572,6 @@ pub struct DialogFocus {
     pub(super) controls: HashMap<Control, ScrollFocus>,
     /// A dialog has opened that one of its controls is to get the focus of as it is drawn: the first of its choices.
     opened: bool,
-    /// The launch form has opened as a dialog, and its first field is to get the focus as it is drawn (gasho-web's
-    /// `onOpenAutoFocus`).
-    pub(super) launch_opened: bool,
     /// 「やめる」 was pressed on Claude Code's question: 「起動する」, back in its place, is to get the focus.
     pub(super) launch_cancelled: bool,
     /// The list of the repositories offered to register, by working server.
@@ -590,7 +587,6 @@ impl Default for DialogFocus {
         Self {
             controls: HashMap::new(),
             opened: false,
-            launch_opened: false,
             launch_cancelled: false,
             lists: HashMap::new(),
             repo_fields: HashMap::new(),
@@ -3024,26 +3020,21 @@ impl Root {
         cx.notify();
     }
 
-    /// Whether a dialog is open (the launch form is none of them): what had the focus gets it back as it closes.
-    pub(super) fn focus_dialog_open(&self, cx: &App) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if live.dialog(cx).is_some())
-    }
-
     /// What had the focus as a dialog opens, given back when it closes: what had it before, while one is open already
     /// (and gives way to the other).
     pub(super) fn dialog_opener_now(&mut self, window: &Window, cx: &App) -> Option<FocusHandle> {
-        if self.focus_dialog_open(cx) {
+        if self.dialog_open(cx) {
             self.dialog_opener.take()
         } else {
             window.focused(cx)
         }
     }
 
-    /// What had the focus when the registering or the clone dialog, or the command palette, opened, once it has closed:
+    /// What had the focus when a dialog, the launch form as one, or the command palette opened, once it has closed:
     /// the focus goes back to it, as gasho-web gives it back (`lib/focus-back.ts`, `components/ui/command-palette.tsx`).
     /// The dialog's first, when the palette had opened over it and both have closed.
     pub(super) fn closed_opener(&mut self, cx: &App) -> Option<FocusHandle> {
-        let dialog = if self.focus_dialog_open(cx) {
+        let dialog = if self.dialog_open(cx) {
             None
         } else {
             self.dialog_opener.take()
@@ -3163,19 +3154,10 @@ impl Root {
     /// As a dialog of radio buttons opens, the focus goes to the one picked (as a script's `focus()`: the ring shows only
     /// where a key was pressed last), and back to what had it once it closes (`lib/focus-back.ts`).
     pub(super) fn focus_opened_dialog(&mut self, window: &mut Window, cx: &mut App) {
-        for (flag, control) in [
-            (
-                std::mem::take(&mut self.dialog_focus.launch_opened),
-                Control::LaunchMachine,
-            ),
-            (std::mem::take(&mut self.dialog_focus.launch_cancelled), Control::Launch),
-        ] {
-            if flag && let Some(focus) = self.dialog_focus.get(&control).map(|f| f.handle.clone()) {
-                if control == Control::LaunchMachine {
-                    self.dialog_opener = window.focused(cx);
-                }
-                window.focus(&focus, cx);
-            }
+        if std::mem::take(&mut self.dialog_focus.launch_cancelled)
+            && let Some(focus) = self.dialog_focus.get(&Control::Launch).map(|f| f.handle.clone())
+        {
+            window.focus(&focus, cx);
         }
         if !std::mem::take(&mut self.dialog_focus.opened) {
             return;

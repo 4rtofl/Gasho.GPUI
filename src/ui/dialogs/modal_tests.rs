@@ -11,14 +11,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{Entity, EntityInputHandler as _, FocusHandle, Modifiers, TestAppContext, VisualTestContext, point, size};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::devices::DeviceDialog;
 use super::super::devices::register::{RegisterDialog, RegisterTab};
 use super::super::input::InputEvent;
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
-use super::super::tests::{connect_for_test, root_for_test};
+use super::super::tests::{connect_for_test, hub_event, root_for_test};
 use super::super::{INPUT, LAUNCH_FIELDS, LAUNCH_NAME, LaunchPlacement, REACTION_NAME, SESSION_NAME};
 use super::*;
 use gasho_gpui::launch::{Launch, LaunchFlow};
@@ -258,7 +258,16 @@ fn wt() -> String {
 
 /// The session s1 open with the focus in its message box, on a working server that can do what the dialogs are for.
 fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
-    let (url, _) = ws_hub(&[]);
+    let (root, cx, _) = window_heard(app, &[]);
+    (root, cx)
+}
+
+/// [`window`], connected to a hub that hands over what it is sent of `kinds`.
+fn window_heard<'a>(
+    app: &'a mut TestAppContext,
+    kinds: &'static [&'static str],
+) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
+    let (url, next) = ws_hub(kinds);
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
         let live = root.live_mut().expect("the tests' window is connected");
@@ -288,7 +297,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     let message = message_box(&root, cx);
     cx.update(|window, cx| window.focus(&message, cx));
     settle(&root, cx);
-    (root, cx)
+    (root, cx, next)
 }
 
 fn message_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> FocusHandle {
@@ -515,13 +524,9 @@ fn esc_and_a_press_beside_each_close_it_and_the_focus_goes_back() {
     });
 }
 
-// Not the launch form, which leaves the focus under it ([`tab_comes_into_the_launch_form_from_a_button_under_it`]).
 #[test]
 fn each_opened_over_a_button_takes_the_focus_and_gives_it_back() {
     each(|kind, root, cx| {
-        if kind.id == "launcher" {
-            return;
-        }
         tab(root, cx, true);
         let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
         assert!(!on_message(root, cx));
@@ -588,9 +593,7 @@ fn a_field_focused_as_its_dialog_opens_is_not_what_gets_the_focus_back() {
             });
             settle(root, cx);
             if focused {
-                // The launch form then gives it to its first control.
-                let there = at(root, cx).is_some_and(|stop| is_field(&stop) || kind.id == "launcher");
-                assert!(there, "{of}");
+                assert!(at(root, cx).is_some_and(|stop| is_field(&stop)), "{of}");
             }
             for key in keys.split(' ') {
                 match key {
@@ -1010,26 +1013,238 @@ fn one_closed_from_outside_leaves_nothing_to_the_next() {
     }
 }
 
-// Opened over a button of the conversation, the launch form leaves it the focus: Tab comes into the form all the same.
+// As opened from the message box: on the name, which what is typed goes into.
 #[test]
-fn tab_comes_into_the_launch_form_from_a_button_under_it() {
+fn the_launch_form_opened_over_a_button_goes_on_as_from_the_message_box() {
     let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
-    for (keys, comes_to) in [("tab", 0), ("shift-tab", (launcher.goes)().len() - 1)] {
+    let goes = (launcher.goes)();
+    for (keys, comes_to) in [("tab", 1), ("shift-tab", goes.len() - 1)] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app);
         tab(&root, cx, true);
         let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
         assert!(!on_message(&root, cx));
         open(&root, cx, launcher);
-        assert!(cx.update(|window, _| under.is_focused(window)));
-        press(&root, cx, keys);
-        let stops = root
-            .read_with(cx, |root, cx| root.dialog_stops(cx))
-            .expect("the form is open");
-        assert_eq!(at(&root, cx).as_ref(), Some(&stops[comes_to].0), "{keys}");
+        assert_eq!(at(&root, cx).as_ref(), goes.first(), "{keys}");
+        assert_eq!(
+            tab(&root, cx, keys == "shift-tab").as_ref(),
+            Some(&goes[comes_to]),
+            "{keys}"
+        );
         press(&root, cx, "escape");
         assert!(!is_open(&root, cx));
         assert!(cx.update(|window, _| under.is_focused(window)), "{keys}: back to it");
         leave(&root, cx);
     }
+}
+
+/// The session s1 has an answer, and the focus is on the button that sends its message again.
+fn on_send_again(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        let mut transcript = detail.transcript_mut();
+        transcript.loaded = true;
+        transcript.asked_turns = true;
+        transcript.entries = serde_json::from_value(json!([
+            {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "最初の質問"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "答えです。"}]}
+        ]))
+        .expect("the entries");
+        transcript.revision += 1;
+    });
+    settle(root, cx);
+    for _ in 0..20 {
+        if sends_again(root, cx) {
+            return;
+        }
+        tab(root, cx, true);
+    }
+    panic!("Shift+Tab comes to it");
+}
+
+/// Whether the button that sends the message again has the focus.
+fn sends_again(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| root.read(cx).focus_described(window, cx))
+        .contains("reply-regenerate")
+}
+
+/// The form's name, heard by its window: the tests' does not hear its fields.
+fn name_heard(root: &Entity<Root>, cx: &mut VisualTestContext) -> gpui::Subscription {
+    cx.update(|window, cx| {
+        let (root, field) = (root.clone(), root.read(cx).field(LAUNCH_NAME, cx).clone());
+        window.subscribe(&field, cx, move |_, event, window, cx| {
+            root.update(cx, |root, cx| root.input_event(LAUNCH_NAME, event, window, cx));
+        })
+    })
+}
+
+/// How many messages are on their way to the sessions once `key` is pressed and let go, which is what presses a button.
+fn inputs_after(root: &Entity<Root>, cx: &mut VisualTestContext, key: &'static str) -> usize {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(key).expect("a key"),
+    });
+    settle(root, cx);
+    root.read_with(cx, |root, _| root.pending_inputs.values().flatten().count())
+}
+
+// 4rtofl/Gasho.Epic#2096: the button under the form had the keys still, and sent its message again.
+#[test]
+fn a_key_pressed_in_the_launch_form_over_the_button_that_sends_again_is_the_form_s() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    for key in ["enter", "space"] {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = window_heard(&mut app, &["session.input", "session.launch"]);
+        let _heard = name_heard(&root, cx);
+        on_send_again(&root, cx);
+        let pressed = |cx: &mut VisualTestContext| inputs_after(&root, cx, key);
+
+        open(&root, cx, launcher);
+        assert_eq!(pressed(cx), 0, "{key}: nothing is sent to the session under it");
+        assert!(is_open(&root, cx), "{key}");
+        if key == "enter" {
+            assert_eq!(next()["type"], "session.launch");
+            fails(&root, cx);
+            assert_eq!(at(&root, cx), Some(Stop::Field(LAUNCH_NAME)), "it did not start");
+        } else {
+            let name = root.read_with(cx, |root, cx| root.field(LAUNCH_NAME, cx).read(cx).text().to_owned());
+            assert_eq!(name, " ", "typed in the form");
+        }
+
+        press(&root, cx, "escape");
+        assert!(sends_again(&root, cx), "{key}: back to it");
+        assert_eq!(pressed(cx), 1, "{key}: sent, with the form closed");
+        // The next heard: the launch was asked for once.
+        let sent = next();
+        assert_eq!(
+            (&sent["type"], &sent["text"]),
+            (&json!("session.input"), &json!("最初の質問")),
+            "{key}"
+        );
+        leave(&root, cx);
+    }
+}
+
+// It comes by itself, over what is used by then: a key meant for that neither trusts the folder nor starts anything.
+#[test]
+fn enter_as_the_trust_is_asked_for_over_another_session_sends_nothing() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    let mut app = TestAppContext::single();
+    let (root, cx, next) = window_heard(&mut app, &["session.input", "session.launch"]);
+    let _heard = name_heard(&root, cx);
+    open(&root, cx, launcher);
+    waits(&root, cx);
+    root.update(cx, |root, cx| {
+        let live = root.live_mut().expect("it is connected");
+        let mut machines = live.machines.list.to_vec();
+        let s2 = SessionInfo {
+            session_id: "s2".into(),
+            ..machines[0].sessions[0].clone()
+        };
+        machines[0].sessions.push(s2);
+        live.machines.list = machines.into();
+        root.open_session("m1", "s2", cx);
+        // Nothing answers what it asks to read.
+        root.live_mut().expect("it is connected").detail = Some(crate::ui::Detail::new("m1", "s2", false));
+    });
+    settle(&root, cx);
+    on_send_again(&root, cx);
+
+    let answer = json!({
+        "type": "command.result", "requestId": "r1", "machine": "m1", "result": {"ok": false, "needsTrust": true}
+    });
+    root.update(cx, |root, cx| root.ws_event(hub_event(answer), cx));
+    settle(&root, cx);
+    let asked = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| {
+            root.launcher(cx)
+                .is_some_and(|launcher| launcher.flow.to_trust().is_some())
+        })
+    };
+    assert!(asked(cx));
+    assert_eq!(at(&root, cx), Some(Stop::Field(LAUNCH_NAME)));
+    assert_eq!(inputs_after(&root, cx, "enter"), 0);
+    assert!(asked(cx), "it is asked still");
+
+    press(&root, cx, "escape");
+    assert!(sends_again(&root, cx), "back to it");
+    assert_eq!(inputs_after(&root, cx, "enter"), 1);
+    assert_eq!(next()["type"], "session.input", "the first thing sent");
+    leave(&root, cx);
+}
+
+// Opened in place of the form, from its ✕, which those have too.
+#[test]
+fn what_opened_the_launch_form_gets_the_focus_back_from_the_dialog_in_its_place() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    for then in ["repos", "account-add", "session-rename"] {
+        let then = KINDS.iter().find(|kind| kind.id == then).expect("the dialog");
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        tab(&root, cx, true);
+        let under = cx.update(|window, cx| window.focused(cx)).expect("a button");
+        open(&root, cx, launcher);
+        while at(&root, cx) != Some(Stop::Control(Control::Close)) {
+            tab(&root, cx, true);
+        }
+        open(&root, cx, then);
+        press(&root, cx, "escape");
+        assert!(!is_open(&root, cx), "{}", then.id);
+        assert!(cx.update(|window, _| under.is_focused(window)), "{}", then.id);
+        leave(&root, cx);
+    }
+}
+
+// The page gone to has the focus, though the button the form was opened from is still beside it.
+#[test]
+fn a_page_gone_to_over_the_launch_form_does_not_give_the_focus_back_to_what_opened_it() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let home = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).stops.get("nav-home", cx));
+    cx.update(|window, cx| window.focus(&home, cx));
+    settle(&root, cx);
+    open(&root, cx, launcher);
+    assert!(at(&root, cx).is_some());
+    root.update(cx, |root, cx| root.go(Route::Plugins, cx));
+    settle(&root, cx);
+    assert!(!is_open(&root, cx));
+    assert!(!cx.update(|window, _| home.is_focused(window)));
+    leave(&root, cx);
+}
+
+// The button it was opened from is still there, but the session started is what is written to.
+#[test]
+fn a_session_the_launch_form_started_has_the_focus_in_its_message_box() {
+    let launcher = KINDS.iter().find(|kind| kind.id == "launcher").expect("the form");
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let attach = root.read_with(cx, |root, cx| root.composer.read(cx).toolbar_focus.attach.clone());
+    cx.update(|window, cx| window.focus(&attach, cx));
+    settle(&root, cx);
+    open(&root, cx, launcher);
+    tab(&root, cx, false);
+    waits(&root, cx);
+    root.update(cx, |root, cx| {
+        let answer = json!({
+            "type": "command.result", "requestId": "r1", "machine": "m1", "result": {"ok": true, "sessionId": "s2"}
+        });
+        let live = root.live_mut().expect("it is connected");
+        let mut machines = live.machines.list.to_vec();
+        let s2 = SessionInfo {
+            session_id: "s2".into(),
+            ..machines[0].sessions[0].clone()
+        };
+        machines[0].sessions.push(s2);
+        live.machines.list = machines.into();
+        root.ws_event(hub_event(answer), cx);
+    });
+    settle(&root, cx);
+    assert!(!is_open(&root, cx));
+    let shown = root.read_with(cx, |root, _| {
+        root.detail_ref().map(|detail| detail.transcript().session_id.clone())
+    });
+    assert_eq!(shown.as_deref(), Some("s2"));
+    assert!(on_message(&root, cx));
+    leave(&root, cx);
 }
