@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gpui::{ClipboardItem, Entity, Modifiers, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext};
+use gpui::{ClipboardItem, Entity, Modifiers, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::super::super::parts::window_for_test;
@@ -84,7 +84,7 @@ fn pieces(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
 
 /// Turns the wheel over the conversation by `by`, down where it is negative.
 fn wheel(cx: &mut VisualTestContext, by: f32) {
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: point(px(800.), px(300.)),
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         ..Default::default()
@@ -236,18 +236,27 @@ fn tab_goes_through_the_controls_out_of_view_as_it_does_with_all_of_the_rows_mad
             })
             .collect()
     };
+    let max = places(&root, cx).1;
+    // From the same place each time: scrolled up, there is a control to go to what was sent.
+    let scrolled_up = |cx: &mut VisualTestContext| {
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        scroll_to(&root, cx, max);
+        for _ in 0..3 {
+            wheel(cx, 100.);
+        }
+    };
     for back in [false, true] {
         // Measured anew: all of the rows are made meanwhile.
         read(&root, cx, |detail| {
             *detail.row_heights.0.borrow_mut() = State::default()
         });
+        scrolled_up(cx);
+        assert!(!in_part(&root, cx), "back: {back}");
         let whole = goes(cx, back);
+        assert!(!in_part(&root, cx), "back: {back}");
         cx.executor().advance_clock(SETTLES * 2);
-        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
-        cx.update(|window, cx| window.focus(&message, cx));
-        wheel(cx, 100.);
-        wheel(cx, 100.);
-        wheel(cx, 100.);
+        scrolled_up(cx);
         assert!(in_part(&root, cx), "back: {back}");
         assert_eq!(goes(cx, back), whole, "back: {back}");
     }
@@ -265,7 +274,7 @@ fn a_table_and_code_scrolled_sideways_are_as_they_were_once_they_are_in_view_aga
         (code, places(root, cx))
     };
     let before = boxes(&root, cx);
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: before.0.center(),
         delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
         ..Default::default()
