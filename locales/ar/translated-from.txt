@@ -2374,14 +2374,14 @@ viewer-font-kanji c6d29771 cc737537
 viewer-font-letters 66aac48b 43b2f771
 viewer-font-license f52c3ba0 bf8370ff
 viewer-font-maker f722983a e6ee6b27
-viewer-font-makers 7876db25 28560143
+viewer-font-makers 7876db25 6854697d
 viewer-font-missing 8707d544 4598242a
-viewer-font-name 331c609a d3fc0f51
+viewer-font-name 331c609a b655edc5
 viewer-font-no-name c4110918 33a6ebee
 viewer-font-not-said c7682b94 8486c06c
 viewer-font-only-images 6d0e812d a8bd4e61
 viewer-font-separator 2a21905f ddb87d68
-viewer-font-style 6536d8d2 2594ae59
+viewer-font-style 6536d8d2 96c7b2c3
 viewer-font-text-too-long 9bfefba0 1023b51d
 viewer-font-too-detailed 1a399e89 bec844f8
 viewer-font-weight adbf57d0 99a5fe99

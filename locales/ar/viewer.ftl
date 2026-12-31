@@ -28,13 +28,13 @@ viewer-reader-stopped = تعذّر فتح الملف. توقّفت العملي�
 viewer-timed-out = تعذّر فتح الملف. لم تنتهِ قراءة محتواه خلال 30 ثانية، ولذلك أُوقفت القراءة.
 viewer-given-up = أُوقفت قراءة الملف.
 
-viewer-font-name = { $name } ({ $english })
+viewer-font-name = { "\u200F" }{ $name } ({ $english })
 viewer-font-no-name = الاسم غير مذكور
 viewer-font-weight = الوزن
 viewer-font-weights = { "\u2066" }{ $min }–{ $max }{ "\u2069" } (المعروض: { $shown })
-viewer-font-style = { $style } ({ $weight })
+viewer-font-style = { "\u200F" }{ $style } ({ $weight })
 viewer-font-maker = من تصميم
-viewer-font-makers = { $designer }، { $manufacturer }
+viewer-font-makers = { "\u200F" }{ $designer }، { $manufacturer }
 viewer-font-license = الترخيص
 viewer-font-not-said = غير مذكور
 viewer-font-field = اكتب نصًا للمعاينة

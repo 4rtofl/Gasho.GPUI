@@ -28,13 +28,13 @@ viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקור�
 viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
 viewer-given-up = קריאת הקובץ הופסקה.
 
-viewer-font-name = { $name } ({ $english })
+viewer-font-name = { "\u200F" }{ $name } ({ $english })
 viewer-font-no-name = לא צוין שם
 viewer-font-weight = משקל
 viewer-font-weights = { "\u2066" }{ $min }–{ $max }{ "\u2069" } (מוצג: { $shown })
-viewer-font-style = { $style } ({ $weight })
+viewer-font-style = { "\u200F" }{ $style } ({ $weight })
 viewer-font-maker = עיצוב
-viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-makers = { "\u200F" }{ $designer }, { $manufacturer }
 viewer-font-license = רישיון
 viewer-font-not-said = לא צוין
 viewer-font-field = טקסט לתצוגה מקדימה
