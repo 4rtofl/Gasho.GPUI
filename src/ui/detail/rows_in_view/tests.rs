@@ -145,41 +145,7 @@ fn rest(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(SETTLES * 2);
     redraw(root, cx);
     redraw(root, cx);
-    if !in_part(root, cx) {
-        let told = read(root, cx, |detail| {
-            let mut state = detail.row_heights.0.borrow_mut();
-            let told = format!(
-                "DIAG since {:?} whole {} measures {} measured {} children {}",
-                state.since,
-                state.whole,
-                state.measures,
-                state.measured.is_some(),
-                detail.scroll.children_count()
-            );
-            (told, state.by.take())
-        });
-        redraw(root, cx);
-        let differs = read(root, cx, |detail| {
-            let state = detail.row_heights.0.borrow();
-            let (a, b) = (told.1.as_ref().expect("a key"), state.by.as_ref().expect("a key"));
-            [
-                a.version == b.version,
-                a.layout == b.layout,
-                a.toggled == b.toggled,
-                a.media == b.media,
-                a.reply_cards == b.reply_cards,
-                a.copied == b.copied,
-                a.files == b.files,
-                a.reading == b.reading,
-                a.github_refs == b.github_refs,
-                a.ref_avatars == b.ref_avatars,
-                a.cards == b.cards,
-                a.room == b.room,
-            ]
-        });
-        let now = cx.executor().now();
-        panic!("it has not come to rest: {} now {now:?} {differs:?}", told.0);
-    }
+    assert!(in_part(root, cx), "it has come to rest");
 }
 
 /// How many rows a turn of the wheel made.
@@ -255,7 +221,6 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
         let detail = root.detail_mut().expect("the session is open");
         detail.transcript_mut().start = 20;
         detail.transcript_mut().total = 100;
-        detail.set_awaited(super::super::super::Page::Older);
         detail.scroll.set_offset(point(px(0.), px(-3000.)));
     });
     rest(&root, cx);
@@ -263,7 +228,10 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     let max = places(&root, cx).1;
     let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": turns(0..10),
         "start": 0, "total": 100, "before": 20});
-    root.update_in(cx, |root, _, cx| root.ws_event(hub_event(event), cx));
+    root.update_in(cx, |root, _, cx| {
+        (root.detail_mut().expect("the session is open")).set_awaited(super::super::super::Page::Older);
+        root.ws_event(hub_event(event), cx);
+    });
     cx.run_until_parked();
     rest(&root, cx);
     has_its_text(&root, cx, 0, "after the older came");
