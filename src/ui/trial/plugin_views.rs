@@ -133,6 +133,16 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx)) || root.plugin_notice_focused(window, cx)
 }
 
+/// Whether a control of a plugin notice has the focus.
+pub(in crate::ui) fn plugin_notice_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    root.plugin_notice_focused(window, cx)
+}
+
+/// Whether any plugin notice card is currently shown.
+pub(in crate::ui) fn has_plugin_notices(root: &Root) -> bool {
+    root.has_plugin_notices()
+}
+
 /// Whether the person types in a view: in a text field of it, or in its terminal.
 pub(in crate::ui) fn plugin_views_typed_in(root: &Root, window: &Window, cx: &App) -> bool {
     views(root).is_some_and(|views| views.typed_in(window, cx))

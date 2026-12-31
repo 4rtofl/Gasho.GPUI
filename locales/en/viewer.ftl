@@ -44,6 +44,39 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = No name given
+viewer-font-weight = Weight
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }–{ $max } (shown in { $shown })
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Made by
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = License
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = Not given
+# In the empty field of the text it is shown with.
+viewer-font-field = Type text to preview
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = Not in this font: { $kinds }.
+viewer-font-separator = { ", " }
+# Of the alphabet, from A to Z.
+viewer-font-letters = Latin letters
+viewer-font-digits = digits
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marks a character this font doesn’t have.
+viewer-font-colored = Characters drawn in color or as images can’t be shown correctly.
+viewer-font-broken = Couldn’t open the file. It’s damaged, or isn’t a font file.
+viewer-font-only-images = Can’t show fonts whose characters are images.
+viewer-font-too-detailed = Can’t show this font, because its characters are too detailed.
+# Of the text typed in the field.
+viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
+
 ## Of an electronic book
 
 viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
@@ -168,6 +201,44 @@ viewer-image-too-large = This image is too large, so it isn’t shown.
 # Why it was not saved.
 viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
 viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name } (press to play)
+viewer-full-screen = Full screen
+viewer-full-screen-leave = Exit full screen
+viewer-video-broken = Can’t play this video. The file is damaged, or its format isn’t supported.
+viewer-video-no-picture = This file has no video in it.
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = Can’t play this video. { $what } video isn’t supported.
+viewer-video-codec-in-webm = Can’t play this video. { $what } video in a webm file isn’t supported.
+# On Linux.
+viewer-video-h264-not-here = Can’t play this video. H.264 video can’t be played on this OS. Another app may be able to open it.
+viewer-video-h264-no-media-foundation = Can’t play this video. This Windows doesn’t have the feature that plays H.264 video (Media Foundation).
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = Can’t play this video. macOS can’t play its H.264 video ({ $what }).
+viewer-video-timed-out = The video still wasn’t read after 30 seconds, so reading was stopped.
+viewer-video-reader-stopped = The process that reads the video stopped partway.
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = Can’t play the sound. { $why }
+viewer-video-sound-codec = There’s no sound. { $what } audio isn’t supported.
+viewer-video-sound-unknown = There’s no sound. Audio in this format isn’t supported.
+viewer-video-sound-aac = There’s no sound. This kind of AAC audio isn’t supported.
+viewer-video-sound-aac-channels = There’s no sound. AAC audio with 3 or more channels isn’t supported.
+viewer-video-sound-not-aac = There’s no sound. Audio other than AAC isn’t supported.
+viewer-video-sound-opus = There’s no sound. This Opus audio isn’t supported.
+viewer-video-sound-opus-channels = There’s no sound. Opus audio with 3 or more channels isn’t supported.
+viewer-video-sound-vorbis = There’s no sound. This Vorbis audio isn’t supported.
+viewer-video-sound-in-webm = There’s no sound. Audio other than Opus and Vorbis isn’t supported.
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = The Gasho server didn’t allow reading the file from partway.
+viewer-part-changed = The file changed while it was being read.
 
 ## The pages of a PDF, and why they are not shown
 

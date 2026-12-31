@@ -12,6 +12,7 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
@@ -25,6 +26,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
     Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
@@ -59,8 +61,8 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
     /// A JSON that breaks its grammar, too large to be shown as a text.
     Broken(Why),
@@ -97,6 +99,9 @@ pub(super) enum Reads {
     Whole(fn(Vec<u8>, usize) -> Contents),
     /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+    /// As it is played, whatever its size: by a process that asks for the parts it needs (`video/serve.rs`), and is not
+    /// given the whole.
+    Video,
 }
 
 pub(super) struct Format {
@@ -117,6 +122,13 @@ const JSON_TOO_LARGE: &str = "viewer-json-too-large";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
+    },
     Format {
         id: "epub",
         takes: |name| has_extension(name, &["epub"]),
@@ -196,6 +208,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(excel::read),
+    },
+    Format {
+        id: "video",
+        takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
+        max_bytes: u64::MAX,
+        too_large: TOO_LARGE,
+        reads: Reads::Video,
     },
     Format {
         id: "csv",
@@ -278,6 +297,11 @@ impl Format {
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// Whether its files are played as they are read ([`Reads::Video`]).
+    pub(super) fn is_video(&self) -> bool {
+        matches!(self.reads, Reads::Video)
     }
 
     /// The id of what is said under the pages of a file that do not look as in the app that made it.

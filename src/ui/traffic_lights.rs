@@ -19,7 +19,7 @@ use std::ffi::OsStr;
 use gpui::{Div, Pixels, Point, SharedString, TitlebarOptions, Window, div, point, prelude::*, px};
 
 use super::theme::border;
-use super::{Root, Screen, sidebar, window_controls};
+use super::{Root, Screen, sidebar, trial, window_controls};
 
 /// How wide each button is drawn.
 pub const DISC: f32 = 12.;
@@ -181,7 +181,12 @@ fn place_of(root: &Root, window: &Window) -> Option<Place> {
 
 /// Reads where room is kept in `root`'s window, before it is laid out, and tells macOS where its buttons are then.
 pub(super) fn lay(root: &Root, window: &Window) -> Option<Place> {
-    let place = place_of(root, window);
+    // Behind a video that has the window be the whole screen, the page is laid out as it was before (`laid_out_in`).
+    let place = if trial::video_has_window() {
+        place()
+    } else {
+        place_of(root, window)
+    };
     PLACE.set(place);
     if let Some(place) = place {
         let at = position(place.row());

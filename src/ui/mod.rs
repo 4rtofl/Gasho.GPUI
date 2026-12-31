@@ -123,6 +123,8 @@ mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
 mod sortable;
+#[cfg(feature = "canary")]
+mod sound_output;
 mod split_button;
 mod spotlight_card;
 mod stat_card;
@@ -722,8 +724,12 @@ pub enum Popover {
     /// The effort level on a slider, in a chat's message box.
     EffortSlider,
     SentPrompts,
-    /// The usage details, over the footer.
+    /// The usage limits details, over the footer.
     Usage,
+    /// The context window details, over the footer.
+    Context,
+    /// The connection and machine memory details, over a phone's footer.
+    Memory,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
@@ -737,6 +743,11 @@ pub enum Popover {
 }
 
 impl Popover {
+    /// Whether it is one of the details opened from the session footer.
+    pub(super) fn is_footer(self) -> bool {
+        matches!(self, Self::Usage | Self::Context | Self::Memory)
+    }
+
     /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
@@ -745,15 +756,15 @@ impl Popover {
             Self::PanelGroup => true,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
-            Self::History | Self::Usage | Self::Repos => false,
+            Self::History | Self::Usage | Self::Context | Self::Memory | Self::Repos => false,
         }
     }
 
-    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
-    /// goes through.
+    /// Whether Tab stays in it while it is open. The footer details only show, and what the header gathers is buttons
+    /// Tab goes through.
     fn holds_tab(self) -> bool {
         match self {
-            Self::Usage => false,
+            Self::Usage | Self::Context | Self::Memory => false,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
             _ => true,
@@ -1222,8 +1233,8 @@ struct Detail {
     sent_highlight: Option<usize>,
     /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
     sent_center: Rc<Cell<bool>>,
-    /// The transcript glides to a message picked from the list of those sent.
-    jumping: bool,
+    /// The row of the message picked from the list of those sent that the transcript glides to.
+    jumping: Option<usize>,
     /// How tall the message box over the end of the conversation is, without what says that the working server is offline
     /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
@@ -1404,7 +1415,7 @@ impl Detail {
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
-            jumping: false,
+            jumping: None,
             composer_height: px(0.),
             composer_online: true,
             offline_room: Rc::default(),
@@ -1494,7 +1505,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
     /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
     fn glide_to_end(&mut self, now: Instant, reduced: bool) {
-        self.jumping = false;
+        self.jumping = None;
         if reduced {
             self.glide.set(None);
             self.scroll_to_bottom();
@@ -1524,7 +1535,7 @@ impl Detail {
             self.scroll.set_offset(gpui::point(offset.x, to));
         } else {
             self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
-            self.jumping = true;
+            self.jumping = Some(row);
         }
     }
 
@@ -1532,7 +1543,7 @@ impl Detail {
     fn near_end(&self) -> bool {
         // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
         // comes would take it back.
-        if self.jumping && self.glide.get().is_some() {
+        if self.jumping.is_some() && self.glide.get().is_some() {
             return false;
         }
         let scroll = &self.scroll;
@@ -1685,8 +1696,9 @@ impl Live {
         self.machines.list.iter().any(|m| m.id == *machine && m.connected)
     }
 
-    /// The images already read that new entries of `message` send again, perhaps changed under the same path.
-    fn resent_images(&self, message: &HubToClient) -> Vec<String> {
+    /// The images and the videos already read that new entries of `message` send again, perhaps changed under the same
+    /// path.
+    fn resent_files(&self, message: &HubToClient) -> Vec<String> {
         let (
             Some(detail),
             HubToClient::TranscriptAppend {
@@ -1703,8 +1715,10 @@ impl Live {
         }
         let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
-            .filter(|path| detail.media.get(path).is_some())
+            .flat_map(move |block| {
+                let images = shown_images(block).filter(move |path| detail.media.get(path).is_some());
+                images.chain(trial::read_videos(detail, block))
+            })
             .map(str::to_owned)
             .collect()
     }
@@ -2347,6 +2361,8 @@ pub struct Root {
     edge_focus: resize_edge::EdgeFocus,
     /// The buttons of the screens before the connection Tab comes to, with their fields.
     auth_stops: tab_stops::Stops,
+    /// The buttons and close controls of the warning banners shown above the page.
+    banner_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     home: Entity<home::HomeView>,
@@ -2665,6 +2681,7 @@ impl Root {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             home,
             launch,
@@ -3222,7 +3239,7 @@ impl Root {
                     }
                     _ => None,
                 };
-                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let resent = message.as_ref().map(|m| live.resent_files(m)).unwrap_or_default();
                 let taken = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
                         Some(request_id.clone())
@@ -3320,6 +3337,7 @@ impl Root {
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
                             detail.media.forget(&path);
+                            trial::forget_cover(detail, &path);
                         }
                     }
                 }
@@ -5285,7 +5303,7 @@ impl Render for Root {
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
-        let room = touch::room(window);
+        let room = self.laid_out_in(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
@@ -5352,6 +5370,7 @@ impl Render for Root {
             && !self.home.read(cx).notifications.focused(window, cx)
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
+            && !self.undo_toast_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
@@ -5521,8 +5540,8 @@ impl Render for Root {
             (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => self.parts.screen(),
         };
-        let chat_stopped =
-            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        let chat_stopped = just_chat::stopped(live)
+            .map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, &self.banner_stops, cx));
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -5536,18 +5555,17 @@ impl Render for Root {
             .h_full()
             .flex()
             .flex_col()
-            .children(
-                live.protocol
-                    .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
-            )
+            .children(live.protocol.map(|mismatch| {
+                pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, &self.banner_stops, cx)
+            }))
             .children(
                 live.list_unread
-                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(
                 self.notice
                     .clone()
-                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
+                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(chat_stopped)
             // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
@@ -5579,8 +5597,17 @@ impl Render for Root {
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu).children(trial::update_lock_panel(self, cx))
+        // Its size is the one the window is laid out in, behind a video over the whole screen too.
+        let beside = div()
+            .flex_none()
+            .w(room.width)
+            .h(room.height)
+            .flex()
+            .child(self.parts.sidebar(self.sidebar.drawn_width))
+            .child(main);
+        page.child(beside)
+            .children(menu)
+            .children(trial::update_lock_panel(self, cx))
     }
 }
 
@@ -6631,6 +6658,17 @@ impl Root {
                 }
             }
             _ => sidebar::TopBar::Logo,
+        }
+    }
+
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
+    fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
         }
     }
 
@@ -7760,7 +7798,9 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model
+                Popover::Context
+                | Popover::Memory
+                | Popover::Model
                 | Popover::Effort
                 | Popover::Tools
                 | Popover::EffortSlider
@@ -9085,6 +9125,7 @@ mod tests {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             launch,
             home: {

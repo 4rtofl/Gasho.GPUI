@@ -175,6 +175,12 @@ impl Root {
         })
     }
 
+    /// Whether any plugin notice card is currently shown over the screen.
+    pub(in crate::ui) fn has_plugin_notices(&self) -> bool {
+        self.plugin_views()
+            .is_some_and(|views| views.notices.cards.iter().next().is_some())
+    }
+
     /// Shows `notice`, of the view `of`.
     pub(super) fn plugin_notice(&mut self, notice: Notice, of: Option<String>, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
