@@ -393,6 +393,22 @@ mod canary {
         assert!(!is_on(&root, cx, "ゴール"), "not before it is put back");
         cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
         assert!(is_on(&root, cx, "ゴール"));
+
+        // When the user already typed a draft in the box, putting back an unsent goal must not mark the draft as a goal.
+        root.update(cx, |root, cx| root.send_input(cx));
+        let _ = next();
+        assert!(!is_on(&root, cx, "ゴール"));
+        root.update(cx, |root, cx| root.clear_inflight_inputs(cx));
+        root.update(cx, |root, cx| {
+            root.message_box(cx)
+                .update(cx, |input, cx| input.set_text("別の下書き", cx));
+        });
+        cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
+        assert!(!is_on(&root, cx, "ゴール"), "draft must not become a goal");
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned()),
+            "別の下書き\n試験を通す"
+        );
     }
 
     // 完了の条件 5: a message kept to be sent later cannot be a goal, which would come as a plain message, and make a goal
