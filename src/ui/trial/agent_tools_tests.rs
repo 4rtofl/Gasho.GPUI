@@ -130,6 +130,7 @@ fn gasho_has_none_of_the_tools_of_the_agents() {
 #[cfg(feature = "canary")]
 mod canary {
     use gasho_gpui::state::CommandResult;
+    use gasho_gpui::usage::now_ms;
 
     use super::super::super::pickers::Pick;
     use super::*;
@@ -391,6 +392,41 @@ mod canary {
         assert!(!is_on(&root, cx, "ゴール"), "not before it is put back");
         cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
         assert!(is_on(&root, cx, "ゴール"));
+    }
+
+    // 完了の条件 5: a message kept to be sent later cannot be a goal, which would come as a plain message, and make a goal
+    // of the next one sent. Plan stays picked for that one, as Fast does.
+    #[test]
+    fn a_goal_is_not_scheduled_and_stays_picked_with_what_was_written() {
+        let mut app = TestAppContext::single();
+        let mut machine = all("claude", json!({}));
+        machine["canScheduleMessages"] = json!(true);
+        let (root, cx) = window(&mut app, machine);
+        let next = hub(&root, cx, &["schedule.create"]);
+        press(&root, cx, "plan-row");
+        press(&root, cx, "goal-row");
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").send_at = Some(now_ms() as i64 + 3_600_000);
+        });
+        send(&root, cx, "試験を通す");
+        root.read_with(cx, |root, cx| {
+            let detail = root.detail_ref().expect("the session is open");
+            assert_eq!(
+                detail.error.as_ref().map(ToString::to_string).as_deref(),
+                Some("ゴールは予約できません。ゴールをオフにするか、予約をやめてください。")
+            );
+            assert!(detail.scheduling.is_empty());
+            assert!(detail.send_at.is_some());
+            assert_eq!(root.message_box(cx).read(cx).text(), "試験を通す");
+        });
+        assert!(is_on(&root, cx, "ゴール"));
+
+        press(&root, cx, "goal-row");
+        send(&root, cx, "続けて");
+        let kept = next();
+        assert_eq!(kept["text"], "続けて", "nothing was kept before it");
+        assert_eq!((&kept["plan"], &kept["goal"]), (&Value::Null, &Value::Null));
+        assert!(is_on(&root, cx, "Plan"));
     }
 
     // 完了の条件 6
