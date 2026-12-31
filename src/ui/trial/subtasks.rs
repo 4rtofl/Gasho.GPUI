@@ -302,8 +302,12 @@ impl Root {
         live.follow_open_session();
         let media = MediaState::of(live);
         let back = media.online && !live.subtasks.media.online;
+        let gone = !media.online && live.subtasks.media.online;
         let changed = media != live.subtasks.media;
         live.subtasks.media = media;
+        if gone && let Some(detail) = &mut live.detail {
+            detail.images_go();
+        }
         self.sync_forms(cx);
         if back {
             self.read_failed_media_again(cx);

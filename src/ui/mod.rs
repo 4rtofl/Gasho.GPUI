@@ -1233,6 +1233,8 @@ struct Detail {
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
+    /// Where it was scrolled to as its working server went, above its end ([`Self::images_go`]).
+    read_above: Option<Pixels>,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
     scrolled: u64,
@@ -1424,6 +1426,7 @@ impl Detail {
             unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
+            read_above: None,
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
@@ -2995,6 +2998,10 @@ impl Root {
             _ => MediaState::default(),
         };
         let asked = std::mem::take(&mut after.media);
+        let gone = !media_now.online && media_was.online;
+        if gone && let Some(detail) = self.detail_mut() {
+            detail.images_go();
+        }
         if media_now.online && !media_was.online {
             self.read_failed_media_again(cx);
         } else if asked || media_now != media_was {
