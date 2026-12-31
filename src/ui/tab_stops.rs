@@ -866,25 +866,21 @@ mod tests {
         }
     }
 
-    #[cfg_attr(not(feature = "canary"), ignore)]
     #[gpui::test]
     fn tab_is_ringed_after_the_pointer_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
         gives_a_logout_up_and_goes_on_by_tab(app, None, false);
     }
 
-    #[cfg_attr(not(feature = "canary"), ignore)]
     #[gpui::test]
     fn tab_is_ringed_after_a_key_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
         gives_a_logout_up_and_goes_on_by_tab(app, None, true);
     }
 
-    #[cfg_attr(not(feature = "canary"), ignore)]
     #[gpui::test]
     fn tab_is_ringed_after_the_pointer_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
         gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), false);
     }
 
-    #[cfg_attr(not(feature = "canary"), ignore)]
     #[gpui::test]
     fn tab_is_ringed_after_a_key_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
         gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), true);
