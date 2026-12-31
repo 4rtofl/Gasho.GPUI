@@ -1428,7 +1428,6 @@ mod window {
     use serde_json::json;
 
     use super::super::super::super::focus_ring::focus_visible;
-    #[cfg(feature = "just-chat")]
     use super::super::super::super::just_chat::ChatPage;
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
@@ -2932,7 +2931,6 @@ mod window {
         assert!(end < 2., "{end}");
     }
 
-    #[cfg(feature = "just-chat")]
     #[test]
     fn a_chat_stays_at_its_end_behind_a_video_on_the_whole_screen() {
         DEVICE.set(Some(device));
