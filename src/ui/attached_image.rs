@@ -72,6 +72,18 @@ fn stand_in(entry: Option<&ImageState>, online: bool) -> Option<StandIn> {
     }
 }
 
+/// Why the image cannot be shown.
+fn why_not(entry: Option<&ImageState>) -> String {
+    let why = match entry {
+        Some(Media::Done(Outcome::Unsupported(mime))) => trial::not_drawn(mime),
+        _ => None,
+    };
+    why.map_or_else(
+        || i18n::text("conversation-viewer-unreadable").into_owned(),
+        |why| i18n::text_with("images-why", [("why", why.into())]),
+    )
+}
+
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
 fn geometry(image: &RenderImage, viewer: &AttachedViewer) -> Option<(Size, Bounds<Pixels>, View)> {
     let bounds = viewer.stage?;
@@ -219,6 +231,8 @@ pub(super) fn render(
         Some(Media::Done(Outcome::Loaded(image))) => Some(image.clone()),
         _ => None,
     };
+    let note = image.as_ref().and_then(trial::image_note);
+    let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
@@ -309,7 +323,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(i18n::text("conversation-viewer-unreadable")),
+                .child(trial::on_lines(div()).child(why)),
         ),
         (None, _) => stage,
     };
@@ -342,6 +356,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
+            .children(note.map(|note| div().debug_selector(|| "attached-viewer-pages".into()).child(note)))
             .child(
                 div()
                     .ml_auto()
@@ -557,6 +572,21 @@ mod tests {
         assert!(images.want_opened(PATH).is_some());
         assert_eq!(stand_in(images.get(PATH), true), Some(StandIn::Loading));
         assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
+        let unreadable = i18n::text("conversation-viewer-unreadable").into_owned();
+        assert_eq!(why_not(Some(&failed)), unreadable);
+        let jxl = Media::Done(Outcome::Unsupported("image/jxl".into()));
+        assert_eq!(why_not(Some(&jxl)), unreadable);
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695: Gasho says the same words of any image it does not show, and Gasho
+    /// Canary what is the matter with one it read, or does not read on this OS.
+    #[test]
+    fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
+        for mime in ["image/tiff", "image/heic", "application/octet-stream"] {
+            let why = why_not(Some(&Media::Done(Outcome::Unsupported(mime.into()))));
+            let unreadable = i18n::text("conversation-viewer-unreadable");
+            assert_eq!(why == unreadable, cfg!(not(feature = "canary")), "{mime}: {why}");
+        }
     }
 
     #[test]

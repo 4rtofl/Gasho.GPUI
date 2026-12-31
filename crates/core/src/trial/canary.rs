@@ -91,6 +91,10 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
+
 /// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
 /// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
 pub static LANGUAGES: [&Language; OFFERED] = [

@@ -19,8 +19,8 @@ use gasho_gpui::reply_visual;
 use gasho_gpui::session_ui_state::{self, InPlace, TopRow, TranscriptInput, TranscriptTop};
 pub(super) use gasho_gpui::session_ui_state::{UnsentView, offline_said};
 use gasho_gpui::state::{
-    MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    MachineInfo, SentFile, SentFileKind, SentFiles, SentImage as _, SessionInfo, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::store::conversation::Page;
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
@@ -2575,9 +2575,14 @@ pub(super) fn user_text(
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         let stop = detail.stops.stop(id.clone(), cx);
-                        match attachment_shown(file.name, detail.media.get(file.path), files) {
+                        let never = never_said(file.path, detail);
+                        let shown = match never {
+                            Some(_) => AttachmentShown::Chip,
+                            None => attachment_shown(file.name, detail.media.get(file.path), files),
+                        };
+                        match shown {
                             AttachmentShown::Chip => {
-                                attachment_chip((&id, &stop), file.path, file.name, files.online, scale, cx)
+                                attachment_chip((&id, &stop), file.path, file.name, never, files.online, scale, cx)
                                     .into_any_element()
                             }
                             shown => attachment_thumbnail((&id, &stop), file.path, file.name, shown, cx),
@@ -2622,13 +2627,21 @@ fn attachment_thumbnail(
     cx: &Context<Root>,
 ) -> AnyElement {
     let open = open_attachment(path, name);
+    let note = match &shown {
+        AttachmentShown::Picture(image) => trial::image_note(image),
+        _ => None,
+    };
+    let tip = match note {
+        Some(note) => i18n::text_with("images-attached-tip", [("file", path.into()), ("note", note.into())]),
+        None => press_to("conversation-press-to-show", path),
+    };
     stop.presses(
         div().id(SharedString::from(id.to_owned())),
         BUTTON_KEYS,
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(press_to("conversation-press-to-show", path)))
+    .tooltip(tooltip::text(tip))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -2674,11 +2687,12 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
 /// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
-/// ([`super::trial::opens_file`]).
+/// ([`super::trial::opens_file`]). `never` is why this app draws no image of its format.
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
     name: &str,
+    never: Option<String>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -2691,6 +2705,11 @@ fn attachment_chip(
         opens_file(path, name)
     };
     let opens = open.is_some();
+    let said = match never {
+        _ if !opens => path.to_owned(),
+        Some(why) => i18n::text_with("images-named-why", [("name", path.into()), ("why", why.into())]),
+        None => press_to("conversation-press-to-show", path),
+    };
     // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
@@ -2699,11 +2718,7 @@ fn attachment_chip(
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if opens {
-            press_to("conversation-press-to-show", path)
-        } else {
-            path.to_owned()
-        }))
+        .tooltip(tooltip::text(said))
         .flex()
         .flex_none()
         .max_w_full()
@@ -3787,7 +3802,7 @@ pub(super) fn reply_body(
 /// viewer goes through, in the order Claude sent them. A video is listed, to save, where gasho-web plays it in the
 /// conversation and in the viewer; [`sent_video`] shows it where a trial feature plays it.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
-    let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
+    let images = sent.files.iter().filter(|f| f.is_image());
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
     let listed = sent
         .files
@@ -3805,6 +3820,18 @@ fn not_readable(media: bool, files: bool) -> Cow<'static, str> {
         (true, false) => "conversation-media-offline",
         _ => "conversation-files-offline",
     })
+}
+
+/// What of `sent` cannot be done while the working server is offline: its images are shown but for `never`, which are of
+/// formats this app does not draw.
+fn lost_offline(sent: &SentFiles, never: &[&SentFile]) -> Option<Cow<'static, str>> {
+    // An image gasho-daemon lists as a file is one to save where it is offered as that.
+    let to_save = |f: &SentFile| {
+        (f.kind == SentFileKind::File && (sent.attach || !f.is_image())) || never.iter().any(|n| std::ptr::eq(*n, f))
+    };
+    let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
+    let files = sent.files.iter().any(to_save);
+    (media || files).then(|| not_readable(media, files))
 }
 
 /// An image the person sent, which the conversation does not show: said so (gasho-web's `image` block).
@@ -3837,15 +3864,32 @@ pub(super) fn render_sent(
     let layer = layer.filter(|_| !files.turning);
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
-    let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
-    let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
+    let entry = |f: &SentFile| detail.media.get(f.path.as_str());
+    // Those of a format this app does not draw are listed to be saved, under why.
+    let (never, shown): (Vec<_>, Vec<_>) = (shown.into_iter()).partition(|f| never_said(&f.path, detail).is_some());
+    let said = if online {
+        all_never_said(&never, detail)
+    } else {
+        lost_offline(sent, &never).into_iter().map(Cow::into_owned).collect()
+    };
+    let unread = |f: &SentFile| {
+        let failed = matches!(entry(f), Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))));
+        trial::saved_unread(f) && (failed || never_said(&f.path, detail).is_some())
+    };
+    // By its place among the files sent: one may come among those shown, or listed, only once it was read.
+    let place = |file: &SentFile| {
+        sent.files
+            .iter()
+            .position(|f| std::ptr::eq(f, file))
+            .unwrap_or_default()
+    };
     let opens = !trial::Conversation::now().in_panel();
     let open = |path: &str| {
         let at = viewable.iter().position(|v| v == path).filter(|_| opens);
         at.map(|i| (viewable.clone(), i))
     };
-    let picture = |i: usize, file: &SentFile, cell: bool| {
-        let id = format!("{key}-{i}");
+    let picture = |file: &SentFile, cell: bool| {
+        let id = format!("{key}-{}", place(file));
         sent_picture(
             (&id, &detail.stops.stop(format!("picture-{id}"), cx)),
             &file.path,
@@ -3858,26 +3902,36 @@ pub(super) fn render_sent(
             cx,
         )
     };
-    let mut chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let mut chips: Vec<&SentFile> = if online {
+        listed
+            .into_iter()
+            .chain(never)
+            .chain(shown.iter().copied().filter(|f| unread(f)))
+            .collect()
+    } else {
+        sent.files.iter().collect()
+    };
     // By its place among them all: a video that turns out not to be played goes from its picture to the names, and takes
     // the keys there from no other.
-    let id = |file: &SentFile| {
-        let place = sent.files.iter().position(|sent| std::ptr::eq(sent, file));
-        format!("{key}-file-{}", place.unwrap_or_default())
-    };
+    let id = |file: &SentFile| format!("{key}-file-{}", place(file));
     let chip = |file: &SentFile| {
-        let press = match file.kind {
-            _ if !online || !opens => None,
-            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+        let save = || ChipPress::Save {
+            saving: detail
+                .saving_file
+                .as_ref()
+                .map(|(_, p)| p.as_str() == file.path.as_str()),
+        };
+        let press = if !online || !opens {
+            None
+        } else if file.is_image() && !unread(file) {
+            open(&file.path).map(ChipPress::Open)
+        } else if file.is_image() {
+            Some(save())
+        } else {
+            Some(match opens_file(&file.path, file_name(&file.path)) {
                 Some(open) => ChipPress::File(open),
-                None => ChipPress::Save {
-                    saving: detail
-                        .saving_file
-                        .as_ref()
-                        .map(|(_, p)| p.as_str() == file.path.as_str()),
-                },
-            }),
+                None => save(),
+            })
         };
         let id = id(file);
         let stop = detail.stops.stop(id.clone(), cx);
@@ -3904,19 +3958,18 @@ pub(super) fn render_sent(
         .flex()
         .flex_col()
         .gap_2()
-        .when(!online && (media || downloadable), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .tw_text_xs_by(scale)
-                    .text_color(MUTED_FG())
-                    .child(icon("image-off", 14., MUTED_FG()))
-                    .child(not_readable(media, downloadable)),
-            )
-        })
-        .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
+        .children(said.into_iter().map(|said| {
+            div()
+                .debug_selector(|| "sent-said".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .tw_text_xs_by(scale)
+                .text_color(MUTED_FG())
+                .child(icon("image-off", 14., MUTED_FG()))
+                .child(trial::on_lines(div()).child(said))
+        }))
+        .when(online && shown.len() == 1, |b| b.child(picture(shown[0], false)))
         .when(online && shown.len() > 1, |b| {
             b.child(
                 div()
@@ -3924,7 +3977,7 @@ pub(super) fn render_sent(
                     .grid()
                     .grid_cols(if files.narrow { 2 } else { 3 })
                     .gap_2()
-                    .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
+                    .children(shown.iter().map(|f| picture(f, true))),
             )
         })
         .children(videos)
@@ -3976,9 +4029,9 @@ fn file_chip(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let kind_icon = match file.kind {
-        SentFileKind::Image => "image",
         SentFileKind::Video => "film",
-        SentFileKind::File => "file-text",
+        _ if file.is_image() => "image",
+        _ => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
     let pressed = matches!(
@@ -4104,10 +4157,7 @@ fn sent_picture(
                             BUTTON_KEYS,
                             act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                         )
-                        .tooltip(tooltip::text(press_to(
-                            "conversation-press-to-enlarge",
-                            file_name(path),
-                        )))
+                        .tooltip(tooltip::text(sent_tip(path, &image)))
                         .cursor_pointer(),
                     None => b.tooltip(tooltip::text(file_name(path).to_owned())),
                 })
@@ -4166,11 +4216,14 @@ fn sent_picture(
                 .into_any_element()
         }
         Some(Media::Done(Outcome::Unsupported(mime))) => {
-            let said = i18n::around(
-                "conversation-image-unsupported",
-                "name",
-                [("type", type_said(mime).into())],
-            );
+            let said = match trial::not_drawn(mime) {
+                Some(why) => i18n::around("images-named-why", "name", [("why", why.into())]),
+                None => i18n::around(
+                    "conversation-image-unsupported",
+                    "name",
+                    [("type", type_said(mime).into())],
+                ),
+            };
             unavailable(id, path, said, cell, narrow, scale)
         }
         Some(Media::Done(Outcome::Failed)) => {
@@ -4178,6 +4231,42 @@ fn sent_picture(
             unavailable(id, path, said, cell, narrow, scale)
         }
     }
+}
+
+/// The tooltip of `image`, the one at `path` that Claude sent: what there is to say of it ([`trial::image_note`]), and
+/// what a press of it does.
+fn sent_tip(path: &str, image: &Arc<gpui::RenderImage>) -> String {
+    let name = file_name(path);
+    match trial::image_note(image) {
+        Some(note) => i18n::text_with("images-sent-tip", [("file", name.into()), ("note", note.into())]),
+        None => press_to("conversation-press-to-enlarge", name),
+    }
+}
+
+/// Why this app draws no image of the format the file at `path` is named as, unless it was read to be of another.
+fn never_said(path: &str, detail: &Detail) -> Option<String> {
+    match trial::never_drawn(path).filter(|_| !detail.misnamed.contains(path))? {
+        Outcome::Unsupported(mime) => Some(not_drawn(&mime)),
+        _ => None,
+    }
+}
+
+/// Why none of `files` is drawn: once for those of the same format.
+fn all_never_said(files: &[&SentFile], detail: &Detail) -> Vec<String> {
+    let said = files.iter().filter_map(|f| never_said(&f.path, detail));
+    let mut said: Vec<_> = said.collect();
+    said.sort();
+    said.dedup();
+    let sentence = |why: String| i18n::text_with("images-why", [("why", why.into())]);
+    said.into_iter().map(sentence).collect()
+}
+
+/// Says that an image of type `mime` is not drawn.
+pub(super) fn not_drawn(mime: &str) -> String {
+    trial::not_drawn(mime).map_or_else(
+        || i18n::text_with("conversation-viewer-unsupported", [("type", type_said(mime).into())]),
+        Cow::into_owned,
+    )
 }
 
 /// An image's type in words, when the working server did not say it.
@@ -4338,7 +4427,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .text_center()
             .tw_text_sm()
             .text_color(rgba(0xffffffb3))
-            .child(text)
+            .child(trial::on_lines(div()).child(text))
     };
     let stage = match (detail.media.get(&path), viewer.stage) {
         (Some(Media::Done(Outcome::Loaded(image))), Some(bounds)) => {
@@ -4385,13 +4474,12 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         (Some(Media::Done(Outcome::Failed)), _) => stage
             .child(said(i18n::text("conversation-viewer-missing").into()))
             .into_any_element(),
-        (Some(Media::Done(Outcome::Unsupported(mime))), _) => stage
-            .child(said(i18n::text_with(
-                "conversation-viewer-unsupported",
-                [("type", type_said(mime).into())],
-            )))
-            .into_any_element(),
+        (Some(Media::Done(Outcome::Unsupported(mime))), _) => stage.child(said(not_drawn(mime))).into_any_element(),
         _ => stage.into_any_element(),
+    };
+    let note = match detail.media.get(&path) {
+        Some(Media::Done(Outcome::Loaded(image))) => trial::image_note(image),
+        _ => None,
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, stop: &'static str, name: &'static str, by: isize, title: Cow<'static, str>| {
@@ -4441,6 +4529,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             .tabular_nums()
                             .text_color(rgba(0xffffff99))
                             .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
+                    )
+                })
+                .when_some(note, |b, note| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "viewer-pages".into())
+                            .flex_none()
+                            .px_1()
+                            .tw_text_xs()
+                            .tabular_nums()
+                            .text_color(rgba(0xffffff99))
+                            .child(note),
                     )
                 })
                 .when(!path.is_empty() && online, |b| {
@@ -4548,6 +4648,27 @@ mod sent_tests {
             not_readable(false, true),
             "working server がオフラインのため、ファイルを保存できません。"
         );
+    }
+
+    /// A TIFF, which gasho-daemon lists as a file, is one to save where Claude offers it as that; and in Gasho.
+    #[test]
+    fn a_tiff_offered_as_a_file_is_said_not_to_be_saved_offline() {
+        let said = |kind: &str, attach: bool| {
+            let files = serde_json::json!({"files": [{"path": "/a.tiff", "kind": kind}], "attach": attach});
+            lost_offline(&serde_json::from_value(files).expect("files sent"), &[])
+        };
+        assert_eq!(said("file", true), Some(not_readable(false, true)));
+        assert_eq!(said("image", true), None);
+        let shown = cfg!(feature = "canary");
+        assert_eq!(said("file", false), Some(not_readable(shown, !shown)));
+        // One this app draws none of is saved, whatever gasho-daemon lists it as.
+        let sent =
+            serde_json::json!({"files": [{"path": "/a.avif", "kind": "image"}, {"path": "/b.png", "kind": "image"}]});
+        let sent: SentFiles = serde_json::from_value(sent).expect("files sent");
+        let never = [&sent.files[0], &sent.files[1]];
+        assert_eq!(lost_offline(&sent, &never), Some(not_readable(false, true)));
+        assert_eq!(lost_offline(&sent, &never[..1]), Some(not_readable(true, true)));
+        assert_eq!(lost_offline(&sent, &[]), Some(not_readable(true, false)));
     }
 
     // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
@@ -5112,6 +5233,191 @@ pub(super) mod layer_tests {
         cx.simulate_click(point(picture.right() + px(40.), picture.center().y), Modifiers::none());
         redraw(&root, cx);
         assert_eq!(viewer(&root, cx), None, "pressed beside it, it closes");
+    }
+
+    /// 完了の条件 1, 3 and 7 of 4rtofl/Gasho.GPUI#695, for the files Claude sends and the user attaches: gasho-daemon
+    /// lists a TIFF and a HEIC as files.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_shows_a_tiff_claude_sent_as_an_image_and_one_not_drawn_as_a_file_to_save_too() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        // As an older gasho-daemon tells its type.
+        let entry = cx.update(|_, cx| trial::read_image("application/octet-stream", TIFF, &cx.svg_renderer()));
+        let entry = entry.expect("a TIFF");
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.tiff", "file")], vec![("/repo/a.tiff", entry)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_some());
+        assert!(cx.debug_bounds("sent-file-chip").is_none());
+        root.update(cx, |root, cx| root.open_viewer(vec!["/repo/a.tiff".into()], 0, cx));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("viewer-pages").is_some());
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            root.open_attached_image("/repo/a.tiff".into(), "a.tiff".into(), cx);
+        });
+        for _ in 0..2 {
+            redraw(&root, cx);
+        }
+        assert!(cx.debug_bounds("attached-viewer-pages").is_some());
+
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            let heic = Outcome::Unsupported("image/heic".into());
+            sending(root, true, &[("/repo/b.heic", "file")], vec![("/repo/b.heic", heic)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("sent-file-chip").is_some(), "it is still saved");
+        assert!(cx.debug_bounds("sent-said").is_some(), "why it is not shown is said");
+        // Of several, why is said once, and not in a cell for each.
+        let paths = ["/repo/b.heic", "/repo/c.HEIF", "/repo/d.heic"];
+        root.update(cx, |root, _| {
+            sending(root, true, &paths.map(|path| (path, "file")), vec![])
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-grid").is_none());
+        let heics = paths.map(|path| serde_json::from_value(serde_json::json!({"path": path, "kind": "file"})));
+        let heics: [SentFile; 3] = heics.map(|heic| heic.expect("a file sent"));
+        let said = root.read_with(cx, |root, _| {
+            all_never_said(&heics.each_ref(), root.detail_ref().unwrap()).len()
+        });
+        assert_eq!(said, 1);
+        assert!(not_drawn("image/heic").contains("この OS では表示できません"));
+        // So is an AVIF, which gasho-daemon lists as an image.
+        root.update(cx, |root, _| {
+            let avif = Outcome::Unsupported("image/avif".into());
+            sending(root, true, &[("/repo/c.avif", "image")], vec![("/repo/c.avif", avif)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-file-chip").is_some(), "it can be saved");
+        assert_eq!(not_drawn("image/jxl"), "この形式は表示できません（image/jxl）");
+    }
+
+    /// 完了の条件 3 of 4rtofl/Gasho.GPUI#695, for a picture in the conversation.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_which_page_a_picture_in_the_conversation_is() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (_, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let entry = cx.update(|_, cx| trial::read_image("image/tiff", TIFF, &cx.svg_renderer()));
+        let (Some(Outcome::Loaded(pages)), Outcome::Loaded(one)) = (entry, picture(4, 3, cx)) else {
+            panic!("not read")
+        };
+        assert_eq!(
+            sent_tip("/repo/a.tiff", &pages),
+            "a.tiff（1 / 2 ページ。押すと大きく表示）"
+        );
+        assert_eq!(sent_tip("/repo/b.png", &one), "b.png（押すと大きく表示）");
+    }
+
+    /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): why a HEIC is not drawn is said before it is read, so that
+    /// nothing moves as the answer comes, and one offered as a file is saved as it is pressed.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_at_once_that_it_draws_no_heic_here_and_saves_one_as_it_is_pressed() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        for reading in [false, true] {
+            root.update(cx, |root, _| {
+                sending(root, true, &[("/repo/b.heic", "file")], vec![]);
+                if reading {
+                    let read = root.detail_mut().unwrap().media.want_opened("/repo/b.heic");
+                    assert!(read.is_some());
+                }
+            });
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("sent-slot").is_none());
+            assert!(cx.debug_bounds("sent-file-chip").is_some() && cx.debug_bounds("sent-said").is_some());
+        }
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().media.forget("/repo/b.heic");
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            for block in transcript.entries.iter_mut().flat_map(|entry| &mut entry.blocks) {
+                if let TranscriptBlock::ToolUse { sent: Some(sent), .. } = block {
+                    sent.attach = true;
+                }
+            }
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    }
+
+    /// A photo made a JPEG on its way that keeps the name of a HEIC: once it is read, it is a picture as any other, also as
+    /// it is read again, and what is said of one that is broken is not that it is a HEIC.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_a_jpeg_named_as_a_heic() {
+        const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-a.heic";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let files = [(PATH, "file"), ("/repo/b.png", "image")];
+        let media = vec![("/repo/b.png", picture(4, 3, cx))];
+        root.update(cx, |root, _| {
+            sending(root, true, &files, media);
+            // The user sent it too.
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.entries.push(TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: format!("見て\n@{PATH}"),
+                    cards: Vec::new(),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            });
+            transcript.revision += 1;
+        });
+        // Whether it is a picture, or its place, beside the other one; else it is a file to save.
+        let read = |entry, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let media = &mut root.detail_mut().unwrap().media;
+                media.forget(PATH);
+                let asked = media.want_opened(PATH).expect("to be read");
+                if let Some(entry) = entry {
+                    root.media_came(&asked, entry, cx);
+                }
+            });
+            redraw(&root, cx);
+            let (grid, said) = (cx.debug_bounds("sent-grid"), cx.debug_bounds("sent-said"));
+            assert_ne!(grid.is_some(), said.is_some());
+            let failed = root.read_with(cx, |root, _| {
+                let entry = root.detail_ref().unwrap().media.get(PATH);
+                matches!(entry, Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))))
+            });
+            let chip = cx.debug_bounds("attachment-chip").is_some();
+            assert_eq!(chip, failed || said.is_some());
+            grid.is_some()
+        };
+        assert!(!read(None, cx) && !read(Some(Outcome::Failed), cx));
+        let drawn = picture(4, 3, cx);
+        assert!(read(Some(drawn), cx) && read(None, cx) && read(Some(Outcome::Failed), cx));
+        // One sent in its place that is a HEIC.
+        assert!(!read(Some(Outcome::Unsupported("image/heic".into())), cx) && !read(None, cx));
+        assert!(read(Some(Outcome::Unsupported("image/jpeg".into())), cx));
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_lists_a_tiff_claude_sent_as_a_file_to_save() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, _| sending(root, true, &[("/repo/a.tiff", "file")], vec![]));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("sent-file-chip").is_some());
     }
 
     // As gasho-web's `sentFilesLayout`: an image Claude offered as a file is read once the viewer shows it.

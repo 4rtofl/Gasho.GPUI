@@ -59,6 +59,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
+| more-images | Canary だけのモジュール（`ui/more_images/`）と、定数 `MORE_IMAGES` | ファイルのパネル・Claude が送ったファイル・添付の AVIF・ICO（いちばん大きい絵）・TIFF（1 ページめとページ数）・HEIC の表示。TIFF は、macOS では OS の機能（ImageIO）で、ほかの OS では GPUI で読むので、読める種類は macOS のほうが多い。HEIC を読むのは macOS だけで、ほかの OS では、表示できないわけを出す。ページで動くアプリ（wasm32）では、AVIF も同じ |
 | animated-images | Canary だけのモジュール（`ui/animated_image.rs`） | 2 コマ以上の GIF と WebP を会話の中で動かす。大きく見る表示とファイルのパネルの、停止・コマ送り・「3 / 24」 |
 | text-encoding | Canary だけのモジュール（`ui/files_panel/encoding.rs`） | ファイルのパネルで、Shift_JIS・EUC-JP・UTF-16 のテキストを出し、文字コードの名前を押すと選び直せる（`file.get` の `encoding`。`canReadFileEncodings` を言う gasho-daemon にだけ送る）。UTF-8 でないファイルは見るだけ |
 | code-highlight | Canary だけのモジュール（`ui/highlight.rs`） | ファイルのパネルと会話のコードの、言語ごとの色分け |

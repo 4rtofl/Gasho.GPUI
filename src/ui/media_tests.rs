@@ -388,10 +388,18 @@ fn an_image_that_cannot_be_decoded_and_one_of_a_type_not_drawn_say_so_each_in_it
         Shown::Unsupported("image/heic".into())
     );
 
+    // Gasho Canary says why it draws no HEIC (more-images).
+    let photo = if !cfg!(feature = "canary") {
+        "photo-heic.png：この形式は表示できません（image/heic）"
+    } else if cfg!(target_os = "macos") {
+        "photo-heic.png：画像を読めませんでした（壊れているか、対応していない画像です）"
+    } else {
+        "photo-heic.png：この OS では表示できません（HEIC は macOS だけ）"
+    };
     for said in [
         "broken.png：表示できません（ファイルが消えたか、移された可能性があります）",
         "gone.png：表示できません（ファイルが消えたか、移された可能性があります）",
-        "photo-heic.png：この形式は表示できません（image/heic）",
+        photo,
     ] {
         let selector = format!("sent-unavailable:{said}").leak();
         assert!(cx.debug_bounds(selector).is_some(), "{said}");
