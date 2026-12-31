@@ -32,6 +32,8 @@ composer-tools-heading = الأدوات
 composer-tools-both = { "\u200F" }Ultracode وFast
 composer-tools-simplify = تبسيط الردود
 composer-tools-simplify-on = تبسيط الردود (مفعّل)
+composer-tools-goal = الهدف
+composer-tools-goal-about = تصبح الرسالة التالية هي الهدف
 
 ## The message box
 
@@ -165,6 +167,7 @@ composer-schedule-cancel = إلغاء
 composer-schedule-dismiss = إزالة
 # The message being written is to be sent at once again.
 composer-schedule-no-files = لا يمكن جدولة رسالة معها مرفقات. أزل المرفقات أو ألغِ الجدولة.
+composer-schedule-no-goal = لا يمكن جدولة هدف. أوقف «الهدف» أو ألغِ الجدولة.
 composer-schedule-past = فات وقت الإرسال. اختر وقتًا آخر.
 composer-schedule-not-kept = تعذّرت الجدولة.
 composer-schedule-not-canceled = تعذّر الإلغاء.

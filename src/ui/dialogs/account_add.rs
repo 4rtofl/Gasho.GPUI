@@ -263,6 +263,13 @@ impl AccountAdd {
         self.api_request.is_some()
     }
 
+    /// The form was sent, and nothing answers it.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn wait_for_test(&mut self) {
+        let form = api_account::checked("社内", "https://api.example.com", "qwen3", "").expect("a form");
+        self.api_request = Some(("r1".into(), form));
+    }
+
     pub(super) fn connection_lost(&mut self) {
         if self.start_request.take().is_some() {
             self.start_error = Some(lost().into());

@@ -31,6 +31,8 @@ composer-tools-heading = Herramientas
 composer-tools-both = Ultracode y Fast
 composer-tools-simplify = Simplificar respuestas
 composer-tools-simplify-on = Simplificar respuestas (sí)
+composer-tools-goal = Objetivo
+composer-tools-goal-about = Convierte el próximo mensaje en el objetivo
 
 ## The message box
 
@@ -131,6 +133,7 @@ composer-schedule-change = Cambiar
 composer-schedule-cancel = Cancelar
 composer-schedule-dismiss = Descartar
 composer-schedule-no-files = No se puede programar un mensaje con adjuntos. Quítalos o no programes el mensaje.
+composer-schedule-no-goal = No se puede programar un objetivo. Desactiva Objetivo o no programes el mensaje.
 composer-schedule-past = Ya pasó la hora de envío. Elige otra.
 composer-schedule-not-kept = No se pudo programar.
 composer-schedule-not-canceled = No se pudo cancelar.

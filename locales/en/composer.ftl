@@ -34,6 +34,9 @@ composer-tools-both = Ultracode and Fast
 # A switch: the agent writes shorter replies, with no cards in them.
 composer-tools-simplify = Simplify replies
 composer-tools-simplify-on = Simplify replies (on)
+# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+composer-tools-goal = Goal
+composer-tools-goal-about = Makes your next message the goal
 
 ## The message box
 
@@ -146,6 +149,7 @@ composer-schedule-cancel = Cancel
 composer-schedule-dismiss = Dismiss
 # The message being written is to be sent at once again.
 composer-schedule-no-files = Can’t schedule a message with attachments. Remove them, or don’t schedule it.
+composer-schedule-no-goal = Can’t schedule a goal. Turn Goal off, or don’t schedule the message.
 composer-schedule-past = The time to send it has passed. Choose another time.
 composer-schedule-not-kept = Couldn’t schedule it.
 composer-schedule-not-canceled = Couldn’t cancel it.

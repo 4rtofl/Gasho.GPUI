@@ -98,7 +98,11 @@ pub(in crate::ui) fn update_lock_line(_back: bool) -> Option<String> {
     None
 }
 
-pub(in crate::ui) fn together_ask(_: &Live, ask: &TogetherAsk, _: &Context<Root>) -> (String, Div, SharedString) {
+pub(in crate::ui) fn together_text(ask: &TogetherAsk) -> (String, SharedString) {
+    match *ask {}
+}
+
+pub(in crate::ui) fn together_body(_: &Live, ask: &TogetherAsk, _: &Context<Root>) -> Div {
     match *ask {}
 }
 

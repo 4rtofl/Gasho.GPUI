@@ -90,3 +90,5 @@ conversation-subtask-done = Ολοκληρώθηκε
 conversation-subtask-stopped = Σταμάτησε
 conversation-subtask-unfinished = Δεν ολοκληρώθηκε
 conversation-subtask-not-started = Δεν ήταν δυνατή η έναρξη: { $error }
+conversation-subtasks-used = Πράκτορες που ανέλαβαν εργασίες
+conversation-subtasks-more = { $count } ακόμη

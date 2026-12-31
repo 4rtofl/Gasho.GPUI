@@ -27,6 +27,12 @@ viewer-not-text = Obsah nelze zobrazit, protože ho nelze přečíst jako text v
 viewer-reader-stopped = Soubor se nepodařilo otevřít. Proces, který čte jeho obsah, se předčasně zastavil.
 viewer-timed-out = Soubor se nepodařilo otevřít. Obsah se nenačetl ani za 30 s, takže čtení bylo zastaveno.
 viewer-given-up = Čtení souboru bylo zastaveno.
+
+viewer-frames-play = Přehrát
+viewer-frames-stop = Zastavit
+viewer-frame-previous = Předchozí snímek
+viewer-frame-next = Další snímek
+
 viewer-play = Přehrát
 viewer-pause = Pozastavit
 viewer-sound-not-played = Zvuk nelze přehrát. { $why }

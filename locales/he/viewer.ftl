@@ -27,6 +27,12 @@ viewer-not-text = לא ניתן להציג את התוכן, כי אי אפשר �
 viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקורא את התוכן נעצר באמצע.
 viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
 viewer-given-up = קריאת הקובץ הופסקה.
+
+viewer-frames-play = הפעלה
+viewer-frames-stop = עצירה
+viewer-frame-previous = הפריים הקודם
+viewer-frame-next = הפריים הבא
+
 viewer-play = הפעלה
 viewer-pause = השהיה
 viewer-sound-not-played = אי אפשר להפעיל את הצליל. { $why }

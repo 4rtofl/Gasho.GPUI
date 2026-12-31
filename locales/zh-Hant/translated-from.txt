@@ -684,6 +684,7 @@ composer-schedule-in-hours b96d5cce 6c41932d
 composer-schedule-in-hours-minutes 90c9be5a 61b79293
 composer-schedule-in-minutes 81f11269 5658f70d
 composer-schedule-no-files 41f02de3 0ccd0a50
+composer-schedule-no-goal 46b33f9b ffc291d2
 composer-schedule-not-canceled 66245610 0caa9b7d
 composer-schedule-not-changed 591fa5f0 040f2a45
 composer-schedule-not-kept 47207398 a0393a2c
@@ -718,6 +719,8 @@ composer-terminal-unanswerable 39eee9e7 19aa6c19
 composer-terminal-undelivered caa9341c fc6096c8
 composer-too-long 4ee4f16c 3f2d4075
 composer-tools-both 83eaa657 9d0fe201
+composer-tools-goal 3ee7099e c92c0b98
+composer-tools-goal-about 81801bb7 0fa9a8f0
 composer-tools-heading 76389aaa 5ca6730d
 composer-tools-simplify b6f12444 650f0d33
 composer-tools-simplify-on 75b42075 08e1f3be
@@ -774,6 +777,8 @@ conversation-subtask-unfinished 864bafa6 6707de42
 conversation-subtask-working da90c790 f4208226
 conversation-subtasks 0bfae1a2 ed13988b
 conversation-subtasks-given 338f2251 3976cece
+conversation-subtasks-more 03f614f2 7aeafb83
+conversation-subtasks-used b9e7a974 bb0e2662
 conversation-summarized b66c4f43 cba360fb
 conversation-tool-error 0ac8b5be d41d6d17
 conversation-tool-failed 8f2ead9a 157b2f92
@@ -2350,6 +2355,10 @@ viewer-excel-broken 66a3ccd7 e0fefa02
 viewer-excel-locked 9607d69e 998b8cfa
 viewer-excel-too-wide d90de475 a60c7f1d
 viewer-folder-not-made 20e6e520 0455eae6
+viewer-frame-next eb9433f1 9dbb136f
+viewer-frame-previous 5d50c2aa 94fe3d48
+viewer-frames-play d25e1490 c3396195
+viewer-frames-stop ca4d973c ca4d973c
 viewer-given-up d0883ab6 2f63e5f3
 viewer-image-broken 20013446 0de3a9e1
 viewer-image-too-large 55c7e7a2 5018436a

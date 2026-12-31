@@ -8,7 +8,11 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+#[cfg(feature = "canary")]
+mod agent_tools;
 mod anchored_list;
+#[cfg(feature = "canary")]
+mod animated_image;
 #[cfg(not(target_family = "wasm"))]
 mod app_update;
 #[cfg(target_family = "wasm")]
@@ -38,7 +42,6 @@ mod dialogs;
 mod dock_panel;
 mod effects;
 mod effort_slider;
-mod enter;
 mod file_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod file_reads_tests;
@@ -125,6 +128,7 @@ mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod sticky;
+mod suggestions;
 mod tab_stops;
 mod tabs;
 mod terminal;
@@ -146,7 +150,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
-use gasho_gpui_ui_kit::{focus_ring, input, rich_text, tooltip};
+use gasho_gpui_ui_kit::{enter, focus_ring, input, rich_text, tooltip};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
@@ -245,7 +249,7 @@ use gasho_gpui::launch::{Launch, LaunchFlow, form_account, launch_account, launc
 use gasho_gpui::model;
 use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
-use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
+use gasho_gpui::palette::{PaletteIndex, PaletteItem};
 use gasho_gpui::pending;
 use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
@@ -282,7 +286,7 @@ use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
 use detail::view::TranscriptView;
 use file_reads::FileReads;
-use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
+use input::{HistoryNav, InputEvent, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
@@ -777,9 +781,14 @@ pub struct Picks {
     model: Option<String>,
     effort: Option<String>,
     ultracode: Option<bool>,
-    /// Claude Code's Fast.
+    /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
-    /// 「回答を簡略化」, which Gasho Canary alone offers ([`trial::simplify_switch`]).
+    /// These four Gasho Canary alone offers ([`trial::agent_tools`]).
+    plan: Option<bool>,
+    /// Of the next message alone: gone as it is sent.
+    goal: Option<bool>,
+    orchestration: Option<bool>,
+    /// 「回答を簡略化」.
     simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
@@ -805,6 +814,12 @@ impl Picks {
         if self.fast == Some(session.fast) {
             self.fast = None;
         }
+        if self.plan == Some(session.plan) {
+            self.plan = None;
+        }
+        if self.orchestration == Some(session.orchestration) {
+            self.orchestration = None;
+        }
         if self.simplify == Some(session.simplify) {
             self.simplify = None;
         }
@@ -825,6 +840,9 @@ impl Picks {
                 "effort" if self.effort == sent.effort => self.effort = None,
                 "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
                 "fast" if self.fast == sent.fast => self.fast = None,
+                "plan" if self.plan == sent.plan => self.plan = None,
+                "orchestration" if self.orchestration == sent.orchestration => self.orchestration = None,
+                // "goal" is gone since the message was sent: one picked is for the next.
                 _ => {}
             }
         }
@@ -1064,6 +1082,8 @@ impl Sending {
 /// shows it.
 struct Unsent {
     text: String,
+    /// Whether the text was a goal ([`Picks::goal`]), as it is again once put back.
+    goal: Option<bool>,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     after: u64,
@@ -1127,8 +1147,10 @@ pub struct Viewer {
     index: usize,
     /// The image is shown at its own size, to scroll around in, rather than fit to the window.
     actual: bool,
-    /// Where the image is shown, as last laid out: what it fits in.
+    /// Where the image is shown, as last laid out, with the buttons under it: what the two fit in.
     stage: Option<Bounds<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    playback: trial::Playback,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -1173,6 +1195,9 @@ struct Detail {
     awaiting: bool,
     /// What became of the last input or answer.
     notice: Option<SharedString>,
+    /// The request of the last input whose switches were not all made, and why, as `notice` says it: that stays as this
+    /// input is delivered and worked on, which comes at once after it was told.
+    unswitched: Option<(String, SharedString)>,
     error: Option<SharedString>,
     /// The connection was lost before the result of a chat's input came.
     sent_unknown: bool,
@@ -1241,17 +1266,10 @@ struct Detail {
     /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
     /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
     left_box: bool,
-    /// The row of the "/" list Enter picks.
-    /// The "/" list's row chosen by ↑↓ or the pointer: none until then.
-    slash_active: Option<usize>,
+    slash_list: suggestions::SlashRows,
     slash_scroll: ScrollHandle,
-    /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
-    slash_closed: Option<String>,
-    /// The row of the ":" list Enter picks.
-    emoji_active: usize,
+    emoji_list: suggestions::EmojiRows,
     emoji_scroll: ScrollHandle,
-    /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
-    emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
     /// An image the user sent, open over the whole window.
     attached: Option<attached_image::AttachedViewer>,
@@ -1285,6 +1303,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// The frames of the images Claude sent that have several (animated-images).
+    #[cfg(feature = "canary")]
+    playbacks: animated_image::Playbacks,
     /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
     file_viewing: file_viewer::FileViewing,
@@ -1373,6 +1394,7 @@ impl Detail {
             interrupting: None,
             awaiting,
             notice: None,
+            unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
             scrolled: 0,
@@ -1406,12 +1428,10 @@ impl Detail {
             closed_state: None,
             last_said: RefCell::default(),
             seen_state: None,
-            slash_active: None,
+            slash_list: suggestions::slash_rows(),
             slash_scroll: ScrollHandle::new(),
-            slash_closed: None,
-            emoji_active: 0,
+            emoji_list: suggestions::emoji_rows(),
             emoji_scroll: ScrollHandle::new(),
-            emoji_closed: None,
             viewer: None,
             attached: None,
             stopping: None,
@@ -1431,6 +1451,8 @@ impl Detail {
             scheduling: Vec::new(),
             #[cfg(all(feature = "canary", not(target_family = "wasm")))]
             file_viewing: file_viewer::FileViewing::default(),
+            #[cfg(feature = "canary")]
+            playbacks: animated_image::Playbacks::default(),
             #[cfg(feature = "canary")]
             send_tick: None,
             #[cfg(feature = "canary")]
@@ -2106,6 +2128,59 @@ impl MediaState {
             thumbnails: files.thumbnails,
         }
     }
+}
+
+/// The image of the file `bytes`, or why there is none.
+fn read_image(
+    format: gpui::ImageFormat,
+    bytes: Vec<u8>,
+    svg_renderer: gpui::SvgRenderer,
+) -> Result<Arc<gpui::RenderImage>, String> {
+    match format {
+        gpui::ImageFormat::Gif => read_gif(bytes),
+        _ => (gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)).map_err(|error| error.to_string()),
+    }
+}
+
+/// How many errors in a row a GIF is read past. The next frame may be read after one (its data was not of its size), but
+/// where the file is cut short, or is no longer a GIF, the same error comes back for ever.
+const GIF_ERRORS: usize = 64;
+
+/// The frames of the GIF `bytes` that can be read, as gpui reads them; but gpui reads past every error, and so never
+/// comes to the end of a GIF gone wrong, and takes as much memory as a file says its picture is large.
+fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+
+    let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
+    let mut gif = read.map_err(|error| error.to_string())?;
+    let (width, height) = gif.dimensions();
+    if width == 0 || height == 0 {
+        return Err("GIF has no size".into());
+    }
+    let mut limits = image::Limits::no_limits();
+    // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
+    limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);
+    gif.set_limits(limits).map_err(|error| error.to_string())?;
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for frame in gif.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                // gpui draws BGRA.
+                for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                frames.push(frame);
+                errors = 0;
+            }
+            Err(_) if errors == GIF_ERRORS => break,
+            Err(_) => errors += 1,
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF could not be decoded: all frames failed".into());
+    }
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
 }
 
 enum Link {
@@ -2843,6 +2918,10 @@ impl Root {
             }
         }
         self.chat_sync(cx);
+        // Before the open session's, which may be such a subtask: each is sent once.
+        if after.sync_notification_reads {
+            self.mark_read_for_orchestrators(cx);
+        }
         if after.restore {
             self.restore_selected(cx);
         }
@@ -3542,11 +3621,7 @@ impl Root {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
-                PALETTE => {
-                    if let Some(row) = self.overlay.read(cx).palette {
-                        self.run_palette_row(row, window, cx);
-                    }
-                }
+                PALETTE => self.enter_palette(window, cx),
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
@@ -3640,7 +3715,10 @@ impl Root {
         };
         live.tab_launch_error = None;
         live.drop_hidden_launch(&route);
-        live.leave_launcher(cx);
+        // The screen that comes has the focus, and not what opened the form.
+        if live.leave_launcher(cx) {
+            self.dialog_opener = None;
+        }
         if same {
             live.route = route;
             self.reload(cx);
@@ -3827,9 +3905,15 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
-        let simplify = trial::simplify_switch(machine, session, picks.simplify)
-            .filter(|s| s.pending())
-            .map(|s| s.value);
+        let tools = trial::agent_tools(machine, session, picks);
+        let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
+        let fast = fast.or(switched(tools.fast));
+        let (plan, goal, orchestration, simplify) = (
+            switched(tools.plan),
+            switched(tools.goal),
+            switched(tools.orchestration),
+            switched(tools.simplify),
+        );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
@@ -3850,6 +3934,9 @@ impl Root {
             effort,
             ultracode,
             fast,
+            plan,
+            goal,
+            orchestration,
             simplify,
             agent_model: own.model,
             agent_effort: own.effort,
@@ -3868,6 +3955,7 @@ impl Root {
         detail.error = None;
         detail.sent_unknown = false;
         detail.attach_error = None;
+        detail.picks.goal = None;
         detail.scroll_to_bottom();
         // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
         // one's result is awaited, and what it held comes back should it not be taken.
@@ -3938,6 +4026,7 @@ impl Root {
             let unsent = Unsent {
                 waited,
                 text: sending.text,
+                goal: sending.picks.goal,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
                 after: sending.after,
@@ -3976,6 +4065,7 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let goal = first.goal;
         let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
@@ -4014,6 +4104,9 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+            if let Some(detail) = self.detail_mut() {
+                detail.picks.goal = goal.or(detail.picks.goal);
+            }
         }
         if let Some(over) = over {
             self.say_attach_error(over.into(), cx);
@@ -4085,7 +4178,10 @@ impl Root {
         let seen = (machine.connected, session.status);
         let states = [false, true].map(|paged| State::of(machine, session, paged));
         if let Some(detail) = &mut live.detail {
-            if detail.seen_state.replace(seen).is_some_and(|before| before != seen) {
+            let unswitched = detail.unswitched.as_ref().map(|(_, why)| why);
+            if detail.seen_state.replace(seen).is_some_and(|before| before != seen)
+                && detail.notice.as_ref() != unswitched
+            {
                 detail.notice = None;
             }
             detail.closed_state.take_if(|closed| !states.contains(&Some(*closed)));
@@ -4151,7 +4247,8 @@ impl Root {
                 }
             }
         });
-        if !delivered.is_empty() {
+        let unswitched = detail.unswitched.as_ref().map(|(request, _)| request);
+        if delivered.iter().any(|request| Some(request) != unswitched) {
             detail.notice = None;
         }
     }
@@ -4227,6 +4324,9 @@ impl Root {
                 self.settle_open_pending(cx);
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
+                    detail.unswitched = (result.warning.clone())
+                        .filter(|_| gasho_gpui::trial::PROMPT_TOOLS && !result.unapplied.is_empty())
+                        .map(|why| (request_id.to_owned(), why.into()));
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
@@ -4246,30 +4346,40 @@ impl Root {
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {
             let composing = self.message_box(cx).read(cx).is_composing();
-            if self.message_box(cx).read(cx).text().is_empty() && !composing {
+            let empty = self.message_box(cx).read(cx).text().is_empty() && !composing;
+            if empty {
                 self.message_box(cx)
                     .update(cx, |input, cx| input.set_text(&sending.typed, cx));
             }
             if let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal.
+                if empty {
+                    detail.picks.goal = sending.picks.goal.or(detail.picks.goal);
+                }
                 if detail.attachments.is_empty() {
                     detail.attachments = sending.attachments;
                     detail.attachment_thumbs = sending.thumbs;
                 }
                 // A command put back opens no "/" list, which would be over what the bubble says of it.
-                detail.slash_closed = Some(sending.typed);
+                detail
+                    .slash_list
+                    .close_at(slash::query(&sending.typed).map(str::to_owned));
                 detail.said(result, i18n::text("app-not-sent"));
                 detail.attach_error = None;
             }
             cx.notify();
         } else {
             self.update_composer(cx, |composer| {
-                let draft = composer.drafts.entry(key).or_insert_with(|| Draft {
+                let draft = composer.drafts.entry(key.clone()).or_insert_with(|| Draft {
                     text: String::new(),
                     attachments: AttachmentQueue::default(),
                     thumbs: HashMap::new(),
                 });
                 if draft.text.is_empty() {
                     draft.text = sending.typed;
+                    if sending.picks.goal.is_some() {
+                        composer.kept_picks.entry(key).or_default().goal = sending.picks.goal;
+                    }
                 }
                 if draft.attachments.is_empty() {
                     draft.attachments = sending.attachments;
@@ -5163,6 +5273,7 @@ impl Render for Root {
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
+        self.sync_hosted(window, cx);
         if let Some(opener) = self.closed_opener(cx) {
             self.focus_back(&opener, window, cx);
         }
@@ -5228,6 +5339,7 @@ impl Render for Root {
             && !self.revise_focused(window)
             && !self.terminal_focused(window, cx)
             && !self.dialog_control_focused(window, cx)
+            && !self.confirming_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
             && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
@@ -5278,7 +5390,9 @@ impl Render for Root {
                 Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
                     window.focus(&self.focus(first, cx), cx)
                 }
-                // No field: the window's keys come here, for the shortcuts.
+                // No field: the dialog's keys come to it still.
+                _ if let Some(rest) = self.dialog_rest(cx) => window.focus(&rest, cx),
+                // The window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
             }
@@ -5523,6 +5637,29 @@ impl Root {
             if !ids.is_empty() {
                 self.mark_read(ids, cx);
             }
+        }
+    }
+
+    /// Marks read the notifications for an orchestrator alone ([`Machines::for_orchestrator_alone`]), whose desktop
+    /// notifications were shown as they came. Once their sessions are gone, nothing tells them from the others, and the
+    /// home would list them.
+    fn mark_read_for_orchestrators(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if !matches!(live.link, Link::Online) {
+            return;
+        }
+        let ids: Vec<String> = (live.machines.notifications.iter())
+            .filter(|n| !n.read && live.machines.for_orchestrator_alone(n))
+            .map(|n| n.id.clone())
+            .collect();
+        if !ids.is_empty()
+            && self.mark_read(ids.clone(), cx)
+            && let Screen::Connected(live) = &mut self.screen
+        {
+            // Not left to gasho-hub's answer: they would be sent again each time the sessions change before it.
+            live.machines_take(HubToClient::NotificationRead { ids });
         }
     }
 
@@ -6047,7 +6184,9 @@ impl Root {
         };
         // The home's own form goes with the home, as gasho-web's goes once another page shows in its place.
         if route != Route::Home || live.route != Route::Home {
-            live.leave_launcher(cx);
+            if live.leave_launcher(cx) {
+                self.dialog_opener = None;
+            }
         } else {
             live.close_launcher(cx);
         }
@@ -6664,11 +6803,7 @@ impl Root {
         self.popover = None;
         self.sidebar_view.as_mut(cx).close_menus();
         self.palette_opener = window.focused(cx);
-        {
-            let mut overlay = self.overlay.as_mut(cx);
-            overlay.palette = Some(0);
-            overlay.palette_scroll = palette::scroll();
-        }
+        self.overlay.as_mut(cx).open_palette();
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
@@ -6690,12 +6825,6 @@ impl Root {
         }
     }
 
-    fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.overlay.read(cx).palette.is_some_and(|active| active != row) {
-            self.overlay.as_mut(cx).palette = Some(row);
-        }
-    }
-
     fn palette_rows<R>(&self, cx: &App, read: impl FnOnce(&[PaletteEntry], &[usize]) -> R) -> R {
         let Screen::Connected(live) = &self.screen else {
             return read(&[], &[]);
@@ -6706,15 +6835,6 @@ impl Root {
             &palette.entries,
             &palette.found(self.field(PALETTE, cx).read(cx).text()),
         )
-    }
-
-    fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
-        let len = self.palette_rows(cx, |_, rows| rows.len());
-        let mut overlay = self.overlay.as_mut(cx);
-        if let Some(active) = overlay.palette {
-            overlay.palette = Some(step(active.min(len.saturating_sub(1)), len, by));
-            overlay.palette_follow = true;
-        }
     }
 
     /// Closes the palette and does what its row `row` does.
@@ -7012,7 +7132,6 @@ impl Root {
             detail.stop_viewing();
         }
         self.menu = None;
-        self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
         cx.notify();
     }
 
@@ -8029,6 +8148,9 @@ impl Root {
             let pick = match tool {
                 pickers::Tool::Ultracode => &mut detail.picks.ultracode,
                 pickers::Tool::Fast => &mut detail.picks.fast,
+                pickers::Tool::Plan => &mut detail.picks.plan,
+                pickers::Tool::Goal => &mut detail.picks.goal,
+                pickers::Tool::Orchestration => &mut detail.picks.orchestration,
                 pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
@@ -8067,6 +8189,7 @@ impl Root {
                 index,
                 actual: false,
                 stage: None,
+                playback: Default::default(),
             });
         }
         self.read_viewed_image(cx);
@@ -8076,7 +8199,12 @@ impl Root {
     fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
-            viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            let index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            if index != viewer.index {
+                // The keys are not for the image it was at, while the next one is read.
+                viewer.playback = Default::default();
+            }
+            viewer.index = index;
             viewer.actual = false;
         }
         self.read_viewed_image(cx);
@@ -8238,164 +8366,6 @@ impl Root {
         true
     }
 
-    /// What the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query, the
-    /// session takes no input or lists no skills, Esc closed it, or no skill has the name and there is nothing to say
-    /// (gasho-web's `slashShown`, but for the focus, which [`Self::render`] looks at).
-    fn slash_matches(&self, cx: &App) -> Option<detail::SlashView> {
-        let Screen::Connected(live) = &self.screen else {
-            return None;
-        };
-        let (machine, session) = live.open_session()?;
-        // gasho-web's MessageInput, a chat's box, lists no skills after "/"; nor does a box that is `disabled` (the
-        // working server offline).
-        if session.profile == Some(SessionProfile::Chat)
-            || !machine.connected
-            || !machine.can_do(session.agent(), "skills")
-        {
-            return None;
-        }
-        let detail = live.detail.as_ref()?;
-        let text = self.message_box(cx).read(cx).text();
-        let query = slash::query(text)?;
-        if detail.slash_closed.as_deref() == Some(text) {
-            return None;
-        }
-        let skills = detail.skills.as_deref().filter(|_| machine.can_list_skills);
-        let found: Vec<(SkillInfo, usize)> = slash::matches(skills.unwrap_or_default(), query)
-            .into_iter()
-            .map(|m| (m.skill.clone(), m.at))
-            .collect();
-        // gasho-web's `commandsNote`: said while no skill is listed at all.
-        let note: Option<SharedString> = if !machine.can_list_skills {
-            Some(i18n::text("app-skills-outdated").into())
-        } else if skills.is_some_and(|s| !s.is_empty()) {
-            None
-        } else if let Some(error) = &detail.skills_error {
-            Some(i18n::text_with("app-skills-failed", [("error", error.as_str().into())]).into())
-        } else if detail.skills_request.is_some() || skills.is_none() {
-            Some(i18n::text("app-skills-loading").into())
-        } else {
-            None
-        };
-        (!found.is_empty() || note.is_some()).then_some(detail::SlashView {
-            found,
-            typed: query.len(),
-            note,
-        })
-    }
-
-    /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
-    /// while it has rows.
-    fn sync_slash(&mut self, cx: &mut Context<Self>) {
-        let query = slash::query(self.message_box(cx).read(cx).text()).map(str::to_owned);
-        let before = self.composer.read(cx).slash_query.clone();
-        if query != before {
-            // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
-            // `onCommandsOpen`).
-            if before.is_none()
-                && query.is_some()
-                && let Screen::Connected(live) = &mut self.screen
-            {
-                live.read_skills();
-            }
-            self.update_composer(cx, |composer| composer.slash_query = query);
-            if let Some(detail) = self.detail_mut() {
-                detail.slash_active = None;
-                composer::scroll_to_suggestion(&detail.slash_scroll, 0);
-            }
-        }
-        self.sync_emoji(cx);
-        let listing = self.emoji_matches(cx).is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
-        // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
-        let shell = self.shell_input_open(cx);
-        self.message_box(cx).update(cx, |input, cx| {
-            input.set_intercept(listing);
-            input.set_markdown(!shell, cx);
-        });
-    }
-
-    /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
-    /// it, or Esc closed it.
-    fn emoji_matches(&self, cx: &App) -> Option<Vec<emoji::Match>> {
-        let detail = self.detail_ref()?;
-        // `!disabled`: none while the working server is offline.
-        if let Screen::Connected(live) = &self.screen
-            && live.open_session().is_some_and(|(m, _)| !m.connected)
-        {
-            return None;
-        }
-        let composer = self.composer.read(cx);
-        let typed = composer.emoji_typed.as_ref()?;
-        if detail.emoji_closed.as_ref() == Some(typed) {
-            return None;
-        }
-        (!composer.emoji_found.is_empty()).then(|| composer.emoji_found.clone())
-    }
-
-    /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
-    /// the text finds one: a cursor moved into a name, or back to one closed by Esc, would make the next Enter put an
-    /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
-    /// until it is written), and read again once it has.
-    fn sync_emoji(&mut self, cx: &mut Context<Self>) {
-        // A shell command is not prose (gasho-web's `!shellMode`).
-        let shell = self.shell_input_open(cx);
-        let composer = self.composer.read(cx);
-        let input = composer.input.read(cx);
-        let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
-        let found = (!composing && !shell && at.is_empty())
-            .then(|| emoji::query(&text[..at.start]))
-            .flatten();
-        let changed = text != composer.emoji_seen.0 || composer.emoji_seen.1 && !composing;
-        let typed = match found {
-            Some(found) if composer.emoji_typed.as_ref() == Some(&found) => Some(found),
-            found if changed => found,
-            _ => None,
-        };
-        let other = typed != composer.emoji_typed;
-        if changed {
-            let seen = (text.to_owned(), composing);
-            self.update_composer(cx, |composer| composer.emoji_seen = seen);
-        }
-        if other {
-            if let Some(detail) = self.detail_mut() {
-                detail.emoji_active = 0;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, 0);
-                if typed.is_none() {
-                    detail.emoji_closed = None;
-                }
-            }
-            self.update_composer(cx, |composer| {
-                composer.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
-                composer.emoji_typed = typed;
-            });
-        }
-    }
-
-    fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.emoji_matches(cx) else {
-            return;
-        };
-        let typed = self.composer.read(cx).emoji_typed.clone();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        match nav {
-            Nav::Up | Nav::Down => {
-                let step = if nav == Nav::Up { len - 1 } else { 1 };
-                detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, detail.emoji_active);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = detail.emoji_active.min(len - 1);
-                self.pick_emoji(found[at].emoji, cx);
-                return;
-            }
-            Nav::Close => detail.emoji_closed = typed,
-        }
-        self.composer_shows(cx);
-    }
-
     /// Puts `emoji` in place of the ":" and name before the message box's cursor.
     fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
         let input = self.message_box(cx).read(cx);
@@ -8411,65 +8381,6 @@ impl Root {
         // As typed: Ctrl+Z takes the emoji back to its name (gasho-web's `putEmoji`).
         self.message_box(cx)
             .update(cx, |input, cx| input.edit_text_at(&text, cursor, cx));
-        self.composer_shows(cx);
-    }
-
-    fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.emoji_active != row
-        {
-            detail.emoji_active = row;
-            self.composer_shows(cx);
-        }
-    }
-
-    /// The keys of the "/" list: Enter with no row chosen sends what was typed ([`Root::slash_nav`]), or does it where it
-    /// is a command the box does itself.
-    fn slash_key(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.detail_ref().is_some_and(|d| d.slash_active.is_some());
-        if nav == Nav::Enter && !chosen && trial::take_command(self, window, cx) {
-            return;
-        }
-        self.slash_nav(nav, cx);
-    }
-
-    /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
-    /// typed while none is, since Claude Code's own commands (/review, /help) are not in the list. Tab puts the chosen
-    /// row, or the first.
-    fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
-            return;
-        };
-        let text = self.message_box(cx).read(cx).text().to_owned();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        let chosen = detail.slash_active.filter(|_| len > 0).map(|at| at.min(len - 1));
-        match nav {
-            Nav::Up | Nav::Down if len > 0 => {
-                let down = nav == Nav::Down;
-                let next = match chosen {
-                    None if down => 0,
-                    None => len - 1,
-                    Some(at) if down => (at + 1) % len,
-                    Some(at) => (at + len - 1) % len,
-                };
-                detail.slash_active = Some(next);
-                composer::scroll_to_suggestion(&detail.slash_scroll, next);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = if nav == Nav::Tab { chosen.or(Some(0)) } else { chosen };
-                match at.and_then(|at| found.get(at)) {
-                    Some((skill, _)) => self.pick_skill(skill, cx),
-                    None if nav == Nav::Enter => self.send_input(cx),
-                    None => {}
-                }
-                return;
-            }
-            Nav::Close => detail.slash_closed = Some(text),
-            Nav::Up | Nav::Down => {}
-        }
         self.composer_shows(cx);
     }
 
@@ -8552,15 +8463,6 @@ impl Root {
         self.outside_notices.remove(worktree_key);
         cx.notify();
     }
-
-    fn hover_slash(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.slash_active != Some(row)
-        {
-            detail.slash_active = Some(row);
-            self.composer_shows(cx);
-        }
-    }
 }
 
 fn decode_thumbnail(
@@ -8583,7 +8485,7 @@ fn decode_thumbnail(
             let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
             renderer.render_parsed(&svg, as_wide).ok()?
         }
-        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        gpui::ImageFormat::Gif => read_gif(attachment::first_gif_frame(bytes)?).ok()?,
         _ => {
             let (decoded, file) = decode(std::mem::take(bytes));
             *bytes = file;
@@ -8755,6 +8657,7 @@ mod history_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::input::Nav;
     use super::*;
     use gasho_gpui::media_controller::{Media, Outcome};
 
@@ -8998,6 +8901,21 @@ mod tests {
         bytes.extend(24u16.to_le_bytes());
         bytes.extend([0; 24]);
         bytes.resize(bytes.len() + data as usize, 0x80);
+        bytes
+    }
+
+    /// A GIF of one pixel, black and white in turn, with a frame for each of `delays` (in 100ths of a second).
+    pub(super) fn gif(delays: &[u16]) -> Vec<u8> {
+        let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        for (i, delay) in delays.iter().enumerate() {
+            bytes.extend([0x21, 0xf9, 4, 4]);
+            bytes.extend(delay.to_le_bytes());
+            bytes.extend([0, 0]);
+            bytes.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            // The pixel's color, in LZW.
+            bytes.extend([2, 2, if i.is_multiple_of(2) { 0x44 } else { 0x4c }, 1, 0]);
+        }
+        bytes.push(0x3b);
         bytes
     }
 
@@ -10100,15 +10018,15 @@ mod tests {
                         ["smile", "smirk", "smiley"],
                         "{before}"
                     );
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 0);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(0));
 
                     // ↑↓ move the row, round the ends; Enter or Tab puts its emoji in place of ":sm".
                     root.emoji_nav(Nav::Down, cx);
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(1));
                     root.emoji_nav(Nav::Up, cx);
                     root.emoji_nav(Nav::Up, cx);
                     let last = root.emoji_matches(cx).unwrap().len() - 1;
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, last);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(last));
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Enter, cx);
@@ -10640,11 +10558,10 @@ mod tests {
                             worktree_path: "/repo".into(),
                             worktree_key: key_repo.clone(),
                             sessions: vec![],
-                            busy: Some("req-1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-1")),
                             pending: vec![],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10680,11 +10597,10 @@ mod tests {
                             worktree_path: "/repo2".into(),
                             worktree_key: key_repo2.clone(),
                             sessions: vec![],
-                            busy: Some("req-2".into()),
+                            busy: Some(dialogs::Asked::for_test("req-2")),
                             pending: vec![],
                             ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10774,11 +10690,10 @@ mod tests {
                                     working: false,
                                 },
                             ],
-                            busy: Some("req-b1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-b1")),
                             pending: vec!["ext-2".into()],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10805,7 +10720,7 @@ mod tests {
                 let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                     panic!("dialog must stay open showing batch-2 send error");
                 };
-                assert!(d.error.is_some());
+                assert!(dialogs::told::last().is_some() && d.busy.is_none());
                 assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                 assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
                 assert_eq!(d.sessions.len(), 1);
@@ -10860,10 +10775,14 @@ mod tests {
                     let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                         panic!("dialog must remain open while retry request is in flight");
                     };
-                    assert!(d.error.is_none());
+                    assert_eq!(dialogs::told::last(), None);
                     assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                     assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
-                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                    let asked = d
+                        .busy
+                        .as_ref()
+                        .expect("confirm_end_outside must issue retry request_id");
+                    asked.request_id.clone()
                 };
                 let wire: serde_json::Value =
                     serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();

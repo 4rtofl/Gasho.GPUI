@@ -204,7 +204,7 @@ fn a_notice_s_button_does_its_action_in_the_view_it_came_from() {
         for drawn in ["消しました", "feat/x", "元に戻す"] {
             assert!(written.drew(drawn), "{drawn}, {how:?}");
         }
-        let at = cx.debug_bounds("plugin-notice-1-button").expect("its button is drawn");
+        let at = cx.debug_bounds("plugin-notice-1-action").expect("its button is drawn");
         cx.simulate_click(at.center(), Modifiers::none());
         let undo = next_of(&sent, "plugin.view.event");
         assert_eq!(
@@ -224,7 +224,7 @@ fn a_notice_s_button_does_its_action_in_the_view_it_came_from() {
             cx,
         );
         assert!(written.drew("戻しました"), "{how:?}");
-        let at = cx.debug_bounds("plugin-notice-2-button").expect("its button is drawn");
+        let at = cx.debug_bounds("plugin-notice-2-action").expect("its button is drawn");
         cx.simulate_click(at.center(), Modifiers::none());
         let again = next_of(&sent, "plugin.view.event");
         says(
@@ -267,8 +267,9 @@ fn a_notice_goes_by_itself_and_one_of_an_error_is_closed() {
 
     let many: Vec<_> = (0..5).map(|n| notify(&format!("{n}"), "error")).collect();
     asks(&root, How::Later, &event, json!(many), cx);
-    assert!(cx.debug_bounds("plugin-notice-3").is_none(), "the oldest went");
-    assert!(cx.debug_bounds("plugin-notice-4").is_some() && cx.debug_bounds("plugin-notice-7").is_some());
+    // They are numbered as they are drawn first: the oldest never was.
+    assert!(cx.debug_bounds("plugin-notice-7").is_none(), "the oldest went");
+    assert!(cx.debug_bounds("plugin-notice-3").is_some() && cx.debug_bounds("plugin-notice-6").is_some());
 }
 
 /// 4rtofl/Gasho.GPUI#861 (1, 3): once the person went elsewhere, and the view closed, the notice shows without its button,

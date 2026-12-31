@@ -27,6 +27,12 @@ viewer-not-text = Δεν είναι δυνατή η εμφάνιση του πε
 viewer-reader-stopped = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Η διεργασία που διαβάζει το περιεχόμενο σταμάτησε στη μέση.
 viewer-timed-out = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Η ανάγνωση δεν ολοκληρώθηκε σε 30 δευτερόλεπτα και διακόπηκε.
 viewer-given-up = Η ανάγνωση του αρχείου διακόπηκε.
+
+viewer-frames-play = Αναπαραγωγή
+viewer-frames-stop = Διακοπή
+viewer-frame-previous = Προηγούμενο καρέ
+viewer-frame-next = Επόμενο καρέ
+
 viewer-play = Αναπαραγωγή
 viewer-pause = Παύση
 viewer-sound-not-played = Δεν είναι δυνατή η αναπαραγωγή του ήχου. { $why }

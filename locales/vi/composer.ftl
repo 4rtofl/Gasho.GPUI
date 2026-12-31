@@ -31,6 +31,8 @@ composer-tools-heading = Công cụ
 composer-tools-both = Ultracode và Fast
 composer-tools-simplify = Đơn giản hóa phản hồi
 composer-tools-simplify-on = Đơn giản hóa phản hồi (bật)
+composer-tools-goal = Mục tiêu
+composer-tools-goal-about = Đặt tin nhắn tiếp theo làm mục tiêu
 
 ## The message box
 
@@ -113,6 +115,7 @@ composer-schedule-change = Đổi
 composer-schedule-cancel = Hủy
 composer-schedule-dismiss = Xóa
 composer-schedule-no-files = Không thể lên lịch tin nhắn có tệp đính kèm. Hãy gỡ các tệp đó hoặc bỏ lên lịch.
+composer-schedule-no-goal = Không thể lên lịch mục tiêu. Hãy tắt “Mục tiêu” hoặc bỏ lên lịch.
 composer-schedule-past = Đã qua thời điểm gửi. Hãy chọn thời điểm khác.
 composer-schedule-not-kept = Không thể lên lịch.
 composer-schedule-not-canceled = Không thể hủy.

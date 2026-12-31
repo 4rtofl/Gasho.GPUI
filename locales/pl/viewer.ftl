@@ -27,6 +27,12 @@ viewer-not-text = Nie można wyświetlić zawartości, bo nie da się jej odczyt
 viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zawartość zatrzymał się w trakcie.
 viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
 viewer-given-up = Odczyt pliku przerwano.
+
+viewer-frames-play = Odtwórz
+viewer-frames-stop = Zatrzymaj
+viewer-frame-previous = Poprzednia klatka
+viewer-frame-next = Następna klatka
+
 viewer-play = Odtwórz
 viewer-pause = Wstrzymaj
 viewer-sound-not-played = Nie można odtworzyć dźwięku. { $why }

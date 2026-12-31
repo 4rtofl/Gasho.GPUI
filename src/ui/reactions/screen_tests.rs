@@ -686,7 +686,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
     root.update_in(cx, |root, window, cx| root.open_reaction_dialog(None, window, cx));
     redraw(&root, cx);
     for drawn in [
-        "reaction-dialog",
+        "modal-panel",
         "reaction-dialog-glyph",
         "reaction-emoji-none",
         "reaction-emoji-22",
@@ -960,6 +960,65 @@ fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppCont
     assert!(at(cx, "bubble-unsent").is_some(), "still there on the way back");
     assert_eq!(put_back(&root, cx), "a1 へ");
     assert!(at(cx, "bubble-unsent").is_none());
+}
+
+// 4rtofl/Gasho.Epic#1271: the conversation has no layer here, and the message box's view, which draws it, draws the
+// frames of an image in it: one out of sight asks for none.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frames(app: &mut TestAppContext) {
+    use gasho_gpui::media_controller::Outcome;
+
+    use super::super::{parts::drawn, tests::gif};
+
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    redraw(&root, cx);
+    root.update(cx, |root, cx| {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
+        let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
+        let detail = live(root).detail.as_mut().expect("its conversation is open");
+        // Its turns asked for, and none told: the conversation shown whole.
+        detail.set_idle();
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().asked_turns = true;
+        detail.transcript_mut().entries = serde_json::from_value(json!([
+            {"uuid": "e0", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
+                    "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}}
+            ]},
+            {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "一つの段落。\n\n".repeat(80)}]}
+        ]))
+        .unwrap();
+        detail.transcript_mut().revision += 1;
+        detail.media.put("/repo/a.gif", Outcome::Loaded(image));
+    });
+    // Come to its end, where it opens.
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let composer = root.read_with(cx, |root, _| root.composer.entity_id());
+    // How often the message box's view is drawn in two seconds, ten rounds of the image's frames, `y` down its conversation.
+    let drawn_in_2s = |cx: &mut VisualTestContext, y: f32| {
+        root.update(cx, |root, _| {
+            let detail = live(root).detail.as_ref().expect("its conversation is open");
+            detail.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-y)));
+        });
+        redraw(&root, cx);
+        let pass = |cx: &mut VisualTestContext| {
+            for _ in 0..20 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+        };
+        // What it had asked for where it was.
+        pass(cx);
+        let before = drawn::times(composer);
+        pass(cx);
+        drawn::times(composer) - before
+    };
+    let played = drawn_in_2s(cx, 0.);
+    assert!(played >= 20, "{played}");
+    assert_eq!(drawn_in_2s(cx, 1500.), 0, "out of sight");
+    assert!(drawn_in_2s(cx, 0.) >= 20, "in sight again");
 }
 
 /// The files `names` to attach, in a folder of their own.
@@ -1268,7 +1327,7 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
                 rows.iter().position(|i| entries[*i].item.label == label)
             })
             .expect("listed");
-        root.overlay.as_mut(cx).palette = Some(row);
+        root.overlay.as_mut(cx).open_palette();
         root.run_palette_row(row, window, cx);
     });
     redraw(root, cx);

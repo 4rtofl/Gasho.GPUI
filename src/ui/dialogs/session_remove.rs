@@ -16,16 +16,12 @@ use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, QWEN, SessionInfo, SessionStatus, agent_name, not_connected,
 };
 use gasho_gpui::worktree::{self, shown_status};
-use gpui::{App, Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, px};
+use gpui::{App, Context, HighlightStyle, SharedString, div, prelude::*};
 
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
-use super::super::theme::*;
 use super::super::trial;
-use super::{
-    Control, Dialog, DialogFocus, Live, Root, Route, Screen, danger, error_text, lost, not_removed, pressable_button,
-    secondary, session_actions_unavailable,
-};
+use super::{Asked, Confirmed, Dialog, Live, Root, Route, Screen, not_removed, says, session_actions_unavailable};
 
 /// A `session.remove` not answered yet.
 pub struct Removal {
@@ -44,24 +40,19 @@ pub struct SessionRemove {
     pub machine: String,
     /// The session as it was when the dialog opened: what it says, once the list no longer has it.
     pub session: Box<SessionInfo>,
-    /// The `requestId` of the `session.remove` not answered yet.
-    pub busy: Option<String>,
-    pub error: Option<SharedString>,
+    /// The `session.remove` not answered yet.
+    pub busy: Option<Asked>,
 }
 
 impl SessionRemove {
-    pub(super) fn connection_lost(&mut self) {
-        if self.busy.take().is_some() {
-            self.error = Some(lost());
-        }
-    }
-
     /// The answer to `request_id`, if it is its: whether the dialog closes.
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<bool> {
-        self.busy.take_if(|r| r == request_id)?;
-        if !result.ok {
+        let asked = Asked::take(&mut self.busy, request_id)?;
+        if result.ok {
+            asked.answer.done();
+        } else {
             let error = (result.error.clone()).unwrap_or_else(|| i18n::text("common-not-deleted").into());
-            self.error = Some(error.into());
+            asked.answer.failed(SharedString::from(error));
         }
         Some(result.ok)
     }
@@ -74,13 +65,8 @@ fn stops(session: &SessionInfo) -> (bool, u32) {
     (working, session.pending_inputs)
 }
 
-pub(super) fn render(
-    live: &Live,
-    d: &SessionRemove,
-    focus: &DialogFocus,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let busy = d.busy.is_some();
+/// What the dialog says under its title.
+pub(super) fn body(live: &Live, d: &SessionRemove) -> impl IntoElement + use<> {
     let machine = live.machines.list.iter().find(|m| m.id == d.machine);
     // What the session does now: it may have started working since the dialog opened.
     let session = machine
@@ -93,53 +79,7 @@ pub(super) fn render(
         Some(at) => resume_in_terminal(kept, at).into_any_element(),
         None => kept.into_any_element(),
     };
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text("dialogs-session-remove-title")),
-        )
-        .child(
-            div()
-                .mt_2()
-                .flex()
-                .debug_selector(|| "confirm-says".into())
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .child(div().child(what))
-                .child(div().child(kept)),
-        )
-        .children(error_text(d.error.clone()).map(|e| div().mt_3().child(e)))
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("session-remove-cancel", i18n::text("common-cancel"), !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    danger(
-                        "session-remove-run",
-                        i18n::text(if busy { "common-deleting" } else { "common-delete-now" }),
-                        !busy,
-                    ),
-                    focus.get(&Control::Confirm),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.remove_asked(cx),
-                )),
-        )
+    says().child(div().child(what)).child(div().child(kept))
 }
 
 /// What the dialog says, as gasho-web's: what removing `session` (as it was when the dialog opened) stops, by what it
@@ -243,31 +183,22 @@ impl Root {
             machine: machine.to_owned(),
             session: Box::new(session.clone()),
             busy: None,
-            error: None,
         };
         self.open_dialog(Dialog::SessionRemove(dialog), cx);
     }
 
     /// The dialog's 「削除する」.
-    pub(in crate::ui) fn remove_asked(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn remove_asked(&mut self, cx: &mut Context<Self>) -> Confirmed {
         let Some(Dialog::SessionRemove(d)) = self.live_mut().and_then(|live| live.dialog(cx)) else {
-            return;
+            return Confirmed::NotStarted;
         };
         if d.busy.is_some() {
-            return;
+            return Confirmed::NotStarted;
         }
         let (machine, session_id) = (d.machine.clone(), d.session.session_id.clone());
         let sent = self.send_removal(&machine, &session_id, true, cx);
-        if let Some(Dialog::SessionRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
-            match sent {
-                Ok(request_id) => {
-                    d.busy = Some(request_id);
-                    d.error = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
         cx.notify();
+        self.awaits(sent, cx)
     }
 
     /// Sends `session.remove` and keeps it until its answer comes, with where the session's page goes once it is gone,
@@ -440,6 +371,7 @@ mod removing {
     use serde_json::{Value, json};
 
     use super::super::super::tests::{hub_event, root_for_test};
+    use super::super::told;
     use super::*;
 
     /// box, with s1 and s2 idle and s3 working in /repo, started in that order.
@@ -575,9 +507,7 @@ mod removing {
             root.close_tab("m1", "s3", cx);
             assert_eq!(sent(), None, "asked first");
             let asked = |root: &mut Root, cx: &App| match live(root).dialog(cx) {
-                Some(Dialog::SessionRemove(d)) => {
-                    Some((d.session.session_id.clone(), d.busy.is_some(), d.error.clone()))
-                }
+                Some(Dialog::SessionRemove(d)) => Some((d.session.session_id.clone(), d.busy.is_some(), told::last())),
                 _ => None,
             };
             assert_eq!(asked(root, cx), Some(("s3".into(), false, None)));

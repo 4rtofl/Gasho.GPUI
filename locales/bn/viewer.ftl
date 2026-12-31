@@ -27,6 +27,12 @@ viewer-not-text = UTF-8 টেক্সট হিসেবে পড়া য�
 viewer-reader-stopped = ফাইলটি খোলা যায়নি। ভেতরের অংশ পড়ার প্রক্রিয়াটি মাঝপথে থেমে গেছে।
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
+
+viewer-frames-play = চালান
+viewer-frames-stop = থামান
+viewer-frame-previous = আগের ফ্রেম
+viewer-frame-next = পরের ফ্রেম
+
 viewer-play = চালান
 viewer-pause = বিরতি
 viewer-sound-not-played = শব্দ চালানো যাচ্ছে না। { $why }
