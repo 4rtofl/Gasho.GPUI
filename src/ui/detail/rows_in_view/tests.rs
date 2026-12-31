@@ -228,10 +228,14 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
         detail.transcript_mut().total = 100;
         detail.scroll.set_offset(point(px(0.), px(-3000.)));
     });
+    // The window too, as it is once such a conversation is open.
+    settle(&root, cx);
     rest(&root, cx);
     has_its_text(&root, cx, 10, "before the older come");
     let offset = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.scroll.offset().y);
+    let view = |cx: &mut VisualTestContext| read(&root, cx, |detail| detail.scroll.bounds());
     let (before, max) = places(&root, cx);
+    let room = view(cx);
     let before = tops(&before, offset(cx));
     let event = json!({"type": "transcript.page", "machine": "m1", "sessionId": "s1", "entries": turns(0..10),
         "start": 0, "total": 100, "before": 20});
@@ -243,6 +247,7 @@ fn the_rows_read_stay_and_the_end_is_followed_as_entries_come_before_and_after()
     rest(&root, cx);
     has_its_text(&root, cx, 0, "after the older came");
     let (after, longer) = places(&root, cx);
+    assert_eq!(view(cx), room, "it has the same room");
     assert!(longer > max + px(1000.));
     let after = tops(&after, offset(cx));
     // The first in view, 20 rows further down now.
@@ -444,11 +449,11 @@ fn a_table_and_code_scrolled_sideways_are_as_they_were_once_they_are_in_view_aga
         .expect("a turn's code and table in view");
     let before = at(cx, n).map(|place| place.expect("in view"));
     let rows = places(&root, cx);
-    for i in 0..before.len() {
+    for place in before {
         // Turned sideways over a box in it, the wheel takes the conversation down too.
         scroll_to(&root, cx, max * 0.5);
         cx.simulate_event(ScrollEvent {
-            position: before[i] + point(px(20.), px(0.)),
+            position: place + point(px(20.), px(0.)),
             delta: ScrollDelta::Pixels(point(px(-120.), px(0.))),
             ..Default::default()
         });
