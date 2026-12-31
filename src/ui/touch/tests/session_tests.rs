@@ -25,7 +25,8 @@ fn window_with(app: &mut TestAppContext, touch: bool, changes: Value) -> (Entity
     all.extend(changes.as_object().expect("what to change").clone());
     let machine = json!([{
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-        "features": ["model", "effort", "ultracode", "fast", "files", "background", "shell"],
+        "features": ["model", "effort", "ultracode", "fast", "files", "background", "shell", "plan", "goal",
+            "orchestration"],
         "models": [{"id": "default", "name": "既定（Opus 5.5）"}, {"id": "opus", "name": "Opus 5.5"}],
         "sessions": [session],
     }]);
@@ -73,7 +74,10 @@ fn buttons(cx: &mut VisualTestContext) -> Vec<(&'static str, Bounds<Pixels>)> {
 #[test]
 fn the_buttons_under_the_message_stay_clear_of_the_one_that_sends() {
     let long = "a".repeat(MAX_INPUT - 10);
-    let full = |background: usize| json!({"effort": "xhigh", "ultracode": true, "fast": true, "background": tasks(background)});
+    let full = |background: usize| {
+        json!({"effort": "xhigh", "ultracode": true, "fast": true, "plan": true, "orchestration": true,
+            "background": tasks(background)})
+    };
     let rows = [
         ("the default model", json!({"ultracode": true}), "", 3),
         ("all lit", full(0), "", 3),
