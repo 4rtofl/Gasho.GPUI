@@ -83,8 +83,9 @@ fn window_saying(app: &mut TestAppContext, touch: bool, entries: Vec<Value>) -> 
         };
         live.machines.list = serde_json::from_value(machines).expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(json!(entries)).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -107,7 +108,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();

@@ -16,6 +16,9 @@ use std::sync::Arc;
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
 use gasho_gpui::i18n;
+use gasho_gpui::sidebar_ui_state::{
+    FAILED, RowMark, filter_label, list_title, row_badge, row_description, row_mark, row_tip,
+};
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -130,8 +133,10 @@ pub struct List<'a> {
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
 fn devices_badge(live: &Live) -> Option<String> {
-    (live.app_update || !gasho_gpui::bulk_update::targets(&live.machines).is_empty())
-        .then(|| i18n::text("sidebar-devices-update").into())
+    (live.app_update
+        || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
+        || super::trial::senju_update_out(live))
+    .then(|| i18n::text("sidebar-devices-update").into())
 }
 
 /// プラグイン's badge: how many plugins the catalog has a newer version of, or no longer lists.
@@ -144,17 +149,7 @@ fn plugins_badge(live: &Live) -> Option<String> {
 impl List<'_> {
     /// The worktrees' title: with the repositories it is narrowed to, in the menu's order.
     fn title(&self) -> String {
-        let narrowed: Vec<&str> = self
-            .repos
-            .iter()
-            .filter(|c| self.narrowed.contains(&c.key))
-            .map(|c| c.name.as_str())
-            .collect();
-        if narrowed.is_empty() {
-            i18n::text("sidebar-worktrees").into()
-        } else {
-            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
-        }
+        list_title(self.repos, self.narrowed)
     }
 }
 
@@ -535,7 +530,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
-                filter::label(list.repos, list.narrowed, list.grouping),
+                filter_label(list.repos, list.narrowed, list.grouping),
                 filter,
                 &state.stops.stop("repo-filter", cx),
                 cx,
@@ -1299,9 +1294,6 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
     tinted_count(label, SECONDARY(), NEUTRAL_300())
 }
 
-/// What a row's badge says of a session an error stopped.
-const FAILED: &str = "sidebar-state-failed";
-
 /// [`row_badge`]'s words, on red where they are of an error.
 fn row_count(badge: Cow<'static, str>) -> AnyElement {
     if badge == i18n::text(FAILED) {
@@ -1373,20 +1365,14 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 /// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
 /// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
-    if entry
-        .sessions
-        .iter()
-        .any(|s| unread.has(&entry.machine_id, &s.session_id))
-    {
-        return StatusDot::Bell;
-    }
-    let status = entry.status();
-    if status == WorktreeStatus::Idle && unread.stopped_in(entry) {
-        return StatusDot::Failed;
-    }
-    StatusDot::Dot {
-        color: status_color(status),
-        ping: status_ping(status),
+    let not_read = (entry.sessions.iter()).any(|s| unread.has(&entry.machine_id, &s.session_id));
+    match row_mark(entry, not_read, unread.stopped_in(entry)) {
+        RowMark::Bell => StatusDot::Bell,
+        RowMark::Failed => StatusDot::Failed,
+        RowMark::Status(status) => StatusDot::Dot {
+            color: status_color(status),
+            ping: status_ping(status),
+        },
     }
 }
 
@@ -1509,23 +1495,6 @@ struct RowStyle {
     fold: Option<FocusHandle>,
 }
 
-/// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
-/// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
-/// error stopped one of its sessions (`failed`).
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<Cow<'static, str>> {
-    if removing {
-        Some(i18n::text("sidebar-worktree-deleting"))
-    } else if !entry.connected {
-        Some(i18n::text("common-offline"))
-    } else if entry.waits() || hidden_waiting {
-        Some(i18n::text("sidebar-worktree-waiting"))
-    } else if failed {
-        Some(i18n::text(FAILED))
-    } else {
-        None
-    }
-}
-
 fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
     let RowStyle {
@@ -1538,28 +1507,13 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         fold: fold_focus,
         ..
     } = style;
-    let description = (grouping != Grouping::Repo)
-        .then(|| {
-            i18n::in_a_row(
-                [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
-                    .into_iter()
-                    .flatten(),
-            )
-        })
-        .filter(|description| !description.is_empty());
+    let description = row_description(entry, grouping, several);
     let badge = row_badge(entry, row.hidden_waiting, failed, removing);
     let key = entry.key.clone();
     let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
-    let tip = if collapsed {
-        Some(match &description {
-            Some(description) => i18n::in_a_row([entry.title(), description]),
-            None => entry.title().to_owned(),
-        })
-    } else {
-        entry.name.as_ref().map(|_| entry.origin())
-    };
+    let tip = row_tip(entry, description.as_deref(), collapsed);
     let button = item_row(look.row, id, tip.map(Into::into))
         .lit(look.lit)
         .py_1()
@@ -1729,15 +1683,37 @@ pub(super) mod tests {
 
     use gasho_gpui::worktree::Renamed;
 
-    use super::super::dialogs::{Dialog, Menu, OpenMenu, plan_names};
+    use super::super::dialogs::{Asked, Dialog, Menu, OpenMenu, plan_names};
+    use super::super::key_actions::StepWorktree;
+    use super::super::key_bindings::{KeyBindings, Stage};
     use super::super::tests::root_for_test;
-    use super::super::{NAMES_SEARCH, Screen, SidePanel, sort_key, worktree_key};
+    use super::super::{NAMES_SEARCH, Screen, SidePanel};
     use super::*;
     use crate::ui::resize_edge::Pane;
 
     thread_local! {
         /// What egpui's tooltip said since [`said`] last asked, as [`Sidebar::tip_face`] drew it.
         pub(in crate::ui) static TIP_SAID: RefCell<Vec<String>> = RefCell::default();
+    }
+
+    impl Root {
+        fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
+            self.sidebar_input(live, cx).entries(narrowed)
+        }
+
+        fn sidebar_rows(
+            &self,
+            live: &Live,
+            entries: &[WorktreeEntry],
+            open: Option<&str>,
+            cx: &App,
+        ) -> (Vec<Row>, Vec<Group>) {
+            self.sidebar_input(live, cx).rows(entries, open)
+        }
+
+        fn has_order(&self, grouping: Grouping, cx: &App) -> bool {
+            self.sidebar_view.read(cx).dragged().has_order(grouping)
+        }
     }
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.
@@ -4162,7 +4138,7 @@ pub(super) mod tests {
                 let Some(Dialog::WorktreeRemove(d)) = &mut overlay.dialog else {
                     panic!("the dialog to remove it opens");
                 };
-                d.busy = Some("r1".into());
+                d.busy = Some(Asked::for_test("r1"));
                 drop(overlay);
                 root.ws_event(
                     ws::Event::Message(
@@ -4822,14 +4798,20 @@ pub(super) mod tests {
 
     #[test]
     fn alt_up_and_down_move_the_row_or_heading_pressed_last_and_ctrl_alt_opens_the_next() {
+        let keys = KeyBindings::default();
         let key = |s: &'static str| Keystroke::parse(s).unwrap();
+        let sort_key = |key: &Keystroke| keys.sort_step(key);
+        let worktree_key = |key: &Keystroke| {
+            let action = keys.action(Stage::Window, key, false, false)?;
+            action.as_any().downcast_ref().map(|StepWorktree(step)| *step)
+        };
         assert_eq!(sort_key(&key("alt-up")), Some(-1));
         assert_eq!(sort_key(&key("alt-down")), Some(1));
-        assert_eq!(worktree_key(&key("ctrl-alt-up"), false, false), Some(-1));
-        assert_eq!(worktree_key(&key("ctrl-alt-down"), false, false), Some(1));
+        assert_eq!(worktree_key(&key("ctrl-alt-up")), Some(-1));
+        assert_eq!(worktree_key(&key("ctrl-alt-down")), Some(1));
         // As gasho-web's: none with Shift (Ctrl+Alt+Shift+↑↓ moved the open worktree here before).
         for other in ["ctrl-alt-shift-up", "alt-shift-down", "ctrl-alt-left", "shift-up", "up"] {
-            assert_eq!(worktree_key(&key(other), false, false), None, "{other}");
+            assert_eq!(worktree_key(&key(other)), None, "{other}");
         }
         for other in ["ctrl-alt-up", "alt-shift-up", "alt-left", "up"] {
             assert_eq!(sort_key(&key(other)), None, "{other}");

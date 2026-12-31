@@ -27,6 +27,12 @@ viewer-not-text = Вміст не можна показати, бо він не 
 viewer-reader-stopped = Не вдалося відкрити файл. Процес, що читає вміст, зупинився на півдорозі.
 viewer-timed-out = Не вдалося відкрити файл. За 30 секунд вміст не прочитано, тож читання зупинено.
 viewer-given-up = Читання файлу зупинено.
+
+viewer-frames-play = Відтворити
+viewer-frames-stop = Зупинити
+viewer-frame-previous = Попередній кадр
+viewer-frame-next = Наступний кадр
+
 viewer-play = Відтворити
 viewer-pause = Призупинити
 viewer-sound-not-played = Не вдається відтворити звук. { $why }
@@ -94,3 +100,26 @@ viewer-sheet-timed-out = За 30 секунд цей аркуш не прочи�
 viewer-table-cut = Таблиця велика, тож показано лише рядки 1–{ $count }.
 viewer-table-cut-in-row = Таблиця велика, тож показано лише рядки 1–{ $count }, останній — частково.
 viewer-table-cell = Рядок { $row } · { $column }
+
+viewer-database-not-sqlite = Не вдалося відкрити файл. Він зашифрований або не є базою даних SQLite.
+viewer-database-broken = Не вдалося відкрити файл. Він пошкоджений, тому його неможливо прочитати.
+viewer-database-no-tables = У цій базі даних немає таблиць.
+viewer-database-table-unread = Не вдалося прочитати рядки цієї таблиці.
+viewer-database-wal = Ця база даних у режимі WAL. Щойно записані рядки можуть ще не відображатися.
+viewer-database-rows = { $count ->
+    [one] { $count } рядок
+    [few] { $count } рядки
+    [many] { $count } рядків
+   *[other] { $count } рядка
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ рядок
+    [few] { $count }+ рядки
+    [many] { $count }+ рядків
+   *[other] { $count }+ рядка
+}
+viewer-database-rows-cut = Деякі рядки не показано, бо вони містять великі значення.
+viewer-database-rows-unread = Деякі рядки не вдалося прочитати.
+viewer-database-cell-unread = Не читається
+viewer-database-cell-text = Текст, { $size }
+viewer-database-cell-binary = Двійкові дані, { $size }

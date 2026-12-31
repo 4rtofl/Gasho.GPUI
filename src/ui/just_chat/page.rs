@@ -659,7 +659,7 @@ fn chat_view(
     } else if let Some(detail) = live
         .detail
         .as_ref()
-        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
+        .filter(|d| session.is_some_and(|s| d.transcript().is_for(&key.machine, &s.session_id)))
     {
         conversation(root, live, detail, wide, cx)
     } else if chat.session_id.is_none() && !repair {
@@ -777,12 +777,12 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         focus_within: !detail.left_box,
     };
     let view = root.box_view(detail, placed, cx);
-    let transcript = detail::TranscriptView {
+    let transcript = detail::TranscriptLook {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
         pending: view.pending,
         working: None,
-        page_query: None,
+        pages: false,
         narrow: false,
         window_height: px(root.sidebar.window_height),
         layer: None,

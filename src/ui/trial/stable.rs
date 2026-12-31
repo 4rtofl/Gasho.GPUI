@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
@@ -17,23 +18,26 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
-use super::super::anim::Hovered;
+use super::super::anim::{Hovered, Slots};
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pick_text::PickText;
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
-use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+use super::super::tab_stops::{self, KeyedExt, act};
+use super::super::{Detail, Launcher, Live, Picks, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
 
 /// The header over a session, as gasho-web's.
 pub(in crate::ui) fn session_header(
@@ -46,13 +50,8 @@ pub(in crate::ui) fn session_header(
     session_tabs::render_header(live, detail, view, cx)
 }
 
-/// The header is a row that can be hidden (no header-island)…
+/// The header is a row that can be hidden, never over the conversation, nor apart from [`Root`] (no header-island).
 pub(in crate::ui) fn header_stays(_: &Root) -> bool {
-    false
-}
-
-/// …never over the conversation, nor apart from [`Root`].
-pub(in crate::ui) fn header_floats(_: &View<'_>) -> bool {
     false
 }
 
@@ -104,6 +103,11 @@ pub(in crate::ui) fn tab_bubble(
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
+}
+
+/// No keys are bound but those of both apps.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    Vec::new()
 }
 
 /// The window's keys are the fields' and the screens' own (no tab-shortcuts).
@@ -194,6 +198,48 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// An image of several frames stands at its first (no animated-images).
+#[derive(Default)]
+pub(in crate::ui) struct Playback {}
+
+/// The slot of an image Claude sent shows it itself.
+pub(in crate::ui) fn sent_frames(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _: &Arc<RenderImage>,
+    _cell: bool,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn played(_: &Playback, _: &Arc<RenderImage>, still: Img) -> AnyElement {
+    still.into_any_element()
+}
+
+pub(in crate::ui) fn frame_controls(
+    _: &Playback,
+    _: &Arc<RenderImage>,
+    _color: Rgba,
+    _ring: Rgba,
+    _on_viewer: bool,
+    _stop: impl Fn(&'static str) -> tab_stops::Stop,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// No image is played over the page.
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
+    draw()
 }
 
 /// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
@@ -358,6 +404,26 @@ pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
+pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _: &Paragraph) -> Option<AnyElement> {
+    None
+}
+
+/// …and no message is a card's.
+pub(in crate::ui) fn card_answered(
+    _: &mut Root,
+    _session: &(String, String),
+    _card: &str,
+    _error: Option<&NotSent>,
+    _: &mut Context<Root>,
+) {
+}
+
+/// The message box has none of the tools of every agent, whatever the session's takes.
+pub(in crate::ui) fn agent_tools(_: &MachineInfo, _: &SessionInfo, _: &Picks) -> Tools {
+    Tools::default()
 }
 
 /// The launch form offers no orchestration, whatever the working server takes (no orchestration)…

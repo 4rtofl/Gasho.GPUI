@@ -115,6 +115,27 @@ fn a_deadline_can_be_put_off_and_taken_away() {
     assert!(!queue.set_deadline(id, None), "it is gone");
 }
 
+#[test]
+fn those_due_are_told_and_stay_until_they_are_taken_out() {
+    let start = Instant::now();
+    let mut queue = NoticeQueue::new(4);
+    let last = queue.push("a", Some(start + 2 * SECOND)).id;
+    let first = queue.push("b", Some(start + SECOND)).id;
+    queue.push("error", None);
+    let due = |queue: &NoticeQueue<_>, now| queue.due(now).collect::<Vec<_>>();
+
+    assert_eq!(due(&queue, start + SECOND - Duration::from_nanos(1)), []);
+    assert_eq!(due(&queue, start + SECOND), [first]);
+    assert_eq!(due(&queue, start + 60 * SECOND), [last, first], "as they were pushed");
+    assert_eq!(shown(&queue), ["a", "b", "error"], "none is taken out");
+
+    // Put off as it is due, one is not taken out with the others.
+    assert!(queue.set_deadline(first, Some(start + 4 * SECOND)));
+    assert_eq!(due(&queue, start + 3 * SECOND), [last]);
+    assert_eq!(queue.expire(start + 3 * SECOND), ["a"]);
+    assert_eq!(due(&queue, start + 4 * SECOND), [first]);
+}
+
 /// What can happen to a queue in [`every_notice_leaves_once`].
 #[derive(Debug, Clone, Copy)]
 enum Act {
@@ -195,6 +216,8 @@ fn every_notice_leaves_once() {
                         let ended: Vec<usize> = (model.iter().filter(|(_, until)| over(*until)))
                             .map(|(n, _)| *n)
                             .collect();
+                        let due: Vec<NoticeId> = ended.iter().map(|n| ids[*n]).collect();
+                        assert_eq!(queue.due(now).collect::<Vec<_>>(), due, "{most} {acts:?}");
                         model.retain(|(_, until)| !over(*until));
                         assert_eq!(queue.expire(now), ended, "{most} {acts:?}");
                         left.extend(ended);

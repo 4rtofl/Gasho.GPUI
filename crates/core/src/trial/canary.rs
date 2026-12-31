@@ -8,8 +8,9 @@ use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
-/// conversation shows them.
-pub use super::orchestration::subtasks::in_tabs;
+/// conversation shows them. The tab of one open over the whole window goes right after its orchestrator's
+/// (4rtofl/Gasho.Epic#2072).
+pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -20,6 +21,13 @@ pub const CHAT_ATTACHMENTS: bool = true;
 /// it ([`MachineInfo::can_launch_tables`]): an older one refuses a launch that asks for it.
 pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_tables)
+}
+
+/// g2rusl (4rtofl/Gasho.Epic#1460): sessions are started asking gasho-daemon to tell the agent of the cards it can place
+/// in a reply (`session.launch`'s `g2rusl`), on a working server whose gasho-daemon says it takes it
+/// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
+pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_g2rusl)
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
@@ -69,7 +77,7 @@ pub const CTRL_ENTER_SEND: bool = true;
 pub const TOUCH: bool = true;
 
 /// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
-/// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
+/// (an Opus, a Sonnet or a Mythos), and in the row of an account of Claude Code in it in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;
 
 /// model-catalog (4rtofl/Gasho.Epic#1159): the message box's model list and the settings' default model are made from

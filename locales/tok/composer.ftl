@@ -29,6 +29,8 @@ composer-effort-max = o sona pi suli ale
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = ilo luka
 composer-tools-both = Ultracode en Fast
+composer-tools-goal = pini wile
+composer-tools-goal-about = toki kama sina li kama pini wile
 
 ## The message box
 
@@ -126,6 +128,7 @@ composer-schedule-cancel = o pana ala
 composer-schedule-dismiss = o weka
 # The message being written is to be sent at once again.
 composer-schedule-no-files = toki li jo e lipu la ona li ken ala awen e tenpo kama. o weka e lipu, anu o weka e tenpo kama.
+composer-schedule-no-goal = pini wile li ken ala awen e tenpo kama. o lape e pini wile, anu o weka e tenpo kama.
 composer-schedule-past = tenpo ni li pini. o wile e tenpo ante.
 composer-schedule-not-kept = mi ken ala awen e tenpo kama.
 composer-schedule-not-canceled = mi ken ala weka e ona.

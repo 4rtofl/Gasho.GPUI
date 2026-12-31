@@ -78,3 +78,5 @@ conversation-subtask-done = เสร็จแล้ว
 conversation-subtask-stopped = หยุดแล้ว
 conversation-subtask-unfinished = ไม่เสร็จสมบูรณ์
 conversation-subtask-not-started = เริ่มไม่ได้: { $error }
+conversation-subtasks-used = เอเจนต์ที่ได้รับมอบหมายงาน
+conversation-subtasks-more = อีก { $count } รายการ

@@ -130,7 +130,7 @@ impl Root {
             group.stop()
         };
         self.close_popover(cx);
-        focus_by_last_input(&self.tab_sort.stops.get(button, cx), window, cx);
+        focus_by_last_input(&self.tabs(cx).stops.get(button, cx), window, cx);
     }
 
     /// Opens the panel of the `at`th row of the list, which closes. The one open already stays, and gets the keys.

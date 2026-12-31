@@ -27,6 +27,12 @@ viewer-not-text = Impossibile mostrare il contenuto perché non è leggibile com
 viewer-reader-stopped = Impossibile aprire il file. Il processo che ne legge il contenuto si è interrotto a metà.
 viewer-timed-out = Impossibile aprire il file. Dopo 30 secondi il contenuto non era ancora stato letto, quindi la lettura è stata interrotta.
 viewer-given-up = La lettura del file è stata interrotta.
+
+viewer-frames-play = Riproduci
+viewer-frames-stop = Ferma
+viewer-frame-previous = Fotogramma precedente
+viewer-frame-next = Fotogramma successivo
+
 viewer-play = Riproduci
 viewer-pause = Metti in pausa
 viewer-sound-not-played = Impossibile riprodurre l’audio. { $why }
@@ -94,3 +100,22 @@ viewer-sheet-timed-out = Dopo 30 secondi questo foglio non era ancora stato lett
 viewer-table-cut = La tabella è grande, quindi vengono mostrate solo le righe 1–{ $count }.
 viewer-table-cut-in-row = La tabella è grande, quindi vengono mostrate solo le righe 1–{ $count }, l’ultima solo in parte.
 viewer-table-cell = Riga { $row } · { $column }
+
+viewer-database-not-sqlite = Impossibile aprire il file. È crittografato o non è un database SQLite.
+viewer-database-broken = Impossibile aprire il file. È danneggiato e non può essere letto.
+viewer-database-no-tables = Questo database non ha tabelle.
+viewer-database-table-unread = Impossibile leggere le righe di questa tabella.
+viewer-database-wal = Questo database è in modalità WAL. Le righe appena scritte potrebbero non comparire ancora.
+viewer-database-rows = { $count ->
+    [one] { $count } riga
+   *[other] { $count } righe
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ riga
+   *[other] { $count }+ righe
+}
+viewer-database-rows-cut = Alcune righe non sono mostrate perché contengono valori grandi.
+viewer-database-rows-unread = Impossibile leggere alcune righe.
+viewer-database-cell-unread = Illeggibile
+viewer-database-cell-text = Testo, { $size }
+viewer-database-cell-binary = Binario, { $size }

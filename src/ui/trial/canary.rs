@@ -17,8 +17,8 @@ use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    SharedString, Stateful, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    ScrollHandle, SharedString, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
@@ -26,15 +26,25 @@ use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
+use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
+use super::super::markdown_view::{Md, Paragraph, Reply};
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, session_header as header, slash_commands, touch, week_pace,
+    Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, question_bubble,
+    rerouted as rerouted_note, scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
+};
+
+/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
+/// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
+pub(in crate::ui) use super::super::animated_image::{
+    Playback, controls as frame_controls, over_the_images, played, sent as sent_frames,
 };
 
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
@@ -55,10 +65,6 @@ pub(in crate::ui) fn session_header(
 /// Whether the header is always there, as an island: nothing hides it.
 pub(in crate::ui) fn header_stays(root: &Root) -> bool {
     root.island.on
-}
-
-pub(in crate::ui) fn header_floats(view: &View<'_>) -> bool {
-    view.island.is_some()
 }
 
 /// How much of the conversation's top is under the header, in px.
@@ -133,10 +139,15 @@ pub(in crate::ui) fn tab_bubble(
     Some(question_bubble::in_tab(&live.question_bubbles, page, machine, session_id, cx).into_any_element())
 }
 
+/// The bindings of the keys [`take_keys`] takes.
+pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
+    shortcuts::key_bindings()
+}
+
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
-/// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
+/// 4rtofl/Gasho.Epic#1097), and those that play an image (animated-images), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shell.capture_key_down(window.listener_for(root, Root::shortcut_key_down))
+    shortcuts::take_keys(shell, root, window).capture_key_down(window.listener_for(root, Root::frame_key_down))
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
@@ -409,6 +420,29 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where
+/// it has none…
+pub(in crate::ui) fn reply_cards(md: &Md, reply: &Reply, paragraph: &Paragraph) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, paragraph)
+}
+
+/// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.
+pub(in crate::ui) fn card_answered(
+    root: &mut Root,
+    session: &(String, String),
+    card: &str,
+    error: Option<&NotSent>,
+    cx: &mut Context<Root>,
+) {
+    g2rusl::sent(root, session, card, error, cx);
+}
+
+/// The tools of the message box for the sessions of every agent (4rtofl/Gasho.Epic#2100): those `session` has, with what
+/// is picked for its next message.
+pub(in crate::ui) fn agent_tools(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Tools {
+    agent_tools::offered(machine, session, picks)
 }
 
 /// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is

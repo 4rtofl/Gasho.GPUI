@@ -35,7 +35,7 @@ use super::super::theme::{
     RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
-use super::super::{Detail, Link, Live, PAGE_QUERY, Root};
+use super::super::{Detail, Link, Live, Root};
 use super::{Listed, Pane, cannot_run, groups, key, listed};
 
 /// The list's width (`flex: 0 0 288px`).
@@ -755,13 +755,16 @@ pub(in crate::ui) fn transcript(
     wide: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-    let transcript = detail::TranscriptView {
+    let detail_key = (
+        detail.transcript().machine.clone(),
+        detail.transcript().session_id.clone(),
+    );
+    let transcript = detail::TranscriptLook {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
         pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
         working: None,
-        page_query: Some(root.inputs[PAGE_QUERY].clone()),
+        pages: true,
         narrow: root.sidebar.narrow,
         window_height: px(root.sidebar.window_height),
         layer: None,

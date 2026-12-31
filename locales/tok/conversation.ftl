@@ -96,3 +96,5 @@ conversation-subtask-done = pini
 conversation-subtask-stopped = pali li pini tan sina
 conversation-subtask-unfinished = pali li pini ala
 conversation-subtask-not-started = mi ken ala open: { $error }
+conversation-subtasks-used = jan ilo pi pali pana
+conversation-subtasks-more = ante { $count }

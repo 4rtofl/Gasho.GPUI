@@ -72,6 +72,10 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
         #[cfg(target_os = "windows")]
         gasho_gpui::notify::register();
         ui::fonts::load(cx, gasho_gpui::trial::LANGUAGES.iter().map(|language| language.tag));
+        // gpui hides the pointer at each key that an action takes too, unless told to do so only as text is typed.
+        cx.set_cursor_hide_mode(gpui::CursorHideMode::OnTyping);
+        #[cfg(target_family = "wasm")]
+        ui::touch::tell();
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
             window.set_window_title(gasho_gpui::edition::NAME);

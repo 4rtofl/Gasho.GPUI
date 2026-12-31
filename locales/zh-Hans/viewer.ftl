@@ -27,6 +27,12 @@ viewer-not-text = 无法作为 UTF-8 文本读取，因此不能显示内容。�
 viewer-reader-stopped = 无法打开文件。读取内容的进程中途停止了。
 viewer-timed-out = 无法打开文件。30 秒后仍未读完内容，因此已停止读取。
 viewer-given-up = 已停止读取文件。
+
+viewer-frames-play = 播放
+viewer-frames-stop = 停止
+viewer-frame-previous = 上一帧
+viewer-frame-next = 下一帧
+
 viewer-play = 播放
 viewer-pause = 暂停
 viewer-sound-not-played = 无法播放声音。{ $why }
@@ -94,3 +100,16 @@ viewer-sheet-timed-out = 30 秒后仍未读完此工作表，因此已停止读�
 viewer-table-cut = 表格较大，因此只显示到第 { $count } 行。
 viewer-table-cut-in-row = 表格较大，因此只显示到第 { $count } 行的一部分。
 viewer-table-cell = 第 { $row } 行 · { $column }
+
+viewer-database-not-sqlite = 无法打开文件。文件已加密，或者不是 SQLite 数据库。
+viewer-database-broken = 无法打开文件。文件已损坏，无法读取。
+viewer-database-no-tables = 此数据库中没有表。
+viewer-database-table-unread = 无法读取此表的行。
+viewer-database-wal = 此数据库处于 WAL 模式。刚写入的行可能尚未显示。
+viewer-database-rows = { $count } 行
+viewer-database-rows-or-more = { $count }+ 行
+viewer-database-rows-cut = 部分行包含较大的值，因此未显示。
+viewer-database-rows-unread = 部分行无法读取。
+viewer-database-cell-unread = 无法读取
+viewer-database-cell-text = 文本，{ $size }
+viewer-database-cell-binary = 二进制，{ $size }

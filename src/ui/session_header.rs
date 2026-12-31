@@ -23,9 +23,9 @@ mod place;
 mod tests;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::session_ui_state::shows_status;
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 
 use super::anim::Slots;
@@ -75,7 +75,7 @@ pub(super) fn render(
         .text_color(MUTED_FG());
     let Some((machine, session)) = live.open_session() else {
         // The working server no longer has it: where it was is all there is to say.
-        return row.child(div().min_w_0().truncate().child(detail.transcript.machine.clone()));
+        return row.child(div().min_w_0().truncate().child(detail.transcript().machine.clone()));
     };
     let shown = Shown {
         repo: width >= REPO_FROM,
@@ -83,7 +83,7 @@ pub(super) fn render(
         repos_open: view.popover == Some(Popover::Repos),
     };
     let state = (!view.narrow)
-        .then(|| state(live, machine, session, view.layers.root))
+        .then(|| state(live, machine, session, view.layer))
         .flatten();
     row.child(place::crumbs(&Place::of(live, machine, session), session, shown, cx))
         .child(div().flex_1())
@@ -98,7 +98,7 @@ pub(super) fn render(
 /// (4rtofl/Gasho.Epic#1751).
 fn state(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> Option<AnyElement> {
     let failed = live.machines.stopped_by_error(machine, session);
-    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+    shows_status(machine, session)
         .then(|| worded("header-ping", session, failed, over))
         .flatten()
 }

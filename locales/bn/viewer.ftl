@@ -27,6 +27,12 @@ viewer-not-text = UTF-8 টেক্সট হিসেবে পড়া য�
 viewer-reader-stopped = ফাইলটি খোলা যায়নি। ভেতরের অংশ পড়ার প্রক্রিয়াটি মাঝপথে থেমে গেছে।
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
+
+viewer-frames-play = চালান
+viewer-frames-stop = থামান
+viewer-frame-previous = আগের ফ্রেম
+viewer-frame-next = পরের ফ্রেম
+
 viewer-play = চালান
 viewer-pause = বিরতি
 viewer-sound-not-played = শব্দ চালানো যাচ্ছে না। { $why }
@@ -94,3 +100,22 @@ viewer-sheet-timed-out = 30 সেকেন্ডেও এই শিট পড�
 viewer-table-cut = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে।
 viewer-table-cut-in-row = টেবিলটি বড়, তাই শুধু 1–{ $count } নম্বর সারি দেখানো হচ্ছে, শেষ সারিটি আংশিক।
 viewer-table-cell = সারি { $row } · { $column }
+
+viewer-database-not-sqlite = ফাইলটি খোলা যায়নি। এটি এনক্রিপ্ট করা, অথবা SQLite ডেটাবেস নয়।
+viewer-database-broken = ফাইলটি খোলা যায়নি। এটি নষ্ট, তাই পড়া যাচ্ছে না।
+viewer-database-no-tables = এই ডেটাবেসে কোনো টেবিল নেই।
+viewer-database-table-unread = এই টেবিলের সারিগুলো পড়া যায়নি।
+viewer-database-wal = এই ডেটাবেসটি WAL মোডে আছে। সদ্য লেখা সারি হয়তো এখনও দেখা যাবে না।
+viewer-database-rows = { $count ->
+    [one] { $count } টি সারি
+   *[other] { $count } টি সারি
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ টি সারি
+   *[other] { $count }+ টি সারি
+}
+viewer-database-rows-cut = কিছু সারিতে বড় মান থাকায় সেগুলো দেখানো হয়নি।
+viewer-database-rows-unread = কিছু সারি পড়া যায়নি।
+viewer-database-cell-unread = পড়া যাচ্ছে না
+viewer-database-cell-text = টেক্সট, { $size }
+viewer-database-cell-binary = বাইনারি, { $size }

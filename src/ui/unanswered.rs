@@ -18,11 +18,13 @@ use super::{AfterEvents, LaunchPlacement, Launcher, Live, Root, Screen, Tool};
 
 impl Live {
     /// Another screen takes the launch form's place, and that of the home's under a dialog: one that waits for its
-    /// answer is kept for it.
-    pub(super) fn leave_launcher(&mut self, cx: &mut App) {
+    /// answer is kept for it. Whether one was open as a dialog.
+    pub(super) fn leave_launcher(&mut self, cx: &mut App) -> bool {
+        let dialog = self.launch_open.dialog;
         let left = [LaunchPlacement::Modal, LaunchPlacement::Home].map(|placement| self.take_launcher(placement, cx));
         self.launch_left
             .extend(left.into_iter().flatten().filter(Launcher::busy));
+        dialog
     }
 }
 
@@ -44,7 +46,7 @@ impl Root {
             .iter()
             .rev()
             .map(|p| p.request_id.as_str()))
-        .chain(self.tab_sort.pinning().rev());
+        .chain(self.tabs(cx).pinning().rev());
         let removals = (live.removing.iter())
             .filter(|r| !r.asked)
             .map(|r| r.request_id.as_str());

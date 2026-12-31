@@ -162,7 +162,6 @@ turns-reply-not-sent = שליחת ההנחיה נכשלה.
 turns-reply-maybe-sent = ייתכן שההנחיה לא נשלחה. אם היא לא מופיעה בשיחה, יש לנסות שוב.
 # On the mark CVP by a model's name. { $tier }: Defense Access, for one.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = מצב CVP מופעל בהגדרות החשבון
 turns-cvp-on = מצב CVP פעיל
 
 ## What the agent does while it works

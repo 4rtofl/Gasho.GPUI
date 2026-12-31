@@ -184,8 +184,6 @@ dialogs-menu-unpin = टैब अनपिन करें
 dialogs-menu-account-add = { $server } पर जोड़ें
 dialogs-menu-account-add-old = इसके लिए gasho-daemon अपडेट करें
 dialogs-menu-account-default = { $provider } के लिए डिफ़ॉल्ट बनाएँ
-dialogs-menu-account-cvp = CVP चालू है
-dialogs-menu-account-cvp-note = Opus, Sonnet और Mythos सेशन में मॉडल के नाम के साथ “CVP” दिखाएँ
 dialogs-menu-account-remove = हटाएँ…
 dialogs-menu-account-logout = लॉग आउट करें…
 

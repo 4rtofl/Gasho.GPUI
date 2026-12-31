@@ -180,8 +180,6 @@ dialogs-menu-account-add-old = sina sin e ilo gasho-daemon la sina ken kepeken e
 # { $provider }: a kind of accounts, such as Codex.
 dialogs-menu-account-default = o nanpa wan pi ilo { $provider }
 # Checked while the account is in the Cyber Verification Program.
-dialogs-menu-account-cvp = CVP li pali
-dialogs-menu-account-cvp-note = tenpo pali Opus en Sonnet en Mythos la “CVP” li lon nimi pi lawa sona
 # Of an API connection.
 dialogs-menu-account-remove = o weka…
 dialogs-menu-account-logout = o tawa selo…

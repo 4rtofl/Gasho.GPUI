@@ -27,6 +27,12 @@ viewer-not-text = UTF-8 metni olarak okunamadığından içerik gösterilemiyor.
 viewer-reader-stopped = Dosya açılamadı. İçeriği okuyan işlem yarıda durdu.
 viewer-timed-out = Dosya açılamadı. İçerik 30 saniyede okunamadığından okuma durduruldu.
 viewer-given-up = Dosyanın okunması durduruldu.
+
+viewer-frames-play = Oynat
+viewer-frames-stop = Durdur
+viewer-frame-previous = Önceki kare
+viewer-frame-next = Sonraki kare
+
 viewer-play = Oynat
 viewer-pause = Duraklat
 viewer-sound-not-played = Ses oynatılamıyor. { $why }
@@ -94,3 +100,22 @@ viewer-sheet-timed-out = Bu sayfa 30 saniyede okunamadığından okuma durduruld
 viewer-table-cut = Tablo büyük olduğundan yalnızca 1–{ $count } arası satırlar gösteriliyor.
 viewer-table-cut-in-row = Tablo büyük olduğundan yalnızca 1–{ $count } arası satırlar gösteriliyor, son satır eksik.
 viewer-table-cell = Satır { $row } · { $column }
+
+viewer-database-not-sqlite = Dosya açılamadı. Şifrelenmiş ya da bir SQLite veritabanı değil.
+viewer-database-broken = Dosya açılamadı. Hasarlı olduğu için okunamıyor.
+viewer-database-no-tables = Bu veritabanında tablo yok.
+viewer-database-table-unread = Bu tablonun satırları okunamadı.
+viewer-database-wal = Bu veritabanı WAL modunda. Az önce yazılan satırlar henüz görünmeyebilir.
+viewer-database-rows = { $count ->
+    [one] { $count } satır
+   *[other] { $count } satır
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ satır
+   *[other] { $count }+ satır
+}
+viewer-database-rows-cut = Bazı satırlar büyük değerler içerdiği için gösterilmiyor.
+viewer-database-rows-unread = Bazı satırlar okunamadı.
+viewer-database-cell-unread = Okunamıyor
+viewer-database-cell-text = Metin, { $size }
+viewer-database-cell-binary = İkili, { $size }

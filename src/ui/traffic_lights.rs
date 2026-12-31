@@ -85,6 +85,12 @@ pub(super) fn show_for_test(shown: bool) {
     PLACE.set(None);
 }
 
+/// Keeps room in `place`, as [`lay`] finds it for a window.
+#[cfg(test)]
+pub(super) fn place_for_test(place: Option<Place>) {
+    PLACE.set(place);
+}
+
 /// Whether macOS draws the three buttons over the app: there, where the system's titlebar is hidden.
 #[cfg(not(target_family = "wasm"))]
 fn over_the_app() -> bool {
@@ -154,8 +160,8 @@ thread_local! {
     static TABS_FIRST: Cell<bool> = const { Cell::new(false) };
     /// Whether something told over the page is at the window's top in the page's place.
     static TOLD_OVER: Cell<bool> = const { Cell::new(false) };
-    /// Whether it was drawn, with room for the buttons.
-    static TABS_DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// Whether it has its place in the page.
+    static TABS_LAID_OUT: Cell<bool> = const { Cell::new(false) };
     /// Where the buttons were put last.
     static PUT: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
 }
@@ -210,21 +216,24 @@ fn put() -> Option<Point<Pixels>> {
 pub(super) fn new_page(tabs_first: bool, told_over: bool) {
     TABS_FIRST.set(tabs_first && !told_over);
     TOLD_OVER.set(told_over);
-    TABS_DRAWN.set(false);
+    TABS_LAID_OUT.set(false);
+}
+
+/// The page being laid out has the row of the tabs. They are drawn after it ([`super::session_tabs::view`]): the [`band`]
+/// is drawn with the page, and cannot wait for them.
+pub(super) fn tabs_laid_out() {
+    TABS_LAID_OUT.set(true);
 }
 
 /// What the row of the tabs keeps at its left: past the folded sidebar, the rest of the buttons' room.
 pub(super) fn tabs_room() -> Option<f32> {
-    (place() == Some(Place::Corner) && TABS_FIRST.get()).then(|| {
-        TABS_DRAWN.set(true);
-        ROOM - sidebar::COLLAPSED
-    })
+    (place() == Some(Place::Corner) && TABS_FIRST.get()).then_some(ROOM - sidebar::COLLAPSED)
 }
 
 /// The row over a page with no row of tabs beside the folded sidebar, as high as that row and with its line: the
 /// window is dragged by it.
 pub(super) fn band() -> Option<Div> {
-    (place() == Some(Place::Corner) && !TABS_DRAWN.get() && !TOLD_OVER.get())
+    (place() == Some(Place::Corner) && !(TABS_FIRST.get() && TABS_LAID_OUT.get()) && !TOLD_OVER.get())
         .then(|| row("traffic-lights-band", ROW).w_full().border_b_1())
 }
 

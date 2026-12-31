@@ -6,7 +6,8 @@
 //! (Linux), and on the parts under it; of 4rtofl/Gasho.GPUI#708 and of 4rtofl/Gasho.GPUI#726, in the modules named
 //! `pages`; those of #727 are on the files an archive holds, with `archive/tests.rs`; those of 4rtofl/Gasho.GPUI#729, on
 //! a sound; those of 4rtofl/Gasho.GPUI#709, on a workbook; those of 4rtofl/Gasho.GPUI#731, on a CSV and a TSV; and those
-//! of #746, on a mail, with `mail/tests.rs`.
+//! of #746, on a mail, with `mail/tests.rs`; and those of
+//! 4rtofl/Gasho.GPUI#748, on a database.
 
 use std::path::Path;
 
@@ -1795,8 +1796,8 @@ pub(in crate::ui) mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+        Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke,
+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
         VisualTestContext, point, px, size,
     };
     use serde_json::json;
@@ -1911,7 +1912,7 @@ pub(in crate::ui) mod window {
     /// [`redraw`], whatever gasho-hub is yet to answer.
     fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -1962,7 +1963,7 @@ pub(in crate::ui) mod window {
     /// The conversation has `entry` alone.
     fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = vec![entry];
             transcript.revision += 1;
         });
@@ -1976,6 +1977,7 @@ pub(in crate::ui) mod window {
             role: TranscriptRole::User,
             blocks: [TranscriptBlock::Text {
                 text: format!("見て\n@{ATTACHED}{name}"),
+                cards: Vec::new(),
             }]
             .into(),
             ..TranscriptEntry::default()
@@ -4123,6 +4125,29 @@ pub(in crate::ui) mod window {
         }
     }
 
+    // The Viewer covers the window until the image is closed, and what lies under it says nothing of itself.
+    #[test]
+    fn the_buttons_of_the_frames_of_a_gif_in_an_archive_say_what_they_do() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                picture='\054\000\000\000\000\001\000\001\000\000\002\002\104\001\000'
+                case "$1 $0" in
+                  "take 0") printf 'GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377'"$picture$picture"'\073' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":50,"cut":false,"rows":[
+                    {"name":"two.gif","depth":0,"modified":null,"file":{"part":0,"size":50}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry two.gif");
+        assert_eq!(
+            tooltip::said_over(cx, "frame-next").map(|(said, _)| said).as_deref(),
+            Some("次のコマ")
+        );
+    }
+
     // A picture saved from a page often has the extension of another format.
     #[test]
     fn an_image_opens_as_what_it_is_whatever_its_extension() {
@@ -4941,7 +4966,7 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         let place = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
@@ -6013,7 +6038,7 @@ pub(in crate::ui) mod window {
             {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
         ]}));
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries = std::iter::once(entry(
                 json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "直して"}]}),
             ))
@@ -6037,10 +6062,12 @@ pub(in crate::ui) mod window {
 
         // It is a part of the conversation, which is drawn again only as what it is drawn from changes.
         let told = Rc::new(Cell::new(false));
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.clone());
+        let (transcript, pages) = root.read_with(cx, |root, _| (root.transcript_view.clone(), root.pages_view.clone()));
         cx.update(|_, cx| {
             let told = told.clone();
-            cx.observe(&conversation, move |_, _| told.set(true)).detach();
+            let told_pages = told.clone();
+            cx.observe(&transcript, move |_, _| told.set(true)).detach();
+            cx.observe(&pages, move |_, _| told_pages.set(true)).detach();
         });
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
@@ -6116,7 +6143,7 @@ pub(in crate::ui) mod window {
                 unreachable!("the tests' window is connected")
             };
             // On its pages, a question's card over the message box takes the keys.
-            live.detail.as_mut().unwrap().transcript.turns =
+            live.detail.as_mut().unwrap().transcript_mut().turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "u", "prompt": "見て"}])).expect("a turn");
         });
         settle(&root, cx);
@@ -6624,7 +6651,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });
@@ -6652,6 +6679,509 @@ pub(in crate::ui) mod window {
             assert!(drawn(cx, said), "{path}");
             close(&root, cx);
         }
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#748. What is read of a database is tried in `sqlite/tests.rs`.
+
+    /// A process that reads a database of two tables, as `sqlite.rs` answers one: `$0` is the part asked for, 1
+    /// the first rows of the first table and 2 those of the second. A cell starts with DEL, with U+0080 when it has a
+    /// number, and with U+0081 when it says what is there in place of a value.
+    fn two_tables() -> Command {
+        sh(r#"cat > /dev/null
+            case "$0" in
+            0)
+                printf '{"tables":{"tables":['
+                printf '{"name":"fruit","rows":4,"columns":[{"name":"id","kind":"INTEGER"},{"name":"name","kind":"TEXT"}]},'
+                printf '{"name":"orders","rows":1,"columns":[{"name":"code","kind":""}]}],"wal":true}}' ;;
+            1)
+                printf '{"rows":{"rows":["\302\2001\177りんご","\302\2002\302\201NULL","\302\2003\177NULL","\302\2004"],'
+                printf '"widths":[65,291],"merged":[],"cut":false}}' ;;
+            2)
+                printf '{"rows":{"rows":["\302\201バイナリ 3 B"],"widths":[573],"merged":[],"cut":false}}' ;;
+            *) exit 1 ;;
+            esac"#)
+    }
+
+    fn opened_database<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        (root, cx)
+    }
+
+    // Conditions 1, 4 and 5.
+    #[test]
+    fn a_database_shows_its_tables_and_the_rows_of_the_one_pressed() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for part in [
+            "file-viewer-database-table fruit 4 行",
+            "file-viewer-database-table orders 1 行",
+            "file-viewer-database-wal",
+            "file-viewer-heading id INTEGER",
+            "file-viewer-heading name TEXT",
+            "file-viewer-cell A1 1",
+            "file-viewer-cell B1 りんご",
+            // Nothing, a text of the same letters, and an empty one.
+            "file-viewer-cell-said B2 NULL",
+            "file-viewer-cell B3 NULL",
+            "file-viewer-row 4",
+        ] {
+            assert!(drawn(cx, part), "{part}");
+        }
+        let column = cx.debug_bounds("file-viewer-heading name TEXT").unwrap();
+        let row = cx.debug_bounds("file-viewer-row 4").unwrap();
+        cx.simulate_click(point(column.center().x, row.center().y), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-picked 4 行め · name "));
+        click(&root, cx, "file-viewer-cell B1 りんご");
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("りんご")
+        );
+
+        click(&root, cx, "file-viewer-database-table orders 1 行");
+        assert!(drawn(cx, "file-viewer-heading code"));
+        assert!(drawn(cx, "file-viewer-cell-said A1 バイナリ 3 B"));
+        assert!(!drawn(cx, "file-viewer-cell B1 りんご"));
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        assert!(
+            drawn(cx, "file-viewer-picked 1 行め · name りんご"),
+            "it is as it was left"
+        );
+        assert_eq!(
+            hub.routes().iter().filter(|route| route.starts_with("GET")).count(),
+            1,
+            "the file is fetched once"
+        );
+        assert_eq!(
+            tooltip::said_over(cx, "file-viewer-database-table fruit 4 行").map(|(said, _)| said),
+            Some("fruit".to_owned()),
+            "a name cut short is said whole, over the Viewer"
+        );
+        close(&root, cx);
+    }
+
+    // As the tabs of a workbook: Tab comes to the list of the tables once, and the arrows go along it.
+    #[test]
+    fn the_tables_are_come_to_and_picked_by_the_keys_alone() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for control in [
+            "viewer:close",
+            "viewer:tables",
+            "viewer:table",
+            "viewer:picked",
+            "viewer:heading",
+            "viewer:open-elsewhere",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        // A press of a table brings the keys to the list.
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        for (key, orders) in [
+            ("down", true),
+            ("down", true),
+            ("up", false),
+            ("end", true),
+            ("home", false),
+            ("pagedown", true),
+            ("pageup", false),
+            ("space", false),
+        ] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:tables", "{key}: it keeps the keys");
+            assert_eq!(drawn(cx, "file-viewer-heading code"), orders, "{key}");
+            assert_eq!(drawn(cx, "file-viewer-cell B1 りんご"), !orders, "{key}");
+        }
+        // The rings are within the round corners of the box, which has the list at its left and the rows at its right.
+        let ring = || {
+            let corners = focus_ring::drawn::last_corners().expect("what the keys come to is ringed");
+            [
+                corners.top_left,
+                corners.bottom_left,
+                corners.top_right,
+                corners.bottom_right,
+            ]
+        };
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(ring(), [round, round, square, square]);
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · id 2"), "in the rows, to a cell");
+        assert_eq!(ring(), [square, square, round, round]);
+    }
+
+    /// How round what is drawn at `place` is at its left, at the top and at the bottom, in whole pixels: gpui rounds how
+    /// far a list is scrolled.
+    fn round_at_left(cx: &mut VisualTestContext, place: Bounds<Pixels>) -> [Pixels; 2] {
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let mut round = [px(0.); 2];
+        // gpui paints it in pieces, and the one in the middle has no round corners.
+        for quad in quads {
+            let bounds = quad.bounds.map(|at| px(at.0 / scale));
+            if near(bounds.top(), place.top())
+                && near(bounds.left(), place.left())
+                && near(bounds.size.width, place.size.width)
+                && near(bounds.size.height, place.size.height)
+            {
+                let corners = [quad.corner_radii.top_left, quad.corner_radii.bottom_left];
+                for (most, corner) in round.iter_mut().zip(corners) {
+                    *most = (*most).max(px((corner.0 / scale).round()));
+                }
+            }
+        }
+        round
+    }
+
+    #[test]
+    fn the_table_the_keys_go_to_is_scrolled_into_view() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    awk 'BEGIN {
+                        printf "{\"tables\":{\"tables\":["
+                        for (i = 1; i <= 100; i++)
+                            printf "%s{\"name\":\"t%d\",\"rows\":0,\"columns\":[]}", (i > 1 ? "," : ""), i
+                        printf "],\"wal\":false}}"
+                    }'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+        assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
+        tab_until(&root, cx, |at| at == "viewer:tables");
+        // The bar beside it keeps the press from it, and the Viewer took the focus off it before.
+        let thumb = thumbs_on("file-viewer-database-tables").expect("more of them than there is room for")[0];
+        cx.simulate_click(thumb.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:tables");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        let last = cx
+            .debug_bounds("file-viewer-database-table t100 0 行")
+            .expect("it is in view");
+        assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+        // Once it has faded in: its ground is within the round corners of the box, which gpui does not cut it to.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(round_at_left(cx, last), [square, round]);
+        // So is that of any other at the top or at the bottom of what is in view.
+        for (key, times, table, corners) in [
+            ("up", 40, "file-viewer-database-table t60 0 行", [round, square]),
+            ("down", 30, "file-viewer-database-table t90 0 行", [square, round]),
+        ] {
+            for _ in 0..times {
+                press_and_let_go(&root, cx, key);
+            }
+            settle(&root, cx);
+            let picked = cx.debug_bounds(table).expect("it is in view");
+            assert_eq!(round_at_left(cx, picked), corners, "{table}");
+        }
+        cx.simulate_resize(size(px(1400.), px(600.)));
+        settle(&root, cx);
+        let lower = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(
+            lower.bottom() < stage.bottom() - px(100.),
+            "{lower:?} in place of {stage:?}"
+        );
+        let picked = cx.debug_bounds("file-viewer-database-table t90 0 行");
+        let picked = picked.expect("it stays in view as the window is made lower");
+        assert!(picked.bottom() <= lower.bottom(), "{picked:?} in {lower:?}");
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-database-table t1 0 行")
+            .expect("it is in view");
+        assert_eq!(round_at_left(cx, first), [round, square]);
+        cx.simulate_event(ScrollEvent {
+            position: first.center(),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("file-viewer-database-table t1 0 行"),
+            Some(first),
+            "a move across does not scroll the list down"
+        );
+    }
+
+    // `--surface-raised` is white in Light, and so nearly is the list.
+    #[test]
+    fn in_light_the_table_picked_is_set_off_from_the_others() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_tables);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let picked = cx.debug_bounds("file-viewer-database-table fruit 4 行").unwrap();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            near(b.bounds.top(), picked.top())
+                && near(b.bounds.left(), picked.left())
+                && near(b.bounds.size.width, picked.size.width)
+                && near(b.bounds.size.height, picked.size.height)
+                && b.ground & 0xff != 0
+        });
+        let ground = ground.unwrap_or_else(|| panic!("{picked:?} is in {boxes:?}")).ground;
+        // The list is #fafafa.
+        assert!(ground >> 24 < 0xf6, "{ground:08x}");
+        assert_eq!(round_at_left(cx, picked), [px(theme::RADIUS_XL - 1.), px(0.)]);
+    }
+
+    /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
+    /// `sqlite.rs` takes its number (`Ask`).
+    fn orders() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"t","rows":1,'
+                printf '"columns":[{"name":"a","kind":""},{"name":"b","kind":""}]}],"wal":false}}'
+            else
+                order=$((($0 - 1) / 65536 % 65536))
+                printf '{"rows":{"rows":["\177order %d\177b"],"widths":[400,60],"merged":[],"cut":false}}' "$order"
+            fi"#)
+    }
+
+    // The keys come to the heading of the cell picked: they went back to that of the first column.
+    #[test]
+    fn a_heading_pressed_by_the_keys_keeps_them_as_the_rows_are_read_in_its_order() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, orders);
+        assert!(drawn(cx, "file-viewer-cell A1 order 0"));
+        tab_until(&root, cx, |at| at == "viewer:heading");
+        press_and_let_go(&root, cx, "right");
+        // Up, down, and as they are in the file.
+        for order in [
+            "file-viewer-cell A1 order 3",
+            "file-viewer-cell A1 order 4",
+            "file-viewer-cell A1 order 0",
+        ] {
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, order), "{order}");
+            assert!(drawn(cx, "file-viewer-picked 1 行め · b b"));
+        }
+    }
+
+    /// A process that reads a table of a million numbers, from 1 up: those of the part asked for alone, as `sqlite.rs`
+    /// takes its number (`Ask`).
+    fn million() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$0" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"log","rows":1000000,'
+                printf '"columns":[{"name":"n","kind":"INTEGER"}]}],"wal":false}}'
+                exit
+            fi
+            awk -v asked="$0" 'BEGIN {
+                part = int((asked - 1) / 4294967296)
+                sort = int((asked - 1) / 65536) % 65536
+                printf "{\"rows\":{\"rows\":["
+                for (i = 1; i <= 1000; i++) {
+                    n = part * 1000 + i
+                    printf "%s\"\302\200%d\"", (i > 1 ? "," : ""), (sort == 2 ? 1000001 - n : n)
+                }
+                printf "],\"widths\":[455],\"merged\":[],\"cut\":false}}"
+            }'"#)
+    }
+
+    fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, rows: f32) {
+        let table = cx.debug_bounds("file-viewer-table").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: table.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * rows))),
+            ..ScrollEvent::default()
+        });
+        redraw(root, cx);
+    }
+
+    // Condition 2.
+    #[test]
+    fn of_a_table_of_a_million_rows_the_first_are_drawn_and_the_others_as_they_are_scrolled_to() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        assert!(drawn(cx, "file-viewer-database-table log 1,000,000 行"));
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+        assert!(!drawn(cx, "file-viewer-cell A1001 1001"));
+        let heading = cx.debug_bounds("file-viewer-heading n INTEGER").unwrap();
+
+        scroll(&root, cx, 990.);
+        assert!(drawn(cx, "file-viewer-cell A991 991"));
+        assert!(drawn(cx, "file-viewer-cell A1001 1001"), "the part after the first");
+        scroll(&root, cx, 500_000.);
+        assert!(drawn(cx, "file-viewer-cell A500991 500991"));
+        assert!(!drawn(cx, "file-viewer-cell A991 991"));
+        assert_eq!(cx.debug_bounds("file-viewer-heading n INTEGER").unwrap(), heading);
+    }
+
+    // Condition 3: the largest number is in the last part, which was not read.
+    #[test]
+    fn a_heading_pressed_puts_the_rows_of_a_database_in_order_with_those_not_read_yet() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        scroll(&root, cx, 5_000.);
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "from the first of them");
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1000000"));
+        assert!(drawn(cx, "file-viewer-cell A2 999999"));
+        assert!(!drawn(cx, "file-viewer-cell A1 1"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 995000"));
+        click(&root, cx, "file-viewer-heading n INTEGER");
+        assert!(drawn(cx, "file-viewer-cell A1 1"), "as they are in the file");
+    }
+
+    // Conditions 7 and 8.
+    #[test]
+    fn a_database_that_is_refused_says_why_and_the_app_goes_on() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-database-broken"}'"#)
+        });
+        assert!(drawn(
+            cx,
+            "file-viewer-said ファイルを開けませんでした。壊れているので、読み取れません。"
+        ));
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        close(&root, cx);
+        READER.set(Some(two_tables));
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-cell B1 りんご"), "the next one opens");
+    }
+
+    // Condition 8, of a database broken in one of its tables.
+    #[test]
+    fn rows_that_cannot_be_read_are_said_so_and_the_others_are_shown() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, million);
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        assert!(drawn(cx, "file-viewer-row 5001"));
+        scroll(&root, cx, -5_000.);
+        assert!(drawn(cx, "file-viewer-cell A1 1"));
+
+        // Pressed again in the list, it has them read again, as a sheet of Excel has.
+        READER.set(Some(million));
+        click(&root, cx, "file-viewer-database-table log 1,000,000 行");
+        assert!(!drawn(cx, "file-viewer-cut 読み取れなかった行があります。"));
+        scroll(&root, cx, 5_000.);
+        assert!(drawn(cx, "file-viewer-cell A5001 5001"));
+
+        close(&root, cx);
+        READER.set(Some(|| {
+            sh(r#"cat > /dev/null
+                printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[{"name":"v","kind":""}]},'
+                printf '{"name":"b","rows":3,"columns":[]}],"wal":false}}'"#)
+        }));
+        click(&root, cx, "sent-file-chip");
+        for table in ["file-viewer-database-table a ", "file-viewer-database-table b 3 行"] {
+            click(&root, cx, table);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(
+                cx,
+                "file-viewer-database-said この表の行は、読み取れませんでした。"
+            ));
+        }
+    }
+
+    #[test]
+    fn it_is_said_that_some_of_the_rows_are_not_there_and_why() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                table() { printf '{"name":"%s","rows":2,"broken":%s,"columns":[{"name":"v","kind":""}]}' "$1" "$2"; }
+                rows() { printf '{"rows":{"rows":[%s],"widths":[65],"merged":[],"cut":%s}}' "$1" "$2"; }
+                case "$0" in
+                0) printf '{"tables":{"tables":[%s,%s,%s,%s],"wal":false}}' \
+                    "$(table all false)" "$(table large false)" "$(table fewer false)" "$(table broken true)" ;;
+                1 | 4) rows '"a","b"' false ;;
+                2) rows '"a"' true ;;
+                3) rows '"a"' false ;;
+                esac"#)
+        });
+        let large = "file-viewer-cut 大きい値があるので、表示していない行があります。";
+        let unread = "file-viewer-cut 読み取れなかった行があります。";
+        for (table, said) in [
+            ("file-viewer-database-table all 2 行", None),
+            ("file-viewer-database-table large 2 行", Some(large)),
+            ("file-viewer-database-table fewer 2 行", Some(unread)),
+            // There may be more after those that are read.
+            ("file-viewer-database-table broken 2 行以上", Some(unread)),
+        ] {
+            click(&root, cx, table);
+            for other in [large, unread] {
+                assert_eq!(drawn(cx, other), said == Some(other), "{table}: {other}");
+            }
+        }
+    }
+
+    // What made the table may have been written over lines, and have a type as long as a sentence.
+    #[test]
+    fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$0" = 0 ]; then
+                    printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
+                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]},'
+                    printf '{"name":"nameless","rows":3,"columns":[{"name":"","kind":"INTEGER"}]}],"wal":false}}'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        for (part, whole) in [
+            ("file-viewer-database-table a b 0 行", "a b"),
+            (
+                "file-viewer-heading c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                "c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+            ),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert_eq!(said.as_deref(), Some(whole));
+        }
+        // SQLite takes a name of no letters too: the app crashed as it drew the table.
+        click(&root, cx, "file-viewer-database-table nameless 3 行");
+        assert!(drawn(cx, "file-viewer-heading A INTEGER"));
+    }
+
+    #[test]
+    fn a_database_without_tables_says_so() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[],"wal":true}}'"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-said 表がありません。"));
+        assert!(drawn(cx, "file-viewer-database-wal"));
     }
 
     /// The conditions of 4rtofl/Gasho.GPUI#708, with a process that draws pages of nothing.

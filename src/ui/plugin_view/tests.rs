@@ -58,6 +58,8 @@ mod leaving;
 mod life;
 /// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
 mod list;
+/// How long the notices and the toasts show, how many, and where (4rtofl/Gasho.GPUI#1128).
+mod notices;
 /// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
 mod pages;
 /// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
@@ -287,7 +289,7 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
     place(&root, &q, cx);
     assert!(written.drew("p の木") && written.drew("q の木"));
 
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         [root.entity_id(), conversation, q.entity_id(), p.entity_id()].map(drawn::times)
@@ -958,6 +960,45 @@ fn a_view_is_opened_once_for_what_it_is_for(app: &mut TestAppContext) {
     });
     assert_ne!(other, view);
     assert_eq!(sent().unwrap()["view"]["params"], json!({"n": "1"}));
+}
+
+// The same question answered by the keys (4rtofl/Gasho.GPUI#1130): Esc leaves it, and so does Enter as it opens, on its
+// 「やめる」. Its yes is taken once it has shown for a while, and closes it.
+#[gpui::test]
+fn the_question_of_a_button_is_answered_by_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": "消す", "style": "danger", "icon": null,
+        "disabled": false, "action": "remove", "confirm": "本当に消しますか？"}}});
+    shows(&root, &view, &sent, tree("p", &[shown]), cx);
+    let asks = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginButton(_)))
+        })
+    };
+    for left in ["escape", "enter"] {
+        click(&root, control(&view, "button", "b1", cx), cx);
+        redraw(&root, cx);
+        assert!(asks(cx));
+        cx.simulate_keystrokes(left);
+        redraw(&root, cx);
+        assert!(!asks(cx), "{left}");
+        assert_eq!(sent(), None, "{left}");
+    }
+    click(&root, control(&view, "button", "b1", cx), cx);
+    redraw(&root, cx);
+    cx.simulate_keystrokes("tab enter");
+    redraw(&root, cx);
+    assert!(asks(cx), "it takes no yes yet");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_keystrokes("enter");
+    redraw(&root, cx);
+    assert!(!asks(cx));
+    assert_eq!(
+        sent().expect("sent as the person says yes")["event"]["action"],
+        "remove"
+    );
 }
 
 /// What a handler asks of the screen is done on it, and its view is drawn again.

@@ -154,8 +154,6 @@ dialogs-menu-unpin = Lepas sematan tab
 dialogs-menu-account-add = Tambahkan ke { $server }
 dialogs-menu-account-add-old = Perbarui gasho-daemon untuk memakainya
 dialogs-menu-account-default = Jadikan default { $provider }
-dialogs-menu-account-cvp = CVP aktif
-dialogs-menu-account-cvp-note = Tampilkan “CVP” di samping nama model pada sesi Opus, Sonnet, dan Mythos
 dialogs-menu-account-remove = Hapus…
 dialogs-menu-account-logout = Logout…
 

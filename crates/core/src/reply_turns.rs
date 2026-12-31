@@ -187,7 +187,7 @@ fn last_call_of(units: &[Unit]) -> Option<(usize, usize)> {
 }
 
 fn has_words(at: At, entries: &[TranscriptEntry]) -> bool {
-    matches!(&entries[at.entry].blocks[at.block], TranscriptBlock::Text { text } if !text.trim_matches(js_space).is_empty())
+    matches!(&entries[at.entry].blocks[at.block], TranscriptBlock::Text { text, .. } if !text.trim_matches(js_space).is_empty())
 }
 
 /// The steps of a turn's items, oldest first (`replySteps`): Claude's own tool calls, and its texts before the last of
@@ -251,7 +251,7 @@ fn call_input<'a>(call: &Call, entries: &'a [TranscriptEntry]) -> &'a str {
 /// The text of what was said at `at`.
 fn text_at(at: At, entries: &[TranscriptEntry]) -> &str {
     match &entries[at.entry].blocks[at.block] {
-        TranscriptBlock::Text { text } => text,
+        TranscriptBlock::Text { text, .. } => text,
         _ => "",
     }
 }
@@ -564,7 +564,7 @@ fn reply_texts<'a>(entries: impl IntoIterator<Item = &'a TranscriptEntry>) -> im
         .filter(|e| e.role == TranscriptRole::Assistant && !e.is_sidechain)
         .flat_map(|e| e.blocks.iter())
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } if !text.trim_matches(js_space).is_empty() => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } if !text.trim_matches(js_space).is_empty() => Some(text.as_str()),
             _ => None,
         })
 }
@@ -603,7 +603,7 @@ pub fn reply_status<'a>(
 pub fn prompt_text(entry: &TranscriptEntry) -> Option<String> {
     let text = (entry.blocks.iter())
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -660,11 +660,10 @@ pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> Str
 }
 
 /// What the pointer resting on a model with 「CVP」 says, as gasho-web's: its tier where Claude Code said it
-/// ("CVP（Defense Access）"), else where it was known from.
+/// ("CVP（Defense Access）"), else that the program is on.
 pub fn cvp_tip(cvp: &SessionCvp) -> String {
     match cvp.tier.as_deref().and_then(cvp_tier_name) {
         Some(tier) => i18n::text_with("turns-cvp", [("tier", tier.into())]),
-        None if cvp.source == "account" => i18n::text("turns-cvp-account").into(),
         None => i18n::text("turns-cvp-on").into(),
     }
 }
@@ -694,7 +693,10 @@ mod tests {
     }
 
     fn text(t: &str) -> TranscriptBlock {
-        TranscriptBlock::Text { text: t.to_owned() }
+        TranscriptBlock::Text {
+            text: t.to_owned(),
+            cards: Vec::new(),
+        }
     }
 
     fn said(role: TranscriptRole, t: &str) -> TranscriptEntry {
@@ -947,7 +949,7 @@ mod tests {
             .map(|&i| match &items[i] {
                 Item::Entry { entry, .. } => (entries[*entry].blocks.iter())
                     .map(|b| match b {
-                        TranscriptBlock::Text { text } => text.clone(),
+                        TranscriptBlock::Text { text, .. } => text.clone(),
                         TranscriptBlock::ToolUse { .. } => "tool_use".to_owned(),
                         TranscriptBlock::Image => "image".to_owned(),
                         _ => "other".to_owned(),
@@ -1028,7 +1030,7 @@ mod tests {
                     _ => "?".to_owned(),
                 },
                 Step::Said(at) => match &entries[at.entry].blocks[at.block] {
-                    TranscriptBlock::Text { text } => text.clone(),
+                    TranscriptBlock::Text { text, .. } => text.clone(),
                     _ => "?".to_owned(),
                 },
             })
@@ -1130,10 +1132,7 @@ mod tests {
     fn a_session_in_the_cyber_verification_program_says_cvp_after_its_model_while_the_beta_feature_is_on() {
         let on = cvp_session(Some(cvp(true, None, "account")));
         assert_eq!(shown(&on, true).as_deref(), Some("Opus 5.5 CVP"));
-        assert_eq!(
-            session_cvp(&on, true).map(cvp_tip).as_deref(),
-            Some("アカウントの設定で CVP が有効")
-        );
+        assert_eq!(session_cvp(&on, true).map(cvp_tip).as_deref(), Some("CVP が有効"));
         let refused = cvp_session(Some(cvp(true, Some("defense"), "refusal")));
         assert_eq!(shown(&refused, true).as_deref(), Some("Opus 5.5 CVP"));
         assert_eq!(
@@ -1149,10 +1148,7 @@ mod tests {
             "CVP（Specialized Access）"
         );
         assert_eq!(cvp_tip(&cvp(true, None, "refusal")), "CVP が有効");
-        assert_eq!(
-            cvp_tip(&cvp(true, Some("other"), "account")),
-            "アカウントの設定で CVP が有効"
-        );
+        assert_eq!(cvp_tip(&cvp(true, Some("other"), "account")), "CVP が有効");
     }
 
     #[test]

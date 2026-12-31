@@ -18,6 +18,7 @@ mod archive;
 mod archive_pane;
 mod audio;
 mod csv;
+mod database;
 mod doc;
 mod excel;
 mod formats;
@@ -39,6 +40,7 @@ mod reader;
 mod sheets;
 mod sort;
 mod sound;
+mod sqlite;
 mod table;
 #[cfg(test)]
 pub(in crate::ui) mod tests;
@@ -64,6 +66,7 @@ use gpui::{
 };
 
 use self::archive_pane::ArchivePane;
+use self::database::DatabasePane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
 use self::grid::{Keys, TablePane};
 pub(super) use self::inner::close_inner;
@@ -205,6 +208,7 @@ enum Stage {
     Sound(Box<SoundPane>),
     Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
+    Database(Box<DatabasePane>),
     /// A text drawn as what it says, and the text itself unless it is too large to be shown as one.
     Drawn(View, Option<Box<TextPane>>),
     /// Why what is in the file is not shown.
@@ -233,6 +237,7 @@ impl Stage {
     fn table(&self, source: bool) -> Option<&Entity<TablePane>> {
         match self {
             Stage::Sheets(pane) => pane.table(),
+            Stage::Database(pane) => pane.table(),
             _ => self.view(source).map(View::as_table),
         }
     }
@@ -452,8 +457,8 @@ impl Root {
         Some(Remote {
             server: connected.server.clone(),
             device: connected.device.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
             path: path.to_owned(),
         })
     }
@@ -582,6 +587,7 @@ impl Root {
                 .unwrap_or_default(),
             within: None,
             over_tabs: false,
+            beside_list: false,
         };
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
@@ -615,10 +621,14 @@ impl Root {
                 let text = text.map(|text| Box::new(TextPane::new(text, cx)));
                 Stage::Drawn(View::table(table, keys, cx), text)
             }
+            Ok(ReadFile::Whole(Contents::Tables { tables, wal }, bytes)) => {
+                Stage::Database(Box::new(DatabasePane::new(format, bytes, tables, wal, keys, cx)))
+            }
             Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
-            Ok(ReadFile::Whole(Contents::Samples(_) | Contents::Unknown, _)) => {
+            // Rows are answered to what asks for them alone (`grid/parts.rs`).
+            Ok(ReadFile::Whole(Contents::Samples(_) | Contents::Unknown | Contents::Rows(_), _)) => {
                 Stage::Said(i18n::text(NOT_SHOWN).into())
             }
             Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
@@ -663,6 +673,13 @@ impl Root {
     fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Sheets(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    fn viewed_database(&mut self) -> Option<&mut DatabasePane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Database(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -714,7 +731,10 @@ impl Root {
             return;
         }
         let (path, name, stop) = (viewer.path.clone(), viewer.name.clone(), viewer.stop.clone());
-        let (machine, session_id) = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let (machine, session_id) = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         let save: SaveTo = match &viewer.inner {
             Some(file) => Box::new(file.saving()),
             None => {
@@ -750,7 +770,7 @@ impl Root {
                     local::open(file, cx);
                 }
                 if let Some(detail) =
-                    (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    (this.detail_mut()).filter(|detail| detail.transcript().is_for(&machine, &session_id))
                 {
                     let outcome: Outcome = match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
@@ -895,7 +915,7 @@ impl Root {
             this.update(cx, |this, cx| {
                 // The next session may have a file at the same place in its folder.
                 let known = (this.detail_ref())
-                    .filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    .filter(|detail| detail.transcript().is_for(&machine, &session_id))
                     .and_then(|detail| detail.file_viewing.panel.as_ref());
                 let Some(&PanelFile {
                     at: PanelFileAt::Checking { opens },
@@ -1120,6 +1140,7 @@ fn render_stage(
             return stage.bg(SURFACE()).p(px(4.)).child(pages);
         }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
+        Stage::Database(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         _ => i18n::text("viewer-loading").into(),
     };

@@ -131,7 +131,6 @@ turns-reply-not-regenerated = Не удалось создать ответ за
 turns-reply-not-sent = Не удалось отправить промпт.
 turns-reply-maybe-sent = Промпт мог не отправиться. Если его нет в беседе, попробуйте ещё раз.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP включена в настройках аккаунта
 turns-cvp-on = CVP включена
 
 ## What the agent does while it works

@@ -90,3 +90,5 @@ conversation-subtask-done = Valmis
 conversation-subtask-stopped = Pysäytetty
 conversation-subtask-unfinished = Ei valmistunut
 conversation-subtask-not-started = Ei voitu käynnistää: { $error }
+conversation-subtasks-used = Tehtäviä saaneet agentit
+conversation-subtasks-more = { $count } lisää

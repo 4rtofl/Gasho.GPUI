@@ -18,7 +18,7 @@ use super::file_reads_tests::{asked, file_answer, file_in, get, picture, told, w
 use super::parts::run_until;
 use super::test_hub::{Reply, Request, Server, not_found};
 use super::tests::hub_event;
-use super::{Detail, Loading, Root, Screen};
+use super::{Detail, Page, Root, Screen};
 
 /// Sent by Claude, and read through gasho-hub's `/media/`.
 const SENT: &str = "/tmp/sent.svg";
@@ -151,7 +151,7 @@ fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries:
             unreachable!("the tests' window is connected")
         };
         // A page is taken only once it was asked for.
-        live.load(Loading::Last);
+        live.load(Page::Latest);
     });
     told(root, cx, answer);
     redraw(root, cx);
@@ -164,7 +164,7 @@ fn append(root: &Entity<Root>, cx: &mut VisualTestContext, entry: Value) {
 
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        root.redraw_conversation(cx);
         cx.notify();
     });
     cx.run_until_parked();

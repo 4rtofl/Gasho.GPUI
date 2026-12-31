@@ -27,6 +27,12 @@ viewer-not-text = Sisältöä ei voi näyttää, koska sitä ei voi lukea UTF-8-
 viewer-reader-stopped = Tiedostoa ei voitu avata. Sisältöä lukeva prosessi pysähtyi kesken.
 viewer-timed-out = Tiedostoa ei voitu avata. Sisältöä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
 viewer-given-up = Tiedoston lukeminen lopetettiin.
+
+viewer-frames-play = Toista
+viewer-frames-stop = Pysäytä
+viewer-frame-previous = Edellinen ruutu
+viewer-frame-next = Seuraava ruutu
+
 viewer-play = Toista
 viewer-pause = Keskeytä
 viewer-sound-not-played = Ääntä ei voi toistaa. { $why }
@@ -94,3 +100,22 @@ viewer-sheet-timed-out = Tätä taulukkoa ei saatu luettua 30 sekunnissa, joten 
 viewer-table-cut = Taulukko on suuri, joten vain rivit 1–{ $count } näytetään.
 viewer-table-cut-in-row = Taulukko on suuri, joten vain rivit 1–{ $count } näytetään, viimeinen niistä osittain.
 viewer-table-cell = Rivi { $row } · { $column }
+
+viewer-database-not-sqlite = Tiedoston avaaminen ei onnistunut. Se on salattu, tai se ei ole SQLite-tietokanta.
+viewer-database-broken = Tiedoston avaaminen ei onnistunut. Se on vaurioitunut, joten sitä ei voi lukea.
+viewer-database-no-tables = Tässä tietokannassa ei ole tauluja.
+viewer-database-table-unread = Tämän taulun rivejä ei voitu lukea.
+viewer-database-wal = Tämä tietokanta on WAL-tilassa. Juuri kirjoitetut rivit eivät ehkä vielä näy.
+viewer-database-rows = { $count ->
+    [one] { $count } rivi
+   *[other] { $count } riviä
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rivi
+   *[other] { $count }+ riviä
+}
+viewer-database-rows-cut = Joitakin rivejä ei näytetä, koska niissä on suuria arvoja.
+viewer-database-rows-unread = Joitakin rivejä ei voitu lukea.
+viewer-database-cell-unread = Ei voi lukea
+viewer-database-cell-text = Teksti, { $size }
+viewer-database-cell-binary = Binääri, { $size }

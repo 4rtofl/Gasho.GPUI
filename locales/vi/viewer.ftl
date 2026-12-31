@@ -27,6 +27,12 @@ viewer-not-text = Không thể hiển thị nội dung vì không đọc đượ
 viewer-reader-stopped = Không thể mở tệp. Tiến trình đọc nội dung đã dừng giữa chừng.
 viewer-timed-out = Không thể mở tệp. Sau 30 giây vẫn chưa đọc xong nội dung nên đã dừng đọc.
 viewer-given-up = Đã dừng đọc tệp.
+
+viewer-frames-play = Phát
+viewer-frames-stop = Dừng
+viewer-frame-previous = Khung hình trước
+viewer-frame-next = Khung hình tiếp theo
+
 viewer-play = Phát
 viewer-pause = Tạm dừng
 viewer-sound-not-played = Không thể phát âm thanh. { $why }
@@ -94,3 +100,16 @@ viewer-sheet-timed-out = Sau 30 giây vẫn chưa đọc xong trang tính này n
 viewer-table-cut = Bảng này lớn nên chỉ hiển thị hàng 1–{ $count }.
 viewer-table-cut-in-row = Bảng này lớn nên chỉ hiển thị hàng 1–{ $count }, hàng cuối chỉ một phần.
 viewer-table-cell = Hàng { $row } · { $column }
+
+viewer-database-not-sqlite = Không mở được tệp. Tệp đã được mã hóa hoặc không phải cơ sở dữ liệu SQLite.
+viewer-database-broken = Không mở được tệp. Tệp bị hỏng nên không đọc được.
+viewer-database-no-tables = Cơ sở dữ liệu này không có bảng nào.
+viewer-database-table-unread = Không đọc được các hàng của bảng này.
+viewer-database-wal = Cơ sở dữ liệu này đang ở chế độ WAL. Các hàng vừa ghi có thể chưa hiện.
+viewer-database-rows = { $count } hàng
+viewer-database-rows-or-more = { $count }+ hàng
+viewer-database-rows-cut = Một số hàng không được hiển thị vì có giá trị lớn.
+viewer-database-rows-unread = Không đọc được một số hàng.
+viewer-database-cell-unread = Không đọc được
+viewer-database-cell-text = Văn bản, { $size }
+viewer-database-cell-binary = Nhị phân, { $size }

@@ -125,7 +125,7 @@ fn drawn_by(
 ) -> (usize, usize, bool) {
     let dock = dock(root, cx);
     let times = |cx: &mut VisualTestContext| {
-        let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+        let conversation = root.read_with(cx, |root, _| root.conversation_shown());
         [root.entity_id(), conversation, dock].map(drawn::times)
     };
     let before = times(cx);

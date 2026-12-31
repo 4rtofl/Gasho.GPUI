@@ -59,7 +59,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -77,7 +77,7 @@ fn window(
     let (url, next) = ws_hub(&["permission.answer"]);
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!([
             {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -90,6 +90,7 @@ fn window(
             transcript.turns =
                 Some(serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "直して"}])).expect("a turn"));
         }
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| connect_for_test(root, &url, cx));
@@ -277,7 +278,7 @@ fn that_the_working_server_is_offline_is_said_once_in_the_conversation() {
     let mut app = TestAppContext::single();
     let (root, cx, _) = window(&mut app, 1400., false, json!({}));
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.loaded = false;
         transcript.entries = Vec::new();
     });
@@ -309,7 +310,7 @@ fn long_window(
 ) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx, _) = window(app, width, paged, state);
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(json!([
             {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
             {"uuid": "a0", "role": "assistant", "blocks": [
@@ -328,7 +329,7 @@ fn long_window(
 /// is `paged`: the long reply is whole, whatever the session does.
 fn another_turn(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
     root.update(cx, |root, cx| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let mut more: Vec<TranscriptEntry> = serde_json::from_value(json!([
             {"uuid": "e1", "role": "user", "blocks": [{"type": "text", "text": "次"}]},
             {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "調べます。"}]}
@@ -343,6 +344,7 @@ fn another_turn(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
                 ]))
                 .expect("the turns"),
             );
+            drop(transcript);
             root.go_page(0, cx);
         }
     });
@@ -513,7 +515,7 @@ fn that_the_server_is_offline_is_said_in_one_place_however_long_the_conversation
                 json!([]),
             ] {
                 root.update(cx, |root, _| {
-                    let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                    let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
                     if paged && entries == json!([]) {
                         transcript.turns = Some(Vec::new());
                     }

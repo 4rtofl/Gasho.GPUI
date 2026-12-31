@@ -138,7 +138,6 @@ turns-reply-not-sent = mi ken ala pana.
 turns-reply-maybe-sent = mi sona ala e ni: ona li pana ala pana. ona li lon ala toki la o luka sin.
 # On the mark CVP by a model's name. { $tier }: Defense Access, for one.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = nasin pi nimi jan la CVP li pali
 turns-cvp-on = CVP li pali
 
 ## What the agent does while it works

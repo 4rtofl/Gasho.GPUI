@@ -2031,7 +2031,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2094,6 +2094,18 @@ name = "extended"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
+
+[[package]]
+name = "fallible-iterator"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fallible-streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fancy-regex"
@@ -2500,6 +2512,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2rusl"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff#32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gasho-gpui"
 version = "0.1.0"
 dependencies = [
@@ -2519,6 +2540,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures",
+ "g2rusl",
  "gasho-gpui-core",
  "gasho-gpui-primitives",
  "gasho-gpui-test-support",
@@ -2527,14 +2549,13 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_web",
  "hayro",
- "icu_segmenter",
  "image",
  "js-sys",
  "libc",
  "mail-parser",
- "markdown",
  "objc",
  "raw-window-handle",
+ "rusqlite",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -2566,6 +2587,8 @@ dependencies = [
  "fluent-bundle",
  "futures",
  "futures-lite",
+ "g2rusl",
+ "gasho-gpui-protocol",
  "gasho-gpui-test-support",
  "gasho-wasm-host",
  "http",
@@ -2607,7 +2630,16 @@ dependencies = [
  "egpui",
  "gpui",
  "icu_segmenter",
+ "markdown",
  "web-time",
+]
+
+[[package]]
+name = "gasho-gpui-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2625,6 +2657,9 @@ dependencies = [
  "egpui",
  "gasho-gpui-primitives",
  "gpui",
+ "gpui_platform",
+ "icu_segmenter",
+ "markdown",
  "serde_json",
  "ttf-parser",
  "web-time",
@@ -4061,6 +4096,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "libsqlite3-sys"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -5992,6 +6038,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusqlite"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
+dependencies = [
+ "bitflags",
+ "fallible-iterator",
+ "fallible-streaming-iterator",
+ "libsqlite3-sys",
+ "smallvec",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6028,7 +6087,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6622,7 +6681,7 @@ version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e"
 dependencies = [
- "skrifa 0.42.1",
+ "skrifa 0.44.0",
  "yazi",
  "zeno",
 ]
@@ -6906,7 +6965,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7461,6 +7520,12 @@ dependencies = [
  "num-traits",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vello_common"
@@ -8304,7 +8369,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

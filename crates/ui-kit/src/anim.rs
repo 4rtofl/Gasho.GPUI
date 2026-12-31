@@ -18,14 +18,14 @@
 //! moving where it was laid out: its frames draw the layer again, and not the cached view. A transition stays in the
 //! view it is drawn in, which it draws again for its few frames only.
 //!
-//! gasho-gpui's window draws `Root` cached (`Shell`, src/ui/parts.rs): a part that goes on moving in `Root` is laid out
-//! `.over(&root.parts.root_motion)`, one in a popover `Root` draws deferred (at priority 1) over
-//! `root.parts.popover_motion`, whose layer is deferred after it, one in a dialog `Root` draws
-//! `.over(&root.parts.modal_motion)`, one in the command palette over `root.parts.palette_motion`, one that `Root`
-//! draws over (the glow under the message box) over `root.parts.beneath_motion`, whose layer is drawn under `Root` and
-//! over the conversation, and one in the conversation over the conversation's slots. The panel beside the conversation
-//! and what lies over the window (the drawer, the viewers, the accounts) are cached views of their own, with layers of
-//! their own: a part there is laid out `.over(&root.parts.dock_motion)` or `.over(&root.parts.overlays_motion)`.
+//! gasho-gpui's window draws `Root` cached (`Shell`, src/ui/parts.rs): a part that goes on moving in `Root` is laid
+//! out `.over(&root.parts.root_motion)`, one in the popover the tabs draw deferred (at priority 1) over a layer
+//! deferred after it, one in a dialog `Root` draws `.over(&root.parts.modal_motion)`, one in the command palette
+//! over `root.parts.palette_motion`, one that lies under the message box (its glow) over a layer drawn under the
+//! box and over the conversation, and one in the conversation over the conversation's slots. The panel beside the
+//! conversation and what lies over the window (the drawer, the viewers, the accounts) are cached views of their
+//! own, with layers of their own: a part there is laid out `.over(&root.parts.dock_motion)` or
+//! `.over(&root.parts.overlays_motion)`.
 //!
 //! A layer draws a part out of the element it is laid out in, which does not dim it: a part in a disabled button
 //! (`disabled:opacity-50`) is drawn in a [`dimmed`] color.
@@ -112,7 +112,8 @@ pub fn reduced_motion_read(read: Result<bool, String>, cx: &mut App) {
 #[derive(Clone)]
 pub struct Motion {
     id: ElementId,
-    animation: Animation,
+    /// None for a part that asks for its next frame itself, as it is drawn.
+    animation: Option<Animation>,
     draw: Rc<dyn Fn(f32) -> AnyElement>,
     /// The delta it stands still at where the OS asks for less motion; where none, it moves all the same.
     reduced: Option<f32>,
@@ -123,7 +124,18 @@ impl Motion {
     pub fn new(id: impl Into<ElementId>, animation: Animation, draw: impl Fn(f32) -> AnyElement + 'static) -> Self {
         Self {
             id: id.into(),
-            animation,
+            animation: Some(animation),
+            draw: Rc::new(draw),
+            reduced: None,
+        }
+    }
+
+    /// The part `draw` draws, which asks for its next frame itself, at a time of its own.
+    #[cfg(feature = "canary")]
+    pub fn timing_itself(id: impl Into<ElementId>, draw: impl Fn(f32) -> AnyElement + 'static) -> Self {
+        Self {
+            id: id.into(),
+            animation: None,
             draw: Rc::new(draw),
             reduced: None,
         }
@@ -151,6 +163,14 @@ impl Motion {
     }
 }
 
+/// `motion` where it is laid out, or, in a cached view, drawn over it by `layer`.
+pub fn place(motion: Motion, layer: Option<&Slots>) -> AnyElement {
+    match layer {
+        Some(layer) => motion.over(layer).into_any_element(),
+        None => motion.into_any_element(),
+    }
+}
+
 impl Element for Motion {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -170,15 +190,17 @@ impl Element for Motion {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let mut part = match self.reduced.filter(|_| motion_reduced(cx)) {
-            Some(delta) => (self.draw)(delta),
-            None => {
+        let still = self.reduced.filter(|_| motion_reduced(cx));
+        let mut part = match (still, &self.animation) {
+            (Some(delta), _) => (self.draw)(delta),
+            (None, None) => (self.draw)(0.),
+            (None, Some(animation)) => {
                 #[cfg(any(test, feature = "test-support"))]
                 moving::count(window.current_view());
                 let draw = self.draw.clone();
                 Empty
                     .into_any_element()
-                    .with_animation(self.id.clone(), self.animation.clone(), move |_, delta| draw(delta))
+                    .with_animation(self.id.clone(), animation.clone(), move |_, delta| draw(delta))
                     .into_any_element()
             }
         };
@@ -268,24 +290,60 @@ struct Slot {
     at: At,
 }
 
-/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them.
+/// A part as its layer draws it ([`Slots::shown`]).
+struct Shown {
+    motion: Motion,
+    /// Where it was laid out.
+    bounds: Bounds<Pixels>,
+    /// What it is cut to, for the pointer.
+    clip: Bounds<Pixels>,
+    /// What it is cut to, as it is drawn.
+    drawn: Bounds<Pixels>,
+}
+
+/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them, and how much of
+/// the view's end is under a part that takes the pointer there ([`Slots::end_under`]).
 #[derive(Clone, Default)]
-pub struct Slots(Rc<RefCell<Vec<Slot>>>);
+pub struct Slots(Rc<RefCell<Vec<Slot>>>, Rc<Cell<Pixels>>);
 
 impl Slots {
     /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
     pub fn clear(&self) {
         self.0.borrow_mut().clear();
+        self.1.set(px(0.));
     }
 
-    /// The parts laid out where they can be seen, where they were laid out, and the bounds they are cut to.
-    fn shown(&self) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>)> {
+    /// Its last `under` pixels take no pointer (gasho-gpui's `hit_above`): the view lays its parts out cut to above
+    /// them, and draws them down to its end.
+    pub fn end_under(&self, under: Pixels) {
+        self.1.set(under);
+    }
+
+    /// Whether one of the parts laid out asks for its frames itself ([`Motion::timing_itself`]).
+    #[cfg(feature = "canary")]
+    pub fn any_timing_itself(&self) -> bool {
+        self.0.borrow().iter().any(|slot| slot.motion.animation.is_none())
+    }
+
+    /// The parts laid out where they can be seen in `view`.
+    fn shown(&self, view: Bounds<Pixels>) -> Vec<Shown> {
+        let end = view.bottom() - self.1.get();
         self.0
             .borrow()
             .iter()
             .filter_map(|slot| {
                 let (bounds, clip) = slot.at.get()?;
-                bounds.intersects(&clip).then(|| (slot.motion.clone(), bounds, clip))
+                let mut drawn = clip;
+                // An image that moves would be seen to end above its ground, which the view draws.
+                if slot.motion.animation.is_none() && (clip.bottom() - end).abs() < px(0.5) {
+                    drawn.size.height = view.bottom() - clip.top();
+                }
+                bounds.intersects(&drawn).then(|| Shown {
+                    motion: slot.motion.clone(),
+                    bounds,
+                    clip,
+                    drawn,
+                })
             })
             .collect()
     }
@@ -375,25 +433,25 @@ impl Render for Layer {
         #[cfg(any(test, feature = "test-support"))]
         let drew = self.drew.clone();
         canvas(
-            move |_, window, cx| {
+            move |view, window, cx| {
                 slots
-                    .shown()
+                    .shown(view)
                     .into_iter()
-                    .map(|(motion, bounds, clip)| {
-                        let mut part = motion.into_any_element();
-                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                            part.layout_as_root(bounds.size.into(), window, cx);
-                            part.prepaint_at(bounds.origin, window, cx);
+                    .map(|shown| {
+                        let mut part = shown.motion.into_any_element();
+                        window.with_content_mask(Some(ContentMask { bounds: shown.clip }), |window| {
+                            part.layout_as_root(shown.bounds.size.into(), window, cx);
+                            part.prepaint_at(shown.bounds.origin, window, cx);
                         });
-                        (part, clip)
+                        (part, shown.drawn)
                     })
                     .collect::<Vec<_>>()
             },
             move |_, parts, window, cx| {
                 #[cfg(any(test, feature = "test-support"))]
                 drew.set(parts.len());
-                for (mut part, clip) in parts {
-                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
+                for (mut part, drawn) in parts {
+                    window.with_content_mask(Some(ContentMask { bounds: drawn }), |window| part.paint(window, cx));
                 }
             },
         )
@@ -775,8 +833,9 @@ mod tests {
             (pinging_dot("ping", 0xf59e0b, 8.), 1),
             (pulse("pulse", 1., div), 2),
         ] {
-            assert!(!part.animation.oneshot, "{:?}", part.id);
-            assert_eq!(part.animation.duration, Duration::from_secs(secs), "{:?}", part.id);
+            let animation = part.animation.as_ref().expect("its animation");
+            assert!(!animation.oneshot, "{:?}", part.id);
+            assert_eq!(animation.duration, Duration::from_secs(secs), "{:?}", part.id);
         }
     }
 
@@ -824,16 +883,19 @@ mod tests {
         laid_out(&slots, "laid-out", Some((spot(20.), view)));
         laid_out(&slots, "scrolled-away", Some((spot(320.), view)));
         laid_out(&slots, "not-laid-out", None);
-        let shown = slots.shown();
+        let shown = slots.shown(view);
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].0.id, ElementId::from("laid-out"));
-        assert_eq!((shown[0].1, shown[0].2), (spot(20.), view));
+        assert_eq!(shown[0].motion.id, ElementId::from("laid-out"));
+        assert_eq!(
+            (shown[0].bounds, shown[0].clip, shown[0].drawn),
+            (spot(20.), view, view)
+        );
 
         // A cached view drawn from its last frame lays nothing out again: the layer goes on drawing what it laid out.
-        assert_eq!(slots.shown().len(), 1);
+        assert_eq!(slots.shown(view).len(), 1);
         slots.clear();
         assert!(
-            slots.shown().is_empty(),
+            slots.shown(view).is_empty(),
             "drawn without the part, the layer asks for no frames"
         );
     }

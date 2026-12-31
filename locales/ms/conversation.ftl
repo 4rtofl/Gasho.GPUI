@@ -78,3 +78,5 @@ conversation-subtask-done = Selesai
 conversation-subtask-stopped = Dihentikan
 conversation-subtask-unfinished = Tidak selesai
 conversation-subtask-not-started = Tidak dapat dimulakan: { $error }
+conversation-subtasks-used = Ejen yang diagihkan kerja
+conversation-subtasks-more = { $count } lagi

@@ -20,7 +20,7 @@ use super::super::detail::{self, BoxView};
 use super::super::input::{Placeholder, TextInput};
 use super::super::parts::BoxLayers;
 use super::super::toolbar_keys::{ListKeys, ToolbarFocus};
-use super::super::{Detail, Draft, INPUT, Live, PAGE_QUERY, Picks, Root, Route, Screen, Sending, Unsent, reactions};
+use super::super::{Detail, Draft, INPUT, Live, Picks, Root, Route, Screen, Sending, Unsent, reactions};
 
 /// A session: its working server and its ID.
 type Key = (String, String);
@@ -33,7 +33,8 @@ pub(in crate::ui) struct ComposerView {
     pub(in crate::ui) toolbar_focus: ToolbarFocus,
     /// The open model list's or effort menu's row lit, and the letters typed in it.
     pub(in crate::ui) list_keys: ListKeys,
-    /// The "/" query the list's row was picked in: another one starts from the first row.
+    /// What followed the "/" when it was last looked at, in whichever session was open: the skills are read again as a
+    /// "/" is begun.
     pub(in crate::ui) slash_query: Option<String>,
     /// The ":" and name typed before the cursor, found as the text changed (see [`Root::sync_emoji`]).
     pub(in crate::ui) emoji_typed: Option<emoji::Query>,
@@ -184,7 +185,10 @@ impl Root {
     /// What the message box shows of the open session's `detail`, `placed` on its screen.
     pub(in crate::ui) fn box_view<'a>(&'a self, detail: &Detail, placed: Placed<'a>, cx: &'a App) -> BoxView<'a> {
         let composer = self.composer.read(cx);
-        let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         BoxView {
             narrow: self.sidebar.narrow,
             popover: self.popover,
@@ -195,7 +199,7 @@ impl Root {
                 .filter(|_| placed.emoji),
             pending: self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
             unsent: self.unsent_view(detail, cx).filter(|_| placed.pages),
-            page_query: placed.pages.then(|| self.inputs[PAGE_QUERY].clone()),
+            page_query: placed.pages.then(|| self.pages_view.read(cx).query.clone()),
             layers: placed.layers,
             wide: placed.wide,
             tall: gpui::px(self.sidebar.window_height),

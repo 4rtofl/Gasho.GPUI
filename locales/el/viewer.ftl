@@ -27,6 +27,12 @@ viewer-not-text = Δεν είναι δυνατή η εμφάνιση του πε
 viewer-reader-stopped = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Η διεργασία που διαβάζει το περιεχόμενο σταμάτησε στη μέση.
 viewer-timed-out = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Η ανάγνωση δεν ολοκληρώθηκε σε 30 δευτερόλεπτα και διακόπηκε.
 viewer-given-up = Η ανάγνωση του αρχείου διακόπηκε.
+
+viewer-frames-play = Αναπαραγωγή
+viewer-frames-stop = Διακοπή
+viewer-frame-previous = Προηγούμενο καρέ
+viewer-frame-next = Επόμενο καρέ
+
 viewer-play = Αναπαραγωγή
 viewer-pause = Παύση
 viewer-sound-not-played = Δεν είναι δυνατή η αναπαραγωγή του ήχου. { $why }
@@ -94,3 +100,22 @@ viewer-sheet-timed-out = Η ανάγνωση αυτού του φύλλου δε
 viewer-table-cut = Ο πίνακας είναι μεγάλος, οπότε εμφανίζονται μόνο οι γραμμές 1–{ $count }.
 viewer-table-cut-in-row = Ο πίνακας είναι μεγάλος, οπότε εμφανίζονται μόνο οι γραμμές 1–{ $count }, η τελευταία εν μέρει.
 viewer-table-cell = Γραμμή { $row } · { $column }
+
+viewer-database-not-sqlite = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Είναι κρυπτογραφημένο ή δεν είναι βάση δεδομένων SQLite.
+viewer-database-broken = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Είναι κατεστραμμένο και δεν μπορεί να διαβαστεί.
+viewer-database-no-tables = Αυτή η βάση δεδομένων δεν έχει πίνακες.
+viewer-database-table-unread = Δεν ήταν δυνατή η ανάγνωση των γραμμών αυτού του πίνακα.
+viewer-database-wal = Αυτή η βάση δεδομένων είναι σε λειτουργία WAL. Οι γραμμές που μόλις γράφτηκαν ίσως να μην εμφανίζονται ακόμη.
+viewer-database-rows = { $count ->
+    [one] { $count } γραμμή
+   *[other] { $count } γραμμές
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ γραμμή
+   *[other] { $count }+ γραμμές
+}
+viewer-database-rows-cut = Ορισμένες γραμμές δεν εμφανίζονται, επειδή έχουν μεγάλες τιμές.
+viewer-database-rows-unread = Δεν ήταν δυνατή η ανάγνωση ορισμένων γραμμών.
+viewer-database-cell-unread = Δεν διαβάζεται
+viewer-database-cell-text = Κείμενο, { $size }
+viewer-database-cell-binary = Δυαδικά, { $size }

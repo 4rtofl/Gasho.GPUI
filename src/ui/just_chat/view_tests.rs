@@ -84,8 +84,8 @@ fn chats(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.chat_sync(cx);
         let detail = root.detail_mut().expect("the chat's session is open");
-        detail.loading = None;
-        detail.transcript.loaded = true;
+        detail.set_idle();
+        detail.transcript_mut().loaded = true;
     });
     listen(&root, cx);
     cx.update(|window, _| window.activate_window());
@@ -113,7 +113,7 @@ fn drawn_by(
     cx: &mut VisualTestContext,
     act: impl FnOnce(&mut VisualTestContext),
 ) -> (usize, usize) {
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = || (drawn::times(root.entity_id()), drawn::times(conversation));
     let before = times();
     act(cx);

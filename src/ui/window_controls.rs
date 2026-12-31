@@ -982,9 +982,8 @@ mod window_tests {
             let top = laid(cx, "sidebar-drag");
             let at = point(top.center().x, top.top() + px(4.));
             assert!(drags_in_a_cached_frame(&root, cx, at), "folded: {folded}");
-            let (sidebar, conversation) = root.read_with(cx, |root, _| {
-                (root.sidebar_view.entity_id(), root.parts.conversation.entity_id())
-            });
+            let (sidebar, conversation) =
+                root.read_with(cx, |root, _| (root.sidebar_view.entity_id(), root.conversation_shown()));
             for view in [sidebar, conversation] {
                 let (view_drawn, root_drawn) = (drawn::times(view), drawn::times(root.entity_id()));
                 cx.update(|_, cx| cx.notify(view));
@@ -996,6 +995,28 @@ mod window_tests {
                 assert!(!told::at(cx, under), "under its top");
                 assert!(told::at(cx, at));
             }
+        }
+    }
+
+    // The tabs are a view of their own too: drawn alone, or from gpui's cache beside what is.
+    #[test]
+    fn on_windows_the_window_is_dragged_by_the_tabs_row_whichever_of_them_is_drawn() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        let (tabs, launch) = (laid(cx, "tabs"), laid(cx, "tabs-launch"));
+        let empty = point((launch.right() + tabs.right()) / 2., tabs.center().y);
+        assert!(drags_in_a_cached_frame(&root, cx, empty));
+        let views = root.read_with(cx, |root, _| [root.tabs_view.entity_id(), root.conversation_shown()]);
+        for view in views {
+            let (view_drawn, root_drawn) = (drawn::times(view), drawn::times(root.entity_id()));
+            cx.update(|_, cx| cx.notify(view));
+            cx.run_until_parked();
+            assert!(drawn::times(view) > view_drawn, "a frame was drawn");
+            assert_eq!(drawn::times(root.entity_id()), root_drawn, "Root from the cache");
+            assert!(told::under_pointer(cx), "right of the tabs");
+            let tab = laid(cx, "tab-s2").center();
+            assert!(!told::at(cx, tab), "a tab");
+            assert!(told::at(cx, empty));
         }
     }
 
@@ -1429,7 +1450,7 @@ mod window_tests {
         let (root, cx) = window(&mut app, true, 3, 1100.);
         go(&root, cx, Route::Home);
         let at = point(page_left(&root, cx) + px(8.), px(8.));
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         assert!(!told::at(cx, at));
         root.update(cx, |root, cx| root.drop_palette(cx));

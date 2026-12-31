@@ -27,6 +27,12 @@ viewer-not-text = 無法當作 UTF-8 文字讀取，因此不能顯示內容。�
 viewer-reader-stopped = 無法開啟檔案。讀取內容的處理程序中途停止了。
 viewer-timed-out = 無法開啟檔案。過了 30 秒仍未讀完內容，因此已停止讀取。
 viewer-given-up = 已停止讀取檔案。
+
+viewer-frames-play = 播放
+viewer-frames-stop = 停止
+viewer-frame-previous = 上一個影格
+viewer-frame-next = 下一個影格
+
 viewer-play = 播放
 viewer-pause = 暫停
 viewer-sound-not-played = 無法播放聲音。{ $why }
@@ -94,3 +100,16 @@ viewer-sheet-timed-out = 過了 30 秒仍未讀完這個工作表，因此已停
 viewer-table-cut = 表格較大，因此只顯示到第 { $count } 列。
 viewer-table-cut-in-row = 表格較大，因此只顯示到第 { $count } 列的一部分。
 viewer-table-cell = 第 { $row } 列 · { $column }
+
+viewer-database-not-sqlite = 無法開啟檔案。檔案已加密，或不是 SQLite 資料庫。
+viewer-database-broken = 無法開啟檔案。檔案已損毀，無法讀取。
+viewer-database-no-tables = 此資料庫中沒有資料表。
+viewer-database-table-unread = 無法讀取此資料表的資料列。
+viewer-database-wal = 此資料庫處於 WAL 模式。剛寫入的資料列可能尚未顯示。
+viewer-database-rows = { $count } 列
+viewer-database-rows-or-more = { $count }+ 列
+viewer-database-rows-cut = 部分資料列包含較大的值，因此未顯示。
+viewer-database-rows-unread = 部分資料列無法讀取。
+viewer-database-cell-unread = 無法讀取
+viewer-database-cell-text = 文字，{ $size }
+viewer-database-cell-binary = 二進位，{ $size }

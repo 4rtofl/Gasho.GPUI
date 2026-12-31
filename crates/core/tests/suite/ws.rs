@@ -620,6 +620,9 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         effort: None,
         ultracode: None,
         fast: None,
+        plan: None,
+        goal: None,
+        orchestration: None,
         agent_model: None,
         agent_effort: None,
         files: None,
@@ -1089,6 +1092,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             effort: None,
             profile: None,
             tables: false,
+            g2rusl: false,
             orchestration: false,
         },
         ClientToHub::SessionInterrupt {
@@ -1313,6 +1317,9 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             effort: Some("high".into()),
             ultracode: Some(false),
             fast: None,
+            plan: None,
+            goal: None,
+            orchestration: None,
             agent_model: None,
             agent_effort: None,
             files: Some(vec![InputFile {

@@ -33,7 +33,7 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
-    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
     Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
@@ -58,8 +58,8 @@ use super::{
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
-        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
-        faint, soft,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, RING, SKY_400, SURFACE, alpha, border, border_hover,
+        edge, faint, soft,
     },
     tooltip, trial,
 };
@@ -217,6 +217,8 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// The image's frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
@@ -371,6 +373,7 @@ impl Files {
 
     pub(super) fn release_image(&mut self, cx: &mut Context<DockView>) {
         self.image_task = None;
+        self.playback = Default::default();
         if let Some(PreviewImage::Ready(image)) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -458,12 +461,22 @@ impl Root {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
+    /// Whether the image shown, or a button under it, has the focus.
     pub(super) fn panel_image_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
             && (self.dock.read(cx).files)
                 .image_focus
                 .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+    }
+
+    /// The image shown, where one of the buttons under it has the focus: it takes the keys as they go, while the file is
+    /// read again.
+    pub(super) fn panel_image_of_button(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let files = &self.dock.read(cx).files;
+        let button = files.stops.focused_id(window)?;
+        let image = files.image_focus.clone()?;
+        (button.starts_with("frame-") && image.is_rendered(window)).then_some(image)
     }
 
     /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
@@ -813,12 +826,18 @@ impl DockView {
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
         }
+        // Read again as it was, an image is not drawn anew: one that moves would start again.
+        let same = image.is_some()
+            && matches!(self.files.image, Some(PreviewImage::Loading | PreviewImage::Ready(_)))
+            && (self.files.file.as_ref()).is_some_and(|old| old.path == file.path && old.image == image);
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.read_view(cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
+        if !same {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -854,7 +873,7 @@ impl DockView {
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match Image::from_bytes(format, bytes).to_image_data(svg) {
+            match super::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(i18n::text_with(
                     "files-image-not-decoded",
@@ -1890,21 +1909,17 @@ fn picture_box() -> gpui::Div {
 }
 
 /// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
-/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%.
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%, the first at its top left. In
+/// one quad, as the panel is drawn again for each frame of an image that moves.
 fn checkerboard() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, (), window, _| {
             const CELL: f32 = 8.;
-            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
-            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
-            for row in 0..rows {
-                for column in (row % 2..columns).step_by(2) {
-                    let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
-                    let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
-                }
-            }
+            let squares = gpui::checkerboard(overlay(0x0d), CELL * window.scale_factor());
+            // gpui leaves the first square out: it is one to the left, which the box cuts.
+            let from = gpui::point(bounds.left() - px(CELL), bounds.top());
+            window.paint_quad(gpui::fill(Bounds::from_corners(from, bounds.bottom_right()), squares));
         },
     )
     .absolute()
@@ -2561,6 +2576,14 @@ fn image_preview(
             .py(px(24.))
             .child(notice(text, MUTED_FG()).text_center())
     };
+    let controls = match (&files.image, &said) {
+        (Some(PreviewImage::Ready(image)), None) => {
+            let stop = |id: &'static str| files.stops.stop_in(id, &files.scroll, cx);
+            let (color, ring) = (rgb(FOREGROUND()), alpha(RING(), 0x80));
+            trial::frame_controls(&files.playback, image, color, ring, false, stop, cx)
+        }
+        _ => None,
+    };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
         (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, i18n::text("files-image-loading").into()),
@@ -2569,6 +2592,7 @@ fn image_preview(
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
             stage
+                .debug_selector(|| "panel-picture".into())
                 .child(
                     canvas(
                         move |bounds, _, cx| {
@@ -2595,7 +2619,9 @@ fn image_preview(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
+                    .child(trial::played(
+                        &files.playback,
+                        image,
                         img(image.clone())
                             .absolute()
                             .left(px(view.x))
@@ -2603,7 +2629,7 @@ fn image_preview(
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 // The wheel zooms the image, and does not scroll the panel.
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -2673,6 +2699,7 @@ fn image_preview(
         .flex_col()
         .gap_2()
         .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .children(controls)
         .child(
             div()
                 .flex()
@@ -2997,7 +3024,7 @@ mod tests {
             }]))
             .unwrap();
             if paged {
-                let transcript = &mut live.detail.as_mut().unwrap().transcript;
+                let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.start = 100;
                 transcript.entries = serde_json::from_value(json!(
@@ -3050,7 +3077,7 @@ mod tests {
         root.read_with(cx, |root, _| open_path(root).to_owned())
     }
 
-    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::key_down`) go on to the image before or after, while the
+    // 4rtofl/Gasho.Epic#466: ← → in the screen's keys (`Root::navigate`) go on to the image before or after, while the
     // image shown has the keys, with no modifier, and nothing over the screen (the palette, a dialog).
     #[test]
     fn the_arrows_go_on_to_the_other_images_only_while_the_image_has_the_keys() {
@@ -3634,7 +3661,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
-                let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
+                let image = gpui::Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
                 let dock = root.dock.clone();

@@ -25,8 +25,9 @@ use gpui::{
 
 use super::anim::motion_reduced;
 use super::icons::icon;
+use super::markdown_view::ref_key;
 use super::media::decoded;
-use super::rich_text::Peeks;
+use super::rich_text::{PeekKey, Peeks};
 use super::theme::*;
 use super::{Detail, Root};
 
@@ -344,10 +345,11 @@ impl super::markdown_view::Reply<'_> {
         let avatars = self.detail.ref_avatars.clone();
         let root = self.cx.entity().downgrade();
         Peeks {
-            content: Rc::new(move |key: &GitHubRefKey, _: &mut Window, cx: &mut App| {
-                content(key, &cache, &avatars, cx)
+            content: Rc::new(move |key: &PeekKey, _: &mut Window, cx: &mut App| {
+                content(&ref_key(key), &cache, &avatars, cx)
             }),
-            opened: Rc::new(move |keys: Vec<GitHubRefKey>, cx: &mut App| {
+            opened: Rc::new(move |keys: Vec<PeekKey>, cx: &mut App| {
+                let keys: Vec<GitHubRefKey> = keys.iter().map(ref_key).collect();
                 root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
             }),
         }
@@ -368,7 +370,7 @@ impl Root {
         if ask.is_empty() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
+        let machine = detail.transcript().machine.clone();
         let sent = live.send(&ClientToHub::GitHubRefs {
             request_id: request_id.clone(),
             machine,
@@ -382,7 +384,7 @@ impl Root {
         if sent.is_err() {
             refs.connection_lost();
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// The answer to a `github.refs`: what it read is kept, and the icons of those who opened them are read.
@@ -400,7 +402,7 @@ impl Root {
         for url in wanted {
             self.read_ref_avatar(url, cx);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
@@ -433,7 +435,7 @@ impl Root {
                 if let Outcome::Loaded(image) = icon {
                     Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
                     this.images.push(image);
-                    cx.notify();
+                    this.conversation_shows(cx);
                 }
             })
             .ok();

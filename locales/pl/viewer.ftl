@@ -27,6 +27,12 @@ viewer-not-text = Nie można wyświetlić zawartości, bo nie da się jej odczyt
 viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zawartość zatrzymał się w trakcie.
 viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
 viewer-given-up = Odczyt pliku przerwano.
+
+viewer-frames-play = Odtwórz
+viewer-frames-stop = Zatrzymaj
+viewer-frame-previous = Poprzednia klatka
+viewer-frame-next = Następna klatka
+
 viewer-play = Odtwórz
 viewer-pause = Wstrzymaj
 viewer-sound-not-played = Nie można odtworzyć dźwięku. { $why }
@@ -94,3 +100,26 @@ viewer-sheet-timed-out = Tego arkusza nie odczytano w ciągu 30 sekund, więc od
 viewer-table-cut = Tabela jest duża, więc widać tylko wiersze 1–{ $count }.
 viewer-table-cut-in-row = Tabela jest duża, więc widać tylko wiersze 1–{ $count }, ostatni częściowo.
 viewer-table-cell = Wiersz { $row } · { $column }
+
+viewer-database-not-sqlite = Nie udało się otworzyć pliku. Jest zaszyfrowany albo nie jest bazą danych SQLite.
+viewer-database-broken = Nie udało się otworzyć pliku. Jest uszkodzony, więc nie można go odczytać.
+viewer-database-no-tables = Ta baza danych nie ma tabel.
+viewer-database-table-unread = Nie udało się odczytać wierszy tej tabeli.
+viewer-database-wal = Ta baza danych jest w trybie WAL. Dopiero co zapisane wiersze mogą jeszcze nie być widoczne.
+viewer-database-rows = { $count ->
+    [one] { $count } wiersz
+    [few] { $count } wiersze
+    [many] { $count } wierszy
+   *[other] { $count } wiersza
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ wiersz
+    [few] { $count }+ wiersze
+    [many] { $count }+ wierszy
+   *[other] { $count }+ wiersza
+}
+viewer-database-rows-cut = Niektóre wiersze nie są wyświetlane, bo zawierają duże wartości.
+viewer-database-rows-unread = Niektórych wierszy nie udało się odczytać.
+viewer-database-cell-unread = Nie można odczytać
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Dane binarne, { $size }

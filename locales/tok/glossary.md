@@ -126,6 +126,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 質問 | `toki seme` | 「何？」という話 |
 | 権限の確認 | `wile ken` | してよいかの願い |
 | 計画 | `nasin pali` | 作業のしかた |
+| ゴール | `pini wile` | 望む終わり |
 | 作業の工程 | `wan pali` | 作業の部分 |
 | モデル | `lawa sona` | 考える頭 |
 | モデルの特徴・得意なこと | `pona pi lawa sona`・`pali pona` | |
