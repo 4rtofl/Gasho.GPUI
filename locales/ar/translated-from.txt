@@ -2304,10 +2304,6 @@ usage-db-not-written a1861c92 33ea55d4
 usage-five-hour-limit 10f84201 a8f0ecec
 usage-five-hour-limit-of fdbc7290 02dad1a6
 usage-five-hours a4da8efc 1bad3b9d
-usage-from-agy 14250f42 22d12c8c
-usage-from-claude 07b223dd 28e8422f
-usage-from-codex 7515fcf5 b7e46410
-usage-from-codex-plan e6777cb1 5b66d8c0
 usage-from-reply 699716e7 3943cb63
 usage-limit 8e7ddbee 393ed249
 usage-machine-memory feb3c62c 2db48b6f
