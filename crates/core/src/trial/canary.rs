@@ -8,8 +8,8 @@ use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
-/// conversation shows them. The tab of one open over the whole window goes right after its orchestrator's
-/// (4rtofl/Gasho.Epic#2072).
+/// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
+/// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
 pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does

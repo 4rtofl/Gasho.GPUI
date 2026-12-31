@@ -248,6 +248,24 @@ fn gasho_shows_a_subtask_as_any_session() {
     }
 }
 
+// 4rtofl/Gasho.GPUI#1209 の完了の条件 13.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_a_tab_with_its_name_for_each_subtask_at_work() {
+    let mut app = TestAppContext::single();
+    let ids = ["c1", "c2", "c3", "c4", "c5"];
+    let sessions = std::iter::once(orchestrator("claude", json!({})))
+        .chain(ids.map(|id| child(id, "claude", json!({}))))
+        .collect();
+    let (_, cx) = window(&mut app, sessions, delegated(json!([])));
+    for id in ids {
+        for part in ["label", "close"] {
+            assert!(drawn(cx, &format!("tab-{part}-{id}")), "{id}'s {part}");
+        }
+    }
+    assert!(!drawn(cx, "tab-more-s1"));
+}
+
 // 4rtofl/Gasho.GPUI#1132 の完了の条件 11.
 #[cfg(not(feature = "canary"))]
 #[test]
@@ -361,10 +379,11 @@ mod canary {
     #[test]
     fn the_tabs_leave_out_the_subtasks_beside_their_orchestrator() {
         let mut app = TestAppContext::single();
+        // Over: those at work show beside it (4rtofl/Gasho.Epic#2083).
         let elsewhere = json!({"cwd": "/repo-fix", "worktree": {"path": "/repo-fix", "repo": "/repo"}});
         let sessions = vec![
             orchestrator("claude", json!({})),
-            child("c1", "claude", json!({})),
+            ended("c1", "done"),
             child("c2", "claude", json!({"pinned": true})),
             child(
                 "c3",
@@ -373,7 +392,7 @@ mod canary {
             ),
             // Started with `gasho-daemon session launch`, or by an older gasho-daemon.
             child("c4", "claude", json!({"subtask": null})),
-            child("c5", "claude", elsewhere),
+            with(ended("c5", "done"), elsewhere),
         ];
         let (root, cx) = window(&mut app, sessions, asked());
         for id in ["s1", "c2", "c3", "c4"] {
@@ -402,7 +421,10 @@ mod canary {
             let sessions = |c1| vec![orchestrator("claude", json!({})), child("c1", "claude", c1)];
             let (root, cx) = window(&mut app, sessions(json!({})), asked());
             told(&root, cx, sessions(json!({"status": "idle", "work": null})));
-            assert!(!drawn(cx, "tab-c1"), "{kind}");
+            assert!(
+                !drawn(cx, "tab-label-c1"),
+                "{kind}: a mark beside its orchestrator's tab"
+            );
             notified(&root, cx, kind);
             assert_eq!(rings(&root, cx, "/repo"), (bell, usize::from(bell)), "{kind}");
         }
