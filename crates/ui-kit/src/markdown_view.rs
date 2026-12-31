@@ -816,6 +816,7 @@ impl Md<'_> {
                     )
                     .scrollbars()
                     .handle(code_stop.scroll())
+                    .when(self.picks.are_of_rows(), |bars| bars.room_as_left())
                     .focus_ring(Some(&code_stop.focus))
                     .ring_color(RING())
                     .inset(),
@@ -979,7 +980,7 @@ impl Md<'_> {
             .scrollbars()
             .when_some(across.as_ref(), |bars, across| bars.handle(across));
         match self.picks.kept_scroll(key) {
-            Some(scroll) => table.handle(&scroll),
+            Some(scroll) => (table.handle(&scroll)).when(self.picks.are_of_rows(), |bars| bars.room_as_left()),
             None => table,
         }
     }

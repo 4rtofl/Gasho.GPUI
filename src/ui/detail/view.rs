@@ -26,8 +26,9 @@ use gpui::{
 
 use super::super::clock::Clock;
 use super::super::session_pages::PageKey;
-use super::super::{PendingState, Popover, Root, Route, Screen, reply_card, trial};
-use super::{Files, TranscriptLook, hit_above, render_transcript_area, under_composer};
+use super::super::{Detail, Live, PendingState, Popover, Root, Route, Screen, reply_card, trial};
+use super::rows_in_view::{HighBy, InPart};
+use super::{Files, Layout, TranscriptLook, Version, files_drawn, hit_above, render_transcript_area, under_composer};
 
 pub(in crate::ui) struct TranscriptView {
     root: WeakEntity<Root>,
@@ -151,7 +152,7 @@ pub(in crate::ui) struct ConversationKey {
 }
 
 /// A value kept as it was: `Rc::make_mut` makes another to change it while this is kept.
-struct Kept<T>(Rc<T>);
+pub(super) struct Kept<T>(pub(super) Rc<T>);
 
 impl<T> PartialEq for Kept<T> {
     fn eq(&self, other: &Self) -> bool {
@@ -240,6 +241,49 @@ impl Root {
         }
     }
 
+    /// The rows of the conversation that this drawing of it leaves out: none where it is to be drawn whole, as while more
+    /// is picked than what is in view, or the keys go through it.
+    fn rows_left_out(
+        &self,
+        live: &Live,
+        detail: &Detail,
+        look: &TranscriptLook<'_>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<InPart> {
+        let transcript = detail.transcript();
+        let files = files_drawn(live, detail, look);
+        let by = HighBy {
+            version: Version::of(transcript),
+            layout: Layout {
+                cards: look.cards.is_some(),
+                at_work: files.at_work,
+            },
+            toggled: detail.toggled.version(),
+            media: detail.media.version(),
+            reply_cards: detail.reply_cards.version(),
+            copied: detail.copied.clone(),
+            chat_text_size: look.chat_text_size,
+            files,
+            reading: detail.reading.clone(),
+            cwd: detail.cwd.clone(),
+            github_refs: Kept(detail.github_refs.clone()),
+            ref_avatars: Kept(detail.ref_avatars.clone()),
+            cards: (look.cards.as_ref()).map(|cards| (cards.model.clone(), cards.speaker.clone(), cards.agent.clone())),
+            room: self.parts.conversation_room(),
+            window: window.viewport_size(),
+            rem: window.rem_size(),
+            scale_factor: window.scale_factor(),
+        };
+        let focused = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
+        let by_key = focused.is_some() && window.last_input_was_keyboard();
+        let whole = by_key || detail.text_picks.picked() || window.is_a11y_active();
+        let mut held = detail.text_picks.held_at();
+        held.extend(focused.map(|stop| stop.bounds().center().y));
+        let now = cx.background_executor().now();
+        (detail.row_heights).drawing(by, whole, &held, &detail.scroll, now)
+    }
+
     /// The conversation as a whole or the page of its turns, in the room its view has.
     fn draw_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.parts.conversation_drawn();
@@ -249,13 +293,11 @@ impl Root {
         let Some(detail) = &live.detail else {
             return Empty.into_any_element();
         };
-        detail.transcript_cache.hold();
-        detail.text_picks.forget_drawn();
         let key = (
             detail.transcript().machine.clone(),
             detail.transcript().session_id.clone(),
         );
-        let look = TranscriptLook {
+        let mut look = TranscriptLook {
             popover: self.popover,
             chat_text_size: self.chat_text_size,
             pending: self.pending_inputs.get(&key).map_or(&[][..], Vec::as_slice),
@@ -273,7 +315,19 @@ impl Root {
             wide: self.laid_out_in(window).width >= px(reply_card::WIDE),
             ends: trial::conversation_ends(self),
             covered: trial::header_over_conversation(self),
+            in_part: None,
         };
+        // Its pages are drawn one at a time.
+        if live.pages().is_none() {
+            look.in_part = self.rows_left_out(live, detail, &look, window, cx);
+        }
+        if look.in_part.is_some() {
+            detail.text_picks.forget_drawn_in_part();
+        } else {
+            // What the rows left out were drawn from is kept until all are drawn again.
+            detail.transcript_cache.hold();
+            detail.text_picks.forget_drawn();
+        }
         let clock = Clock::new(now_ms());
         let area = render_transcript_area(live, detail, &look, &clock, cx);
         let conversation = div()

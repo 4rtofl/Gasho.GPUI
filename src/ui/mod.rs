@@ -1347,6 +1347,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// How high the rows of its conversation are, for those out of view to be left out.
+    row_heights: detail::rows_in_view::RowHeights,
     /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
     card_picks: conversation_pick::TextPicks,
 }
@@ -1487,7 +1489,8 @@ impl Detail {
             handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
-            text_picks: conversation_pick::TextPicks::default(),
+            text_picks: conversation_pick::TextPicks::of_rows(),
+            row_heights: detail::rows_in_view::RowHeights::default(),
             card_picks: conversation_pick::TextPicks::default(),
         }
     }
@@ -4958,6 +4961,10 @@ impl Root {
             .press(event.position, event.modifiers.shift, event.click_count)
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
+        }
+        // Drawn without its rows out of view, it goes on with those that the pick, or the focus just given, needs.
+        if let Some(conversation) = detail.text_picks.drawn_in_part() {
+            App::notify(cx, conversation);
         }
         if self.terminal_focused(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);

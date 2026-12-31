@@ -55,7 +55,19 @@ impl Root {
         step(m.shift, window, cx);
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
+    }
+
+    /// Has the conversation drawn whole where it was drawn without its rows out of view: the keys may have come into it, and
+    /// go on through all of its controls.
+    fn focus_came_by_key(&self, cx: &mut App) {
+        if self
+            .detail_ref()
+            .is_some_and(|detail| detail.text_picks.drawn_in_part().is_some())
+        {
+            self.redraw_conversation(cx);
+        }
     }
 
     /// Whether a menu of the sidebar's is open, which holds Tab as Radix's do.
@@ -591,6 +603,7 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
     }
 }

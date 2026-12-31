@@ -71,6 +71,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
         beside: false,
+        room_as_left: false,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -97,6 +98,7 @@ pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListSc
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
         beside: false,
+        room_as_left: false,
         moved: None,
         left_out: Default::default(),
         element: None,
@@ -168,6 +170,8 @@ pub struct Scrollbars {
     handle: Option<ScrollHandle>,
     /// [`Scrollbars::beside_content`].
     beside: bool,
+    /// [`Scrollbars::room_as_left`].
+    room_as_left: bool,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
     /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
@@ -187,6 +191,14 @@ impl Scrollbars {
     /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
     pub fn beside_content(mut self) -> Self {
         self.beside = true;
+        self
+    }
+
+    /// Drawn again after it was not for a while, the content gives up the bar's room at once where it overflowed when it
+    /// was drawn last, as the handle given ([`Scrollbars::handle`]) has it: the scroller is as high as it was from its
+    /// first frame on.
+    pub fn room_as_left(mut self) -> Self {
+        self.room_as_left = true;
         self
     }
 
@@ -443,12 +455,13 @@ impl Element for Scrollbars {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let state = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+        let (state, first) = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+            let first = state.is_none();
             let state: Rc<RefCell<State>> = state.unwrap_or_default();
-            (state.clone(), state)
+            ((state.clone(), first), state)
         });
         state.borrow_mut().moved = self.moved.take();
-        let gutter = state.borrow().gutter;
+        let mut gutter = state.borrow().gutter;
         let borders = |style: &StyleRefinement| Edges {
             top: style.border_widths.top.unwrap_or_default(),
             right: style.border_widths.right.unwrap_or_default(),
@@ -464,6 +477,11 @@ impl Element for Scrollbars {
                     style.overflow.y == Some(Overflow::Scroll),
                 );
                 let borders = borders(style);
+                if first && self.room_as_left {
+                    let max = handle.max_offset();
+                    gutter = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
+                    state.borrow_mut().gutter = gutter;
+                }
                 // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
                 if (gutter.x || gutter.y) && !self.beside {
                     style.scrollbar_width = Some(px(THICKNESS).into());
