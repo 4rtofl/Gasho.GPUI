@@ -255,6 +255,34 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
 }
 
 #[test]
+fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
+    for file in [
+        &include_bytes!("fixtures/font/sample.ttf")[..],
+        include_bytes!("fixtures/font/sample.otf"),
+        include_bytes!("fixtures/font/sample.woff2"),
+    ] {
+        for (typed, lines) in [("", 5), ("B漢", 1)] {
+            let read = read(
+                &["font", GIB, &typed.len().to_string()],
+                &[file, typed.as_bytes()].concat(),
+            );
+            assert!(read.status.success(), "{read:?}");
+            let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+            assert_eq!(answer["font"]["name"], "ガショー見本 Bold");
+            assert_eq!(answer["font"]["english"], "Gasho Sample Bold");
+            assert_eq!(answer["font"]["specimen"]["lines"].as_array().unwrap().len(), lines);
+        }
+        let read = read(&["font", GIB, "0"], &file[..file.len() / 2]);
+        assert!(read.status.success(), "{read:?}");
+        assert!(
+            String::from_utf8(read.stdout)
+                .unwrap()
+                .starts_with(r#"{"refused":"viewer-font-"#)
+        );
+    }
+}
+
+#[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
         &include_bytes!("fixtures/excel/book.xlsx")[..],
