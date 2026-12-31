@@ -1322,9 +1322,9 @@ fn a_kept_worktree_is_left_out_off_its_working_server_under_a_registered_reposit
     assert_eq!(listed.iter().filter(|e| e.path == "/loose").count(), 1);
     assert_eq!(listed[0].sessions.len(), 1);
 
-    let forgotten = kept.without(&key("m1", "/loose")).unwrap();
+    let forgotten = kept.without(&[key("m1", "/loose")]).unwrap();
     assert_eq!(paths(&[machine("m1", vec![])], &forgotten), ["/repo-wt"]);
-    assert_eq!(forgotten.without(&key("m1", "/loose")), None);
+    assert_eq!(forgotten.without(&[key("m1", "/loose")]), None);
 }
 
 #[test]
@@ -1626,8 +1626,8 @@ impl Window {
             self.kept = kept;
         }
         list.keep(self.kept.clone());
-        for key in checks.take_gone(list, list.kept()) {
-            self.kept = self.kept.without(&key).expect("one that is kept");
+        if let Some(kept) = self.kept.without(&checks.take_gone(list, list.kept())) {
+            self.kept = kept;
         }
         list.keep(self.kept.clone());
         let mut asked = Vec::new();

@@ -408,9 +408,13 @@ impl Kept {
         })
     }
 
-    /// What is kept once the worktree `key` was removed: it is no longer listed while it has no session.
-    pub fn without(&self, key: &str) -> Option<Self> {
-        let worktrees: Vec<Remembered> = self.worktrees.iter().filter(|r| r.key() != key).cloned().collect();
+    /// What is kept once the worktrees `keys` were removed: they are no longer listed while they have no session. `None`
+    /// when none of them is kept.
+    pub fn without(&self, keys: &[String]) -> Option<Self> {
+        let worktrees: Vec<Remembered> = (self.worktrees.iter())
+            .filter(|r| !keys.contains(&r.key()))
+            .cloned()
+            .collect();
         (worktrees.len() != self.worktrees.len()).then(|| Self {
             worktrees,
             parents: self.parents.clone(),
@@ -444,12 +448,13 @@ fn is_checkable(path: &str) -> bool {
 
 /// Which of the worktrees kept the working servers are asked about (`worktree.check`), and which they say are gone
 /// (4rtofl/Gasho.Epic#1082). That answer alone has a worktree forgotten, and only while nothing came since the question
-/// that it may not know of: a session in the worktree, or the connection lost. `worktree.removed` is but a reason to ask.
+/// that it may not know of: a session in the worktree, its repository registered, or the connection or a change of the
+/// sessions lost. `worktree.removed` is but a reason to ask.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Checks {
     /// A snapshot has come on the connection open now: before it, the list is that of the connection before.
     told: bool,
-    /// By working server: those connected that answer `worktree.check`.
+    /// By working server: those connected that answer `worktree.check`, whose sessions are all known here.
     servers: HashMap<String, Check>,
 }
 
@@ -459,6 +464,8 @@ struct Check {
     due: bool,
     /// The folders its sessions are in.
     in_use: HashSet<String>,
+    /// Those of the worktrees kept alone since it was last due: another one is a reason to ask.
+    settled: HashSet<String>,
     asked: Option<Asked>,
     /// What it said is gone, until [`Checks::take_gone`].
     gone: HashSet<String>,
@@ -467,7 +474,7 @@ struct Check {
 #[derive(Debug, Clone, PartialEq)]
 struct Asked {
     request_id: String,
-    /// Without those a session came to since.
+    /// Without those that were not kept alone since, if only for a while.
     paths: HashSet<String>,
 }
 
@@ -475,6 +482,14 @@ impl Check {
     /// Whether `r` is one the sidebar lists on this working server for being kept alone.
     fn is_only_kept(&self, machine: &MachineInfo, r: &Remembered) -> bool {
         r.machine == machine.id && !self.in_use.contains(&r.path) && !is_registered(machine, r)
+    }
+
+    /// The folders of the worktrees `kept` alone on this working server, which it can be asked about.
+    fn kept_alone<'a>(&self, machine: &MachineInfo, kept: &'a Kept) -> Vec<&'a str> {
+        (kept.worktrees.iter())
+            .filter(|r| self.is_only_kept(machine, r) && is_checkable(&r.path))
+            .map(|r| r.path.as_str())
+            .collect()
     }
 }
 
@@ -487,28 +502,38 @@ impl Checks {
         }
     }
 
-    /// Follows the working servers. To be told of each change alone: one offline and back, or a session come and gone,
-    /// between two of them would be missed, and an answer from before it used.
-    pub fn follow(&mut self, machines: &[MachineInfo], kept: &Kept) {
+    /// Follows the working servers, but those `behind`, whose sessions are to be told again whole. To be told of each
+    /// change alone: one offline and back, or a session come and gone, between two of them would be missed, and an
+    /// answer from before it used.
+    pub fn follow(&mut self, machines: &[MachineInfo], kept: &Kept, behind: &HashSet<String>) {
         if !self.told {
             return;
         }
-        let answering = || machines.iter().filter(|m| m.connected && m.can_check_worktrees);
-        self.servers.retain(|id, _| answering().any(|m| m.id == *id));
-        for machine in answering() {
+        let answering: Vec<&MachineInfo> = (machines.iter())
+            .filter(|m| m.connected && m.can_check_worktrees && !behind.contains(&m.id))
+            .collect();
+        self.servers.retain(|id, _| answering.iter().any(|m| m.id == *id));
+        for machine in answering {
             let check = self.servers.entry(machine.id.clone()).or_insert_with(|| Check {
                 due: true,
                 ..Check::default()
             });
-            let in_use: HashSet<String> = machine.sessions.iter().map(|s| folder(s).to_owned()).collect();
-            check.due |= (kept.worktrees.iter())
-                .any(|r| r.machine == machine.id && check.in_use.contains(&r.path) && !in_use.contains(&r.path));
-            check.gone.retain(|path| !in_use.contains(path));
+            check.in_use = machine.sessions.iter().map(|s| folder(s).to_owned()).collect();
+            let alone: HashSet<&str> = check.kept_alone(machine, kept).into_iter().collect();
+            let still_alone = |path: &String| alone.contains(path.as_str());
+            check.settled.retain(still_alone);
+            check.gone.retain(still_alone);
             if let Some(asked) = &mut check.asked {
-                asked.paths.retain(|path| !in_use.contains(path));
+                asked.paths.retain(still_alone);
             }
-            check.in_use = in_use;
+            check.due |= alone.iter().any(|&path| !check.settled.contains(path));
         }
+    }
+
+    /// A change of the sessions of `machine` was missed: what it was asked, or said, is over, until [`Self::follow`] has
+    /// them all again.
+    pub fn missed(&mut self, machine: &str) {
+        self.servers.remove(machine);
     }
 
     /// `machine` removed a worktree.
@@ -529,14 +554,12 @@ impl Checks {
             if !check.due || check.asked.is_some() {
                 continue;
             }
-            let paths: Vec<String> = (kept.worktrees.iter())
-                .filter(|r| check.is_only_kept(machine, r) && is_checkable(&r.path))
-                .take(MAX_CHECKED)
-                .map(|r| r.path.clone())
-                .collect();
-            if paths.is_empty() {
+            let alone = check.kept_alone(machine, kept);
+            check.settled = alone.iter().map(|&path| path.to_owned()).collect();
+            if alone.is_empty() {
                 check.due = false;
             } else {
+                let paths = alone.into_iter().take(MAX_CHECKED).map(str::to_owned).collect();
                 questions.push((machine.id.clone(), paths));
             }
         }

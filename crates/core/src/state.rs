@@ -646,7 +646,7 @@ impl Machines {
             | HubToClient::Unrecognized => return Some(message),
         }
         if self.list.version() != version {
-            self.checks.follow(&self.list, self.list.kept());
+            self.checks.follow(&self.list, self.list.kept(), &self.asked_again);
         }
         None
     }
@@ -695,6 +695,7 @@ impl Machines {
         });
         if rebuilt.is_none() && self.asked_again.insert(machine.to_owned()) {
             self.stale.push(machine.to_owned());
+            self.checks.missed(machine);
         }
     }
 

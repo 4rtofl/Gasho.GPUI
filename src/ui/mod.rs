@@ -6155,18 +6155,29 @@ impl Root {
 
     /// [`Self::forget_worktree`] of each of `keys`, the settings written once.
     fn forget_worktrees(&mut self, keys: &[String], cx: &mut Context<Self>) {
-        let known = &self.sidebar_view.read(cx).kept;
-        let forgotten = keys.iter().fold(None, |kept: Option<worktree::Kept>, key| {
-            kept.as_ref().unwrap_or(known).without(key).or(kept)
-        });
-        let Some(kept) = forgotten else {
+        let Some(kept) = self.sidebar_view.read(cx).kept.without(keys) else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
-        self.sidebar_view.as_mut(cx).kept = kept;
-        self.write_sidebar(cx).ok();
+        self.sidebar_view.as_mut(cx).kept = kept.clone();
+        // Those alone are taken off the settings as they are now, which another window may have written to since.
+        let Ok(path) = &self.path else {
+            return;
+        };
+        let Ok(Some(mut saved)) = config::load(path) else {
+            return;
+        };
+        if let Some(others) = saved.sidebar.kept.without(keys) {
+            saved.sidebar.kept = others;
+            if config::save(path, &saved).is_err() {
+                return;
+            }
+        }
+        if let Some(written) = &mut self.kept_sidebar {
+            written.kept = kept;
+        }
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
