@@ -36,8 +36,8 @@ gpui_platform = { version = "0.3.0", default-features = false, features = ["x11"
 # video from (src/ui/file_viewer/video), and
 # how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs), and the
 # pictures in a PowerPoint file (src/ui/file_viewer/powerpoint/pictures.rs), and the pictures of a book, made no larger
-# than they are drawn (src/ui/file_viewer/epub/picture.rs). The version and the formats gpui 0.3.0 already brings in
-# Cargo.lock.
+# than they are drawn (src/ui/file_viewer/epub/picture.rs), and the pictures on a
+# 3D model (src/ui/file_viewer/model/glb.rs). The version and the formats gpui 0.3.0 already brings in Cargo.lock.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.

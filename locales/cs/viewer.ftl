@@ -28,6 +28,29 @@ viewer-reader-stopped = Soubor se nepodařilo otevřít. Proces, který čte jeh
 viewer-timed-out = Soubor se nepodařilo otevřít. Obsah se nenačetl ani za 30 s, takže čtení bylo zastaveno.
 viewer-given-up = Čtení souboru bylo zastaveno.
 
+## A 3D model
+
+viewer-model-broken = Soubor se nepodařilo otevřít, protože je poškozený.
+viewer-model-empty = Nelze zobrazit, protože soubor neobsahuje žádné 3D plochy.
+viewer-model-too-fine = Nelze zobrazit, protože model je příliš podrobný.
+viewer-model-too-complex = Nelze zobrazit, protože model je příliš složitý.
+viewer-model-version = Soubory glTF { $version } nelze zobrazit. Podporována je jen verze 2.
+viewer-model-needs = Nelze zobrazit, protože soubor používá nepodporované rozšíření { $name }.
+viewer-model-elsewhere = Nelze zobrazit, protože část obsahu je v jiném souboru.
+viewer-model-size = Hloubka { $depth } × šířka { $width } × výška { $height }
+viewer-model-size-meters = Hloubka { $depth } × šířka { $width } × výška { $height } m
+viewer-model-size-tip = Soubor neuvádí jednotku délek ani to, kde je nahoře. Většina programů pro 3D tisk je čte jako mm. Model je zobrazen osou { $up } nahoru.
+viewer-model-size-meters-tip = Délky se čtou v metrech, jak určuje glTF. Některé programy je exportují v mm bez převodu.
+viewer-model-triangles = Trojúhelníky: { $count }
+viewer-model-pictures-missing = Textury, které nelze přečíst, se zobrazují jako jednolité barvy.
+viewer-model-front = Zepředu
+viewer-model-front-tip = Pohled zepředu s celým modelem v záběru
+viewer-model-top = Shora
+viewer-model-top-tip = Pohled shora s celým modelem v záběru
+viewer-model-side = Z boku
+viewer-model-side-tip = Pohled zprava s celým modelem v záběru
+viewer-model-flat-tip = Model je plochý a z této strany není vidět
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Název neuveden
 viewer-font-weight = Tloušťka

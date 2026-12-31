@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::archive::{self, Listing};
 use super::font::{self, Font};
 use super::mail::{self, Mail};
+use super::model::{self, Model, read_glb, read_obj, read_stl};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
 use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, powerpoint, sqlite, word};
@@ -46,6 +47,9 @@ pub(super) enum Contents {
     /// The files an archive holds.
     Archive(Listing),
     Mail(Mail),
+    Model(Box<Model>),
+    /// Why a 3D model cannot be read: it is broken, or has nothing to show.
+    Declined(model::Why),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
@@ -122,6 +126,27 @@ const JSON_TOO_LARGE: &str = "viewer-json-too-large";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "stl",
+        takes: |name| has_extension(name, &["stl"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_stl(bytes)),
+    },
+    Format {
+        id: "obj",
+        takes: |name| has_extension(name, &["obj"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_obj(bytes)),
+    },
+    Format {
+        id: "glb",
+        takes: |name| has_extension(name, &["glb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_glb(bytes)),
+    },
     Format {
         id: "font",
         takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
@@ -286,8 +311,9 @@ impl Format {
 
     /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
     /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    /// A 3D model may be a text too, and shows nothing of its shape as one.
     pub(super) fn opens_over_text(name: &str) -> bool {
-        has_extension(name, &["eml"])
+        has_extension(name, &["eml"]) || is_model(name)
     }
 
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
@@ -345,6 +371,11 @@ pub(super) fn extension(name: &str) -> Option<&str> {
 /// Whether the extension of the file `name` is one of `extensions`, whatever its case.
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
     extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
+}
+
+/// Whether the file `name` is a 3D model, which is seen in the Viewer also when what is in it is a text.
+pub(super) fn is_model(name: &str) -> bool {
+    has_extension(name, &["stl", "obj", "glb"])
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.

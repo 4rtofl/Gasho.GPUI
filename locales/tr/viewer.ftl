@@ -28,6 +28,29 @@ viewer-reader-stopped = Dosya açılamadı. İçeriği okuyan işlem yarıda dur
 viewer-timed-out = Dosya açılamadı. İçerik 30 saniyede okunamadığından okuma durduruldu.
 viewer-given-up = Dosyanın okunması durduruldu.
 
+## A 3D model
+
+viewer-model-broken = Dosya bozuk olduğundan açılamadı.
+viewer-model-empty = Dosyada 3D yüzey olmadığından gösterilemiyor.
+viewer-model-too-fine = Model çok ayrıntılı olduğundan gösterilemiyor.
+viewer-model-too-complex = Model çok karmaşık olduğundan gösterilemiyor.
+viewer-model-version = glTF { $version } dosyaları gösterilemiyor. Yalnızca sürüm 2 destekleniyor.
+viewer-model-needs = Dosya, desteklenmeyen { $name } uzantısını kullandığından gösterilemiyor.
+viewer-model-elsewhere = İçeriğin bir bölümü başka bir dosyada olduğundan gösterilemiyor.
+viewer-model-size = Derinlik { $depth } × genişlik { $width } × yükseklik { $height }
+viewer-model-size-meters = Derinlik { $depth } × genişlik { $width } × yükseklik { $height } m
+viewer-model-size-tip = Dosyada uzunlukların birimi de hangi yönün yukarı olduğu da belirtilmiyor. 3D baskı yazılımlarının çoğu uzunlukları mm olarak okur. Model, { $up } ekseni yukarı bakacak şekilde gösteriliyor.
+viewer-model-size-meters-tip = Uzunluklar, glTF’nin belirttiği gibi metre olarak okunur. Bazı yazılımlar bunları dönüştürmeden mm olarak dışa aktarır.
+viewer-model-triangles = Üçgen: { $count }
+viewer-model-pictures-missing = Okunamayan dokular düz renk olarak gösteriliyor.
+viewer-model-front = Ön
+viewer-model-front-tip = Önden, modelin tamamı görünecek şekilde göster
+viewer-model-top = Üst
+viewer-model-top-tip = Üstten, modelin tamamı görünecek şekilde göster
+viewer-model-side = Yan
+viewer-model-side-tip = Sağdan, modelin tamamı görünecek şekilde göster
+viewer-model-flat-tip = Model düz olduğundan bu yönden görünmez
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Ad belirtilmemiş
 viewer-font-weight = Kalınlık

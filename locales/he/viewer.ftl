@@ -28,6 +28,29 @@ viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקור�
 viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
 viewer-given-up = קריאת הקובץ הופסקה.
 
+## A 3D model
+
+viewer-model-broken = פתיחת הקובץ נכשלה, כי הוא פגום.
+viewer-model-empty = אי אפשר להציג, כי אין בקובץ משטחים תלת־ממדיים.
+viewer-model-too-fine = אי אפשר להציג, כי המודל מפורט מדי.
+viewer-model-too-complex = אי אפשר להציג, כי המודל מורכב מדי.
+viewer-model-version = אי אפשר להציג קובצי glTF { $version }. רק גרסה 2 נתמכת.
+viewer-model-needs = אי אפשר להציג, כי הקובץ משתמש ב-{ $name }, שאינו נתמך.
+viewer-model-elsewhere = אי אפשר להציג, כי חלק מהתוכן נמצא בקובץ אחר.
+viewer-model-size = עומק { $depth } × רוחב { $width } × גובה { $height }
+viewer-model-size-meters = עומק { $depth } × רוחב { $width } × גובה { $height } מ׳
+viewer-model-size-tip = הקובץ אינו מציין את יחידת האורך ואת הכיוון שלמעלה. רוב תוכנות ההדפסה התלת־ממדית קוראות את האורכים ב-mm. המודל מוצג כשהציר { $up } פונה למעלה.
+viewer-model-size-meters-tip = האורכים נקראים במטרים, כפי שקובע glTF. יש תוכנות שמייצאות אותם ב-mm בלי להמיר.
+viewer-model-triangles = משולשים: { $count }
+viewer-model-pictures-missing = טקסטורות שאי אפשר לקרוא מוצגות בצבעים אחידים.
+viewer-model-front = חזית
+viewer-model-front-tip = תצוגה מלפנים, עם המודל כולו
+viewer-model-top = מלמעלה
+viewer-model-top-tip = תצוגה מלמעלה, עם המודל כולו
+viewer-model-side = צד
+viewer-model-side-tip = תצוגה מימין, עם המודל כולו
+viewer-model-flat-tip = המודל שטוח, ולכן אי אפשר לראות אותו מהצד הזה
+
 viewer-font-name = { "\u200F" }{ $name } ({ $english })
 viewer-font-no-name = לא צוין שם
 viewer-font-weight = משקל

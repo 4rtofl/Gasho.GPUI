@@ -28,6 +28,29 @@ viewer-reader-stopped = Impossible d’ouvrir le fichier. Le processus qui lit l
 viewer-timed-out = Impossible d’ouvrir le fichier. Le contenu n’était toujours pas lu au bout de 30 secondes : la lecture a été arrêtée.
 viewer-given-up = La lecture du fichier a été arrêtée.
 
+## A 3D model
+
+viewer-model-broken = Impossible d’ouvrir le fichier, car il est endommagé.
+viewer-model-empty = Impossible à afficher, car le fichier ne contient aucune surface 3D.
+viewer-model-too-fine = Impossible à afficher, car le modèle est trop détaillé.
+viewer-model-too-complex = Impossible à afficher, car le modèle est trop complexe.
+viewer-model-version = Impossible d’afficher les fichiers glTF { $version }. Seule la version 2 est prise en charge.
+viewer-model-needs = Impossible à afficher, car le fichier utilise { $name }, qui n’est pas pris en charge.
+viewer-model-elsewhere = Impossible à afficher, car une partie du contenu se trouve dans un autre fichier.
+viewer-model-size = Profondeur { $depth } × largeur { $width } × hauteur { $height }
+viewer-model-size-meters = Profondeur { $depth } × largeur { $width } × hauteur { $height } m
+viewer-model-size-tip = Le fichier n’indique ni l’unité des longueurs ni le sens du haut. La plupart des logiciels d’impression 3D les lisent en mm. Le modèle est affiché avec l’axe { $up } vers le haut.
+viewer-model-size-meters-tip = Les longueurs sont lues en mètres, comme le prévoit glTF. Certains logiciels les exportent en mm sans les convertir.
+viewer-model-triangles = Triangles : { $count }
+viewer-model-pictures-missing = Les textures illisibles sont remplacées par des couleurs unies.
+viewer-model-front = Face
+viewer-model-front-tip = Voir de face, avec le modèle entier dans la vue
+viewer-model-top = Dessus
+viewer-model-top-tip = Voir de dessus, avec le modèle entier dans la vue
+viewer-model-side = Côté
+viewer-model-side-tip = Voir de la droite, avec le modèle entier dans la vue
+viewer-model-flat-tip = Le modèle est plat : il est invisible de ce côté
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nom non indiqué
 viewer-font-weight = Graisse

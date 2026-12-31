@@ -28,6 +28,29 @@ viewer-reader-stopped = Tiedostoa ei voitu avata. Sisältöä lukeva prosessi py
 viewer-timed-out = Tiedostoa ei voitu avata. Sisältöä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
 viewer-given-up = Tiedoston lukeminen lopetettiin.
 
+## A 3D model
+
+viewer-model-broken = Tiedostoa ei voitu avata, koska se on vioittunut.
+viewer-model-empty = Ei voi näyttää, koska tiedostossa ei ole 3D-pintoja.
+viewer-model-too-fine = Ei voi näyttää, koska malli on liian yksityiskohtainen.
+viewer-model-too-complex = Ei voi näyttää, koska malli on liian monimutkainen.
+viewer-model-version = glTF { $version } -tiedostoja ei voi näyttää. Vain versiota 2 tuetaan.
+viewer-model-needs = Ei voi näyttää, koska tiedosto käyttää laajennusta { $name }, jota ei tueta.
+viewer-model-elsewhere = Ei voi näyttää, koska osa sisällöstä on toisessa tiedostossa.
+viewer-model-size = Syvyys { $depth } × leveys { $width } × korkeus { $height }
+viewer-model-size-meters = Syvyys { $depth } × leveys { $width } × korkeus { $height } m
+viewer-model-size-tip = Tiedosto ei kerro pituuksien yksikköä eikä sitä, mikä suunta on ylös. Useimmat 3D-tulostusohjelmat lukevat ne millimetreinä. Mallissa { $up } osoittaa ylös.
+viewer-model-size-meters-tip = Pituudet luetaan metreinä glTF:n mukaisesti. Jotkin ohjelmat vievät ne millimetreinä muuntamatta.
+viewer-model-triangles = Kolmioita: { $count }
+viewer-model-pictures-missing = Tekstuurit, joita ei voi lukea, näytetään pelkkinä väreinä.
+viewer-model-front = Edestä
+viewer-model-front-tip = Katso edestä niin, että koko malli näkyy
+viewer-model-top = Ylhäältä
+viewer-model-top-tip = Katso ylhäältä niin, että koko malli näkyy
+viewer-model-side = Sivulta
+viewer-model-side-tip = Katso oikealta niin, että koko malli näkyy
+viewer-model-flat-tip = Malli on litteä, eikä sitä näe tästä suunnasta
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nimeä ei ilmoitettu
 viewer-font-weight = Paksuus

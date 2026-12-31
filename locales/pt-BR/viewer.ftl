@@ -28,6 +28,29 @@ viewer-reader-stopped = Não foi possível abrir o arquivo. O processo que lê o
 viewer-timed-out = Não foi possível abrir o arquivo. O conteúdo não terminou de ser lido em 30 segundos, então a leitura foi interrompida.
 viewer-given-up = A leitura do arquivo foi interrompida.
 
+## A 3D model
+
+viewer-model-broken = Não foi possível abrir o arquivo porque ele está corrompido.
+viewer-model-empty = Não é possível mostrar porque o arquivo não contém superfícies 3D.
+viewer-model-too-fine = Não é possível mostrar porque o modelo é detalhado demais.
+viewer-model-too-complex = Não é possível mostrar porque o modelo é complexo demais.
+viewer-model-version = Não é possível mostrar arquivos glTF { $version }. Somente a versão 2 é compatível.
+viewer-model-needs = Não é possível mostrar porque o arquivo usa { $name }, que não é compatível.
+viewer-model-elsewhere = Não é possível mostrar porque parte do conteúdo está em outro arquivo.
+viewer-model-size = Profundidade { $depth } × largura { $width } × altura { $height }
+viewer-model-size-meters = Profundidade { $depth } × largura { $width } × altura { $height } m
+viewer-model-size-tip = O arquivo não informa a unidade dos comprimentos nem qual lado fica para cima. A maioria dos programas de impressão 3D os lê em mm. O modelo é mostrado com { $up } para cima.
+viewer-model-size-meters-tip = Os comprimentos são lidos em metros, como define o glTF. Alguns programas os exportam em mm sem converter.
+viewer-model-triangles = Triângulos: { $count }
+viewer-model-pictures-missing = As texturas que não podem ser lidas são mostradas como cores lisas.
+viewer-model-front = Frente
+viewer-model-front-tip = Ver de frente, com o modelo inteiro visível
+viewer-model-top = Cima
+viewer-model-top-tip = Ver de cima, com o modelo inteiro visível
+viewer-model-side = Lado
+viewer-model-side-tip = Ver da direita, com o modelo inteiro visível
+viewer-model-flat-tip = O modelo é plano e não pode ser visto deste lado
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nome não informado
 viewer-font-weight = Peso
