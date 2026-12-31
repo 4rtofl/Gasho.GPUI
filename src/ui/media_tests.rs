@@ -638,7 +638,7 @@ fn read_above_its_end_a_conversation_stays_as_the_working_server_is_back_and_its
 // 4rtofl/Gasho.GPUI#1201, 完了の条件 2. Its images but their names, a conversation of images is too short to stay where it
 // was read, or as high as the window: it ends there, but it was not read at its end.
 #[test]
-fn read_above_its_end_among_images_a_conversation_is_there_again_as_the_working_server_is_back() {
+fn read_above_its_end_among_images_a_conversation_does_not_go_to_its_end_as_the_working_server_is_back() {
     for (count, place, scrolled_while_away) in [
         (14, px(-2000.), None),
         (14, px(-2000.), Some(px(-20.))),
@@ -667,7 +667,7 @@ fn read_above_its_end_among_images_a_conversation_is_there_again_as_the_working_
         }
         working_server(&root, cx, true);
         redraw(&root, cx);
-        let is = scrolled_while_away.unwrap_or(place);
-        assert_eq!(scrolled(&root, cx).0, is, "{count} images, {place:?}");
+        let left = scrolled_while_away.unwrap_or(away);
+        assert_eq!(scrolled(&root, cx).0, left, "{count} images, {place:?}");
     }
 }

@@ -8,7 +8,7 @@
 
 use gasho_gpui::state::{HubToClient, Transcript};
 use gasho_gpui::store::conversation::{Input, Page, Reading};
-use gpui::{Pixels, point, px};
+use gpui::{Pixels, px};
 
 use super::{Detail, Live, PAGE, detail};
 
@@ -47,15 +47,11 @@ impl Detail {
     }
 
     /// The working server is back: its images take their room again in the next frame, before any is read. At its end,
-    /// the conversation stays there; where it only ends there for want of room, it is where it was read again.
+    /// the conversation stays there; where it only ends there for want of room, it was read above, and is left alone.
     pub(super) fn images_come_back(&mut self) {
-        let above = self.read_above.take();
-        if self.glide.get().is_some() || !self.is_end(self.scroll.offset().y) {
-            return;
-        }
-        match above.filter(|above| self.is_end(*above)) {
-            Some(above) => self.scroll.set_offset(point(px(0.), above)),
-            None => self.scroll_to_bottom(),
+        let above = (self.read_above.take()).is_some_and(|above| self.is_end(above));
+        if !above && self.glide.get().is_none() && self.is_end(self.scroll.offset().y) {
+            self.scroll_to_bottom();
         }
     }
 }
