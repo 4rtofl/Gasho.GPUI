@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! 「回答を簡略化」 (g2rusl, 4rtofl/Gasho.Epic#1460), Gasho Canary's: a switch under Ultracode and Fast in the menu of the
-//! message box's tools ([`super::pickers::Tools`]). While it is on, gasho-daemon tells the agent to put no cards in its
+//! 「回答を簡略化」 (g2rusl, 4rtofl/Gasho.Epic#1460), Gasho Canary's: a switch in the menu of the message box's
+//! tools, under the goal ([`super::agent_tools`]). While it is on, gasho-daemon tells the agent to put no cards in its
 //! replies and to write them shorter. It is the session's own: it goes on until it is switched off, and a new session
 //! begins without it.
 

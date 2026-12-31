@@ -211,9 +211,9 @@ impl Tools {
         [
             (Tool::Ultracode, self.ultracode),
             (Tool::Fast, self.fast),
-            (Tool::Simplify, self.simplify),
             (Tool::Plan, self.plan),
             (Tool::Goal, self.goal),
+            (Tool::Simplify, self.simplify),
             (Tool::Orchestration, self.orchestration),
         ]
         .into_iter()
@@ -223,7 +223,10 @@ impl Tools {
     /// Whether those of every agent (Gasho Canary's) are among them: the row may have no room for the icons of all that
     /// are on beside the names, in a wide window too.
     pub(super) fn crowd(self) -> bool {
-        self.plan.or(self.goal).or(self.orchestration).is_some()
+        (self.plan.or(self.goal))
+            .or(self.simplify)
+            .or(self.orchestration)
+            .is_some()
     }
 
     pub(super) fn pending(self) -> bool {
