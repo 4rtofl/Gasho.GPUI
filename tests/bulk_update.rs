@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gasho_gpui::bulk_update::{
-    ALL_NOTE, Outcome, UpdateAll, WAIT, all_title, changes_url, daemon_update_to, hub_outcome, items, targets,
+    Outcome, UpdateAll, WAIT, all_note, all_title, changes_url, daemon_update_to, hub_outcome, items, targets,
     trial_label, update_outcome,
 };
 use gasho_gpui::state::{
@@ -162,7 +162,7 @@ fn the_dialog_names_each_update_and_what_waits_on_it() {
     );
     // gasho-web's `ConfirmAll`: the version they are updated to is in the title where it is one.
     assert_eq!(
-        ALL_NOTE,
+        all_note(),
         "上から順に更新します。セッションは止まりません。この画面を離れると、残りは更新しません。"
     );
     assert_eq!(all_title(&list), "2 つを更新しますか？", "to 1.5.0 and to 1.4.0");

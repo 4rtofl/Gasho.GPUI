@@ -756,6 +756,7 @@ impl Root {
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
         super::trial::follow_plugin_places(self, cx);
+        super::trial::follow_subtasks(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -869,6 +870,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .and_then(|d| match (&d.viewer, &d.attached) {
             (Some(v), _) => Some(detail::render_viewer(d, v, viewer_online, cx).into_any_element()),
             (None, Some(a)) => {
+                file_viewer_drawn = a.in_file;
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }

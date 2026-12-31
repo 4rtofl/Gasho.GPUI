@@ -20,18 +20,22 @@ mod waiting;
 mod working;
 
 pub(super) use working::task_words;
+#[cfg(feature = "canary")]
+pub(super) use working::{list_heading, row_button};
 
 use crate::ui::theme::{AMBER_TEXT, EMERALD_TEXT, alpha, rgb};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use egpui::ai_response::{AIResponse, AIResponseActions, AIResponseHeader, AIResponseStatus};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::js_space;
 use gasho_gpui::reply_turns::{self, ReplyStatus, Step as TurnStep};
 use gasho_gpui::state::{
-    BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, SessionAwaiting, SessionInfo,
-    SessionStatus, TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker,
+    BackgroundTask, CLAUDE, ClientToHub, CommandResult, MachineInfo, SessionAwaiting, SessionInfo, SessionStatus,
+    TranscriptBlock, TranscriptEntry, TurnTitle, agent_speaker, not_connected,
 };
 use gasho_gpui::transcript_group::{Call, CallState, Item, is_shell_input};
 use gasho_gpui::turns;
@@ -54,7 +58,7 @@ use super::stepper::StepperState;
 use super::tab_stops::act;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, Live, Pending, PendingState, Root, Screen};
+use super::{Detail, Live, Pending, PendingState, Root, Screen, trial};
 
 /// The window's width from which Tailwind's `sm:` holds.
 pub(super) const WIDE: f32 = 640.;
@@ -95,6 +99,8 @@ pub(super) struct LiveTurn {
     /// The session the work in the background is stopped in (its working server and id): a post's at its work, or none
     /// for the open session.
     pub(super) session: Option<(String, String)>,
+    /// The sessions it handed work to (the trial feature orchestration): of none for a post's.
+    pub(super) delegated: trial::Delegated,
 }
 
 /// Whether the conversation shows the work the open session runs in the background, in its latest turn
@@ -110,7 +116,7 @@ pub(super) fn background_in_conversation(live: &Live, paged: bool) -> bool {
         }
     };
     live.open_session()
-        .is_some_and(|(_, session)| !session.background.is_empty())
+        .is_some_and(|(_, session)| !session.background.is_empty() || trial::subtasks_at_work(live) > 0)
         && cards_of(live).is_some()
         && shown()
 }
@@ -140,6 +146,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
             session: None,
+            delegated: trial::delegated(live),
         },
     })
 }
@@ -161,6 +168,7 @@ pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail
             stopping: detail.stopping.as_ref().map(|(_, task)| task.clone()),
             stop_said: detail.stop_said.clone(),
             session: Some((machine.id.clone(), session.session_id.clone())),
+            delegated: trial::Delegated::default(),
         },
     }
 }
@@ -227,7 +235,7 @@ pub(super) struct Turn<'a> {
     pub(super) latest: bool,
     pub(super) at_work: bool,
     /// What the header says in place of the status's own words, and at its right (a page's state, and when it ended).
-    pub(super) label: Option<&'static str>,
+    pub(super) label: Option<Cow<'static, str>>,
     pub(super) timestamp: Option<String>,
     /// The heading under the header (a page's).
     pub(super) title: Option<&'a TurnTitle>,
@@ -363,6 +371,21 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// What the calls in it of the tools `named` so answered, but those that failed.
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    pub(super) fn answers_of(&self, named: fn(&str) -> bool) -> Vec<&'a str> {
+        (self.steps(true).iter())
+            .filter_map(|step| match step {
+                TurnStep::Call(call) if !call.is_error && named(call_of(call, self.entries).name) => call.result,
+                _ => None,
+            })
+            .filter_map(|at| match &self.entries[at.entry].blocks[at.block] {
+                TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether it shows what the agent does in place of its card (`showsWorking`): while the agent works on it, or once
     /// it is over but the agent said it waits to go on, unless its card shows the steps beside it then
     /// ([`Self::waiting`]). A turn stopped or failed shows its card.
@@ -448,6 +471,7 @@ pub(super) struct PagesBox<'a> {
 /// A turn's card (`TurnCard`): its header, `body` (the rows of its answer), and its buttons; what the agent does in
 /// place of it while it works ([`Turn::shows_working`]).
 pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, cx: &Context<Root>) -> AnyElement {
+    let body = trial::with_delegated(turn, body, drawn, cx);
     if turn.shows_working(drawn.cards) {
         return working::render(turn, body, &drawn.cards.live, drawn, cx);
     }
@@ -469,7 +493,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     // `statusLabel ?? STATUS_LABELS[status]`.
     let label: SharedString = match waiting {
         Some((_, awaiting)) => waiting::label(awaiting, drawn.clock).into(),
-        None => turn.label.unwrap_or_else(|| status_label(shown)).into(),
+        None => (turn.label.clone()).unwrap_or_else(|| status_label(shown)).into(),
     };
     let ai_status = match shown {
         ReplyStatus::Generating => AIResponseStatus::Generating,
@@ -495,11 +519,15 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
 
     let numbers = turn.numbers();
     let root = cx.entity();
+    let at = trial::Conversation::now();
     let mut card = AIResponse::new(SharedString::from(format!("reply-card-{key}")))
         .status(ai_status)
         .model_name(drawn.cards.model.clone().unwrap_or_default())
         .animated(!motion_reduced(cx))
-        .copy_text_with(move |cx| root.read(cx).reply_text(&numbers))
+        .copy_text_with(move |cx| {
+            at.detail(root.read(cx))
+                .map_or_else(String::new, |detail| detail.reply_text(&numbers))
+        })
         .selectors(|s| {
             s.root = Some("reply-card".into());
             s.title = Some("reply-card-speaker".into());
@@ -554,7 +582,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
     }
     // The work that runs on once the turn is done, in the latest card (`still`).
     let still = (turn.latest && status != ReplyStatus::Generating)
-        .then(|| working::background_list(&turn.key, &drawn.cards.live, "動き続けているもの", drawn, cx))
+        .then(|| {
+            let title = i18n::text("turns-background-still");
+            working::background_list(&turn.key, &drawn.cards.live, title, drawn, cx)
+        })
         .flatten();
     if let Some(list) = still {
         card = card.child(div().mt_3().child(list).into_any_element());
@@ -571,7 +602,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             .focus_outline(false)
             .copy_focus_handle(&copy_stop.focus)
             .copy_scroll_handle(copy_stop.scroll())
-            .copy_tooltip(tooltip::text("コピー"))
+            .copy_tooltip(tooltip::text(i18n::text("common-copy")))
             .copy_icon(|copied, side, press, color| {
                 // Drawn whole and shrunk by a transformation, as `pressed_icon` does: drawn smaller, its lines would
                 // be thinner.
@@ -581,7 +612,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             })
             .regenerate_focus_handle(&regenerate_stop.focus)
             .regenerate_scroll_handle(regenerate_stop.scroll())
-            .regenerate_tooltip(tooltip::text("再生成"))
+            .regenerate_tooltip(tooltip::text(i18n::text("turns-reply-regenerate")))
             .regenerate_icon(move |busy, side, press, color| {
                 if busy {
                     // egpui dims the button as a whole while it is busy, which is the `alpha(MUTED_FG(), 0x4d)` the
@@ -609,7 +640,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .mt_1()
                 .tw_text_xs_by(scale)
                 .text_color(DESTRUCTIVE())
-                .child(format!("再生成できませんでした：{error}"))
+                .child(i18n::text_with(
+                    "turns-reply-not-regenerated",
+                    [("error", error.into())],
+                ))
                 .into_any_element(),
         );
     }
@@ -730,7 +764,7 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
         TurnStep::Call(call) => {
             let call = call_of(call, entries);
             if let Some(said) = turns::plan_line(call.name) {
-                return Title::Said(said.to_owned());
+                return Title::Said(said.into());
             }
             match turns::skill_line(call.name, call.input) {
                 Some(line) => Title::Skill(line),
@@ -750,7 +784,7 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
 fn step_parts(step: &TurnStep, entries: &[TranscriptEntry]) -> Vec<Part> {
     match step {
         TurnStep::Said(_) => vec![Part {
-            label: "途中の発言".into(),
+            label: i18n::text("turns-step-said").into(),
             text: said_text(step, entries).to_owned(),
             error: false,
         }],
@@ -821,7 +855,7 @@ fn heading(key: &str, title: &TurnTitle, picks: &TextPicks, scale: f32) -> impl 
                     .flex_none()
                     .text_size(chat_px(18. * 0.7, scale))
                     .text_color(MUTED_FG())
-                    .tooltip(tooltip::text("Haiku が付けた見出し"))
+                    .tooltip(tooltip::text(i18n::text("turns-reply-haiku")))
                     .child("✦"),
             )
         })
@@ -832,13 +866,13 @@ fn heading(key: &str, title: &TurnTitle, picks: &TextPicks, scale: f32) -> impl 
         )
 }
 
-fn status_label(status: ReplyStatus) -> &'static str {
-    match status {
-        ReplyStatus::Generating => "生成中",
-        ReplyStatus::Complete => "完了",
-        ReplyStatus::Error => "エラー",
-        ReplyStatus::Cancelled => "中断",
-    }
+fn status_label(status: ReplyStatus) -> Cow<'static, str> {
+    i18n::text(match status {
+        ReplyStatus::Generating => "turns-reply-generating",
+        ReplyStatus::Complete => "turns-reply-complete",
+        ReplyStatus::Error => "turns-reply-error",
+        ReplyStatus::Cancelled => "turns-reply-cancelled",
+    })
 }
 
 /// The orb's size (`h-[18px] w-[18px]`).
@@ -948,6 +982,18 @@ fn paint_shimmer(word: &SharedString, bounds: Bounds<Pixels>, position: f32, win
     }
 }
 
+impl Detail {
+    /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
+    fn reply_text(&self, numbers: &[u64]) -> String {
+        let transcript = &self.transcript;
+        let entries = numbers
+            .iter()
+            .filter_map(|n| n.checked_sub(transcript.start))
+            .filter_map(|at| transcript.entries.get(at as usize));
+        reply_turns::reply_markdown(entries)
+    }
+}
+
 impl Root {
     /// Opens or closes a step of the activity of the card `key`.
     pub(super) fn toggle_step(&mut self, key: &str, step: &str, cx: &mut Context<Self>) {
@@ -1002,19 +1048,6 @@ impl Root {
         cx.notify();
     }
 
-    /// The Markdown of the agent's texts in the entries `numbers` (`replyMarkdown`), which a card's copy button copies.
-    fn reply_text(&self, numbers: &[u64]) -> String {
-        let Some(detail) = self.detail_ref() else {
-            return String::new();
-        };
-        let transcript = &detail.transcript;
-        let entries = numbers
-            .iter()
-            .filter_map(|n| n.checked_sub(transcript.start))
-            .filter_map(|at| transcript.entries.get(at as usize));
-        reply_turns::reply_markdown(entries)
-    }
-
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
     /// conversation shows until it records it; why it could not be sent is said under the card's buttons.
     fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
@@ -1059,7 +1092,7 @@ impl Root {
         if sent.is_err() {
             detail
                 .reply_cards
-                .change(key, |state| state.error = Some(NOT_CONNECTED.to_owned()));
+                .change(key, |state| state.error = Some(not_connected().into()));
             cx.notify();
             return;
         }
@@ -1084,7 +1117,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESEND_WAIT).await;
             this.update(cx, |this, cx| {
-                this.resend_failed(&request_id, "応答がありませんでした。", cx)
+                this.resend_failed(&request_id, &i18n::text("common-no-reply"), cx)
             })
             .ok();
         })
@@ -1099,8 +1132,11 @@ impl Root {
             return;
         }
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or("送れませんでした。");
-            self.resend_failed(request_id, error, cx);
+            let error = result
+                .error
+                .clone()
+                .map_or_else(|| i18n::text("turns-reply-not-sent"), Cow::Owned);
+            self.resend_failed(request_id, &error, cx);
             return;
         }
         let Some((session, card)) = self.resends.remove(request_id) else {
@@ -1132,11 +1168,7 @@ impl Root {
     pub(super) fn resends_lost(&mut self, cx: &mut Context<Self>) {
         let lost: Vec<String> = self.resends.keys().cloned().collect();
         for request_id in lost {
-            self.resend_failed(
-                &request_id,
-                "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。",
-                cx,
-            );
+            self.resend_failed(&request_id, &i18n::text("turns-reply-maybe-sent"), cx);
         }
     }
 

@@ -10,6 +10,7 @@
 //!
 //! [`trial::SETTINGS_MODAL`]: super::super::trial::SETTINGS_MODAL
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent,
     MouseUpEvent, Point, Window, canvas, deferred, div, prelude::*, px, rgba, transparent_black,
@@ -227,7 +228,8 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
             Some(row) => {
                 let list = act(cx, |this, _, cx| this.settings_list(cx));
                 let focus = page.settings.stops.get("settings-to-list", cx);
-                let back = nav::back("settings-to-list", "設定", &focus, list).into_any_element();
+                let back =
+                    nav::back("settings-to-list", i18n::text("settings-title").into(), &focus, list).into_any_element();
                 (back, holds(&page, row.id, cx))
             }
             None => (
@@ -369,7 +371,10 @@ fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
 }
 
 fn title() -> Div {
-    div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).child("設定")
+    div()
+        .tw_text_lg()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(i18n::text("settings-title"))
 }
 
 /// The top of what stays as the rest scrolls: `front`, and the button that closes them at its right end.

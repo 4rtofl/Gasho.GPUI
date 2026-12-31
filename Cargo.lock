@@ -624,13 +624,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bincode"
+version = "1.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "bit-set"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+dependencies = [
+ "bit-vec 0.8.0",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
 dependencies = [
- "bit-vec",
+ "bit-vec 0.10.2",
 ]
+
+[[package]]
+name = "bit-vec"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bit-vec"
@@ -1755,11 +1779,11 @@ checksum = "fa7196d37fb217cf513fda7b9548e7e93effdca36bc2779c7eb80849dac8d840"
 dependencies = [
  "fast_image_resize",
  "image",
- "jpeg-encoder 0.7.1",
+ "jpeg-encoder",
  "log",
  "memmap2",
  "miniz_oxide 0.8.9",
- "pdf-writer 0.14.0",
+ "pdf-writer",
  "png",
  "roxmltree",
  "subsetter",
@@ -1799,19 +1823,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "ecb"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26f2a8b3e564eba0877223dc343703ad0385794e882e6d13f3a4dd5c6b1f41ac"
-dependencies = [
- "cipher 0.5.2",
-]
-
-[[package]]
 name = "egpui"
-version = "0.3.8"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ddd258e9b8be96853806e7d479339827c20b436e0d6252ed6d0d51530fe6ffd"
+checksum = "d1b104263e1eefde9a36b8b3e9065c8f2d6199fae6ca5e094ad128507d841f4d"
 dependencies = [
  "gpui",
  "image",
@@ -1848,6 +1863,16 @@ name = "embedded-io"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
+name = "encodify"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab7f638cb35e10aa08efd439d11ddcbeef7d52dd987c4956a6ff2cc1061020f3"
+dependencies = [
+ "memchr",
+ "simdutf8",
+]
 
 [[package]]
 name = "encoding_rs"
@@ -1990,6 +2015,17 @@ dependencies = [
  "rayon-core",
  "smallvec",
  "zune-inflate",
+]
+
+[[package]]
+name = "fancy-regex"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
@@ -2403,33 +2439,60 @@ dependencies = [
  "embed-resource",
  "encoding_rs",
  "flate2",
- "fluent-bundle",
- "fontdb 0.23.0",
  "futures",
+ "gasho-gpui-core",
  "gasho-gpui-just-chat",
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
  "hayro",
- "http",
- "icu_normalizer",
  "icu_segmenter",
  "image",
+ "js-sys",
+ "libc",
+ "mail-parser",
+ "markdown",
+ "objc",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2 0.11.3",
+ "syntect",
+ "tar",
+ "ttf-parser",
+ "tungstenite",
+ "two-face",
+ "ureq",
+ "url",
+ "usvg",
+ "vt100",
+ "wasm-bindgen",
+ "web-time",
+ "windows 0.61.3",
+ "zip",
+]
+
+[[package]]
+name = "gasho-gpui-core"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "async-channel",
+ "flate2",
+ "fluent-bundle",
+ "futures",
+ "gasho-gpui-just-chat",
+ "gasho-wasm-host",
+ "http",
+ "icu_normalizer",
  "indexmap",
  "js-sys",
  "libc",
  "markdown",
  "notify-rust",
  "objc",
- "oxml-drawing",
- "oxml-layout",
- "oxml-media",
- "oxml-pdf",
  "polling",
- "roxmltree",
- "rpptx",
- "rpptx-layout",
  "rustls",
  "serde",
  "serde_json",
@@ -2437,11 +2500,9 @@ dependencies = [
  "sys-locale",
  "tar",
  "tokio",
- "ttf-parser",
  "tungstenite",
  "ureq",
  "url",
- "usvg",
  "vt100",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2538,7 +2599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
 dependencies = [
  "color_quant",
- "weezl 0.1.12",
+ "weezl",
 ]
 
 [[package]]
@@ -3135,6 +3196,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04a037b1848eada162d6534c206770180e6bfc0eaa97292250c3e7179d8b1f73"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "hayro"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3340,12 +3412,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hypher"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bef68590049bab63a464eee1a1158ac04c6f6613a546d8d90f78636b8b94f171"
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3457,7 +3523,6 @@ version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
 dependencies = [
- "core_maths",
  "icu_collections",
  "icu_locale_fallback",
  "icu_provider",
@@ -3755,12 +3820,6 @@ dependencies = [
 
 [[package]]
 name = "jpeg-encoder"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fefe5a4fb12fa836172dc53cc36c37af693f6197ae702f931faad8774caf926"
-
-[[package]]
-name = "jpeg-encoder"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
@@ -3928,32 +3987,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lopdf"
-version = "0.44.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e2ec995d822e05cabc3f06d196ee43650af3fe4fe38012cacb35e0c3d113b68"
-dependencies = [
- "aes 0.9.4",
- "bitflags",
- "cbc",
- "ecb",
- "encoding_rs",
- "flate2",
- "getrandom 0.4.3",
- "indexmap",
- "itoa",
- "log",
- "md-5",
- "nom",
- "rand 0.10.4",
- "rangemap",
- "sha2 0.11.3",
- "stringprep",
- "thiserror 2.0.21",
- "weezl 0.2.1",
-]
-
-[[package]]
 name = "lyon_geom"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3973,6 +4006,12 @@ dependencies = [
  "lyon_geom",
  "num-traits",
 ]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "mac-notification-sys"
@@ -4009,6 +4048,19 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
+name = "mail-parser"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6379255df2007202a5aa9999f2fccbff6d74607e04a5692d708eda01c366a1c7"
+dependencies = [
+ "encodify",
+ "encoding_rs",
+ "hashify",
+ "memchr",
+ "simdutf8",
+]
 
 [[package]]
 name = "malloc_buf"
@@ -4156,7 +4208,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17ba9a16a6cd50901d4f029de1ad351bd014bcc23d883c66f1911b0f27b7f508"
 dependencies = [
  "arrayvec",
- "bit-set",
+ "bit-set 0.11.1",
  "bitflags",
  "cfg-if",
  "cfg_aliases",
@@ -4749,98 +4801,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxml-chart"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfd274c218324fd69ebcbea1844fbe8a26e2c38e770cb213b2d53449c277402b"
-dependencies = [
- "oxml-core",
- "oxml-drawing",
- "oxml-layout",
- "oxml-sml",
- "quick-xml 0.41.0",
-]
-
-[[package]]
-name = "oxml-core"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6926f6e750f2c92eddc067149206d13b99c986fbdd76900bebd107fb09801272"
-dependencies = [
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "oxml-drawing"
-version = "0.16.0"
-dependencies = [
- "oxml-core",
- "quick-xml 0.41.0",
-]
-
-[[package]]
-name = "oxml-layout"
-version = "0.16.0"
-dependencies = [
- "fontdb 0.23.0",
- "harfrust 0.12.0",
- "hypher",
- "icu_segmenter",
- "miniz_oxide 0.9.1",
- "thiserror 2.0.21",
- "ttf-parser",
- "unicode-bidi",
- "unicode-linebreak",
-]
-
-[[package]]
-name = "oxml-media"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c00f1fa0f2ed5a185bc7209ab0770fea2d70e9ad06937d400b4d949db520386b"
-
-[[package]]
-name = "oxml-opc"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a9d2f923483872088f36777c712fef0dfb8df940ec0f6e8955c4938c1189363"
-dependencies = [
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "oxml-pdf"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56fc4f23eb845ff72da28a564c41206452e4dda54103fd0f6f0ea1822348d325"
-dependencies = [
- "jpeg-encoder 0.6.0",
- "miniz_oxide 0.9.1",
- "oxml-layout",
- "oxml-media",
- "pdf-writer 0.15.0",
- "subsetter",
- "tiff",
- "tiny-skia",
- "ttf-parser",
- "zune-jpeg",
-]
-
-[[package]]
-name = "oxml-sml"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c34545fca7b9325b6c4eecab86e48b829d3959aaaf38f186248ff2a1cd1c7f6"
-dependencies = [
- "oxml-opc",
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4931,18 +4891,6 @@ name = "pdf-writer"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92a79477295a713c2ed425aa82a8b5d20cec3fdee203706cbe6f3854880c1c81"
-dependencies = [
- "bitflags",
- "itoa",
- "memchr",
- "ryu",
-]
-
-[[package]]
-name = "pdf-writer"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
 dependencies = [
  "bitflags",
  "itoa",
@@ -5299,8 +5247,8 @@ version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
 dependencies = [
- "bit-set",
- "bit-vec",
+ "bit-set 0.11.1",
+ "bit-vec 0.10.2",
  "bitflags",
  "chacha20",
  "core_detect",
@@ -5807,73 +5755,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rpptx"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf746d6e83df26ec19872690dca36ab01294e19c715a7244a9695257be949266"
-dependencies = [
- "gif",
- "jpeg-encoder 0.6.0",
- "lopdf",
- "miniz_oxide 0.9.1",
- "oxml-chart",
- "oxml-core",
- "oxml-drawing",
- "oxml-layout",
- "oxml-media",
- "oxml-opc",
- "oxml-pdf",
- "oxml-sml",
- "quick-xml 0.41.0",
- "rpptx-layout",
- "rpptx-oxml",
- "rpptx-render",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tiff",
- "tiny-skia",
- "zip",
- "zune-jpeg",
-]
-
-[[package]]
-name = "rpptx-layout"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee13a04541649c6fff5e9aac78523ed7179e239ad079b4bc72152bea0baf7be6"
-dependencies = [
- "oxml-chart",
- "oxml-drawing",
- "oxml-layout",
- "rpptx-oxml",
-]
-
-[[package]]
-name = "rpptx-oxml"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d0a92f82ab0450500b9d116022bf67c7236ad3f8c72a5dcc69a8b2423434884"
-dependencies = [
- "oxml-core",
- "oxml-drawing",
- "oxml-opc",
- "quick-xml 0.41.0",
-]
-
-[[package]]
-name = "rpptx-render"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eac344807b5f5f6d505d6a46e5a70f3e6f3b3d5c29a7f36a6482ba9b3cbba063"
-dependencies = [
- "oxml-drawing",
- "oxml-layout",
- "oxml-media",
- "rpptx-layout",
- "rpptx-oxml",
-]
-
-[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6160,6 +6041,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sevenz-rust2"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e57bd0f008a91a24392b2203960371e8b505bf226a4745bab1b10c0dad2781"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6423,17 +6316,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stringprep"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1"
-dependencies = [
- "unicode-bidi",
- "unicode-normalization",
- "unicode-properties",
-]
-
-[[package]]
 name = "strum"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6530,6 +6412,24 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "syntect"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925"
+dependencies = [
+ "bincode",
+ "fancy-regex",
+ "flate2",
+ "fnv",
+ "once_cell",
+ "regex-syntax",
+ "serde",
+ "serde_derive",
+ "thiserror 2.0.21",
+ "walkdir",
 ]
 
 [[package]]
@@ -6675,7 +6575,7 @@ dependencies = [
  "flate2",
  "half",
  "quick-error 2.0.1",
- "weezl 0.1.12",
+ "weezl",
  "zune-jpeg",
 ]
 
@@ -6929,6 +6829,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "two-face"
+version = "0.5.3+bat-0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8476eba391d01c32d3ef40325aa305a890d797aa57d906d14ac632479ceb22b5"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "syntect",
+]
+
+[[package]]
 name = "type-map"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7007,15 +6918,6 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
-
-[[package]]
-name = "unicode-normalization"
-version = "0.1.26"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
-dependencies = [
- "tinyvec",
-]
 
 [[package]]
 name = "unicode-properties"
@@ -7773,12 +7675,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
-name = "weezl"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4ca08e5ef825b65b056d9efbd95c8750683f0a6d0466d02e96dc2e4e360f3d2"
-
-[[package]]
 name = "wgpu"
 version = "31.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7815,8 +7711,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6db6d9be1e22e62742c9471baaa551f6a24accc60ae49deb1c57e43555072827"
 dependencies = [
  "arrayvec",
- "bit-set",
- "bit-vec",
+ "bit-set 0.11.1",
+ "bit-vec 0.10.2",
  "bitflags",
  "bytemuck",
  "cfg_aliases",
@@ -7898,7 +7794,7 @@ dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
- "bit-set",
+ "bit-set 0.11.1",
  "bitflags",
  "block2 0.6.2",
  "bytemuck",

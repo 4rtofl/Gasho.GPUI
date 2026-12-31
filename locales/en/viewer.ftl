@@ -44,6 +44,63 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## Of an archive
+
+# Under the box, after the archive's own size. { $size }: of its files once unpacked, such as 2.0 KB.
+viewer-archive-facts = { $count ->
+    [one] { $count } file · { $size } unpacked
+   *[other] { $count } files · { $size } unpacked
+}
+# Under the list, which leaves out the rows after these.
+viewer-archive-cut = { $count ->
+    [one] There are too many files to list, so only the first { $count } row is shown.
+   *[other] There are too many files to list, so only the first { $count } rows are shown.
+}
+viewer-archive-empty = There are no files in this archive.
+# Of an archive or of a file in one, as those below.
+viewer-archive-password = Can’t open this, because it’s protected by a password.
+viewer-archive-unsupported = Can’t open this, because it’s compressed with an unsupported method.
+viewer-archive-too-much-memory = Can’t open this, because it would take too much memory.
+viewer-archive-split = Can’t open this, because it’s one part of a split archive.
+viewer-archive-broken = Couldn’t open the file. It can’t be read as an archive, and may be damaged.
+viewer-archive-broken-file = Couldn’t extract the file from the archive. It may be damaged.
+viewer-archive-no-file = Can’t open this, because it’s a link or something else with no contents of its own.
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] { $count } attachment
+   *[other] { $count } attachments
+}
+viewer-mail-no-subject = (No subject)
+# Before what they are of, in a narrow column.
+viewer-mail-from = From
+viewer-mail-to = To
+viewer-mail-cc = Cc
+viewer-mail-date = Date
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = Attachment { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = There is no text in this email.
+viewer-mail-only-rtf = Can’t show the text of this email, because it’s in an unsupported format (RTF).
+viewer-mail-sealed = Can’t show the text of this email, because it’s encrypted or digitally signed (S/MIME or PGP).
+# Under the text.
+viewer-mail-cut = The text is long, so only the first 1 MB is shown.
+viewer-mail-broken = Couldn’t open the file. It can’t be read as an email, and may be damaged.
+# Of an attachment, as those below.
+viewer-mail-broken-file = Couldn’t extract the file from the email. It may be damaged.
+viewer-mail-no-contents = The contents of this file aren’t in the email.
+viewer-mail-embedded = Can’t extract this, because it’s a figure or table embedded in the text.
+
+## Of a file held by another, as by an archive or a mail
+
+viewer-image-broken = Couldn’t show the image. It may be damaged.
+viewer-image-too-large = This image is too large, so it isn’t shown.
+# Why it was not saved.
+viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
+viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
 ## The pages of a PDF, and why they are not shown
 
 viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.

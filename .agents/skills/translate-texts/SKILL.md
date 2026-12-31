@@ -3,12 +3,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 name: translate-texts
-description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明・ツールチップ・エラー・通知・読み上げの名前など）を足す・変える・消すとき、画面や機能を作っていて文が 1 つでも要るとき、言語を足すときに使う。文は src/ に書かず、locales/ のすべての言語に書く。scripts/check-translations.ts（CI の fmt）が落ちたときにも使う。
+description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明・ツールチップ・エラー・通知・読み上げの名前など）を足す・変える・消すとき、画面や機能を作っていて文が 1 つでも要るとき、言語を足すときに使う。文は src/ と crates/core/src/ に書かず、locales/ のすべての言語に書く。scripts/check-translations.ts（CI の fmt）が落ちたときにも使う。
 ---
 
 # 画面の文を足す・変える・訳す
 
-画面の文は、`locales/<言語のタグ>/<画面>.ftl` に言語ごとに書き、コードからは `i18n::text("<id>")` で引きます（`src/i18n.rs`）。`locales/` の下のフォルダー 1 つが、1 つの言語です。
+画面の文は、`locales/<言語のタグ>/<画面>.ftl` に言語ごとに書き、コードからは `i18n::text("<id>")` で引きます（`crates/core/src/i18n.rs`）。`locales/` の下のフォルダー 1 つが、1 つの言語です。
 
 文を足す・変える変更には、**すべての言語の訳を同じ PR に入れます。** 訳を頼まれていなくても、自分で訳します。揃っていないと、必須のチェック `fmt` が落ちます。
 
@@ -26,9 +26,19 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 
 5. `node scripts/check-translations.ts` を流し、出た指摘を直します。どの日本語から訳したかを `locales/<言語>/translated-from.txt` に書くので、一緒にコミットします
 
-新しい `.ftl` を作ったときは、`src/i18n.rs` の `language!` にも足します。
+新しい `.ftl` を作ったときは、`crates/core/src/i18n.rs` の `language!` にも足します。
 
-`locales/not-moved.txt` に並ぶファイルには、日本語の文がまだ直接書いてあります。そのファイルでも、新しく足す文は `locales/` に書きます。この一覧には、ファイルを足せません。一覧のファイルを 2 つに分けるときは、新しいファイルに移る文を `locales/` に移します。
+どのファイルでも、`src/` に日本語を直接書くと検査が落ちます。利用者が打った文や gasho-hub から届いた文と比べる語のように、画面に出ない日本語だけは、`not_shown!( … )`（`src/i18n.rs`）に入れます。
+
+よく使う書き方は、`src/i18n.rs` にあります。
+
+- 文の途中に、名前やコードを別の見た目で描くとき：`i18n::around("<id>", "<差し込みの名前>", [ほかの差し込み])` が、その前と後ろの文を返します
+- 並べるとき：「a、b」は `i18n::listed`、「a・b」は `i18n::dotted`
+- 日付：`i18n::dates`。何分前・かかった時間は `usage::relative_time`・`usage::elapsed_time`
+- 数：`{ $count }` に整数を渡すと 3 桁ごとに区切ります。区切らないときは `i18n::plain(n)` を渡します
+- 入力欄が空のときの文：`Placeholder::Text("<id>")`（`src/ui/input.rs`）。言語を変えると、欄を作り直さずに変わります
+
+言語はアプリを動かしたまま変わるので、引いた文を `static` や `LazyLock` に入れません。文の一致で動きを決めず、値や id で決めます。
 
 ## 文を変える・消す
 
@@ -67,7 +77,7 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 
 1. `locales/` に、BCP 47 のタグの名前でフォルダーを作り、ほかの言語と同じファイルをすべて訳します
 2. すべての言語の `language.ftl` に、`language-name-<タグ>`（その言語の名前）を足します
-3. `src/i18n.rs` に `language!` で足し、`src/trial/canary.rs` の `LANGUAGES` に並べます
+3. `crates/core/src/i18n.rs` に `language!` で足し、`crates/core/src/trial/canary.rs` の `LANGUAGES` に並べます
 4. 用語集に、その言語の列を足します
 
 検査は `locales/` のフォルダーを読むので、変えずに済みます。

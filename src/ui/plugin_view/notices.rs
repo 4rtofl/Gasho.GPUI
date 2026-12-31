@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_views::{Notice, Tone};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, FocusHandle, FontWeight, SharedString, Task, Window, deferred,
@@ -264,7 +265,13 @@ impl Root {
 
     fn said_of_plugin(&mut self, plugin: &str, why: &str) -> String {
         let info = self.live_mut().and_then(|live| super::plugin(live, plugin));
-        format!("{}：{why}", info.map_or(plugin, |info| info.name()))
+        i18n::text_with(
+            "plugins-says",
+            [
+                ("plugin", info.map_or(plugin, |info| info.name()).into()),
+                ("why", why.into()),
+            ],
+        )
     }
 
     fn end_plugin_notice_later(&mut self, n: u64, cx: &mut Context<Self>) {

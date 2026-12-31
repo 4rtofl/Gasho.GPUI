@@ -6,7 +6,7 @@
 //! answer to come says so, nothing is pressed meanwhile, and the part is told all it does not know once it is back.
 
 use gasho_gpui::plugin_tree::{Pointed, Tree};
-use gasho_gpui::state::RESULT_LOST;
+use gasho_gpui::state::result_lost;
 
 use super::super::super::SidePanel;
 use super::super::super::plugin_tree_view::Act;
@@ -141,7 +141,7 @@ fn a_press_with_no_answer_to_come_says_so_and_is_undone() {
         row(&[0, 1, 2]),
     ]);
     for (goes, why) in [
-        (Goes::Hub, RESULT_LOST),
+        (Goes::Hub, &*result_lost()),
         (
             Goes::Machine,
             "working server との接続が切れたので、結果が分かりません。",
@@ -671,7 +671,10 @@ fn a_yes_says_that_the_part_starts_or_that_the_gasho_daemon_is_old(app: &mut Tes
     let asks = json!({"press": {"tag": "action", "val": "go"}, "confirm": {"text": "しますか？"}});
     let shown = of(&[typing_tests::button("go", asks), row(&[0])]);
     let view = showing(&root, &sent, shown.clone(), cx);
-    for (state, why) in [("stopped", plugin_views::STARTING), ("old", plugin_views::OLD_DAEMON)] {
+    for (state, why) in [
+        ("stopped", plugin_views::starting()),
+        ("old", plugin_views::old_daemon()),
+    ] {
         does(&root, &view, "go", |id| vec![Act::Press(id, None)], cx);
         assert!(typing_tests::asks(&root, cx), "{state}");
         wait(&root, 500, cx);
@@ -744,7 +747,7 @@ fn what_has_no_view_to_say_it_is_told_lost_by_a_notice() {
 
         leaves(&root, Goes::Hub, cx);
         let told = if lost {
-            vec![(format!("p：{RESULT_LOST}"), true)]
+            vec![(format!("p：{}", result_lost()), true)]
         } else {
             Vec::new()
         };

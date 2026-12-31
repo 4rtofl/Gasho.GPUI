@@ -265,6 +265,17 @@ pub(super) struct PickText {
     seen: Rc<RefCell<Seen>>,
 }
 
+impl PickText {
+    /// See [`MonoText::colored`].
+    #[cfg(feature = "canary")]
+    pub(super) fn colored(self, colors: super::fonts::LineColors) -> Self {
+        Self {
+            drawn: self.drawn.colored(colors),
+            ..self
+        }
+    }
+}
+
 impl Element for PickText {
     type RequestLayoutState = ();
     type PrepaintState = ();
