@@ -202,16 +202,14 @@ fn the_reaction_tab_shows_the_most_pressing_state_of_its_runs() {
         let sessions: Vec<Value> = (reacted(&[]).into_iter().zip(more))
             .map(|(session, more)| with(session, more))
             .collect();
-        let machines = Machines {
-            list: vec![serde_json::from_value(machine_of(&sessions)).unwrap()].into(),
-            notifications: (notified.into_iter())
-                .map(|id| -> GashoNotification {
-                    let told = json!({"id": "n1", "machine": "m1", "sessionId": id, "kind": "done", "at": 1});
-                    serde_json::from_value(told).unwrap()
-                })
-                .collect(),
-            ..Default::default()
-        };
+        let mut machines = Machines::default();
+        machines.list = vec![serde_json::from_value(machine_of(&sessions)).unwrap()].into();
+        machines.notifications = (notified.into_iter())
+            .map(|id| -> GashoNotification {
+                let told = json!({"id": "n1", "machine": "m1", "sessionId": id, "kind": "done", "at": 1});
+                serde_json::from_value(told).unwrap()
+            })
+            .collect();
         let machine = &machines.list[0];
         let runs: Vec<&SessionInfo> = machine.sessions.iter().filter(|s| reaction_tab::is_run(s)).collect();
         reaction_tab::dot(machine, &runs, &Unread::of(&machines))

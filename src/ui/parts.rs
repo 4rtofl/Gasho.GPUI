@@ -49,7 +49,7 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Root, Route, Screen, accounts, attached_image, conversation_pick, dialogs, fonts, palette, plugins_grid,
-    session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
