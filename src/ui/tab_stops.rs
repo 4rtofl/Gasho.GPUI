@@ -166,7 +166,14 @@ impl Root {
     /// longer drawn keeps the focus, so those of a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
+            // Of the screen shown alone: what is answered before the window is drawn again goes from the one to connect
+            // again from to the one to register at with nothing drawn between, its button still with the focus.
+            let its: &[&str] = match self.screen {
+                Screen::Pair => &["pair", "show-server"],
+                Screen::Retry => &["retry", "to-pair"],
+                Screen::Connecting | Screen::Connected(_) => &[],
+            };
+            return (self.auth_stops.focused_id(window)).is_some_and(|id| its.contains(&&*id));
         };
         let grid = &self.plugins_page(cx).grid;
         let plugin_detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)));
