@@ -464,11 +464,13 @@ fn an_image_that_failed_is_read_again_as_the_user_opens_it_from_their_message() 
     assert_eq!(freed_since(), [], "closed, it is drawn in the conversation still");
 }
 
-/// A conversation higher than the window, which ends with images: two sent, and one of the folder in the reply.
-fn ending_with_images() -> [Value; 3] {
+/// A conversation higher than the window, which ends with images: two sent, one under the other, whose room is more than
+/// what the conversation follows its end from, and one of the folder in the reply.
+fn ending_with_images() -> [Value; 4] {
     [
         replying("t", &"読み返す行です。\n\n".repeat(80)),
-        sending("a", &[SENT, ALSO_SENT]),
+        sending("a", &[SENT]),
+        sending("b", &[ALSO_SENT]),
         replying("r", &format!("![図]({REPLIED})\n\n終わりました。")),
     ]
 }
