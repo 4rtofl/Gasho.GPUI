@@ -32,7 +32,8 @@ gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
-# For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and
+# For Gasho Canary's Viewer, also the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs) and a
+# video from (src/ui/file_viewer/video), and
 # how large an image of an archive is once decoded and the frames of a GIF of it (src/ui/file_viewer/inner.rs), and the
 # pictures in a PowerPoint file (src/ui/file_viewer/powerpoint/pictures.rs), and the pictures of a book, made no larger
 # than they are drawn (src/ui/file_viewer/epub/picture.rs). The version and the formats gpui 0.3.0 already brings in
@@ -103,7 +104,13 @@ sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
 # The archives of the Viewer (src/ui/file_viewer/archive.rs), at crates/core/Cargo.toml's versions.
 flate2 = { version = "1.1", optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
-# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac.
+# What Gasho Canary's Viewer plays a video by (src/ui/file_viewer/video), read without the OS but for H.264:
+# `opus-pure` and `rusty_vp9` decode what a webm has, and `re_mp4` tells what is where in an mp4 and a mov.
+opus-pure = { version = "0.2.6", optional = true }
+re_mp4 = { version = "0.6.0", optional = true }
+rusty_vp9 = { version = "0.4.0", optional = true }
+# The sounds Gasho Canary's Viewer plays (src/ui/file_viewer/audio.rs), read without the OS: mp3, wav, m4a and flac. And
+# those of a video (src/ui/file_viewer/video/voice.rs): AAC, and the Vorbis of a webm, which it reads as well.
 symphonia = { version = "0.6.1", default-features = false, features = [
     "aac",
     "adpcm",
@@ -111,8 +118,10 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "all-meta",
     "flac",
     "isomp4",
+    "mkv",
     "mp3",
     "pcm",
+    "vorbis",
     "wav",
 ], optional = true }
 # The SQLite databases Gasho Canary's Viewer shows (src/ui/file_viewer/sqlite.rs), with SQLite's own code, built in: the
@@ -165,10 +174,17 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 
-# The taskbar's overlay icon: `Win32_UI_Shell` and `Win32_System_Com`, features of the same `windows`, which bring no crate
-# to Cargo.lock.
+# The taskbar's overlay icon: `Win32_UI_Shell` and `Win32_System_Com`; and the H.264 Gasho Canary's Viewer plays
+# (src/ui/file_viewer/video/h264/media_foundation.rs): `Win32_Media_MediaFoundation` and `Win32_System_LibraryLoader`.
+# Features of the same `windows`, they bring no crate to Cargo.lock.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = [
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # What plays those sounds (src/ui/file_viewer/output), and the ones of Gasho Canary's cards (src/ui/sound_output). On Linux
 # cpal links ALSA's library, which a computer may not have: Gasho Canary loads it itself as it plays one. The web's app has
@@ -233,6 +249,9 @@ canary = [
     "dep:docboss-font",
     "dep:docboss-model",
     "dep:docxide-pdf",
+    "dep:opus-pure",
+    "dep:re_mp4",
+    "dep:rusty_vp9",
     "dep:calamine",
     "dep:rusqlite",
     "dep:cfb",

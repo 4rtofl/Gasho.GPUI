@@ -30,12 +30,16 @@ pub(super) struct Playback {
     /// Its frames a second, and all of them.
     rate: u32,
     frames: u64,
+    /// The frames of each part it is read by.
+    part_frames: u64,
     /// The parts of it read that are near where it is, by their numbers from 0.
     parts: Vec<(u64, Vec<i16>)>,
     /// Until it is paused, or the device has played its end.
     pub(super) playing: bool,
     /// It is being dragged along, silent until it is let go.
     dragged: bool,
+    /// It stays where it is while this is set, playing or not: the pictures it goes with are not there yet.
+    pub(super) stands: bool,
     /// Why it stopped by itself.
     pub(super) failed: Option<String>,
     /// Of 100.
@@ -59,12 +63,19 @@ pub(super) struct Playback {
 
 impl Playback {
     pub(super) fn new(rate: u32, frames: u64) -> Self {
+        Self::in_parts(rate, frames, PART)
+    }
+
+    /// A sound read by parts of `part_frames` frames.
+    pub(super) fn in_parts(rate: u32, frames: u64, part_frames: u64) -> Self {
         let mut playback = Self {
             rate,
             frames,
+            part_frames,
             parts: Vec::new(),
             playing: false,
             dragged: false,
+            stands: false,
             failed: None,
             volume: 100,
             speed: 1.,
@@ -77,6 +88,15 @@ impl Playback {
             given: 0,
         };
         playback.go_to(0);
+        playback
+    }
+
+    /// `seconds` of silence, all read: what goes by its time has no sound.
+    pub(super) fn silent(seconds: f64) -> Self {
+        const RATE: u32 = 1000;
+        let frames = (seconds * f64::from(RATE)).ceil() as u64;
+        let mut playback = Self::in_parts(RATE, frames, frames.max(1));
+        playback.keep(0, Vec::new());
         playback
     }
 
@@ -146,8 +166,8 @@ impl Playback {
     }
 
     /// The part it is in.
-    fn part(&self) -> u64 {
-        self.at as u64 / PART
+    pub(super) fn part(&self) -> u64 {
+        self.at as u64 / self.part_frames
     }
 
     fn has(&self, part: u64) -> bool {
@@ -159,7 +179,7 @@ impl Playback {
         if self.dragged {
             return None;
         }
-        let last = self.frames.saturating_sub(1) / PART;
+        let last = self.frames.saturating_sub(1) / self.part_frames;
         (self.part()..=last).take(2).find(|&part| !self.has(part))
     }
 
@@ -176,11 +196,14 @@ impl Playback {
     }
 
     /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
-    /// frames it was given and has yet to play: silence while it is paused or dragged along, while the part it is in is
-    /// being read, and after its end. It stops once all the device holds is that last silence: a device that is let go plays
-    /// no more of what it holds.
+    /// frames it was given and has yet to play: silence while it is paused, dragged along or stands, while the part it is
+    /// in is being read, and after its end. It stops once all the device holds is that last silence: a device that is let
+    /// go plays no more of what it holds.
     pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
         out.fill(0.);
+        if self.stands {
+            return;
+        }
         if self.after > 0 && self.after >= held {
             self.playing = false;
             self.heard = self.frames as f64;
@@ -270,7 +293,7 @@ impl Playback {
     fn has_next(&self) -> bool {
         let (count, near) = self.counts();
         let last = (self.at as u64 + (2 * count + near) as u64).min(self.frames - 1);
-        (self.part()..=last / PART).all(|part| self.has(part))
+        (self.part()..=last / self.part_frames).all(|part| self.has(part))
     }
 
     /// Takes the next 20ms to be played: none when it ended, or while they are being read.
@@ -337,8 +360,8 @@ impl Playback {
         let Ok(frame) = u64::try_from(frame) else {
             return [0.; 2];
         };
-        let at = (frame % PART) as usize * 2;
-        let part = self.parts.iter().find(|(part, _)| *part == frame / PART);
+        let at = (frame % self.part_frames) as usize * 2;
+        let part = (self.parts.iter()).find(|(part, _)| *part == frame / self.part_frames);
         match part.and_then(|(_, samples)| samples.get(at..at + 2)) {
             Some(&[left, right]) => [left, right].map(|side| f32::from(side) / 32_768.),
             _ => [0.; 2],

@@ -61,7 +61,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
-use super::trial::{OpenFile, opens_file};
+use super::trial::{OpenFile, hold_under_videos, opens_file, sent_video};
 use super::{
     Detail, Live, OutsideBanner, Pending, Popover, Root, SidePanel, Viewer, composer, footer, reply_card,
     session_pages, session_tabs, trial,
@@ -1046,6 +1046,21 @@ impl Glide {
         }
     }
 
+    /// The same, as what is above parts of the transcript takes more room or less: it is now `put`, and what was at an
+    /// offset is at that `moved` tells.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn moved(self, put: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
+        let to = moved(self.to);
+        // From where it would have come here by now.
+        let left = self.to - self.put;
+        let from = if left == px(0.) {
+            put
+        } else {
+            to - (to - put) * ((self.to - self.from) / left)
+        };
+        Self { from, to, put, ..self }
+    }
+
     /// Where it has the transcript at `now`, and whether it goes on after.
     fn at(&self, now: Instant) -> (Pixels, bool) {
         let elapsed = now.saturating_duration_since(self.start);
@@ -1473,6 +1488,7 @@ fn render_transcript(
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
+        .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -3799,8 +3815,8 @@ pub(super) fn reply_body(
 
 /// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
 /// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
-/// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
-/// gasho-web plays it in the conversation and in the viewer.
+/// viewer goes through, in the order Claude sent them. A video is listed, to save, where gasho-web plays it in the
+/// conversation and in the viewer; [`sent_video`] shows it where a trial feature plays it.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
     let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
@@ -3873,7 +3889,48 @@ pub(super) fn render_sent(
             cx,
         )
     };
-    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let mut chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    // By its place among them all: a video that turns out not to be played goes from its picture to the names, and takes
+    // the keys there from no other.
+    let id = |file: &SentFile| {
+        let place = sent.files.iter().position(|sent| std::ptr::eq(sent, file));
+        format!("{key}-file-{}", place.unwrap_or_default())
+    };
+    let chip = |file: &SentFile| {
+        let press = match file.kind {
+            _ if !online || !opens => None,
+            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                Some(open) => ChipPress::File(open),
+                None => ChipPress::Save {
+                    saving: detail
+                        .saving_file
+                        .as_ref()
+                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                },
+            }),
+        };
+        let id = id(file);
+        let stop = detail.stops.stop(id.clone(), cx);
+        file_chip((&id, &stop), file, press, scale, cx)
+    };
+    let chip_row = || div().flex().flex_wrap().gap(px(6.));
+    let mut videos = Vec::new();
+    // Where nothing opens, a video is only named, as the other files.
+    if !sent.attach && opens {
+        chips.retain(|file| {
+            let video = (file.kind == SentFileKind::Video)
+                .then(|| {
+                    let height = online.then(|| slot_height(false, files.narrow));
+                    let named = || chip_row().child(chip(file)).into_any_element();
+                    sent_video(detail, &id(file), &file.path, height, scale, named, cx)
+                })
+                .flatten();
+            let listed = video.is_none();
+            videos.extend(video);
+            listed
+        });
+    }
     div()
         .flex()
         .flex_col()
@@ -3901,31 +3958,9 @@ pub(super) fn render_sent(
                     .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
+        .children(videos)
         .when(!chips.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(chips.iter().enumerate().map(|(i, file)| {
-                        let press = match file.kind {
-                            _ if !online || !opens => None,
-                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
-                                Some(open) => ChipPress::File(open),
-                                None => ChipPress::Save {
-                                    saving: detail
-                                        .saving_file
-                                        .as_ref()
-                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
-                                },
-                            }),
-                        };
-                        let id = format!("{key}-file-{i}");
-                        let stop = detail.stops.stop(id.clone(), cx);
-                        file_chip((&id, &stop), file, press, scale, cx)
-                    })),
-            )
+            b.child(chip_row().children(chips.iter().map(|file| chip(file))))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(
@@ -4515,7 +4550,7 @@ mod sent_tests {
         files.iter().map(|f| f.path.clone()).collect()
     }
 
-    // As gasho-web's `sentFilesLayout`, but for a video, which GPUI does not play: it is listed with the files.
+    // As gasho-web's `sentFilesLayout`, but for a video, which is listed with the files.
     #[test]
     fn the_images_are_shown_and_the_rest_listed_unless_they_are_offered_as_files() {
         let shown = sent(false);
@@ -4875,6 +4910,30 @@ mod motion_tests {
         assert!(!glide_on(&glide, &scroll, start + 100 * MS));
         assert_eq!(scroll.offset().y, px(-300.));
         assert_eq!(glide.get(), None);
+    }
+
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[test]
+    fn a_glide_goes_on_from_where_it_is_as_what_is_on_its_way_takes_less_room() {
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(px(0.), px(-100.)));
+        let start = Instant::now();
+        let glide = Cell::new(Some(Glide::new(px(-100.), px(-500.), start)));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        let y = scroll.offset().y;
+        assert!(px(-400.) < y && y < px(-200.), "{y:?}");
+        glide.set(glide.get().map(|glide| {
+            // 50px less, 400px down.
+            glide.moved(y, |y| if y < px(-400.) { y + px(50.) } else { y })
+        }));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        assert!(
+            (scroll.offset().y - y).abs() < px(0.1),
+            "{:?}, not {y:?}",
+            scroll.offset().y
+        );
+        assert!(!glide_on(&glide, &scroll, start + 400 * MS));
+        assert_eq!(scroll.offset().y, px(-450.));
     }
 
     #[test]

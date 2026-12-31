@@ -432,8 +432,9 @@ fn gasho_canary_has_the_trial_features() {
 }
 
 /// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
-/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing.
-/// (Gasho Canary's Viewer is tried in `file_viewer/tests.rs`.)
+/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing; nor
+/// of a video Claude sent, which is listed as the file it is (4rtofl/Gasho.GPUI#742). (Gasho Canary's Viewer is tried in
+/// `file_viewer/tests.rs` and `file_viewer/video/tests.rs`.)
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_opens_no_viewer_of_a_file() {
@@ -500,6 +501,22 @@ fn gasho_opens_no_viewer_of_a_file() {
     assert!(drawn(cx, "panel-content"));
     assert!(!drawn(cx, "panel-file-viewer"));
 
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let detail = live.detail.as_mut().expect("the session is open");
+        let entry = json!({"uuid": "v", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t2", "name": "SendUserFile",
+             "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}}
+        ]});
+        detail.transcript_mut().entries = vec![serde_json::from_value(entry).expect("an entry")];
+        detail.transcript_mut().revision += 1;
+        root.fetch_media(cx);
+    });
+    redraw(&root, cx);
+    assert!(drawn(cx, "sent-file-chip"));
+    assert!(!drawn(cx, "sent-video"));
     // A PDF that is all text shows it.
     root.update(cx, |root, cx| {
         root.open_file("a.pdf".into(), cx);

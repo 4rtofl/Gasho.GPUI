@@ -109,6 +109,9 @@ pub(super) enum Reads {
     Whole(fn(Vec<u8>, usize) -> Contents),
     /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+    /// As it is played, whatever its size: by a process that asks for the parts it needs (`video/serve.rs`), and is not
+    /// given the whole.
+    Video,
 }
 
 pub(super) struct Format {
@@ -217,6 +220,13 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(excel::read),
     },
     Format {
+        id: "video",
+        takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
+        max_bytes: u64::MAX,
+        too_large: TOO_LARGE,
+        reads: Reads::Video,
+    },
+    Format {
         id: "csv",
         takes: |name| has_extension(name, &["csv"]),
         max_bytes: MAX_BYTES,
@@ -305,6 +315,11 @@ impl Format {
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// Whether its files are played as they are read ([`Reads::Video`]).
+    pub(super) fn is_video(&self) -> bool {
+        matches!(self.reads, Reads::Video)
     }
 
     /// The id of what is said under the pages of a file that do not look as in the app that made it.
