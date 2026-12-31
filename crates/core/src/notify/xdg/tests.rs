@@ -63,6 +63,16 @@ impl Service {
     }
 }
 
+/// As the bus tells that another service took the name.
+async fn tell_owner_changed(bus: &Connection) {
+    let dbus = "org.freedesktop.DBus";
+    let changed = Message::signal("/org/freedesktop/DBus", dbus, "NameOwnerChanged")
+        .sender(dbus)
+        .build(&(SERVICE, ":1.7", ":1.8"))
+        .unwrap();
+    bus.send(&changed).await.unwrap();
+}
+
 fn notice() -> Notice {
     Notice {
         id: "n1".into(),
@@ -87,7 +97,7 @@ impl App {
         let (queue, events) = mpsc::channel();
         let queue = Arc::new(queue);
         let app = Self {
-            on_screen: zbus::block_on(OnScreen::by(connection, Arc::downgrade(&queue))).unwrap(),
+            on_screen: zbus::block_on(OnScreen::by(connection, 1, Arc::downgrade(&queue))).unwrap(),
             events,
             _queue: queue,
             clicked: mpsc::channel(),
@@ -97,17 +107,23 @@ impl App {
 
     /// Shows a notice of the one session, which `service` gives the id `id`: what it was asked.
     fn show(&mut self, service: &mut Service, id: u32) -> Asked {
+        let (asked, shown) = zbus::block_on(service.answer(id, self.on_screen.ask(&notice())));
+        self.put(shown);
+        asked
+    }
+
+    fn put(&mut self, shown: (u32, Sequence)) {
         let clicked = self.clicked.0.clone();
         let clicked = Box::new(move |press| clicked.send(press).unwrap());
-        zbus::block_on(service.answer(id, self.on_screen.show(notice(), clicked))).0
+        self.on_screen.put(notice().tag, shown, clicked);
     }
 
     /// Takes in the next `count` signals: the press they made, if any.
     fn hear(&mut self, count: usize) -> Option<Press> {
         for _ in 0..count {
             match self.events.recv_timeout(Duration::from_secs(10)).unwrap() {
-                Event::Told(signal) => self.on_screen.told(&signal),
-                Event::Show(..) | Event::Lost => panic!("not a signal"),
+                Event::Told(_, signal) => self.on_screen.told(&signal),
+                Event::Show(..) => panic!("not a signal"),
             }
         }
         self.clicked.1.try_recv().ok()
@@ -190,9 +206,8 @@ fn one_refused_the_place_of_the_last_is_shown_as_a_new_one() {
         service.connection.reply(&call.header(), &8u32).await?;
         call.body().deserialize::<Asked>()
     };
-    let clicked = app.clicked.0.clone();
-    let clicked = Box::new(move |press| clicked.send(press).unwrap());
-    let (asked, ()) = zbus::block_on(future::try_zip(refused, app.on_screen.show(notice(), clicked))).unwrap();
+    let (asked, shown) = zbus::block_on(future::try_zip(refused, app.on_screen.ask(&notice()))).unwrap();
+    app.put(shown);
     assert_eq!(asked.1, 0);
     service.tell("ActionInvoked", &(8u32, "default"));
     assert_eq!(app.hear(1), Some(Press::default()));
@@ -206,4 +221,19 @@ fn one_closed_was_not_pressed() {
     service.tell("ActionInvoked", &(7u32, "default"));
     assert_eq!(app.hear(2), None);
     assert_eq!(app.show(&mut service, 9).1, 0);
+}
+
+#[test]
+fn what_another_service_showed_is_not_taken_the_place_of() {
+    let (mut service, mut app) = shown();
+    zbus::block_on(tell_owner_changed(&service.connection));
+    app.hear(1);
+    // By now of another app's.
+    assert_eq!(app.show(&mut service, 8).1, 0);
+
+    // The service that starts as it is first asked has the name before it answers.
+    zbus::block_on(tell_owner_changed(&service.connection));
+    assert_eq!(app.show(&mut service, 9).1, 8);
+    app.hear(1);
+    assert_eq!(app.show(&mut service, 9).1, 9);
 }

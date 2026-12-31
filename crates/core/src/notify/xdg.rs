@@ -26,10 +26,8 @@ const PATH: &str = "/org/freedesktop/Notifications";
 
 enum Event {
     Show(Notice, Clicked),
-    /// A signal of the service.
-    Told(Message),
-    /// The connection was closed.
-    Lost,
+    /// A signal, by the connection of this number ([`OnScreen::number`]).
+    Told(u32, Message),
 }
 
 /// Shows the desktop notifications one after another, on a thread of its own, since the call waits for the notification
@@ -47,26 +45,36 @@ impl Desktop {
         let queue = Arc::new(queue);
         let signals = Arc::downgrade(&queue);
         std::thread::spawn(move || {
-            let mut on_screen = None;
+            let mut on_screen: Option<OnScreen> = None;
+            let mut connections = 0;
             for event in events {
                 match event {
                     Event::Show(notice, clicked) => {
                         let shown = zbus::block_on(async {
-                            let on_screen = match &mut on_screen {
-                                Some(on_screen) => on_screen,
-                                none => none.insert(OnScreen::by(Connection::session().await?, signals.clone()).await?),
-                            };
-                            on_screen.show(notice, clicked).await
+                            if let Some(on_screen) = &mut on_screen {
+                                match on_screen.ask(&notice).await {
+                                    // The connection was lost: by a new one, once.
+                                    Err(Error::InputOutput(_)) => {}
+                                    asked => return asked.map(|asked| on_screen.put(notice.tag, asked, clicked)),
+                                }
+                            }
+                            connections += 1;
+                            let connection = Connection::session().await?;
+                            let on_screen =
+                                on_screen.insert(OnScreen::by(connection, connections, signals.clone()).await?);
+                            let asked = on_screen.ask(&notice).await?;
+                            on_screen.put(notice.tag, asked, clicked);
+                            Ok(())
                         });
                         told(shown.map_err(|e: Error| e.to_string()));
                     }
-                    Event::Told(signal) => {
-                        if let Some(on_screen) = &mut on_screen {
+                    Event::Told(by, signal) => {
+                        if let Some(on_screen) = &mut on_screen
+                            && on_screen.number == by
+                        {
                             on_screen.told(&signal);
                         }
                     }
-                    // The next one connects anew.
-                    Event::Lost => on_screen = None,
                 }
             }
             // The thread that listens has the connection, too.
@@ -86,6 +94,8 @@ impl Desktop {
 /// The app's notifications on screen.
 struct OnScreen {
     connection: Connection,
+    /// Tells the connection from the one before, whose signals may come late.
+    number: u32,
     /// The one of each session, by its notice's tag.
     shown: HashMap<String, Shown>,
 }
@@ -100,50 +110,65 @@ struct Shown {
 
 impl OnScreen {
     /// None yet, those to come by `connection`. What the service tells of them goes to `queue`.
-    async fn by(connection: Connection, queue: Weak<mpsc::Sender<Event>>) -> zbus::Result<Self> {
+    async fn by(connection: Connection, number: u32, queue: Weak<mpsc::Sender<Event>>) -> zbus::Result<Self> {
         let rule = MatchRule::builder()
             .msg_type(message::Type::Signal)
             .interface(SERVICE)
             .path(PATH)
             .build()?;
-        let mut signals = MessageStream::for_match_rule(rule, &connection, None).await?;
+        let signals = MessageStream::for_match_rule(rule, &connection, None).await?;
+        let owner = MatchRule::builder()
+            .msg_type(message::Type::Signal)
+            .sender("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
+            .add_arg(SERVICE)
+            .build()?;
+        let mut signals = MessageStream::for_match_rule(owner, &connection, None)
+            .await?
+            .or(signals);
         // On a thread that does nothing else: zbus reads no reply either while the signals of all the apps, which some
         // services tell to all, fill the stream.
         std::thread::Builder::new().name("notice-click".into()).spawn(move || {
-            let tell = |event| queue.upgrade().is_some_and(|queue| queue.send(event).is_ok());
-            while let Some(Ok(signal)) = zbus::block_on(signals.next()) {
-                if !tell(Event::Told(signal)) {
-                    return;
-                }
+            while let Some(Ok(signal)) = zbus::block_on(signals.next())
+                && let Some(queue) = queue.upgrade()
+            {
+                queue.send(Event::Told(number, signal)).ok();
             }
-            tell(Event::Lost);
         })?;
         Ok(Self {
             connection,
+            number,
             shown: HashMap::new(),
         })
     }
 
-    /// Shows `notice`, in the place of the last one of its session where that is on screen.
-    async fn show(&mut self, notice: Notice, clicked: Clicked) -> zbus::Result<()> {
+    /// Asks for `notice`, in the place of the last one of its session where that is on screen: what [`OnScreen::put`]
+    /// takes.
+    async fn ask(&self, notice: &Notice) -> zbus::Result<(u32, Sequence)> {
         let last = self.shown.get(&notice.tag).map_or(0, |last| last.id);
-        let mut asked = notify(&self.connection, &notice, last).await;
+        let asked = notify(&self.connection, notice, last).await;
         if last != 0 && asked.is_err() {
             // The service may refuse an id that is gone by now, as GNOME Shell does one of another connection's.
-            asked = notify(&self.connection, &notice, 0).await;
+            return notify(&self.connection, notice, 0).await;
         }
-        let (id, since) = asked?;
+        asked
+    }
+
+    /// Keeps the notification of `tag` that was shown.
+    fn put(&mut self, tag: String, (id, since): (u32, Sequence), clicked: Clicked) {
+        // One of another session that had the id is gone: a service that started anew gives its ids again.
+        self.shown.retain(|_, shown| shown.id != id);
         let shown = Shown {
             id,
             since,
             activation_token: None,
             clicked,
         };
-        self.shown.insert(notice.tag, shown);
-        Ok(())
+        self.shown.insert(tag, shown);
     }
 
-    /// Takes in a signal of the service, which may be of another app's notification.
+    /// Takes in a signal of the service, which may be of another app's notification, or the bus's of the service.
     fn told(&mut self, signal: &Message) {
         let (header, body) = (signal.header(), signal.body());
         match header.member().map(|member| member.as_str()) {
@@ -169,6 +194,8 @@ impl OnScreen {
                     self.take(id, signal);
                 }
             }
+            // Another service, or none: those shown until then are gone, and their ids may be of others.
+            Some("NameOwnerChanged") => self.shown.retain(|_, shown| shown.since > signal.recv_position()),
             _ => {}
         }
     }
