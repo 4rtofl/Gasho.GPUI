@@ -42,7 +42,7 @@ tabs-header-account = Fiók: { $account }
 tabs-files = Fájlok
 tabs-files-tip = A munkamenet mappájában lévő fájlok megnyitása
 tabs-last-active = Utolsó aktivitás: { $ago }
-tabs-cost = Költség: { $cost } $
+tabs-cost = Költség: { $cost } $
 
 ## The session's repositories and branches, in the header
 

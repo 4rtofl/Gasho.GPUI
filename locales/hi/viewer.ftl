@@ -28,6 +28,35 @@ viewer-reader-stopped = फ़ाइल नहीं खोली जा सक�
 viewer-timed-out = फ़ाइल नहीं खोली जा सकी। 30 सेकंड में भी कॉन्टेंट पूरा नहीं पढ़ा गया, इसलिए पढ़ना रोक दिया गया।
 viewer-given-up = फ़ाइल पढ़ना रोक दिया गया।
 
+viewer-book-broken = फ़ाइल नहीं खोली जा सकी। यह खराब है या EPUB फ़ाइल नहीं है।
+viewer-book-drm = यह ई-बुक नहीं खोली जा सकती, क्योंकि यह DRM से सुरक्षित है, जो कॉपी करने से रोकता है।
+viewer-book-no-chapter = टेक्स्ट नहीं दिखाया जा सकता, क्योंकि इस अध्याय की फ़ाइल नहीं पढ़ी जा सकती।
+viewer-book-empty-chapter = इस अध्याय में दिखाने के लिए कोई टेक्स्ट नहीं है।
+viewer-book-broken-chapter = इस अध्याय की फ़ाइल खराब है, इसलिए सिर्फ़ उतना हिस्सा दिखाया गया है जितना पढ़ा जा सका।
+viewer-book-long-chapter = यह अध्याय लंबा है, इसलिए सिर्फ़ पहला हिस्सा दिखाया गया है।
+viewer-book-many-pictures = कुछ इमेज नहीं दिखाई गई हैं, क्योंकि इस अध्याय में बहुत सी इमेज हैं या उन्हें बनाने में ज़्यादा समय लगता है।
+viewer-book-no-picture = इमेज नहीं दिखाई जा सकती
+viewer-book-no-picture-named = इमेज नहीं दिखाई जा सकती: { $name }
+viewer-book-chapter = अध्याय { $number }
+viewer-book-contents = विषय सूची
+viewer-book-text = टेक्स्ट
+viewer-book-previous = पिछला अध्याय
+viewer-book-next = अगला अध्याय
+viewer-book-smaller = टेक्स्ट छोटा करें
+viewer-book-larger = टेक्स्ट बड़ा करें
+
+viewer-json-search = नाम और मान खोजें
+viewer-json-not-found = नहीं मिला
+viewer-json-previous = पिछला
+viewer-json-next = अगला
+viewer-json-copy-path = पाथ कॉपी करें
+viewer-json-copy-value = मान कॉपी करें
+viewer-json-copied = कॉपी हो गया
+viewer-json-line-broken = JSON के रूप में पढ़ा नहीं जा सकता
+viewer-json-broken = लाइन { $line } पर JSON का सिंटैक्स गलत है। फ़ाइल टेक्स्ट के रूप में दिखाई जा रही है।
+viewer-json-broken-large = लाइन { $line } पर JSON का सिंटैक्स गलत है। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
+viewer-json-too-many = इस फ़ाइल में 600,000 से ज़्यादा आइटम हैं, इसलिए इसकी सामग्री नहीं दिखाई जाती।
+viewer-json-too-large = यह फ़ाइल बहुत बड़ी है, इसलिए इसकी सामग्री नहीं दिखाई जाती। JSON 10 MB तक का हो सकता है।
 viewer-frames-play = चलाएँ
 viewer-frames-stop = रोकें
 viewer-frame-previous = पिछला फ़्रेम
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = 30 सेकंड में भी यह शीट �
 viewer-table-cut = टेबल बड़ी है, इसलिए सिर्फ़ पंक्ति 1–{ $count } दिखाई जा रही हैं।
 viewer-table-cut-in-row = टेबल बड़ी है, इसलिए सिर्फ़ पंक्ति 1–{ $count } दिखाई जा रही हैं, आखिरी पंक्ति अधूरी है।
 viewer-table-cell = पंक्ति { $row } · { $column }
+
+viewer-database-not-sqlite = फ़ाइल नहीं खोली जा सकी। यह एन्क्रिप्ट की हुई है, या SQLite डेटाबेस नहीं है।
+viewer-database-broken = फ़ाइल नहीं खोली जा सकी। यह खराब है, इसलिए पढ़ी नहीं जा सकती।
+viewer-database-no-tables = इस डेटाबेस में कोई टेबल नहीं है।
+viewer-database-table-unread = इस टेबल की पंक्तियाँ नहीं पढ़ी जा सकीं।
+viewer-database-wal = यह डेटाबेस WAL मोड में है। अभी-अभी लिखी गई पंक्तियाँ शायद अभी न दिखें।
+viewer-database-rows = { $count ->
+    [one] { $count } पंक्ति
+   *[other] { $count } पंक्तियाँ
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ पंक्ति
+   *[other] { $count }+ पंक्तियाँ
+}
+viewer-database-rows-cut = कुछ पंक्तियाँ नहीं दिखाई गईं, क्योंकि उनमें बड़े मान हैं।
+viewer-database-rows-unread = कुछ पंक्तियाँ नहीं पढ़ी जा सकीं।
+viewer-database-cell-unread = पढ़ा नहीं जा सकता
+viewer-database-cell-text = टेक्स्ट, { $size }
+viewer-database-cell-binary = बाइनरी, { $size }

@@ -9,6 +9,7 @@
 #![cfg(feature = "canary")]
 
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -18,11 +19,21 @@ use serde_json::{Value, json};
 const GIB: &str = "1073741824";
 
 fn read(args: &[&str], bytes: &[u8]) -> Output {
-    run("--read-file", args, bytes)
+    read_in(Path::new("."), args, bytes)
+}
+
+/// [`read`], started in `folder`.
+fn read_in(folder: &Path, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(folder, "--read-file", args, bytes)
 }
 
 fn run(asked: &str, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(Path::new("."), asked, args, bytes)
+}
+
+fn run_in(folder: &Path, asked: &str, args: &[&str], bytes: &[u8]) -> Output {
     let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+        .current_dir(folder)
         .arg(asked)
         .args(args)
         .stdin(Stdio::piped())
@@ -219,6 +230,31 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
 }
 
 #[test]
+fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
+    for (format, text, answer) in [
+        (
+            "json",
+            r#"{"a":[1]}"#,
+            r#"{"json":{"text":"{\"a\":[1]}","values":[[0,0,0,9],[0,1,5,8],[1,0,6,7]],"broken":[],"lines":false}}"#,
+        ),
+        (
+            "jsonl",
+            "[1]\n{\n",
+            r#"{"json":{"text":"[1]\n{\n","values":[[0,0,0,3],[0,0,1,2],[2,0,4,5]],"broken":[2],"lines":true}}"#,
+        ),
+        (
+            "json",
+            "[1",
+            r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
+        ),
+    ] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+#[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
         &include_bytes!("fixtures/excel/book.xlsx")[..],
@@ -248,6 +284,58 @@ fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
              \"widths\":[65,139],\"merged\":[],\"cut\":false,\"cutInRow\":false}}",
             "{format}"
         );
+    }
+}
+
+// 完了の条件 6 of 4rtofl/Gasho.GPUI#748, on a database an app left in WAL mode, beside which SQLite makes files of its
+// own once it opens it by its path.
+#[test]
+fn answers_the_tables_of_a_database_and_leaves_it_and_its_folder_as_they_were() {
+    let folder = std::env::temp_dir().join(format!("gasho-database-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("app.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('hello');")
+        .unwrap();
+    db.close().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+    for (part, answer) in [
+        (
+            "0",
+            r#"{"tables":{"tables":[{"name":"t","rows":1,"broken":false,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
+        ),
+        (
+            "1",
+            "{\"rows\":{\"headed\":false,\"rows\":[\"\u{7f}hello\"],\"widths\":[229],\"merged\":[],\"cut\":false,\
+             \"cutInRow\":false}}",
+        ),
+    ] {
+        let read = read_in(&folder, &["sqlite", GIB, part], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+
+    let files: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["app.db"], "no -wal, -shm nor -journal");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// 完了の条件 7 and 8 of 4rtofl/Gasho.GPUI#748.
+#[test]
+fn answers_why_a_database_is_refused() {
+    let header = b"SQLite format 3\0";
+    let mut broken = vec![0xff; 8192];
+    broken[..header.len()].copy_from_slice(header);
+    for bytes in [vec![0xa5; 8192], header.to_vec(), broken] {
+        let read = read(&["sqlite", GIB, "0"], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
     }
 }
 
@@ -889,4 +977,29 @@ fn a_mark_that_is_not_seen_is_no_square() {
         assert_eq!((dark(&first), dark(&second)), (0, 0), "{characters}");
         assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
     }
+}
+
+// Conditions 1, 4 and 5 of 4rtofl/Gasho.GPUI#728, by the app and in the memory it gives itself.
+#[test]
+fn answers_a_chapter_of_a_book_at_a_time_and_why_one_does_not_open() {
+    let answer = |bytes: &[u8], chapter: &str| {
+        let read = read(&["epub", GIB, chapter], bytes);
+        assert!(read.status.success(), "{read:?}");
+        String::from_utf8(read.stdout).unwrap()
+    };
+    let book = include_bytes!("fixtures/epub/three-chapters.epub");
+    let [first, second] = ["0", "1"].map(|chapter| answer(book, chapter));
+    for chapter in [&first, &second] {
+        assert!(
+            chapter.contains("三つの章の本") && chapter.contains("第三章　夜"),
+            "{chapter}"
+        );
+    }
+    assert!(first.contains("朝（あさ）の光が") && !first.contains("窓の外を見た。"));
+    assert!(second.contains("窓の外を見た。") && !second.contains("朝（あさ）の光が"));
+
+    let locked = answer(include_bytes!("fixtures/epub/drm.epub"), "0");
+    assert_eq!(locked, r#"{"refused":"viewer-book-drm"}"#);
+    let broken = answer(&book[..book.len() / 2], "0");
+    assert_eq!(broken, r#"{"refused":"viewer-book-broken"}"#);
 }

@@ -28,6 +28,35 @@ viewer-reader-stopped = Soubor se nepodařilo otevřít. Proces, který čte jeh
 viewer-timed-out = Soubor se nepodařilo otevřít. Obsah se nenačetl ani za 30 s, takže čtení bylo zastaveno.
 viewer-given-up = Čtení souboru bylo zastaveno.
 
+viewer-book-broken = Soubor se nepodařilo otevřít. Je poškozený, nebo to není soubor EPUB.
+viewer-book-drm = Tuto e-knihu nelze otevřít, protože je chráněna pomocí DRM, které brání kopírování.
+viewer-book-no-chapter = Text nelze zobrazit, protože soubor této kapitoly nelze přečíst.
+viewer-book-empty-chapter = V této kapitole není žádný text k zobrazení.
+viewer-book-broken-chapter = Soubor této kapitoly je poškozený, proto se zobrazuje jen část, kterou se podařilo přečíst.
+viewer-book-long-chapter = Tato kapitola je dlouhá, proto se zobrazuje jen její první část.
+viewer-book-many-pictures = Některé obrázky se nezobrazují, protože jich je v této kapitole mnoho nebo jejich vykreslení trvá příliš dlouho.
+viewer-book-no-picture = Obrázek nelze zobrazit
+viewer-book-no-picture-named = Obrázek nelze zobrazit: { $name }
+viewer-book-chapter = Kapitola { $number }
+viewer-book-contents = Obsah
+viewer-book-text = Text
+viewer-book-previous = Předchozí kapitola
+viewer-book-next = Další kapitola
+viewer-book-smaller = Zmenšit text
+viewer-book-larger = Zvětšit text
+
+viewer-json-search = Hledat v názvech a hodnotách
+viewer-json-not-found = Nenalezeno
+viewer-json-previous = Předchozí
+viewer-json-next = Další
+viewer-json-copy-path = Kopírovat cestu
+viewer-json-copy-value = Kopírovat hodnotu
+viewer-json-copied = Zkopírováno
+viewer-json-line-broken = Nelze přečíst jako JSON
+viewer-json-broken = Chyba syntaxe JSON na řádku { $line }. Soubor se zobrazuje jako text.
+viewer-json-broken-large = Chyba syntaxe JSON na řádku { $line }. Jako text lze zobrazit jen soubory do 1 MB.
+viewer-json-too-many = Soubor má více než 600 000 položek, proto se jeho obsah nezobrazuje.
+viewer-json-too-large = Soubor je příliš velký, proto se jeho obsah nezobrazuje. JSON může mít nejvýše 10 MB.
 viewer-frames-play = Přehrát
 viewer-frames-stop = Zastavit
 viewer-frame-previous = Předchozí snímek
@@ -100,3 +129,26 @@ viewer-sheet-timed-out = Tento list se nenačetl ani za 30 sekund, takže čten�
 viewer-table-cut = Tabulka je velká, proto se zobrazují jen řádky 1–{ $count }.
 viewer-table-cut-in-row = Tabulka je velká, proto se zobrazují jen řádky 1–{ $count }, poslední z nich jen zčásti.
 viewer-table-cell = Řádek { $row } · { $column }
+
+viewer-database-not-sqlite = Soubor se nepodařilo otevřít. Je zašifrovaný, nebo to není databáze SQLite.
+viewer-database-broken = Soubor se nepodařilo otevřít. Je poškozený, takže ho nelze přečíst.
+viewer-database-no-tables = Tato databáze nemá žádné tabulky.
+viewer-database-table-unread = Řádky této tabulky se nepodařilo přečíst.
+viewer-database-wal = Tato databáze je v režimu WAL. Právě zapsané řádky se ještě nemusí zobrazit.
+viewer-database-rows = { $count ->
+    [one] { $count } řádek
+    [few] { $count } řádky
+    [many] { $count } řádku
+   *[other] { $count } řádků
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ řádek
+    [few] { $count }+ řádky
+    [many] { $count }+ řádku
+   *[other] { $count }+ řádků
+}
+viewer-database-rows-cut = Některé řádky se nezobrazují, protože obsahují velké hodnoty.
+viewer-database-rows-unread = Některé řádky se nepodařilo přečíst.
+viewer-database-cell-unread = Nelze přečíst
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binární data, { $size }

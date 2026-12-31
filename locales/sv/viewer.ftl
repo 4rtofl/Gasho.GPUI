@@ -28,6 +28,35 @@ viewer-reader-stopped = Kunde inte öppna filen. Processen som läser innehålle
 viewer-timed-out = Kunde inte öppna filen. Innehållet var inte läst efter 30 sekunder, så läsningen avbröts.
 viewer-given-up = Läsningen av filen avbröts.
 
+viewer-book-broken = Kunde inte öppna filen. Den är skadad eller är inte en EPUB-fil.
+viewer-book-drm = E-boken kan inte öppnas eftersom den är skyddad med DRM, som förhindrar kopiering.
+viewer-book-no-chapter = Kan inte visa texten eftersom kapitlets fil inte går att läsa.
+viewer-book-empty-chapter = Det finns ingen text att visa i det här kapitlet.
+viewer-book-broken-chapter = Kapitlets fil är skadad, så bara den del som gick att läsa visas.
+viewer-book-long-chapter = Kapitlet är långt, så bara den första delen visas.
+viewer-book-many-pictures = Vissa bilder visas inte eftersom kapitlet har många eller för att de tar för lång tid att rita.
+viewer-book-no-picture = Bilden kan inte visas
+viewer-book-no-picture-named = Bilden kan inte visas: { $name }
+viewer-book-chapter = Kapitel { $number }
+viewer-book-contents = Innehåll
+viewer-book-text = Text
+viewer-book-previous = Föregående kapitel
+viewer-book-next = Nästa kapitel
+viewer-book-smaller = Gör texten mindre
+viewer-book-larger = Gör texten större
+
+viewer-json-search = Sök bland namn och värden
+viewer-json-not-found = Hittades inte
+viewer-json-previous = Föregående
+viewer-json-next = Nästa
+viewer-json-copy-path = Kopiera sökväg
+viewer-json-copy-value = Kopiera värde
+viewer-json-copied = Kopierat
+viewer-json-line-broken = Kan inte läsas som JSON
+viewer-json-broken = JSON-syntaxen är fel på rad { $line }. Filen visas som text.
+viewer-json-broken-large = JSON-syntaxen är fel på rad { $line }. Endast filer på upp till 1 MB kan visas som text.
+viewer-json-too-many = Filen har fler än 600 000 objekt, så innehållet visas inte.
+viewer-json-too-large = Filen är för stor, så innehållet visas inte. JSON får vara högst 10 MB.
 viewer-frames-play = Spela upp
 viewer-frames-stop = Stoppa
 viewer-frame-previous = Föregående bildruta
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = Bladet var inte läst efter 30 sekunder, så läsningen
 viewer-table-cut = Tabellen är stor, så bara rad 1–{ $count } visas.
 viewer-table-cut-in-row = Tabellen är stor, så bara rad 1–{ $count } visas, den sista bara delvis.
 viewer-table-cell = Rad { $row } · { $column }
+
+viewer-database-not-sqlite = Det gick inte att öppna filen. Den är krypterad eller är inte en SQLite-databas.
+viewer-database-broken = Det gick inte att öppna filen. Den är skadad och kan inte läsas.
+viewer-database-no-tables = Den här databasen har inga tabeller.
+viewer-database-table-unread = Det gick inte att läsa raderna i den här tabellen.
+viewer-database-wal = Den här databasen är i WAL-läge. Nyss skrivna rader kanske inte visas än.
+viewer-database-rows = { $count ->
+    [one] { $count } rad
+   *[other] { $count } rader
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rad
+   *[other] { $count }+ rader
+}
+viewer-database-rows-cut = Vissa rader visas inte eftersom de har stora värden.
+viewer-database-rows-unread = Vissa rader kunde inte läsas.
+viewer-database-cell-unread = Kan inte läsas
+viewer-database-cell-text = Text, { $size }
+viewer-database-cell-binary = Binär, { $size }

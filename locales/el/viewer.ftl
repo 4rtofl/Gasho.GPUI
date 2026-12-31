@@ -28,6 +28,35 @@ viewer-reader-stopped = Δεν ήταν δυνατό το άνοιγμα του 
 viewer-timed-out = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Η ανάγνωση δεν ολοκληρώθηκε σε 30 δευτερόλεπτα και διακόπηκε.
 viewer-given-up = Η ανάγνωση του αρχείου διακόπηκε.
 
+viewer-book-broken = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Είναι κατεστραμμένο ή δεν είναι αρχείο EPUB.
+viewer-book-drm = Δεν είναι δυνατό το άνοιγμα αυτού του ηλεκτρονικού βιβλίου, επειδή προστατεύεται με DRM, που εμποδίζει την αντιγραφή.
+viewer-book-no-chapter = Δεν είναι δυνατή η εμφάνιση του κειμένου, επειδή το αρχείο αυτού του κεφαλαίου δεν διαβάζεται.
+viewer-book-empty-chapter = Αυτό το κεφάλαιο δεν έχει κείμενο για εμφάνιση.
+viewer-book-broken-chapter = Το αρχείο αυτού του κεφαλαίου είναι κατεστραμμένο, γι’ αυτό εμφανίζεται μόνο το μέρος που διαβάστηκε.
+viewer-book-long-chapter = Αυτό το κεφάλαιο είναι μεγάλο, γι’ αυτό εμφανίζεται μόνο το πρώτο μέρος.
+viewer-book-many-pictures = Ορισμένες εικόνες δεν εμφανίζονται, επειδή το κεφάλαιο έχει πολλές ή η σχεδίασή τους αργεί πολύ.
+viewer-book-no-picture = Η εικόνα δεν μπορεί να εμφανιστεί
+viewer-book-no-picture-named = Η εικόνα δεν μπορεί να εμφανιστεί: { $name }
+viewer-book-chapter = Κεφάλαιο { $number }
+viewer-book-contents = Περιεχόμενα
+viewer-book-text = Κείμενο
+viewer-book-previous = Προηγούμενο κεφάλαιο
+viewer-book-next = Επόμενο κεφάλαιο
+viewer-book-smaller = Μικρότερο κείμενο
+viewer-book-larger = Μεγαλύτερο κείμενο
+
+viewer-json-search = Αναζήτηση σε ονόματα και τιμές
+viewer-json-not-found = Δεν βρέθηκε
+viewer-json-previous = Προηγούμενο
+viewer-json-next = Επόμενο
+viewer-json-copy-path = Αντιγραφή διαδρομής
+viewer-json-copy-value = Αντιγραφή τιμής
+viewer-json-copied = Αντιγράφηκε
+viewer-json-line-broken = Δεν μπορεί να διαβαστεί ως JSON
+viewer-json-broken = Λάθος στη σύνταξη JSON στη γραμμή { $line }. Το αρχείο εμφανίζεται ως κείμενο.
+viewer-json-broken-large = Λάθος στη σύνταξη JSON στη γραμμή { $line }. Ως κείμενο εμφανίζονται μόνο αρχεία έως 1 MB.
+viewer-json-too-many = Το αρχείο έχει πάνω από 600.000 στοιχεία, γι’ αυτό το περιεχόμενό του δεν εμφανίζεται.
+viewer-json-too-large = Το αρχείο είναι πολύ μεγάλο, γι’ αυτό το περιεχόμενό του δεν εμφανίζεται. Ένα JSON μπορεί να είναι έως 10 MB.
 viewer-frames-play = Αναπαραγωγή
 viewer-frames-stop = Διακοπή
 viewer-frame-previous = Προηγούμενο καρέ
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = Η ανάγνωση αυτού του φύλλου δε
 viewer-table-cut = Ο πίνακας είναι μεγάλος, οπότε εμφανίζονται μόνο οι γραμμές 1–{ $count }.
 viewer-table-cut-in-row = Ο πίνακας είναι μεγάλος, οπότε εμφανίζονται μόνο οι γραμμές 1–{ $count }, η τελευταία εν μέρει.
 viewer-table-cell = Γραμμή { $row } · { $column }
+
+viewer-database-not-sqlite = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Είναι κρυπτογραφημένο ή δεν είναι βάση δεδομένων SQLite.
+viewer-database-broken = Δεν ήταν δυνατό το άνοιγμα του αρχείου. Είναι κατεστραμμένο και δεν μπορεί να διαβαστεί.
+viewer-database-no-tables = Αυτή η βάση δεδομένων δεν έχει πίνακες.
+viewer-database-table-unread = Δεν ήταν δυνατή η ανάγνωση των γραμμών αυτού του πίνακα.
+viewer-database-wal = Αυτή η βάση δεδομένων είναι σε λειτουργία WAL. Οι γραμμές που μόλις γράφτηκαν ίσως να μην εμφανίζονται ακόμη.
+viewer-database-rows = { $count ->
+    [one] { $count } γραμμή
+   *[other] { $count } γραμμές
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ γραμμή
+   *[other] { $count }+ γραμμές
+}
+viewer-database-rows-cut = Ορισμένες γραμμές δεν εμφανίζονται, επειδή έχουν μεγάλες τιμές.
+viewer-database-rows-unread = Δεν ήταν δυνατή η ανάγνωση ορισμένων γραμμών.
+viewer-database-cell-unread = Δεν διαβάζεται
+viewer-database-cell-text = Κείμενο, { $size }
+viewer-database-cell-binary = Δυαδικά, { $size }

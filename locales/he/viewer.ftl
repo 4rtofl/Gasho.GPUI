@@ -28,6 +28,35 @@ viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקור�
 viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
 viewer-given-up = קריאת הקובץ הופסקה.
 
+viewer-book-broken = פתיחת הקובץ נכשלה. הוא פגום, או שהוא לא קובץ EPUB.
+viewer-book-drm = אי אפשר לפתוח את הספר האלקטרוני הזה, כי הוא מוגן ב-DRM, שמונע העתקה.
+viewer-book-no-chapter = אי אפשר להציג את הטקסט, כי אי אפשר לקרוא את הקובץ של הפרק הזה.
+viewer-book-empty-chapter = אין בפרק הזה טקסט להצגה.
+viewer-book-broken-chapter = הקובץ של הפרק הזה פגום, ולכן מוצג רק החלק שהיה אפשר לקרוא.
+viewer-book-long-chapter = הפרק הזה ארוך, ולכן מוצג רק החלק הראשון שלו.
+viewer-book-many-pictures = חלק מהתמונות לא מוצגות, כי יש בפרק הזה הרבה תמונות או שהציור שלהן נמשך יותר מדי זמן.
+viewer-book-no-picture = אי אפשר להציג את התמונה
+viewer-book-no-picture-named = אי אפשר להציג את התמונה: { $name }
+viewer-book-chapter = פרק { $number }
+viewer-book-contents = תוכן העניינים
+viewer-book-text = טקסט
+viewer-book-previous = הפרק הקודם
+viewer-book-next = הפרק הבא
+viewer-book-smaller = הקטנת הטקסט
+viewer-book-larger = הגדלת הטקסט
+
+viewer-json-search = חיפוש בשמות ובערכים
+viewer-json-not-found = לא נמצא
+viewer-json-previous = הקודם
+viewer-json-next = הבא
+viewer-json-copy-path = העתקת הנתיב
+viewer-json-copy-value = העתקת הערך
+viewer-json-copied = הועתק
+viewer-json-line-broken = לא ניתן לקרוא כ-JSON
+viewer-json-broken = תחביר ה-JSON שגוי בשורה { $line }. הקובץ מוצג כטקסט.
+viewer-json-broken-large = תחביר ה-JSON שגוי בשורה { $line }. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
+viewer-json-too-many = בקובץ יש יותר מ-600,000 פריטים, ולכן התוכן שלו לא מוצג.
+viewer-json-too-large = הקובץ גדול מדי, ולכן התוכן שלו לא מוצג. גודל JSON יכול להיות עד 10 MB.
 viewer-frames-play = הפעלה
 viewer-frames-stop = עצירה
 viewer-frame-previous = הפריים הקודם
@@ -116,3 +145,24 @@ viewer-sheet-timed-out = קריאת הגיליון הזה לא הסתיימה ת
 viewer-table-cut = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }.
 viewer-table-cut-in-row = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }, והאחרונה מוצגת חלקית.
 viewer-table-cell = שורה { $row } · { $column }
+
+viewer-database-not-sqlite = לא ניתן היה לפתוח את הקובץ. הוא מוצפן, או שאינו מסד נתונים של SQLite.
+viewer-database-broken = לא ניתן היה לפתוח את הקובץ. הוא פגום, ולכן לא ניתן לקרוא אותו.
+viewer-database-no-tables = אין טבלאות במסד הנתונים הזה.
+viewer-database-table-unread = לא ניתן היה לקרוא את השורות של הטבלה הזו.
+viewer-database-wal = מסד הנתונים הזה במצב WAL. ייתכן ששורות שנכתבו זה עתה עדיין לא יופיעו.
+viewer-database-rows = { $count ->
+    [one] שורה אחת
+    [two] שתי שורות
+   *[other] { $count } שורות
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ שורות
+    [two] { $count }+ שורות
+   *[other] { $count }+ שורות
+}
+viewer-database-rows-cut = חלק מהשורות אינן מוצגות, כי יש בהן ערכים גדולים.
+viewer-database-rows-unread = לא ניתן היה לקרוא חלק מהשורות.
+viewer-database-cell-unread = לא ניתן לקריאה
+viewer-database-cell-text = טקסט, { $size }
+viewer-database-cell-binary = בינארי, { $size }

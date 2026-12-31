@@ -28,6 +28,35 @@ viewer-reader-stopped = Kon het bestand niet openen. Het proces dat de inhoud le
 viewer-timed-out = Kon het bestand niet openen. De inhoud was na 30 seconden nog niet gelezen, dus het lezen is gestopt.
 viewer-given-up = Het lezen van het bestand is gestopt.
 
+viewer-book-broken = Kon het bestand niet openen. Het is beschadigd of geen EPUB-bestand.
+viewer-book-drm = Kan dit e-book niet openen, omdat het is beveiligd met DRM, dat kopiëren voorkomt.
+viewer-book-no-chapter = Kan de tekst niet tonen, omdat het bestand van dit hoofdstuk niet te lezen is.
+viewer-book-empty-chapter = Dit hoofdstuk heeft geen tekst om te tonen.
+viewer-book-broken-chapter = Het bestand van dit hoofdstuk is beschadigd, dus alleen het leesbare deel wordt getoond.
+viewer-book-long-chapter = Dit hoofdstuk is lang, dus alleen het eerste deel wordt getoond.
+viewer-book-many-pictures = Sommige afbeeldingen worden niet getoond, omdat dit hoofdstuk er veel heeft of het tekenen te lang duurt.
+viewer-book-no-picture = Kan afbeelding niet tonen
+viewer-book-no-picture-named = Kan afbeelding niet tonen: { $name }
+viewer-book-chapter = Hoofdstuk { $number }
+viewer-book-contents = Inhoud
+viewer-book-text = Tekst
+viewer-book-previous = Vorig hoofdstuk
+viewer-book-next = Volgend hoofdstuk
+viewer-book-smaller = Tekst verkleinen
+viewer-book-larger = Tekst vergroten
+
+viewer-json-search = Zoeken in namen en waarden
+viewer-json-not-found = Niet gevonden
+viewer-json-previous = Vorige
+viewer-json-next = Volgende
+viewer-json-copy-path = Pad kopiëren
+viewer-json-copy-value = Waarde kopiëren
+viewer-json-copied = Gekopieerd
+viewer-json-line-broken = Kan niet als JSON worden gelezen
+viewer-json-broken = De JSON-syntaxis klopt niet op regel { $line }. Het bestand wordt als tekst getoond.
+viewer-json-broken-large = De JSON-syntaxis klopt niet op regel { $line }. Alleen bestanden tot 1 MB kunnen als tekst worden getoond.
+viewer-json-too-many = Dit bestand heeft meer dan 600.000 items, dus de inhoud wordt niet getoond.
+viewer-json-too-large = Dit bestand is te groot, dus de inhoud wordt niet getoond. JSON mag maximaal 10 MB zijn.
 viewer-frames-play = Afspelen
 viewer-frames-stop = Stoppen
 viewer-frame-previous = Vorig frame
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = Dit werkblad was na 30 seconden nog niet gelezen, dus h
 viewer-table-cut = De tabel is groot, dus alleen rij 1–{ $count } wordt getoond.
 viewer-table-cut-in-row = De tabel is groot, dus alleen rij 1–{ $count } wordt getoond, de laatste gedeeltelijk.
 viewer-table-cell = Rij { $row } · { $column }
+
+viewer-database-not-sqlite = Kan het bestand niet openen. Het is versleuteld of is geen SQLite-database.
+viewer-database-broken = Kan het bestand niet openen. Het is beschadigd en kan niet worden gelezen.
+viewer-database-no-tables = Deze database heeft geen tabellen.
+viewer-database-table-unread = Kan de rijen van deze tabel niet lezen.
+viewer-database-wal = Deze database staat in WAL-modus. Zojuist geschreven rijen verschijnen mogelijk nog niet.
+viewer-database-rows = { $count ->
+    [one] { $count } rij
+   *[other] { $count } rijen
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ rij
+   *[other] { $count }+ rijen
+}
+viewer-database-rows-cut = Sommige rijen worden niet getoond omdat ze grote waarden bevatten.
+viewer-database-rows-unread = Sommige rijen konden niet worden gelezen.
+viewer-database-cell-unread = Niet leesbaar
+viewer-database-cell-text = Tekst, { $size }
+viewer-database-cell-binary = Binair, { $size }

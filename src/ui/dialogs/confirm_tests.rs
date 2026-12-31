@@ -145,10 +145,12 @@ fn window<'a>(
     root.update(cx, |root, cx| connect_for_test(root, &url, cx));
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1200.), px(1000.)));
-    settle(&root, cx);
     let message = message_box(&root, cx);
     cx.update(|window, cx| window.focus(&message, cx));
-    settle(&root, cx);
+    settle_until(&root, cx, "message box focused", |root, cx| {
+        let message = message_box(root, cx);
+        cx.update(|window, _| message.is_focused(window))
+    });
     (root, cx, next)
 }
 
@@ -156,28 +158,56 @@ fn message_box(root: &Entity<Root>, cx: &mut VisualTestContext) -> FocusHandle {
     root.read_with(cx, |root, cx| root.focus(INPUT, cx))
 }
 
-fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+const MAX_SETTLE_FRAMES: usize = 8;
+
+pub(super) fn draw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
 
-/// Drawn until what comes in has come in.
-fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+/// Draws until `done` holds, advancing the virtual clock once if a single frame was not enough, and panics if the frame
+/// cap is reached without observing completion.
+pub(super) fn settle_until(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    what: &str,
+    mut done: impl FnMut(&Entity<Root>, &mut VisualTestContext) -> bool,
+) {
+    draw(root, cx);
+    if done(root, cx) {
+        return;
+    }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    for _ in 1..MAX_SETTLE_FRAMES {
+        draw(root, cx);
+        if done(root, cx) {
+            return;
+        }
+    }
+    panic!("did not settle within {MAX_SETTLE_FRAMES} frames: {what}");
+}
+
+/// Draws once to start any enter/leave animation, advances the virtual clock past it, and draws the settled frame.
+pub(super) fn settle_motion(root: &Entity<Root>, cx: &mut VisualTestContext) {
     draw(root, cx);
     cx.executor().advance_clock(Duration::from_secs(1));
-    draw(root, cx);
     draw(root, cx);
 }
 
 fn open(root: &Entity<Root>, cx: &mut VisualTestContext, open: Opens) {
     root.update(cx, open);
-    settle(root, cx);
+    settle_motion(root, cx);
     assert!(is_open(root, cx), "it opens");
 }
 
 fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
     cx.simulate_keystrokes(keys);
-    settle(root, cx);
+    settle_motion(root, cx);
+}
+
+fn press_key(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
+    cx.simulate_keystrokes(keys);
+    draw(root, cx);
 }
 
 fn is_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -197,7 +227,7 @@ fn answers(root: &Entity<Root>, cx: &mut VisualTestContext, request: &Value, ans
         "type": "command.result", "requestId": request["requestId"], "machine": "m1", "result": answer
     });
     root.update(cx, |root, cx| root.ws_event(hub_event(event), cx));
-    settle(root, cx);
+    settle_motion(root, cx);
 }
 
 fn lose_the_connection(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -205,7 +235,7 @@ fn lose_the_connection(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
         cx.notify();
     });
-    settle(root, cx);
+    settle_motion(root, cx);
 }
 
 /// How dark each backdrop over the window is, of 0 to 1: one for each dialog and palette.
@@ -265,10 +295,10 @@ fn each_is_done_by_the_keys_and_closes_once_answered() {
         assert!(!written.drew(asks.run));
 
         // Nothing closes it meanwhile, nor does it again.
-        press(&root, cx, "escape");
-        press(&root, cx, "enter");
+        press_key(&root, cx, "escape");
+        press_key(&root, cx, "enter");
         cx.simulate_click(point(px(2.), px(500.)), Modifiers::none());
-        settle(&root, cx);
+        draw(&root, cx);
         assert!(is_open(&root, cx) && waits(&root, cx), "{}", asks.title);
 
         answers(&root, cx, &sent, json!({"ok": true, "ended": ["o1"]}));
@@ -365,7 +395,7 @@ fn each_is_left_with_nothing_done() {
             match leaves {
                 "beside" => {
                     cx.simulate_click(point(px(2.), px(500.)), Modifiers::none());
-                    settle(&root, cx);
+                    settle_motion(&root, cx);
                 }
                 key => press(&root, cx, key),
             }
@@ -391,7 +421,7 @@ fn esc_closes_the_palette_over_each_before_it() {
         let message = message_box(&root, cx);
         open(&root, cx, asks.open);
         cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
-        settle(&root, cx);
+        settle_motion(&root, cx);
         assert_eq!(backdrops(cx).len(), 2, "{}", asks.title);
 
         press(&root, cx, "escape");
@@ -404,7 +434,7 @@ fn esc_closes_the_palette_over_each_before_it() {
 
         open(&root, cx, asks.open);
         cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
-        settle(&root, cx);
+        settle_motion(&root, cx);
         press(&root, cx, "escape");
         press(&root, cx, "escape");
         assert!(!is_open(&root, cx), "{}", asks.title);
@@ -428,11 +458,13 @@ fn a_dialog_that_confirms_and_another_are_never_open_together() {
             open(&root, cx, first);
             assert_eq!(backdrops(cx).len(), 1, "{}", asks.title);
             root.update(cx, then);
-            for _ in 0..3 {
-                draw(&root, cx);
-                assert!(backdrops(cx).len() <= 1, "{}", asks.title);
-            }
-            settle(&root, cx);
+            draw(&root, cx);
+            assert!(backdrops(cx).len() <= 1, "{}", asks.title);
+            cx.executor().advance_clock(Duration::from_millis(75));
+            draw(&root, cx);
+            assert!(backdrops(cx).len() <= 1, "{}", asks.title);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            draw(&root, cx);
             assert_eq!(backdrops(cx).len(), 1, "{}", asks.title);
             assert_eq!(drew(&written, &root, cx, asks.title), confirms, "{}", asks.title);
             press(&root, cx, "escape");
@@ -457,7 +489,7 @@ fn each_goes_with_the_sign_out_though_it_waits() {
             root.ws_event(ws::Event::Unauthorized, cx);
             cx.notify();
         });
-        settle(&root, cx);
+        settle_motion(&root, cx);
         assert!(!is_open(&root, cx), "{}", asks.title);
         assert_eq!(backdrops(cx).len(), 0, "{}", asks.title);
         assert!(!drew(&written, &root, cx, asks.title), "{}", asks.title);
@@ -479,7 +511,8 @@ fn one_opened_over_another_of_its_kind_does_not_come_in_again() {
     root.update(cx, |root, cx| root.ask_remove("m1", "s2", cx));
     draw(&root, cx);
     assert_ne!(backdrops(cx), come_in);
-    settle(&root, cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    draw(&root, cx);
     assert_eq!(backdrops(cx), come_in);
     leave(&root, cx);
 }
@@ -496,7 +529,8 @@ fn one_that_takes_the_place_of_another_is_drawn_alone_from_the_first_frame() {
         cx.run_until_parked();
         assert!(written.drew(then.title), "{}", then.title);
         assert!(backdrops(cx).len() <= 1, "{} over {}", then.title, first.title);
-        settle(&root, cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        draw(&root, cx);
         drawn_now(&written, &root, cx);
         // The whole line: a title may have another in it.
         assert!(!written.drew(first.title), "{}", first.title);
@@ -594,7 +628,7 @@ fn one_opened_as_another_is_answered_is_left_as_it_is() {
                 root.ws_event(hub_event(event), cx);
                 (then.open)(root, cx);
             });
-            settle(&root, cx);
+            settle_motion(&root, cx);
             assert!(is_open(&root, cx) && !waits(&root, cx), "{}", then.title);
             assert!(drew(&written, &root, cx, then.title), "{}", then.title);
             assert!(!written.drew("だめでした"), "{}", then.title);
@@ -626,7 +660,7 @@ fn tab_brings_the_button_of_a_dialog_taller_than_the_window_into_view() {
         shown.is_some_and(|(whole, seen)| whole == seen)
     };
     assert!(!in_view(cx), "it is under the window's foot");
-    press(&root, cx, "tab");
+    press_key(&root, cx, "tab");
     assert!(in_view(cx));
     leave(&root, cx);
 }
@@ -648,18 +682,18 @@ fn revoking_a_device_waits_on_as_the_connection_is_lost(app: &mut TestAppContext
         let device = serde_json::from_value(device).expect("a device");
         assert!(root.open_device_revoke(&device, cx));
     });
-    settle(&root, cx);
+    settle_motion(&root, cx);
     press(&root, cx, "tab enter");
     assert!(waits(&root, cx));
     asked.recv_timeout(Duration::from_secs(5)).expect("it is asked for");
 
     lose_the_connection(&root, cx);
     assert!(is_open(&root, cx) && waits(&root, cx), "its answer still comes");
-    press(&root, cx, "escape");
+    press_key(&root, cx, "escape");
     assert!(is_open(&root, cx));
     reply.send(Reply::json(200, r#"{"ok":true}"#)).unwrap();
     run_until(cx, |cx| !is_open(&root, cx));
-    settle(&root, cx);
+    settle_until(&root, cx, "backdrop cleared", |_, cx| backdrops(cx).is_empty());
     assert_eq!(backdrops(cx).len(), 0);
     end(&root, cx, dir);
 }
@@ -776,7 +810,9 @@ fn an_answer_nobody_tells_any_more_is_said_to_be_lost() {
         Some(Dialog::RepoUnregister(d)) => drop(d.busy.take().expect("it waits")),
         _ => panic!("another dialog"),
     });
-    settle(&root, cx);
+    settle_until(&root, cx, "lost error shown", |root, cx| {
+        root.read_with(cx, |root, cx| root.confirming_error(cx).is_some())
+    });
     let told = root.read_with(cx, |root, cx| root.confirming_error(cx));
     assert_eq!(told, Some(result_lost().into()));
     press(&root, cx, "escape");
@@ -799,7 +835,7 @@ fn one_opened_as_another_closes_stays_open() {
         host.update(cx, |host, cx| host.close(window, cx));
         root.update(cx, then.open);
     });
-    settle(&root, cx);
+    settle_motion(&root, cx);
     assert!(is_open(&root, cx));
     assert!(drew(&written, &root, cx, then.title));
     assert_eq!(backdrops(cx).len(), 1);
@@ -822,7 +858,7 @@ fn tab_goes_on_in_a_dialog_over_an_open_list_of_the_message_box() {
         }];
         root.popover = Some(Popover::Plus);
     });
-    settle(&root, cx);
+    draw(&root, cx);
     open(&root, cx, asks.open);
     assert_eq!(
         root.read_with(cx, |root, _| root.popover),
@@ -832,4 +868,18 @@ fn tab_goes_on_in_a_dialog_over_an_open_list_of_the_message_box() {
     press(&root, cx, "tab enter");
     assert_eq!(next()["type"], asks.sends);
     leave(&root, cx);
+}
+
+#[test]
+#[should_panic(expected = "impossible condition")]
+fn settle_until_panics_when_condition_is_never_met() {
+    let (_, mut app) = app();
+    let (root, cx, _next) = window(&mut app, ALL);
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        settle_until(&root, cx, "impossible condition", |_, _| false);
+    }));
+    leave(&root, cx);
+    if let Err(payload) = panic {
+        std::panic::resume_unwind(payload);
+    }
 }

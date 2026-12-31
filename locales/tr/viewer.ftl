@@ -28,6 +28,35 @@ viewer-reader-stopped = Dosya açılamadı. İçeriği okuyan işlem yarıda dur
 viewer-timed-out = Dosya açılamadı. İçerik 30 saniyede okunamadığından okuma durduruldu.
 viewer-given-up = Dosyanın okunması durduruldu.
 
+viewer-book-broken = Dosya açılamadı. Dosya bozuk ya da bir EPUB dosyası değil.
+viewer-book-drm = Bu e-kitap, kopyalamayı engelleyen DRM ile korunduğundan açılamıyor.
+viewer-book-no-chapter = Bu bölümün dosyası okunamadığından metin gösterilemiyor.
+viewer-book-empty-chapter = Bu bölümde gösterilecek metin yok.
+viewer-book-broken-chapter = Bu bölümün dosyası bozuk olduğundan yalnızca okunabilen kısmı gösteriliyor.
+viewer-book-long-chapter = Bu bölüm uzun olduğundan yalnızca ilk kısmı gösteriliyor.
+viewer-book-many-pictures = Bu bölümde çok görsel olduğundan ya da çizilmeleri çok uzun sürdüğünden bazı görseller gösterilmiyor.
+viewer-book-no-picture = Görsel gösterilemiyor
+viewer-book-no-picture-named = Görsel gösterilemiyor: { $name }
+viewer-book-chapter = Bölüm { $number }
+viewer-book-contents = İçindekiler
+viewer-book-text = Metin
+viewer-book-previous = Önceki bölüm
+viewer-book-next = Sonraki bölüm
+viewer-book-smaller = Metni küçült
+viewer-book-larger = Metni büyüt
+
+viewer-json-search = Adlarda ve değerlerde ara
+viewer-json-not-found = Bulunamadı
+viewer-json-previous = Önceki
+viewer-json-next = Sonraki
+viewer-json-copy-path = Yolu kopyala
+viewer-json-copy-value = Değeri kopyala
+viewer-json-copied = Kopyalandı
+viewer-json-line-broken = JSON olarak okunamıyor
+viewer-json-broken = { $line }. satırda JSON söz dizimi hatalı. Dosya metin olarak gösteriliyor.
+viewer-json-broken-large = { $line }. satırda JSON söz dizimi hatalı. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
+viewer-json-too-many = Bu dosyada 600.000’den fazla öğe var, bu yüzden içeriği gösterilmiyor.
+viewer-json-too-large = Bu dosya çok büyük, bu yüzden içeriği gösterilmiyor. JSON en fazla 10 MB olabilir.
 viewer-frames-play = Oynat
 viewer-frames-stop = Durdur
 viewer-frame-previous = Önceki kare
@@ -100,3 +129,22 @@ viewer-sheet-timed-out = Bu sayfa 30 saniyede okunamadığından okuma durduruld
 viewer-table-cut = Tablo büyük olduğundan yalnızca 1–{ $count } arası satırlar gösteriliyor.
 viewer-table-cut-in-row = Tablo büyük olduğundan yalnızca 1–{ $count } arası satırlar gösteriliyor, son satır eksik.
 viewer-table-cell = Satır { $row } · { $column }
+
+viewer-database-not-sqlite = Dosya açılamadı. Şifrelenmiş ya da bir SQLite veritabanı değil.
+viewer-database-broken = Dosya açılamadı. Hasarlı olduğu için okunamıyor.
+viewer-database-no-tables = Bu veritabanında tablo yok.
+viewer-database-table-unread = Bu tablonun satırları okunamadı.
+viewer-database-wal = Bu veritabanı WAL modunda. Az önce yazılan satırlar henüz görünmeyebilir.
+viewer-database-rows = { $count ->
+    [one] { $count } satır
+   *[other] { $count } satır
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ satır
+   *[other] { $count }+ satır
+}
+viewer-database-rows-cut = Bazı satırlar büyük değerler içerdiği için gösterilmiyor.
+viewer-database-rows-unread = Bazı satırlar okunamadı.
+viewer-database-cell-unread = Okunamıyor
+viewer-database-cell-text = Metin, { $size }
+viewer-database-cell-binary = İkili, { $size }

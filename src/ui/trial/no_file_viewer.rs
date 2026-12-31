@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size, Window,
 };
 
+use super::super::input::TextInput;
 use super::super::tab_stops::{Stop, Stops};
 use super::super::{Detail, Root};
 use super::OpenFile;
@@ -27,6 +28,10 @@ pub(in crate::ui) fn viewing_mail(_: &Detail) -> bool {
 
 pub(in crate::ui) fn file_text_focused(_: &Root, _: &Window, _: &App) -> bool {
     false
+}
+
+pub(in crate::ui) fn file_field<'a>(_: &'a Root, _: &'a App) -> Option<&'a Entity<TextInput>> {
+    None
 }
 
 pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &mut Window, _: &mut Context<Root>) -> bool {
@@ -98,6 +103,10 @@ impl PanelView {
     }
 
     pub(in crate::ui) fn render(&self, _height: f32) -> Option<AnyElement> {
+        None
+    }
+
+    pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
         None
     }
 }

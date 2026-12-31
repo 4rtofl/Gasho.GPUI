@@ -593,8 +593,7 @@ fn session_card<'a>(
             amount: i18n::text_with("home-session-tokens", [("total", compact(t).into())]),
             tip: session_tokens_title(session),
         }),
-        cost: (session.cost_usd)
-            .map(|cost| i18n::text_with("home-cost", [("cost", i18n::decimal(&format!("{cost:.2}")).into())])),
+        cost: session.cost_usd.map(i18n::cost_usd),
     }
 }
 
