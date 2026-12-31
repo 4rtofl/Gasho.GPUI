@@ -978,7 +978,7 @@ fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frame
         let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
         let detail = live(root).detail.as_mut().expect("its conversation is open");
         // Its turns asked for, and none told: the conversation shown whole.
-        detail.transcript_error = None;
+        detail.set_idle();
         detail.transcript_mut().loaded = true;
         detail.transcript_mut().asked_turns = true;
         detail.transcript_mut().entries = serde_json::from_value(json!([

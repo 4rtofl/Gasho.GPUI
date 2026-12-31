@@ -313,7 +313,7 @@ fn an_image_scrolled_out_of_sight_asks_for_no_frames() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, false, vec![sent]);
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.entries.extend((0..80).map(|i| {
                 serde_json::from_value(json!({
                     "uuid": format!("t{i}"), "role": "user",
@@ -911,7 +911,7 @@ fn an_image_the_viewer_goes_to_has_the_room_its_buttons_leave_from_the_first() {
 /// page, whose answer they are, before the images alone.
 fn between_texts(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         let said = |uuid: &str| {
             let text = "一つの段落。\n\n".repeat(60);
             serde_json::from_value(json!({
