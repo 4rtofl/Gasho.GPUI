@@ -3299,9 +3299,12 @@ pub(in crate::ui) mod window {
 
     /// A process that answers what the app reads `text` into: given it in parts, none longer than Linux takes (128KB).
     fn reads_text(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
-        let mut command = sh(r#"cat > /dev/null; printf %s "$0" "$@""#);
         let answer = serde_json::to_string(&read(text.into())).unwrap();
-        command.args(answer.as_bytes().chunks(100_000).map(OsStr::from_bytes));
+        let parts = answer.as_bytes().chunks(100_000).map(OsStr::from_bytes);
+        // These alone: the part of the file it is to read is given it after them.
+        let given: String = (0..parts.len()).map(|i| format!(r#" "${{{i}}}""#)).collect();
+        let mut command = sh(&format!("cat > /dev/null; printf %s{given}"));
+        command.args(parts);
         command
     }
 
