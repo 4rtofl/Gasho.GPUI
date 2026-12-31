@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Align, Part, Picker, PickerOption, Picking, Pointed, ViewState};
 use gpui::{
     Anchor, AnyElement, App, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
@@ -189,7 +190,7 @@ pub(super) struct Opener<'a> {
     pub(super) icon: Option<&'a str>,
     pub(super) style: ButtonStyle,
     pub(super) tooltip: Option<&'a str>,
-    /// What it is called with neither a label nor a tooltip.
+    /// What it is called with neither a label nor a tooltip, by its id.
     pub(super) fallback: &'static str,
     pub(super) usable: bool,
     /// What it did is still waited for.
@@ -200,9 +201,10 @@ pub(super) struct Opener<'a> {
 impl Drawing {
     pub(super) fn opener(&self, id: NodeId, of: Opener) -> Hovered<Stateful<Div>> {
         let alone = of.label.is_empty();
+        let fallback = i18n::text(of.fallback);
         let named = of.icon.or(alone.then_some("ellipsis"));
         if self.tree.revision < 2 {
-            let says = of.tooltip.or(alone.then_some(of.fallback)).map(str::to_owned);
+            let says = of.tooltip.or(alone.then_some(&*fallback)).map(str::to_owned);
             let button = small_button(
                 self.id(of.what, id),
                 of.label.to_owned(),
@@ -217,11 +219,11 @@ impl Drawing {
         let mark = self.mark(of.what, id, named, of.style, of.slow);
         // An icon this app does not have: the words in its place.
         let words = if alone && mark.is_none() {
-            of.tooltip.or(of.icon).unwrap_or(of.fallback)
+            of.tooltip.or(of.icon).unwrap_or(&fallback)
         } else {
             of.label
         };
-        let says = (of.tooltip).or(alone.then_some(of.icon.unwrap_or(of.fallback)));
+        let says = (of.tooltip).or(alone.then_some(of.icon.unwrap_or(&fallback)));
         marked_button(self.id(of.what, id), words.to_owned(), mark, of.style, of.usable)
             .min_h(self.button_height(id))
             .when(words.is_empty() && of.style == ButtonStyle::Ghost, |b| b.px(px(4.)))
@@ -283,7 +285,7 @@ impl Drawing {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(move |event: &MouseDownEvent, _, cx| {
                 // A question that a press in it asks is over it.
-                let over = (root.as_ref()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail.as_deref()));
+                let over = (root.as_ref()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail.as_deref(), cx));
                 if !over && !opener.bounds().contains(&event.position) && !kept.is_in_inner(&key, event.position) {
                     act(close(), cx);
                 }
@@ -347,7 +349,7 @@ impl Drawing {
             icon: icon.as_deref(),
             style: *style,
             tooltip: tooltip.as_deref(),
-            fallback: "くわしく",
+            fallback: "plugins-view-details",
             usable: !*disabled,
             slow: false,
             open: !*disabled && self.kept.is_window_open(&self.tree, id),
@@ -384,7 +386,7 @@ impl Drawing {
             icon: picker.icon.as_deref(),
             style: picker.style,
             tooltip: picker.tooltip.as_deref(),
-            fallback: "選ぶ",
+            fallback: "plugins-view-pick",
             usable,
             slow: self.slow.contains(key),
             open,
@@ -452,7 +454,11 @@ impl Drawing {
                         let lit = matches!(pointed, Some(Pointed::New(_)));
                         let row = self.line(id, i, Pointed::New((*name).to_owned()), lit, true);
                         row.child(icon("plus", 16., MUTED_FG()))
-                            .child(div().min_w_0().child(format!("「{name}」を作る")))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(i18n::text_with("plugins-view-create", [("name", (*name).into())])),
+                            )
                             .into_any_element()
                     }
                 }
@@ -461,14 +467,14 @@ impl Drawing {
             .handle(&pick.scroll);
         let says = if picker.busy {
             Some(
-                small("読んでいます…")
+                small(&i18n::text("plugins-view-picker-loading"))
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .child(spin("picker-busy")),
             )
         } else if none && picker.error.is_none() && picking.settled(picker) {
-            Some(small("見つかりません。").pb(px(12.)).text_center())
+            Some(small(&i18n::text("plugins-view-picker-none")).pb(px(12.)).text_center())
         } else {
             None
         };
@@ -523,9 +529,7 @@ impl Drawing {
             .child(search)
             .child(list)
             .children(says)
-            .when(more, |b| {
-                b.child(small("ほかにもあります。名前の続きを入力してください。"))
-            })
+            .when(more, |b| b.child(small(&i18n::text("plugins-view-picker-more"))))
             .children(wrong.map(|why| small(why).text_color(rgb(RED_400))))
             .when(changed, |b| {
                 b.child(
@@ -537,8 +541,18 @@ impl Drawing {
                         .p(px(8.))
                         .border_t_1()
                         .border_color(border())
-                        .child(answer("leave", "やめる", ButtonStyle::Secondary, false))
-                        .child(answer("apply", "反映する", ButtonStyle::Primary, true)),
+                        .child(answer(
+                            "leave",
+                            &i18n::text("common-stop-doing"),
+                            ButtonStyle::Secondary,
+                            false,
+                        ))
+                        .child(answer(
+                            "apply",
+                            &i18n::text("plugins-view-picker-apply"),
+                            ButtonStyle::Primary,
+                            true,
+                        )),
                 )
             });
         self.window(id, window, || Act::ClosePicker(true), cx)
@@ -620,7 +634,7 @@ impl Drawing {
                 .mr(px(-6.))
                 .rounded(px(RADIUS_MD))
                 .hover_now(|s| s.bg(SURFACE_RAISED()))
-                .tooltip(tooltip::text("閉じる（Esc）"))
+                .tooltip(tooltip::text(i18n::text("common-close-esc")))
                 .when_else(closing, |b| b.opacity(0.5), |b| b.cursor_pointer())
                 .child(icon("x", 16., MUTED_FG()));
             self.keyed(

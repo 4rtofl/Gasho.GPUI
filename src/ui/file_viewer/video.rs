@@ -185,7 +185,7 @@ async fn keep_full(
     loop {
         cx.background_executor().timer(LOOK).await;
         root.update(cx, |root, cx| {
-            if !root.viewer_shown() {
+            if !root.viewer_shown(cx) {
                 root.leave_viewed_full_screen(cx);
             }
         })
@@ -807,7 +807,7 @@ impl Root {
             .spawn(async move { opening.first(WITHIN) })
             .await;
         this.update(cx, |this, cx| {
-            let seen = this.viewer_shown();
+            let seen = this.viewer_shown(cx);
             let Some(viewer) = this.file_viewer_of(&stop) else {
                 return;
             };

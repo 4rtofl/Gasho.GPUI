@@ -22,7 +22,7 @@ use super::super::super::focus_ring::FocusRingExt;
 use super::super::super::icons::icon;
 use super::super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::super::theme::{RADIUS_LG, TwText, border};
-use super::super::super::{Detail, Root, Screen, tooltip};
+use super::super::super::{Detail, Root, Screen, tooltip, trial};
 use super::super::formats::Format;
 use super::super::player_controls::told;
 use super::Opening;
@@ -72,6 +72,12 @@ impl Drop for Covers {
 }
 
 impl Covers {
+    /// Whether one is being read.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn is_reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
     /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
     pub(in crate::ui) fn forget_failed(&mut self) {
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
@@ -128,8 +134,11 @@ fn format_of(path: &str) -> Option<&'static Format> {
 
 impl Root {
     /// Reads the first pictures of the videos of the open transcript not asked for yet, while its working server is
-    /// connected.
+    /// connected; none of the conversation in the panel, where a video is only named.
     pub(in crate::ui) fn read_covers(&mut self, cx: &mut Context<Self>) {
+        if trial::Conversation::now().in_panel() {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -138,7 +147,7 @@ impl Root {
         };
         let covers = &mut detail.file_viewing.covers;
         let before = covers.covers.len();
-        for entry in &detail.transcript.entries {
+        for entry in &detail.conversation.transcript().entries {
             for path in entry.blocks.iter().flat_map(shown_videos) {
                 if !covers.covers.contains_key(path) && format_of(path).is_some() {
                     covers.covers.insert(path.to_owned(), Cover::Reading);
@@ -151,7 +160,7 @@ impl Root {
             self.read_next_cover(cx);
         }
         if more {
-            self.redraw_conversation(cx);
+            self.videos_changed(cx);
         }
     }
 
@@ -171,7 +180,9 @@ impl Root {
         let read = path.clone();
         let reading = cx.spawn(async move |this, cx| {
             let asked = remote.clone();
-            let size = (cx.background_executor()).spawn(async move { asked.size() }).await;
+            let size = (cx.background_executor())
+                .spawn(async move { asked.size().await })
+                .await;
             let cover = match size {
                 Ok(size) => {
                     let opening = Opening::new(remote, size, format, stop.clone());
@@ -215,13 +226,13 @@ impl Root {
             return self.read_next_cover(cx);
         }
         covers.covers.insert(path.to_owned(), cover);
-        self.redraw_conversation(cx);
+        self.videos_changed(cx);
         self.read_next_cover(cx);
     }
 
-    /// The conversation does not hear of the videos: it is drawn again for what comes to it itself.
-    fn redraw_conversation(&self, cx: &mut Context<Self>) {
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+    /// Has the conversation drawn again, which does not hear of the videos; the Chat page draws its own.
+    fn videos_changed(&self, cx: &mut Context<Self>) {
+        self.redraw_conversation(cx);
         cx.notify();
     }
 }

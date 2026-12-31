@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { lockedCrates, namesStdInstant, strayCrates, withWebTime } from "./web.ts";
+import { clippy, LINKED, lockedCrates, namesStdInstant, strayCrates, withWebTime } from "./web.ts";
 
 const LOCK = fs.readFileSync(new URL("../Cargo.lock", import.meta.url), "utf8");
 
@@ -39,4 +39,20 @@ test("Cargo.lock has the wasm-bindgen and the egpui web.ts is written for", () =
   const version = (name: string) => lockedCrates(LOCK).find((c) => c.name === name)?.version;
   assert.ok(source.includes(`WASM_BINDGEN_VERSION = "${version("wasm-bindgen")}"`));
   assert.ok(source.includes(`EGPUI = "${version("egpui")}"`));
+});
+
+test("the folder cargo is run in has every crate of the workspace", () => {
+  const manifest = fs.readFileSync(new URL("../Cargo.toml", import.meta.url), "utf8");
+  const members = /^members = \[(.*)\]$/m.exec(manifest)?.[1].split(",").map((m) => m.trim().replaceAll('"', ""));
+  assert.ok(members?.includes("crates/core"));
+  for (const member of members) assert.ok(LINKED.includes(member.split("/")[0]), `${member} is linked`);
+});
+
+// A crate's own folder leads clippy to the repository's clippy.toml, which has none of the web's lints.
+test("the web's clippy checks gasho-gpui-core, gasho-gpui-primitives, gasho-gpui-protocol and gasho-gpui-ui-kit too, with the lints of the web", () => {
+  const { args, env } = clippy("/work");
+  const packages = args.flatMap((arg, i) => (arg === "-p" ? [args[i + 1]] : []));
+  assert.deepEqual(packages, ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"]);
+  assert.ok(args.includes("--lib"), "the crates of crates/ have a library alone");
+  assert.equal(env.CLIPPY_CONF_DIR, "/work");
 });

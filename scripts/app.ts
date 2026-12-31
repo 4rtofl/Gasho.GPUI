@@ -7,7 +7,7 @@
 // Gasho.Installer's macos/scripts/bundle.sh:
 //
 //   Gasho.app/Contents/ (or Gasho Canary.app/Contents/)
-//     Info.plist                    the name, the bundle id (src/edition.rs's BUNDLE_ID), the version and the icon
+//     Info.plist                    the name, the bundle id (crates/core/src/edition.rs's BUNDLE_ID), the version and the icon
 //     MacOS/gasho-gpui              the program
 //     Resources/gasho.icns          the icon of Finder and the Dock (assets/icon, or assets/icon-canary)
 //     Resources/licenses/           the licenses of the fonts and the icon, as every archive has them (pack.ts)
@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readIcns } from "./icns.ts";
 
-/** One of the two apps (docs/canary.md), as src/edition.rs has it (app.test.ts). */
+/** One of the two apps (docs/canary.md), as crates/core/src/edition.rs has it (app.test.ts). */
 export interface MacApp {
   name: string;
   /** The app's folder. */

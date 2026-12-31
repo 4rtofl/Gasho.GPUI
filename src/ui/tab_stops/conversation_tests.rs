@@ -5,6 +5,7 @@
 //! The controls of an open session the keys come to, besides those in its conversation and the buttons of its message
 //! box: the cards of what is asked, what is over the box, its pages, and the image open over the whole window.
 
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::turns::MAX_TICKS;
 use gpui::{Entity, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use super::super::anim::set_motion_reduced;
 use super::super::focus_ring::focus_visible;
 use super::super::tests::bmp;
-use super::super::{Detail, INPUT, MediaEntry, PAGE_QUERY, Popover, Root, Screen, SkillInfo};
+use super::super::{Detail, INPUT, PAGE_QUERY, Page, Popover, Root, Screen, SkillInfo};
 use super::session_tests::{
     at, hub, press_and_let_go, redraw, rings, round_from_the_box, session, settle, tab, tab_to, tab_until,
 };
@@ -40,7 +41,7 @@ fn change(root: &Entity<Root>, cx: &mut VisualTestContext, state: Value) {
 /// The conversation in pages, of `turns`.
 fn in_pages(root: &Entity<Root>, cx: &mut VisualTestContext, turns: Value) {
     root.update(cx, |root, _| {
-        root.detail_mut().unwrap().transcript.turns = serde_json::from_value(turns).unwrap();
+        root.detail_mut().unwrap().transcript_mut().turns = serde_json::from_value(turns).unwrap();
     });
     redraw(root, cx);
 }
@@ -160,7 +161,7 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
 
     // On the pages, the window has the keys for the card over the message box, once the space written there is gone.
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx))
+        root.message_box(cx).update(cx, |input, cx| input.set_text("", cx))
     });
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
@@ -237,7 +238,7 @@ fn tab_passes_the_buttons_that_cannot_be_pressed(app: &mut TestAppContext) {
 #[gpui::test]
 fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAppContext) {
     let written = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+        root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
     };
     let (root, cx) = session(app, true, entries(), json!([bash("p1")]));
     let _next = hub(&root, cx, &["permission.answer"]);
@@ -552,8 +553,8 @@ fn enter_reads_again_the_page_that_could_not_be_read(app: &mut TestAppContext) {
     let _next = hub(&root, cx, &["transcript.get"]);
     root.update(cx, |root, _| {
         let detail = root.detail_mut().unwrap();
-        detail.transcript.start = 6;
-        detail.older_error = Some("切れました".into());
+        detail.transcript_mut().start = 6;
+        detail.set_not_read(Page::Older, "切れました");
     });
     in_pages(
         &root,
@@ -564,7 +565,7 @@ fn enter_reads_again_the_page_that_could_not_be_read(app: &mut TestAppContext) {
     redraw(&root, cx);
     tab_to(&root, cx, "session:page-retry-0");
     press_and_let_go(&root, cx, "enter");
-    assert!(detail(&root, cx, |detail| detail.older_error.is_none()));
+    assert!(detail(&root, cx, |detail| detail.not_read(Page::Older).is_none()));
 }
 
 /// The image at `path`, read.
@@ -574,7 +575,7 @@ fn read_image(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
             .to_image_data(cx.svg_renderer())
             .unwrap();
         let media = &mut root.detail_mut().unwrap().media;
-        media.make_mut().insert(path.to_owned(), MediaEntry::Loaded(image));
+        media.put(path, Outcome::Loaded(image));
     });
     redraw(root, cx);
 }

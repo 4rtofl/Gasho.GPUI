@@ -1420,6 +1420,7 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::TranscriptEntry;
+    use gasho_gpui::store::conversation::Page;
     use gpui::{
         Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
         ScrollHandle, Task, TestAppContext, VisualTestContext, point, px, size,
@@ -1432,7 +1433,7 @@ mod window {
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
-    use super::super::super::super::{Loading, Root, Route, Screen, SidePanel, window_controls};
+    use super::super::super::super::{Root, Route, Screen, SidePanel, window_controls};
     use super::super::super::output::DEVICE;
     use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
@@ -1536,7 +1537,7 @@ mod window {
     /// The conversation has 80 messages of the person's, and the video at `path`, which Claude sent after `place` of them.
     fn among_messages(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, place: usize) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             let message = |i: usize| {
                 let text = json!({"type": "text", "text": format!("{i}")});
                 json!({"uuid": format!("t{i}"), "role": "user", "blocks": [text]})
@@ -1555,7 +1556,7 @@ mod window {
     /// `paragraphs` under it.
     fn a_turn(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, paragraphs: usize) {
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             let answer = vec!["答え。"; paragraphs].join("\n\n");
             let entries = json!([
                 {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "録って"}]},
@@ -1945,7 +1946,7 @@ mod window {
         let (root, cx) = window(&mut app, &hub, no_text);
         root.update(cx, |root, _| {
             let detail = root.detail_mut().expect("the session is open");
-            let transcript = &mut detail.transcript;
+            let mut transcript = detail.transcript_mut();
             transcript.entries = (1..80)
                 .map(|i| {
                     let text = json!({"type": "text", "text": format!("{i}")});
@@ -1973,7 +1974,7 @@ mod window {
         }));
         root.update(cx, |root, cx| {
             // Not drawn as it is read: a conversation without turns has a page that says so in its place.
-            root.detail_mut().expect("the session is open").loading = Some(Loading::Older);
+            (root.detail_mut().expect("the session is open")).set_awaited(Page::Older);
             root.ws_event(page, cx);
         });
         cx.run_until_parked();
@@ -2096,8 +2097,8 @@ mod window {
         let scroll = root.update(cx, |root, cx| {
             root.fetch_media(cx);
             let detail = root.detail_mut().expect("the session is open");
-            detail.transcript.entries.truncate(6);
-            detail.transcript.revision += 1;
+            detail.transcript_mut().entries.truncate(6);
+            detail.transcript_mut().revision += 1;
             detail.scroll.clone()
         });
         redraw(&root, cx);
@@ -2127,10 +2128,11 @@ mod window {
         let scroll = root.update(cx, |root, cx| {
             root.fetch_media(cx);
             let detail = root.detail_mut().expect("the session is open");
-            let transcript = &mut detail.transcript;
+            let mut transcript = detail.transcript_mut();
             transcript.entries.truncate(2);
             (transcript.start, transcript.total, transcript.loaded) = (40, 42, true);
             transcript.revision += 1;
+            drop(transcript);
             detail.scroll.clone()
         });
         redraw(&root, cx);
@@ -2146,7 +2148,7 @@ mod window {
         }));
         root.update(cx, |root, cx| {
             // Not drawn as it is read: a conversation without turns has a page that says so in its place.
-            root.detail_mut().expect("the session is open").loading = Some(Loading::Older);
+            (root.detail_mut().expect("the session is open")).set_awaited(Page::Older);
             root.ws_event(page, cx);
         });
         redraw(&root, cx);
@@ -2171,8 +2173,8 @@ mod window {
             let call = json!({"type": "tool_use", "id": "t2", "name": "SendUserFile", "sent": sent});
             let entry = json!({"uuid": "w", "role": "assistant", "blocks": [call]});
             let entry = serde_json::from_value(entry).expect("an entry");
-            detail.transcript.entries.insert(1, entry);
-            detail.transcript.revision += 1;
+            detail.transcript_mut().entries.insert(1, entry);
+            detail.transcript_mut().revision += 1;
             let scroll = detail.scroll.clone();
             root.fetch_media(cx);
             scroll
@@ -2204,8 +2206,8 @@ mod window {
             let files = ["b", "a"].map(|name| json!({"path": format!("/repo/{name}.webm"), "kind": "video"}));
             let call = json!({"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}});
             let entry = json!({"uuid": "v", "role": "assistant", "blocks": [call]});
-            detail.transcript.entries[0] = serde_json::from_value(entry).expect("an entry");
-            detail.transcript.revision += 1;
+            detail.transcript_mut().entries[0] = serde_json::from_value(entry).expect("an entry");
+            detail.transcript_mut().revision += 1;
             let scroll = detail.scroll.clone();
             root.fetch_media(cx);
             scroll
@@ -2278,12 +2280,12 @@ mod window {
             for (uuid, role) in [("e3", "user"), ("e4", "assistant")] {
                 let text = json!({"type": "text", "text": "次"});
                 let entry = json!({"uuid": uuid, "role": role, "blocks": [text]});
-                (detail.transcript.entries).push(serde_json::from_value(entry).expect("an entry"));
+                (detail.transcript_mut().entries).push(serde_json::from_value(entry).expect("an entry"));
             }
             let turn = json!({"index": 3, "uuid": "e3", "prompt": "次", "endTs": "2026-12-13T03:20:00Z"});
-            let turns = detail.transcript.turns.as_mut().expect("turns");
-            turns.push(serde_json::from_value(turn).expect("a turn"));
-            detail.transcript.revision += 1;
+            let turn = serde_json::from_value(turn).expect("a turn");
+            (detail.transcript_mut().turns.as_mut().expect("turns")).push(turn);
+            detail.transcript_mut().revision += 1;
             let scroll = detail.paging.scroll.clone();
             root.go_page(0, cx);
             root.fetch_media(cx);
@@ -2375,7 +2377,7 @@ mod window {
                     let now = cx.background_executor().now();
                     let detail = root.detail_mut().expect("the session is open");
                     match message {
-                        Some(row) => detail.scroll_to_sent(row, now, reduced),
+                        Some(row) => detail.scroll_to_sent(row, px(0.), now, reduced),
                         None => detail.glide_to_end(now, reduced),
                     }
                 });
@@ -2415,7 +2417,7 @@ mod window {
                 root.update(cx, |root, cx| {
                     let now = cx.background_executor().now();
                     let detail = root.detail_mut().expect("the session is open");
-                    detail.scroll_to_sent(row, now, reduced);
+                    detail.scroll_to_sent(row, px(0.), now, reduced);
                 });
                 redraw(&root, cx);
             };
@@ -2937,12 +2939,12 @@ mod window {
         let hub = webm();
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
+            root.just_chat.as_mut(cx).page = ChatPage::for_test("m1", "s1");
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
             live.route = Route::JustChat;
-            live.chat = ChatPage::for_test("m1", "s1");
             live.machines.list[0].sessions[0].profile = Some(gasho_gpui::state::SessionProfile::Chat);
         });
         among_messages(&root, cx, "/repo/a.webm", 40);

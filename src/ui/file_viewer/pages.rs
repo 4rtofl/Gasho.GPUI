@@ -7,8 +7,9 @@
 //! that crashes the process, or holds it for too long, is given up alone: another process is started for the next.
 //!
 //! The process is given the file on its standard input, then a line for each part to draw ([`Part`]). It answers the
-//! sizes of the pages or the id of why the file cannot be opened, as JSON, then the pixels of each part, on its
-//! standard output. The file and the answers each come after a line with how many bytes they are.
+//! sizes of the pages or the id of why the file cannot be opened, as JSON ([`Opened`]), then the pixels of each part, on
+//! its standard output. The PDF it makes of a file that is none comes between them, for the processes started after it.
+//! The file and the answers each come after a line with how many bytes they are.
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -44,8 +45,18 @@ pub(super) struct PageSize {
     pub(super) height: f32,
 }
 
-/// The first answer of the process: the sizes of the pages, or the id of why the file cannot be opened.
-type Opened = Result<Vec<PageSize>, String>;
+/// The first answer of the process: the pages, by their size, or the id of why the file cannot be opened.
+#[derive(Serialize, Deserialize)]
+enum Opened {
+    Ok(Vec<PageSize>),
+    /// The same, and the next answer is what to give another process in place of the file: making a PDF of that again
+    /// could take longer than a part is waited for. One larger than an answer can be is not given.
+    Made(Vec<PageSize>),
+    Err(String),
+}
+
+/// What is before a PDF made of a file, to tell it from a file.
+const MADE: &[u8] = b"made\n";
 
 /// A part of a page to draw, on one line for the process.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -208,6 +219,7 @@ impl Drawer {
 pub(super) struct Pages {
     /// What starts the process that draws them (`reader::command`).
     command: Box<dyn Fn() -> Command + Send>,
+    /// What to give it: the file, or what was made of it ([`Opened::Made`]).
     file: Arc<Vec<u8>>,
     /// Until a part ends it.
     drawer: Option<Drawer>,
@@ -238,10 +250,23 @@ pub(super) fn open(
 }
 
 impl Pages {
-    fn start(&self, deadline: Instant, given_up: &dyn Fn() -> bool) -> Result<(Drawer, Opened), Failure> {
+    /// Another process, and the pages it tells of.
+    fn start(
+        &mut self,
+        deadline: Instant,
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<(Drawer, Result<Vec<PageSize>, String>), Failure> {
         let drawer = Drawer::start((self.command)(), self.file.clone())?;
         let opened = serde_json::from_slice(&drawer.answer(deadline, given_up)?).map_err(|_| Failure::Crashed)?;
-        Ok((drawer, opened))
+        let sizes = match opened {
+            Opened::Ok(sizes) => Ok(sizes),
+            Opened::Made(sizes) => {
+                self.file = Arc::new(drawer.answer(deadline, given_up)?);
+                Ok(sizes)
+            }
+            Opened::Err(why) => Err(why),
+        };
+        Ok((drawer, sizes))
     }
 
     /// The pixels of `part`, each blue, green, red and opaque, given `within` to be drawn. It is given up while
@@ -295,18 +320,31 @@ fn answer(
     asked: Receiver<Part>,
     output: &mut impl Write,
 ) -> io::Result<()> {
-    let pdf = if file.is_empty() {
+    let is_made = !file.starts_with(b"%PDF") && !file.starts_with(MADE);
+    let bytes = if file.is_empty() {
         Err("viewer-empty".to_owned())
+    } else if let Some(pdf) = file.strip_prefix(MADE) {
+        Ok(pdf.to_vec())
     } else {
-        to_pdf(file).and_then(pdf::open)
+        to_pdf(file)
     };
-    let opened: Opened = pdf.as_ref().map(pdf::sizes).map_err(Clone::clone);
-    write_sized(output, &serde_json::to_vec(&opened)?)?;
-    if let Ok(pdf) = &pdf {
-        let drawing = pdf::Drawing::new(pdf);
-        for part in asked {
-            write_sized(output, &drawing.draw(&part))?;
-        }
+    let opened = bytes
+        .map(Arc::new)
+        .and_then(|bytes| Ok((pdf::open(bytes.clone())?, bytes)));
+    let (pdf, bytes) = match opened {
+        Ok(opened) => opened,
+        Err(why) => return write_sized(output, &serde_json::to_vec(&Opened::Err(why))?),
+    };
+    let sizes = pdf::sizes(&pdf);
+    if is_made && (MADE.len() + bytes.len()) as u64 <= MAX_ANSWER {
+        write_sized(output, &serde_json::to_vec(&Opened::Made(sizes))?)?;
+        write_sized(output, &[MADE, &bytes[..]].concat())?;
+    } else {
+        write_sized(output, &serde_json::to_vec(&Opened::Ok(sizes))?)?;
+    }
+    let drawing = pdf::Drawing::new(&pdf);
+    for part in asked {
+        write_sized(output, &drawing.draw(&part))?;
     }
     Ok(())
 }

@@ -28,7 +28,7 @@ const READS: usize = 8;
 const LOOK: Duration = Duration::from_millis(50);
 
 /// Reads as many bytes of a file as are asked for, from a place in it on, until what is given last is set.
-pub(in super::super) type Parts = Arc<dyn Fn(u64, usize, &AtomicBool) -> Result<Vec<u8>, String> + Send + Sync>;
+pub(in super::super) type Parts = Arc<dyn Fn(u64, usize, &Arc<AtomicBool>) -> Result<Vec<u8>, String> + Send + Sync>;
 
 type Part = Result<Arc<Vec<u8>>, Why>;
 

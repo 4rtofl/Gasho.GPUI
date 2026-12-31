@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+viewer-open = פתיחה במציג
+viewer-close = סגירה (Esc)
+viewer-open-elsewhere = פתיחה באפליקציה אחרת
+viewer-open-elsewhere-tip = שמירה במכשיר הזה לקריאה בלבד, ופתיחה באפליקציית ברירת המחדל של מערכת ההפעלה
+viewer-opening = פותח…
+viewer-opened = הקובץ הועבר לאפליקציה אחרת. אם הוא לא נפתח, יש לפתוח ישירות את הקובץ שנשמר: { $file }
+viewer-not-opened = פתיחת הקובץ באפליקציה אחרת נכשלה: { $error }
+viewer-folder-not-made = יצירת תיקייה לשמירה נכשלה: { $error }
+viewer-save = שמירה
+viewer-save-tip = שמירה במכשיר הזה
+viewer-save-tip-busy = קובץ אחר נשמר עכשיו. אפשר יהיה לשמור את הקובץ הזה כשהשמירה תסתיים.
+viewer-saving = שומר…
+viewer-kind = קובץ { $extension }
+viewer-kind-unknown = קובץ
+viewer-loading = טוען…
+viewer-empty = הקובץ ריק.
+viewer-offline = שרת העבודה לא מחובר, ולכן לא ניתן לקרוא את הקובץ. יש לפתוח אותו שוב אחרי שהשרת יתחבר.
+viewer-too-large = הקובץ גדול מ-50 MB, ולכן התוכן שלו לא מוצג. לחיצה על "שמירה" תשמור אותו במכשיר הזה.
+viewer-text-too-large = הקובץ גדול מדי, ולכן התוכן שלו לא מוצג. המגבלה לטקסט היא 1 MB.
+viewer-not-shown = לא ניתן להציג תוכן של קבצים בפורמט הזה.
+viewer-not-shown-large = לא ניתן להציג תוכן של קבצים בפורמט הזה. (המגבלה לקובצי טקסט היא 1 MB.)
+viewer-not-text = לא ניתן להציג את התוכן, כי אי אפשר לקרוא אותו כטקסט UTF-8. קידוד הקובץ שונה, או שהוא לא טקסט.
+viewer-reader-stopped = פתיחת הקובץ נכשלה. התהליך שקורא את התוכן נעצר באמצע.
+viewer-timed-out = פתיחת הקובץ נכשלה. קריאת התוכן לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
+viewer-given-up = קריאת הקובץ הופסקה.
+
+viewer-json-search = חיפוש בשמות ובערכים
+viewer-json-not-found = לא נמצא
+viewer-json-previous = הקודם
+viewer-json-next = הבא
+viewer-json-copy-path = העתקת הנתיב
+viewer-json-copy-value = העתקת הערך
+viewer-json-copied = הועתק
+viewer-json-line-broken = לא ניתן לקרוא כ-JSON
+viewer-json-broken = תחביר ה-JSON שגוי בשורה { $line }. הקובץ מוצג כטקסט.
+viewer-json-broken-large = תחביר ה-JSON שגוי בשורה { $line }. רק קבצים של עד 1 MB ניתנים להצגה כטקסט.
+viewer-json-too-many = בקובץ יש יותר מ-600,000 פריטים, ולכן התוכן שלו לא מוצג.
+viewer-json-too-large = הקובץ גדול מדי, ולכן התוכן שלו לא מוצג. גודל JSON יכול להיות עד 10 MB.
+viewer-frames-play = הפעלה
+viewer-frames-stop = עצירה
+viewer-frame-previous = הפריים הקודם
+viewer-frame-next = הפריים הבא
+
+viewer-play = הפעלה
+viewer-pause = השהיה
+viewer-sound-not-played = אי אפשר להפעיל את הצליל. { $why }
+viewer-sound-broken = אי אפשר להפעיל את הצליל הזה. הקובץ פגום, או שהפורמט שלו לא נתמך.
+viewer-sound-timed-out = קריאת הצליל לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
+viewer-sound-reader-stopped = התהליך שקורא את הצליל נעצר באמצע.
+viewer-sound-no-device = לא נמצא התקן להשמעת צליל.
+viewer-sound-device-busy = אפליקציה אחרת משתמשת בהתקן השמעת הצליל.
+viewer-sound-device-failed = השימוש בהתקן השמעת הצליל נכשל ({ $error }).
+viewer-sound-no-library = במכשיר הזה חסרה הספרייה להשמעת צליל (libasound.so.2).
+viewer-archive-facts = קבצים: { $count } · { $size } אחרי חילוץ
+viewer-archive-cut = יש יותר מדי קבצים, ולכן מוצגות רק שורות 1 עד { $count }.
+viewer-archive-empty = אין קבצים בארכיון הזה.
+viewer-archive-password = אי אפשר לפתוח, כי הקובץ מוגן בסיסמה.
+viewer-archive-unsupported = אי אפשר לפתוח, כי הקובץ דחוס בשיטה שאינה נתמכת.
+viewer-archive-too-much-memory = אי אפשר לפתוח, כי זה ידרוש יותר מדי זיכרון.
+viewer-archive-split = אי אפשר לפתוח, כי זה רק חלק אחד מארכיון מפוצל.
+viewer-archive-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כארכיון, וייתכן שהוא פגום.
+viewer-archive-broken-file = חילוץ הקובץ מהארכיון נכשל. ייתכן שהוא פגום.
+viewer-archive-no-file = אי אפשר לפתוח, כי זה קישור או פריט אחר בלי תוכן משלו.
+
+## Of a mail
+
+# Under the box, after the mail's own size.
+viewer-mail-facts = { $count ->
+    [one] קובץ מצורף אחד
+    [two] 2 קבצים מצורפים
+   *[other] { $count } קבצים מצורפים
+}
+viewer-mail-no-subject = (ללא נושא)
+# Before what they are of, in a narrow column.
+viewer-mail-from = מאת
+viewer-mail-to = אל
+viewer-mail-cc = Cc
+viewer-mail-date = תאריך
+# The name given to an attachment that has none, also as it is saved. { $extension }: such as .png, or empty.
+viewer-mail-unnamed = קובץ מצורף { $number }{ $extension }
+# In place of the text, as the two after it.
+viewer-mail-no-body = אין טקסט בהודעה הזאת.
+viewer-mail-only-rtf = אי אפשר להציג את הטקסט של ההודעה, כי הוא בפורמט שאינו נתמך (RTF).
+viewer-mail-sealed = אי אפשר להציג את הטקסט של ההודעה, כי הוא מוצפן או חתום דיגיטלית (S/MIME או PGP).
+# Under the text.
+viewer-mail-cut = הטקסט ארוך, ולכן מוצג רק 1 MB הראשון.
+viewer-mail-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כהודעת דוא"ל, וייתכן שהוא פגום.
+# Of an attachment, as those below.
+viewer-mail-broken-file = חילוץ הקובץ מההודעה נכשל. ייתכן שהוא פגום.
+viewer-mail-no-contents = התוכן של הקובץ הזה לא נמצא בהודעה.
+viewer-mail-embedded = אי אפשר לחלץ, כי זה איור או טבלה שמוטמעים בטקסט.
+
+## Of a file held by another, as by an archive or a mail
+
+viewer-image-broken = הצגת התמונה נכשלה. ייתכן שהיא פגומה.
+viewer-image-too-large = התמונה גדולה מדי, ולכן היא לא מוצגת.
+viewer-inner-save-timed-out = השמירה לא הסתיימה תוך 10 דקות, ולכן היא הופסקה.
+viewer-inner-save-stopped = התהליך שמחלץ את הקובץ נעצר באמצע.
+viewer-video-press = { $name } (לחיצה להפעלה)
+viewer-full-screen = מסך מלא
+viewer-full-screen-leave = יציאה ממסך מלא
+viewer-video-broken = אי אפשר להפעיל את הסרטון הזה. הקובץ פגום, או שהפורמט שלו לא נתמך.
+viewer-video-no-picture = אין וידאו בקובץ הזה.
+viewer-video-codec = אי אפשר להפעיל את הסרטון הזה. וידאו { $what } לא נתמך.
+viewer-video-codec-in-webm = אי אפשר להפעיל את הסרטון הזה. וידאו { $what } בתוך קובץ webm לא נתמך.
+viewer-video-h264-not-here = אי אפשר להפעיל את הסרטון הזה. אי אפשר להפעיל וידאו H.264 במערכת ההפעלה הזאת. ייתכן שאפליקציה אחרת תוכל לפתוח אותו.
+viewer-video-h264-no-media-foundation = אי אפשר להפעיל את הסרטון הזה. ב-Windows הזה חסרה התכונה שמפעילה וידאו H.264 (Media Foundation).
+viewer-video-h264-refused = אי אפשר להפעיל את הסרטון הזה. macOS לא יכול להפעיל את וידאו ה-H.264 שבקובץ ({ $what }).
+viewer-video-timed-out = קריאת הסרטון לא הסתיימה תוך 30 שניות, ולכן היא הופסקה.
+viewer-video-reader-stopped = התהליך שקורא את הסרטון נעצר באמצע.
+viewer-video-silent = אי אפשר להפעיל את הצליל. { $why }
+viewer-video-sound-codec = אין צליל. שמע { $what } לא נתמך.
+viewer-video-sound-unknown = אין צליל. שמע בפורמט הזה לא נתמך.
+viewer-video-sound-aac = אין צליל. סוג זה של שמע AAC לא נתמך.
+viewer-video-sound-aac-channels = אין צליל. שמע AAC עם 3 ערוצים או יותר לא נתמך.
+viewer-video-sound-not-aac = אין צליל. רק שמע AAC נתמך.
+viewer-video-sound-opus = אין צליל. שמע ה-Opus הזה לא נתמך.
+viewer-video-sound-opus-channels = אין צליל. שמע Opus עם 3 ערוצים או יותר לא נתמך.
+viewer-video-sound-vorbis = אין צליל. שמע ה-Vorbis הזה לא נתמך.
+viewer-video-sound-in-webm = אין צליל. רק שמע Opus ו-Vorbis נתמך.
+viewer-part-whole = שרת Gasho לא איפשר לקרוא את הקובץ מאמצעו
+viewer-part-changed = הקובץ השתנה בזמן הקריאה
+viewer-pdf-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כ-PDF, וייתכן שהוא פגום.
+viewer-pdf-locked = אי אפשר לפתוח, כי הקובץ מוגן בסיסמה.
+viewer-pdf-unknown-lock = אי אפשר לפתוח את ה-PDF הזה, כי שיטת ההצפנה שלו אינה נתמכת.
+viewer-page-not-shown = אי אפשר להציג את הדף הזה. { $why }
+viewer-page-not-shown-zoomed = אי אפשר להציג את הדף הזה ברמת הזום הזו. { $why }
+viewer-page-timed-out = ציור הדף לא הסתיים תוך 30 שניות, ולכן הוא הופסק.
+viewer-page-stopped = התהליך שמצייר את הדף נעצר באמצע.
+viewer-page-drawing = הדף מצויר…
+viewer-page-not-shown-short = לא ניתן לצייר
+viewer-page-drawing-short = מצייר…
+viewer-word-broken = פתיחת הקובץ נכשלה. אי אפשר לקרוא אותו כקובץ Word, וייתכן שהוא פגום או בפורמט אחר.
+viewer-word-no-text = פתיחת הקובץ נכשלה. אי אפשר לקרוא ממנו טקסט. ייתכן שהוא פגום, או שיש בו רק תמונות.
+viewer-word-95 = פתיחת הקובץ נכשלה. אי אפשר לקרוא את הטקסט בקבצים שנוצרו ב-Word 95 ביפנית ובכמה שפות אחרות.
+viewer-word-doc-note = הקובץ בפורמט Word ישן, ולכן מוצגים רק הטקסט והטבלאות שלו. המקור נראה אחרת.
+viewer-zoom = רמת זום
+viewer-zoom-in = הגדלה
+viewer-zoom-out = הקטנה
+viewer-zoom-width = התאמה לרוחב
+viewer-zoom-width-tip = התאמת רוחב הדפים לרוחב המסגרת
+viewer-excel-locked = אי אפשר לפתוח, כי הקובץ מוגן, למשל בסיסמה.
+viewer-excel-broken = פתיחת הקובץ נכשלה. הוא פגום, או שהוא לא קובץ Excel.
+viewer-excel-too-wide = אי אפשר להציג, כי התאים תופסים טווח גדול מדי. לחיצה על "פתיחה באפליקציה אחרת" תפתח אותו ב-Excel או באפליקציה דומה.
+viewer-sheet-empty = אין בגיליון הזה תאים להצגה.
+viewer-sheet-not-read = קריאת הגיליון הזה נכשלה. לחיצה על "פתיחה באפליקציה אחרת" תפתח אותו.
+viewer-sheet-timed-out = קריאת הגיליון הזה לא הסתיימה תוך 30 שניות, ולכן היא הופסקה. לחיצה על "פתיחה באפליקציה אחרת" תפתח אותו.
+viewer-table-cut = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }.
+viewer-table-cut-in-row = הטבלה גדולה, ולכן מוצגות רק שורות 1 עד { $count }, והאחרונה מוצגת חלקית.
+viewer-table-cell = שורה { $row } · { $column }
+
+viewer-database-not-sqlite = לא ניתן היה לפתוח את הקובץ. הוא מוצפן, או שאינו מסד נתונים של SQLite.
+viewer-database-broken = לא ניתן היה לפתוח את הקובץ. הוא פגום, ולכן לא ניתן לקרוא אותו.
+viewer-database-no-tables = אין טבלאות במסד הנתונים הזה.
+viewer-database-table-unread = לא ניתן היה לקרוא את השורות של הטבלה הזו.
+viewer-database-wal = מסד הנתונים הזה במצב WAL. ייתכן ששורות שנכתבו זה עתה עדיין לא יופיעו.
+viewer-database-rows = { $count ->
+    [one] שורה אחת
+    [two] שתי שורות
+   *[other] { $count } שורות
+}
+viewer-database-rows-or-more = { $count ->
+    [one] { $count }+ שורות
+    [two] { $count }+ שורות
+   *[other] { $count }+ שורות
+}
+viewer-database-rows-cut = חלק מהשורות אינן מוצגות, כי יש בהן ערכים גדולים.
+viewer-database-rows-unread = לא ניתן היה לקרוא חלק מהשורות.
+viewer-database-cell-unread = לא ניתן לקריאה
+viewer-database-cell-text = טקסט, { $size }
+viewer-database-cell-binary = בינארי, { $size }

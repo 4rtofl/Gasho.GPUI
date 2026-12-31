@@ -10,7 +10,8 @@
 # Windows), so a build on one says little about the others.
 #
 # Each job lints and tests both apps one commit builds (docs/canary.md): Gasho, the default build, then Gasho Canary,
-# with the cargo feature canary. The checks keep their names, which the ruleset requires.
+# with the cargo feature canary, each with every crate of the workspace (--workspace). The checks keep their names, which
+# the ruleset requires.
 #
 # Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
 # build is started on Ubuntu 22.04 and 24.04 (launch).
@@ -18,9 +19,11 @@
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
 #
-# The organization runs 20 jobs at once, of all its repositories, first come first served. So that the long jobs (linux,
-# other) leave some for the short ones, no more than 4 of each of their checks run at once, over all runs of CI: 4 of
-# clippy (linux-x64), 4 of test (linux-x64) and 4 of windows-x64 (the concurrency of linux; 4rtofl/Gasho.Epic#1799).
+# They build with line tables alone for debug info (CARGO_PROFILE_DEV_DEBUG; the test profile inherits dev's), which are
+# quicker to link and smaller to cache, and still give a failed test's backtrace its files and lines
+# (4rtofl/Gasho.GPUI#915). Windows's job links with Rust's own lld too, in place of Visual Studio's link.exe; Linux's Rust
+# links with it already. Both are set here, not in Cargo.toml or .cargo/, so that the release and a developer's own build
+# stay as they are.
 name: CI
 
 on:
@@ -43,36 +46,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # HEAD^1 too, for the translations below.
-          fetch-depth: 2
       - run: cargo fmt --all --check
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment). In this required check, so that no ruleset changes.
       - run: pipx run reuse==6.3.0 lint
-      # Every text of the screens is in every language, and no Japanese is in the source (4rtofl/Gasho.Epic#1309). HEAD^1 is
-      # the tip of the branch a pull request is to go into, or main's commit before the one pushed. In this check, as above.
+      # Every text of the screens is in every language, and no Japanese is in the source (4rtofl/Gasho.Epic#1309). In this
+      # check, as above.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/check-translations.ts --locked --base HEAD^1
+      - run: node scripts/check-translations.ts --locked
 
   linux:
     name: ${{ matrix.command }} (linux-x64)
     runs-on: ubuntu-latest
     container: ubuntu:22.04
-    # The cap of the heavy jobs, for the job other too (*heavy). One job at a time runs in a group, so a check has as many
-    # at once as it has groups: the numbers at the end of the name, which the last digit of the run's number picks. To
-    # change the cap, change them here, and WINDOWS_CAP and LINUX_CAP in scripts/ci-workflow.test.ts. With `queue: max`,
-    # up to 100 jobs wait in a group (pending, with no runner); by default, a new one would cancel the one waiting.
-    concurrency: &heavy
-      group: >-
-        ci-heavy-${{ matrix.command || 'windows' }}-${{
-        (endsWith(github.run_number, '0') || endsWith(github.run_number, '4') || endsWith(github.run_number, '8')) && '0' ||
-        (endsWith(github.run_number, '1') || endsWith(github.run_number, '5') || endsWith(github.run_number, '9')) && '1' ||
-        (endsWith(github.run_number, '2') || endsWith(github.run_number, '6')) && '2' ||
-        '3' }}
-      queue: max
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       fail-fast: false
       matrix:
@@ -80,12 +70,12 @@ jobs:
         include:
           - command: clippy
             run: |
-              cargo clippy --all-targets --locked -- -D warnings
-              cargo clippy --all-targets --locked --features canary -- -D warnings
+              cargo clippy --workspace --all-targets --locked -- -D warnings
+              cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
           - command: test
             run: |
-              cargo test --locked
-              cargo test --locked --features canary
+              cargo test --workspace --locked
+              cargo test --workspace --locked --features canary
     steps:
       # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
@@ -110,7 +100,7 @@ jobs:
             .
             wasm-probe
       # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
-      # Cargo.lock pins, and once more with that of plugin API 2.0: tests/app_part.rs runs them (GASHO_APP_PROBE,
+      # Cargo.lock pins, and once more with that of plugin API 2.0: crates/core/tests/app_part.rs runs them (GASHO_APP_PROBE,
       # GASHO_APP_PROBE_2_0), and fails without them in CI.
       - if: matrix.command == 'test'
         uses: actions/setup-node@v4
@@ -184,8 +174,9 @@ jobs:
   other:
     name: windows-x64
     runs-on: windows-latest
-    # Without a matrix, its groups are ci-heavy-windows-*.
-    concurrency: *heavy
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -198,18 +189,18 @@ jobs:
         with:
           node-version: 24
       - name: clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: clippy (canary)
-        run: cargo clippy --all-targets --locked --features canary -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
       # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
       # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
       - name: the tests' component
         shell: bash
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - name: test (canary)
-        run: cargo test --locked --features canary
+        run: cargo test --workspace --locked --features canary
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
