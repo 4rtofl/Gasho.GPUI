@@ -172,7 +172,7 @@ mod markdown_view {
     mod shown;
 
     pub(super) use gasho_gpui_ui_kit::markdown_view::*;
-    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown};
+    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown, shown_with_overrides};
 }
 
 /// gasho-gpui-ui-kit's scrollbars, tested on the conversation's boxes.

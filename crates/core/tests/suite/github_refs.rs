@@ -802,8 +802,9 @@ fn context_overrides_resolve_bare_numbers_and_context_extracts_preceding_turns()
         role,
         blocks: vec![TranscriptBlock::Text {
             text: text.into(),
-            cards: None,
-        }],
+            cards: Vec::new(),
+        }]
+        .into(),
         ts: None,
         interrupted: false,
         is_sidechain: false,

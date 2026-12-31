@@ -277,7 +277,7 @@ pub(in crate::ui) struct Reply<'a> {
     pub(in crate::ui) cx: &'a Context<'a, Root>,
 }
 
-impl Reply<'_> {
+impl<'a> Reply<'a> {
     /// How its numbers of issues and pull requests are read: none where they are not links.
     pub(in crate::ui) fn reading(&self) -> Option<&Reading> {
         self.github_refs.then_some(&self.detail.reading)
@@ -787,6 +787,7 @@ mod window_tests {
     // drops null overrides to plain text, and resolves user messages when reading is provided.
     #[test]
     fn user_message_numbers_become_links_when_github_refs_is_on() {
+        use gasho_gpui::github_refs::{Home, Reading};
         let mut reading = Reading::default();
         reading.home = Some(Home {
             owner: "4rtofl".into(),
