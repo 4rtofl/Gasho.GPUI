@@ -4218,6 +4218,38 @@ pub(super) mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1082: another window of the same settings may have written since this one did.
+    #[test]
+    fn a_worktree_forgotten_is_alone_taken_off_the_settings_as_they_are_now() {
+        gpui_platform::headless().run(|cx| {
+            let row = |path: &str| serde_json::json!({"machine": "m1", "path": path, "label": path, "git": true});
+            let mut settings = paired();
+            settings["sidebar"] = serde_json::json!({"kept": {"worktrees": [row("/gone"), row("/there")]}});
+            let root = cx.new(|cx| saving_root(&settings, cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.restore_sidebar(saved(&path), cx);
+                settings["sidebar"] = serde_json::json!({
+                    "folded": ["m1:/there"],
+                    "kept": {"worktrees": [row("/another"), row("/gone"), row("/there")]}
+                });
+                std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+
+                root.forget_worktrees(&[worktree::key("m1", "/gone")], cx);
+                let now = saved(&path);
+                assert_eq!(
+                    now.kept.worktrees.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/another", "/there"]
+                );
+                assert_eq!(now.folded, ["m1:/there"]);
+                let kept = &root.sidebar_view.read(cx).kept.worktrees;
+                assert_eq!(kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["/there"]);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn a_row_dropped_under_another_heading_is_put_there_on_gasho_hub() {
         use std::{net::TcpListener, sync::mpsc, thread, time::Duration};

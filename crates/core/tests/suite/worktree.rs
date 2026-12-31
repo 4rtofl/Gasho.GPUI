@@ -1820,6 +1820,40 @@ fn once_the_connection_to_gasho_hub_is_lost_nothing_is_asked_or_forgotten_until_
 }
 
 #[test]
+fn once_changes_of_the_sessions_were_missed_nothing_is_asked_or_forgotten_until_they_are_all_told_again() {
+    let mut window = Window::keeping(&[("m1", "/a"), ("m2", "/a")]);
+    let first = window.takes(&[snapshot(&[server("m1", &[]), server("m2", &[])])]);
+    assert_eq!(first, [question("r1", "m1", &["/a"]), question("r2", "m2", &["/a"])]);
+    let after_a_gap = |seq: u64| json!({"type": "machine.sessions", "machine": "m1", "seq": seq, "ids": ["/a", "/b"], "sessions": []});
+    let answer = |question: &Question| gone(question, &["/a"]);
+
+    // The one missed brought a session to /a: that is not known here yet, nor to the answer.
+    assert_eq!(window.takes(&[after_a_gap(3), answer(&first[0])]), []);
+    assert_eq!(window.rows(), ["m1 /a", "m2 /a"]);
+    // Whatever else comes, it is asked nothing. The other working server goes on.
+    let meanwhile = [
+        removed("m1"),
+        after_a_gap(4),
+        told(server("m3", &[])),
+        answer(&first[1]),
+    ];
+    assert_eq!(window.takes(&meanwhile), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    assert_eq!(window.takes(&[told(server("m1", &["/a", "/b"]))]), []);
+    let second = window.takes(&[told(server("m1", &["/b"]))]);
+    assert_eq!(second, [question("r3", "m1", &["/a"])]);
+
+    // Missed right after the answer.
+    assert_eq!(window.takes(&[answer(&second[0]), after_a_gap(9)]), []);
+    assert!(window.rows().contains(&"m1 /a".to_owned()));
+    // Told again without a session there: that answer is still not used, and it is asked anew.
+    let third = window.takes(&[told(server("m1", &["/b"])), answer(&second[0])]);
+    assert_eq!(third, [question("r4", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[answer(&third[0])]), []);
+    assert_eq!(window.rows(), ["m1 /b"]);
+}
+
+#[test]
 fn an_answer_is_of_its_own_working_server_and_question_and_the_same_folder_elsewhere_stays() {
     let mut window = Window::keeping(&[("m1", "/a"), ("m2", "/a"), ("m3", "/a")]);
     let asked = window.takes(&[snapshot(&[server("m1", &[]), server("m2", &[]), offline("m3")])]);
@@ -1915,6 +1949,34 @@ fn a_worktree_of_a_registered_repository_is_left_to_git_s_list() {
     assert_eq!(window.rows(), ["m1 /a", "m1 /b"]);
 }
 
+#[test]
+fn a_worktree_whose_repository_is_no_longer_registered_is_asked_about_once() {
+    let with_repos = |repos: Value| but(server("m1", &[]), "repos", repos);
+    let registered = with_repos(json!([{"path": "/repo", "worktrees": [{"path": "/repo"}]}]));
+    let unregistered = with_repos(json!([]));
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    // As it connects, gasho-daemon says that it answers before it tells its repositories: they are those of before.
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&registered))]), []);
+    let first = window.takes(&[told(unregistered.clone())]);
+    assert_eq!(first, [question("r1", "m1", &["/a"])]);
+    // Told the same again, before the answer and after it.
+    assert_eq!(window.takes(&[told(unregistered.clone())]), []);
+    assert_eq!(window.takes(&[gone(&first[0], &[])]), []);
+    assert_eq!(window.takes(&[told(unregistered.clone())]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    // Registered for a while, in messages that came together, and once more before the answer.
+    let while_registered = [told(registered), told(unregistered)];
+    let second = window.takes(&while_registered);
+    assert_eq!(second, [question("r2", "m1", &["/a"])]);
+    assert_eq!(window.takes(&while_registered), []);
+    let third = window.takes(&[gone(&second[0], &["/a"])]);
+    assert_eq!(window.rows(), ["m1 /a"], "git may have made it again meanwhile");
+    assert_eq!(third, [question("r3", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[gone(&third[0], &["/a"])]), []);
+    assert!(window.rows().is_empty());
+}
+
 // gasho-hub refuses the whole question for one path that is not absolute or is over 1024 UTF-16 units, and for more than
 // 100 paths (`validateCommand`).
 #[test]
@@ -1934,6 +1996,9 @@ fn a_path_gasho_hub_does_not_take_is_left_out_of_the_question_and_stays_while_th
 
     let folders: Vec<String> = (0..=100).map(|i| format!("/{i}")).collect();
     let rows: Vec<(&str, &str)> = folders.iter().map(|folder| ("m1", folder.as_str())).collect();
-    let asked = Window::keeping(&rows).takes(&[snapshot(&[server("m1", &[])])]);
+    let mut window = Window::keeping(&rows);
+    let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
     assert_eq!(asked[0].paths, folders[..100]);
+    // The one left out does not have them asked about over and over.
+    assert_eq!(window.takes(&[gone(&asked[0], &[]), told(server("m1", &["/0"]))]), []);
 }
