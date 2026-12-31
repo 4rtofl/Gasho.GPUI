@@ -590,7 +590,7 @@ impl NotebookPane {
     /// The parts to draw for the pick of the Markdown and the code: those it goes through, or, of all with its text kept,
     /// those it starts and ends in.
     fn held(&self) -> Vec<Range<usize>> {
-        let held: Vec<_> = (self.picks.goes_by().iter())
+        let held: Vec<_> = (self.picks.held().iter())
             .filter_map(|key| self.place_of(key))
             .collect();
         match (held.iter().min(), held.iter().max()) {

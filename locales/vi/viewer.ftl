@@ -28,6 +28,23 @@ viewer-reader-stopped = Không thể mở tệp. Tiến trình đọc nội dung
 viewer-timed-out = Không thể mở tệp. Sau 30 giây vẫn chưa đọc xong nội dung nên đã dừng đọc.
 viewer-given-up = Đã dừng đọc tệp.
 
+viewer-book-broken = Không thể mở tệp. Tệp đã hỏng, hoặc không phải là tệp EPUB.
+viewer-book-drm = Không thể mở sách điện tử này vì sách được bảo vệ bằng DRM, công nghệ ngăn sao chép.
+viewer-book-no-chapter = Không thể hiển thị nội dung vì không đọc được tệp của chương này.
+viewer-book-empty-chapter = Chương này không có nội dung nào để hiển thị.
+viewer-book-broken-chapter = Tệp của chương này đã hỏng, nên chỉ hiển thị phần đọc được.
+viewer-book-long-chapter = Chương này dài, nên chỉ hiển thị phần đầu.
+viewer-book-many-pictures = Một số hình ảnh không được hiển thị vì chương này có nhiều hình ảnh hoặc mất quá nhiều thời gian để vẽ.
+viewer-book-no-picture = Không thể hiển thị hình ảnh
+viewer-book-no-picture-named = Không thể hiển thị hình ảnh: { $name }
+viewer-book-chapter = Chương { $number }
+viewer-book-contents = Mục lục
+viewer-book-text = Nội dung
+viewer-book-previous = Chương trước
+viewer-book-next = Chương tiếp theo
+viewer-book-smaller = Thu nhỏ chữ
+viewer-book-larger = Phóng to chữ
+
 viewer-json-search = Tìm tên và giá trị
 viewer-json-not-found = Không tìm thấy
 viewer-json-previous = Trước

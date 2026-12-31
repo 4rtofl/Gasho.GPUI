@@ -3574,7 +3574,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, (&detail.stops, None), cx)
+    markdown_in(key, blocks, detail, scale, picks, (&detail.stops, None), false, cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3587,7 +3587,16 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, (&detail.viewer_stops, Some(within)), cx)
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        1.,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        false,
+        cx,
+    )
 }
 
 /// As [`markdown_body`], its links and its code among `stops`, which what draws it brings into view.
@@ -3600,9 +3609,33 @@ pub(super) fn markdown_body_among(
     stops: &Stops,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, (stops, None), cx)
+    markdown_in(key, blocks, detail, 1., picks, (stops, None), false, cx)
 }
 
+/// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn book_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        scale,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        true,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn markdown_in(
     key: &str,
     blocks: &[Block],
@@ -3610,6 +3643,7 @@ fn markdown_in(
     scale: f32,
     picks: &TextPicks,
     (stops, within): (&Stops, Option<&ScrollHandle>),
+    of_book: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
@@ -3630,6 +3664,7 @@ fn markdown_in(
             layer: None,
             picks,
             on_viewer: within,
+            of_book,
             plugin: None,
             cx,
         },
@@ -3684,6 +3719,7 @@ pub(super) fn reply_body(
             layer,
             picks: &detail.text_picks,
             on_viewer: None,
+            of_book: false,
             plugin: None,
             cx,
         },

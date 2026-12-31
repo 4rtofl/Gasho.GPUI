@@ -31,6 +31,8 @@ pub struct Stop {
     /// What scrolls it into view, the innermost first, of a control that is in none of the conversation's
     /// ([`Stops::stop_in`]).
     pub within: Vec<ScrollHandle>,
+    /// What scrolls it into view sideways, in those ([`Stops::stop_across`]).
+    pub across: Option<ScrollHandle>,
 }
 
 impl Stop {
@@ -39,6 +41,7 @@ impl Stop {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
             within: Vec::new(),
+            across: None,
         }
     }
 
@@ -198,6 +201,30 @@ impl Stops {
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
     pub fn forget(&self, gone: impl Fn(&str) -> bool) {
         self.0.borrow_mut().retain(|id, _| !gone(id));
+    }
+
+    /// The control `id`, which `across` scrolls into view sideways, and `within`, which that is in, up and down.
+    pub fn stop_across(
+        &self,
+        id: impl Into<SharedString>,
+        within: &ScrollHandle,
+        across: &ScrollHandle,
+        cx: &App,
+    ) -> Stop {
+        let mut stops = self.0.borrow_mut();
+        let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
+        stop.within = vec![within.clone()];
+        stop.across = Some(across.clone());
+        stop.clone()
+    }
+
+    /// Has the controls whose ids start with `start`, those that scroll, at their start again.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub fn to_start(&self, start: &str) {
+        let stops = self.0.borrow();
+        for (_, stop) in stops.iter().filter(|(id, _)| id.starts_with(start)) {
+            stop.layout.set_offset(gpui::Point::default());
+        }
     }
 
     /// Whether one of the controls has the focus.

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
+use serde::{Deserialize, Serialize};
 
 use crate::i18n;
 
@@ -32,7 +33,7 @@ pub enum Html {
     Text,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Block {
     /// `#` to `######`.
     Heading {
@@ -58,7 +59,7 @@ pub enum Block {
     Html(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub ordered: bool,
     /// The number of its first item, which the others count on from.
@@ -75,7 +76,7 @@ impl List {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListItem {
     /// A task's box: `[x]` checked, `[ ]` not.
     pub checked: Option<bool>,
@@ -85,7 +86,7 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
     /// One for each column: none when its delimiter has no colon.
     pub aligns: Vec<Option<Alignment>>,
@@ -94,14 +95,14 @@ pub struct Table {
     pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Alignment {
     Left,
     Center,
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Inline {
     Text(String),
     /// A line break: a newline in a paragraph, as remark-breaks makes it.
