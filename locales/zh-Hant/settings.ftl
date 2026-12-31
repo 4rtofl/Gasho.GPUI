@@ -40,6 +40,10 @@ settings-island-header = 將標頭顯示為 Dynamic Island
 settings-island-header-description = 工作階段畫面的標頭會以 Dynamic Island 的形式浮在對話上方。平時會收合，將指標移到上面時展開。這項設定僅適用於這台裝置。
 settings-island-header-not-saved = 無法儲存標頭的設定。{ $error }
 
+settings-github-ref-context = 依上下文推斷 #編號 的儲存庫
+settings-github-ref-context-description = 使用 Claude Code（Haiku）結合先前對話，為未標明儲存庫的 #編號 推斷所屬儲存庫並顯示 Issue 與 PR 卡片。關閉後只會使用簡易規則判斷。這項設定僅適用於這台裝置。
+settings-github-ref-context-not-saved = 無法儲存上下文推斷的設定。{ $error }
+
 settings-text-size = 對話文字大小
 settings-text-size-description = 工作階段畫面中對話的文字。輸入框的文字不會改變。這項設定僅適用於這台裝置。
 settings-text-size-description-plugins = 工作階段畫面中對話的文字，以及外掛程式畫面中閱讀的文字。輸入框和按鈕的文字不會改變。這項設定僅適用於這台裝置。

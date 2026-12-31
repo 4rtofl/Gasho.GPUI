@@ -40,6 +40,10 @@ settings-island-header = Kopfzeile als Dynamic Island anzeigen
 settings-island-header-description = Die Kopfzeile einer Sitzung schwebt als Dynamic Island über der Unterhaltung. Sie ist normalerweise eingeklappt und öffnet sich, wenn Sie mit dem Mauszeiger darauf zeigen. Diese Einstellung gilt nur für dieses Gerät.
 settings-island-header-not-saved = Die Einstellung für die Kopfzeile konnte nicht gespeichert werden. { $error }
 
+settings-github-ref-context = Repository für #Nummern aus dem Kontext ableiten
+settings-github-ref-context-description = Verwendet Claude Code (Haiku) und vorherige Nachrichten, um das Repository für #Nummern ohne Namen für Issue- und PR-Karten abzuleiten. Wenn ausgeschaltet, gelten nur die einfachen Regeln. Diese Einstellung gilt nur für dieses Gerät.
+settings-github-ref-context-not-saved = Die Einstellung für die Kontextableitung konnte nicht gespeichert werden. { $error }
+
 settings-text-size = Textgröße in Unterhaltungen
 settings-text-size-description = Der Text der Unterhaltung auf der Sitzungsseite. Das Eingabefeld bleibt unverändert. Diese Einstellung gilt nur für dieses Gerät.
 settings-text-size-description-plugins = Der Text der Unterhaltung auf der Sitzungsseite und der Text, den Sie auf Plugin-Seiten lesen. Eingabefeld und Schaltflächen bleiben unverändert. Diese Einstellung gilt nur für dieses Gerät.

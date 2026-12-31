@@ -12,8 +12,8 @@ use gasho_gpui_core::github_refs::{
 };
 use gasho_gpui_core::markdown::{self, Html};
 use gasho_gpui_core::state::{
-    ClientToHub, CommandResult, GitHubRefContextRole, GitHubRefContextTurn, GitHubRefItem, GitHubRefKey,
-    GitHubRefRepo, GitHubRefsError, Machines, TranscriptBlock, TranscriptEntry, TranscriptRole,
+    ClientToHub, CommandResult, GitHubRefContextRole, GitHubRefContextTurn, GitHubRefItem, GitHubRefKey, GitHubRefRepo,
+    GitHubRefsError, Machines, TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use serde_json::{Value, json};
 
@@ -847,10 +847,7 @@ fn explicit_refs_and_urls_have_no_bare_numbers() {
     );
     assert!(bare_numbers(&explicit).is_empty(), "{explicit:?}");
 
-    let mixed = markdown::parse(
-        "4rtofl/Gasho.GPUI#123 のあとに #42 と #1 と #42 が出た",
-        Html::Text,
-    );
+    let mixed = markdown::parse("4rtofl/Gasho.GPUI#123 のあとに #42 と #1 と #42 が出た", Html::Text);
     assert_eq!(bare_numbers(&mixed), vec![42, 1]);
 
     // Protocol serialization of github.refs.resolve.

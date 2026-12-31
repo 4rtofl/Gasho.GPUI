@@ -40,6 +40,10 @@ settings-island-header = Afficher l’en-tête sous forme de Dynamic Island
 settings-island-header-description = L’en-tête de l’écran de la session flotte au-dessus de la conversation sous forme de Dynamic Island. Il est replié d’ordinaire et s’ouvre quand vous placez le pointeur dessus. Ce paramètre ne concerne que cet appareil.
 settings-island-header-not-saved = Impossible d’enregistrer le paramètre de l’en-tête. { $error }
 
+settings-github-ref-context = Déduire le dépôt des #numéros d’après le contexte
+settings-github-ref-context-description = Utilise Claude Code (Haiku) et les échanges précédents pour déduire le dépôt d’un #numéro sans préfixe pour les cartes Issue et PR. Une fois désactivé, seules les règles simples s’appliquent. Ce paramètre ne concerne que cet appareil.
+settings-github-ref-context-not-saved = Impossible d’enregistrer le paramètre de déduction par contexte. { $error }
+
 settings-text-size = Taille du texte des conversations
 settings-text-size-description = Le texte de la conversation sur l’écran de la session. La zone de saisie ne change pas. Ce paramètre ne concerne que cet appareil.
 settings-text-size-description-plugins = Le texte de la conversation sur l’écran de la session et celui que vous lisez sur les écrans des plugins. La zone de saisie et les boutons ne changent pas. Ce paramètre ne concerne que cet appareil.

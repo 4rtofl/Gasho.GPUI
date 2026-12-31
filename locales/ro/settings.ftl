@@ -40,6 +40,10 @@ settings-island-header = Afișează antetul ca Dynamic Island
 settings-island-header-description = Antetul de pe ecranul sesiunii plutește deasupra conversației ca o Dynamic Island. De obicei este restrâns și se deschide când treceți cu indicatorul peste el. Această setare este doar pentru acest dispozitiv.
 settings-island-header-not-saved = Nu s-a putut salva setarea antetului. { $error }
 
+settings-github-ref-context = Deduce depozitul pentru #numere din context
+settings-github-ref-context-description = Folosește Claude Code (Haiku) și mesajele anterioare pentru a deduce depozitul unui #număr fără nume pentru cardurile Issue și PR. Când este dezactivată, se folosesc doar regulile simple. Această setare este doar pentru acest dispozitiv.
+settings-github-ref-context-not-saved = Nu s-a putut salva setarea de deducere din context. { $error }
+
 settings-text-size = Dimensiunea textului conversației
 settings-text-size-description = Textul conversației de pe ecranul sesiunii. Caseta de mesaj rămâne neschimbată. Această setare este doar pentru acest dispozitiv.
 settings-text-size-description-plugins = Textul conversației de pe ecranul sesiunii și textul pe care îl citiți pe ecranele pluginurilor. Caseta de mesaj și butoanele rămân neschimbate. Această setare este doar pentru acest dispozitiv.

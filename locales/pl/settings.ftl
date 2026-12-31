@@ -40,6 +40,10 @@ settings-island-header = Pokaż nagłówek jako Dynamic Island
 settings-island-header-description = Nagłówek na ekranie sesji unosi się nad rozmową jako Dynamic Island. Zwykle jest zwinięty i otwiera się po najechaniu wskaźnikiem. To ustawienie dotyczy tylko tego urządzenia.
 settings-island-header-not-saved = Nie udało się zapisać ustawienia nagłówka. { $error }
 
+settings-github-ref-context = Wyznaczaj repozytorium dla #numerów z kontekstu
+settings-github-ref-context-description = Używa Claude Code (Haiku) i poprzednich wiadomości do ustalenia repozytorium dla #numerów bez nazwy na kartach Issue i PR. Po wyłączeniu działają tylko proste reguły. To ustawienie dotyczy tylko tego urządzenia.
+settings-github-ref-context-not-saved = Nie udało się zapisać ustawienia rozpoznawania z kontekstu. { $error }
+
 settings-text-size = Rozmiar tekstu rozmowy
 settings-text-size-description = Tekst rozmowy na ekranie sesji. Tekst w polu wiadomości pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.
 settings-text-size-description-plugins = Tekst rozmowy na ekranie sesji i tekst czytany na ekranach wtyczek. Tekst w polu wiadomości i na przyciskach pozostaje bez zmian. To ustawienie dotyczy tylko tego urządzenia.

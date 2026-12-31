@@ -192,7 +192,13 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: SKY_600,
             value: i18n::text_with("settings-display-value", [("size", size.into())]),
             default: false,
-            words: [trial::theme_words(), trial::language_words(), trial::island_words()].join(" "),
+            words: [
+                trial::theme_words(),
+                trial::language_words(),
+                trial::island_words(),
+                trial::ref_context_words(),
+            ]
+            .join(" "),
         },
         Row {
             id: Category::Notify,

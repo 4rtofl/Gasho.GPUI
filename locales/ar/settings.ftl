@@ -50,6 +50,10 @@ settings-island-header = عرض الترويسة على شكل Dynamic Island
 settings-island-header-description = تطفو ترويسة شاشة الجلسة فوق المحادثة على شكل Dynamic Island. تكون مطوية عادةً، وتُفتح عند وضع المؤشر عليها. هذا الإعداد لهذا الجهاز فقط.
 settings-island-header-not-saved = تعذّر حفظ إعداد الترويسة. { $error }
 
+settings-github-ref-context = استنتاج المستودع لأرقام # من السياق
+settings-github-ref-context-description = يستخدم Claude Code (Haiku) والرسائل السابقة لاستنتاج المستودع الذي يشير إليه رقم # بدون اسم مستودع لعرض بطاقات Issue وPR. عند إيقافه تُستخدم القواعد البسيطة فقط. هذا الإعداد لهذا الجهاز فقط.
+settings-github-ref-context-not-saved = تعذّر حفظ إعداد استنتاج السياق. { $error }
+
 settings-text-size = حجم نص المحادثة
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = نص المحادثة في شاشة الجلسة. أما مربع الرسالة فلا يتغير. هذا الإعداد لهذا الجهاز فقط.

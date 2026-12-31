@@ -50,6 +50,10 @@ settings-island-header = Show the header as a Dynamic Island
 settings-island-header-description = The header of a session floats over the conversation as a Dynamic Island. It stays folded, and opens when you point at it. This setting is for this device only.
 settings-island-header-not-saved = Couldn’t save the header setting. { $error }
 
+settings-github-ref-context = Infer repositories for #numbers from context
+settings-github-ref-context-description = Uses Claude Code (Haiku) and recent turns to infer which repository a bare #number refers to for Issue/PR cards. When off, only the simple rules are used. This setting is for this device only.
+settings-github-ref-context-not-saved = Couldn’t save the context inference setting. { $error }
+
 settings-text-size = Conversation text size
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.

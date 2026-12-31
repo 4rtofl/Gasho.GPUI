@@ -14,7 +14,7 @@ use gasho_gpui::file_router::FileKey;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -372,6 +372,19 @@ pub(in crate::ui) fn island_card(_: &Page, _: &Context<Root>) -> Option<Div> {
 pub(in crate::ui) fn island_words() -> String {
     String::new()
 }
+
+/// …nor context-based `#number` repository inference (no github-ref-cards).
+pub(in crate::ui) fn ref_context_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn ref_context_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn resolve_github_refs(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn github_refs_resolve_result(_: &mut Root, _: &str, _: &CommandResult, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn language_field<'a>(_: &'a Root, _: &App) -> Option<&'a Entity<TextInput>> {
     None

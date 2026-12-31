@@ -40,6 +40,10 @@ settings-island-header = Tunjukkan pengepala sebagai Dynamic Island
 settings-island-header-description = Pengepala pada skrin sesi terapung di atas perbualan sebagai Dynamic Island. Biasanya pengepala ini terlipat, dan terbuka apabila anda menghalakan penuding padanya. Tetapan ini hanya untuk peranti ini.
 settings-island-header-not-saved = Tidak dapat menyimpan tetapan pengepala. { $error }
 
+settings-github-ref-context = Anggar repositori bagi #nombor daripada konteks
+settings-github-ref-context-description = Menggunakan Claude Code (Haiku) dan mesej terdahulu untuk menganggar repositori bagi #nombor tanpa nama repositori untuk kad Issue dan PR. Apabila dimatikan, hanya peraturan ringkas digunakan. Tetapan ini untuk peranti ini sahaja.
+settings-github-ref-context-not-saved = Tidak dapat menyimpan tetapan anggaran konteks. { $error }
+
 settings-text-size = Saiz teks perbualan
 settings-text-size-description = Teks perbualan pada skrin sesi. Kotak mesej tidak berubah. Tetapan ini hanya untuk peranti ini.
 settings-text-size-description-plugins = Teks perbualan pada skrin sesi dan teks yang anda baca pada skrin pemalam. Kotak mesej dan butang tidak berubah. Tetapan ini hanya untuk peranti ini.

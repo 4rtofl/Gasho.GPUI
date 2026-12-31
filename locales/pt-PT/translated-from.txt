@@ -1880,6 +1880,9 @@ settings-general 91e25f4d 2130a3b5
 settings-general-value-off 5d64efa1 66f66e35
 settings-general-value-on a48899a0 8580a9d9
 settings-general-words e8571876 72480a81
+settings-github-ref-context 3ce84fad 504fcc86
+settings-github-ref-context-description 5698d87a 9e03b6f1
+settings-github-ref-context-not-saved 0a43e3e8 b61d62b5
 settings-headings 2537f1a4 b23886d9
 settings-headings-add 26f988b8 96244804
 settings-headings-count bc2be790 3db76f76

@@ -40,6 +40,10 @@ settings-island-header = Vis toppfeltet som en Dynamic Island
 settings-island-header-description = Toppfeltet på siden til økten svever over samtalen som en Dynamic Island. Det er vanligvis foldet sammen og åpnes når du peker på det. Innstillingen gjelder bare denne enheten.
 settings-island-header-not-saved = Kunne ikke lagre innstillingen for toppfeltet. { $error }
 
+settings-github-ref-context = Utled depot for #numre fra konteksten
+settings-github-ref-context-description = Bruker Claude Code (Haiku) og tidligere meldinger til å utlede hvilket depot et #nummer uten navn viser til for Issue- og PR-kort. Når dette er av, brukes bare de enkle reglene. Denne innstillingen gjelder bare denne enheten.
+settings-github-ref-context-not-saved = Kunne ikke lagre innstillingen for kontekstutledning. { $error }
+
 settings-text-size = Tekststørrelse i samtaler
 settings-text-size-description = Teksten i samtalen på øktsiden. Meldingsfeltet endres ikke. Innstillingen gjelder bare denne enheten.
 settings-text-size-description-plugins = Teksten i samtalen på øktsiden og teksten du leser på sidene til programtillegg. Meldingsfeltet og knappene endres ikke. Innstillingen gjelder bare denne enheten.
