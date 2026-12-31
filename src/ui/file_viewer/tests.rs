@@ -8521,10 +8521,10 @@ pub(in crate::ui) mod window {
         for closes in ["ctrl-k", "escape"] {
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
             cx.simulate_keystrokes(closes);
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(!root.read_with(cx, |root, cx| root.palette_open(cx)));
             assert_eq!(at(&root, cx), "viewer:field", "closed by {closes}");
             type_text(&root, cx, "B");
         }
