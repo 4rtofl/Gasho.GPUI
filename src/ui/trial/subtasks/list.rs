@@ -351,9 +351,15 @@ pub(in crate::ui) fn with_delegated(
     if delegated.orchestrator.is_none() || used::listed_under(turn, drawn.cards) {
         return body;
     }
-    let tasks: Vec<Task> = (turn.answers_of(subtasks::is_delegate).into_iter())
-        .flat_map(subtasks::tasks)
-        .collect();
+    let answers = turn.delegated_answers();
+    if answers.is_empty() {
+        return body;
+    }
+    let cache = &drawn.detail.transcript_cache;
+    let mut tasks: Vec<Task> = Vec::new();
+    for result in &answers {
+        tasks.extend_from_slice(&cache.delegated_tasks(result));
+    }
     if tasks.is_empty() {
         return body;
     }

@@ -19,6 +19,7 @@ composer-model-api-note = API कनेक्शन का मॉडल (बद�
 
 composer-model-others = अन्य मॉडल
 composer-switches-on-send = भेजने पर बदलेगा
+composer-switches-on-send-simplify = भेजने पर बदलेगा (जवाब सरल करें: चालू)
 composer-switches-on-send-to = भेजने पर { $names } पर स्विच होगा
 composer-effort-low = तेज़ी को प्राथमिकता देता है
 composer-effort-medium = सामान्य
@@ -28,6 +29,8 @@ composer-effort-max = सबसे ज़्यादा ध्यान से 
 composer-effort-and-ultracode = Effort और Ultracode
 composer-tools-heading = टूल
 composer-tools-both = Ultracode और Fast
+composer-tools-simplify = जवाब सरल करें
+composer-tools-simplify-on = जवाब सरल करें (चालू)
 composer-tools-goal = लक्ष्य
 composer-tools-goal-about = अगला मैसेज लक्ष्य बनेगा
 

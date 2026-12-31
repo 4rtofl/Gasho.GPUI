@@ -129,6 +129,8 @@ pub(super) enum Tool {
     Plan,
     /// The next message is the goal the agent goes on until it reaches: of that message alone.
     Goal,
+    /// 「回答を簡略化」 (`simplify.rs`).
+    Simplify,
     Orchestration,
 }
 
@@ -139,6 +141,7 @@ impl Tool {
             Self::Fast => "Fast".into(),
             Self::Plan => "Plan".into(),
             Self::Goal => i18n::text("composer-tools-goal"),
+            Self::Simplify => i18n::text("composer-tools-simplify"),
             Self::Orchestration => i18n::text("orchestration-title"),
         }
     }
@@ -155,6 +158,7 @@ impl Tool {
             Self::Fast => "zap",
             Self::Plan => "clipboard-list",
             Self::Goal => "flag",
+            Self::Simplify => "text-align-start",
             Self::Orchestration => "network",
         }
     }
@@ -166,6 +170,7 @@ impl Tool {
             Self::Fast => (CYAN_300, CYAN),
             Self::Plan => (PINK_300, PINK),
             Self::Goal => (AMBER_300, AMBER),
+            Self::Simplify => (EMERALD_300, EMERALD),
             Self::Orchestration => (SKY_300, SKY),
         }
     }
@@ -176,6 +181,7 @@ impl Tool {
             Self::Fast => "fast",
             Self::Plan => "plan",
             Self::Goal => "goal",
+            Self::Simplify => "simplify",
             Self::Orchestration => "orchestration",
         }
     }
@@ -190,6 +196,7 @@ pub(super) struct Tools {
     pub(super) fast: Option<Switch>,
     pub(super) plan: Option<Switch>,
     pub(super) goal: Option<Switch>,
+    pub(super) simplify: Option<Switch>,
     pub(super) orchestration: Option<Switch>,
 }
 
@@ -206,6 +213,7 @@ impl Tools {
             (Tool::Fast, self.fast),
             (Tool::Plan, self.plan),
             (Tool::Goal, self.goal),
+            (Tool::Simplify, self.simplify),
             (Tool::Orchestration, self.orchestration),
         ]
         .into_iter()
@@ -215,7 +223,10 @@ impl Tools {
     /// Whether those of every agent (Gasho Canary's) are among them: the row may have no room for the icons of all that
     /// are on beside the names, in a wide window too.
     pub(super) fn crowd(self) -> bool {
-        self.plan.or(self.goal).or(self.orchestration).is_some()
+        (self.plan.or(self.goal))
+            .or(self.simplify)
+            .or(self.orchestration)
+            .is_some()
     }
 
     pub(super) fn pending(self) -> bool {
@@ -223,15 +234,24 @@ impl Tools {
     }
 
     /// The button's tooltip (gasho-web's `title`), which is its name for assistive technology too: 送るときに切り替えます
-    /// while any is pending, else the tools offered ("Ultracode と Fast").
+    /// while any is pending, else the tools offered ("Ultracode と Fast"); and that 「回答を簡略化」 is on.
     pub(super) fn title(self) -> Cow<'static, str> {
+        let simplify = self.simplify.is_some_and(|switch| switch.value);
         if self.pending() {
-            return i18n::text("composer-switches-on-send");
+            return if simplify {
+                i18n::text("composer-switches-on-send-simplify")
+            } else {
+                i18n::text("composer-switches-on-send")
+            };
         }
         let tools: Vec<_> = self.rows().map(|(tool, _)| tool).collect();
         match tools[..] {
             [Tool::Ultracode, Tool::Fast] => i18n::text("composer-tools-both"),
-            _ => i18n::dotted(tools.into_iter().map(Tool::name)).into(),
+            _ => i18n::dotted(tools.into_iter().map(|tool| match tool {
+                Tool::Simplify if simplify => i18n::text("composer-tools-simplify-on"),
+                _ => tool.name(),
+            }))
+            .into(),
         }
     }
 }
@@ -1261,6 +1281,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
                 Tool::Fast => "fast-switch",
                 Tool::Plan => "plan-switch",
                 Tool::Goal => "goal-switch",
+                Tool::Simplify => "simplify-switch",
                 Tool::Orchestration => "orchestration-switch",
             },
             if on { 1. } else { 0. },

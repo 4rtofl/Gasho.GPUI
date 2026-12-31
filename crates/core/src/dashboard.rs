@@ -716,6 +716,7 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
                     "plan: ",
                     "goal: ",
                     "orchestration: ",
+                    "simplify: ",
                     "file: ",
                     "via: ",
                 ]

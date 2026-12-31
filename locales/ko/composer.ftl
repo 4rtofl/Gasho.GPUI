@@ -19,6 +19,7 @@ composer-model-api-note = API 연결의 모델(전환할 수 없음)
 
 composer-model-others = 다른 모델
 composer-switches-on-send = 보낼 때 전환합니다
+composer-switches-on-send-simplify = 보낼 때 전환합니다(응답 간소화: 켬)
 composer-switches-on-send-to = 보낼 때 { $names }(으)로 전환합니다
 composer-effort-low = 속도 우선
 composer-effort-medium = 표준
@@ -28,6 +29,8 @@ composer-effort-max = 최대한 깊이 생각
 composer-effort-and-ultracode = Effort 및 Ultracode
 composer-tools-heading = 도구
 composer-tools-both = Ultracode 및 Fast
+composer-tools-simplify = 응답 간소화
+composer-tools-simplify-on = 응답 간소화(켬)
 composer-tools-goal = 목표
 composer-tools-goal-about = 다음 메시지를 목표로 설정
 

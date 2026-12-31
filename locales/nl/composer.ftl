@@ -19,6 +19,7 @@ composer-model-api-note = Het model van de API-verbinding (kan niet worden gewij
 
 composer-model-others = Andere modellen
 composer-switches-on-send = Schakelt over bij het versturen
+composer-switches-on-send-simplify = Schakelt over bij het versturen (Antwoorden vereenvoudigen: aan)
 composer-switches-on-send-to = Schakelt bij het versturen over naar { $names }
 composer-effort-low = Geeft voorrang aan snelheid
 composer-effort-medium = Standaard
@@ -28,6 +29,8 @@ composer-effort-max = Denkt zo zorgvuldig mogelijk na
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = Tools
 composer-tools-both = Ultracode en Fast
+composer-tools-simplify = Antwoorden vereenvoudigen
+composer-tools-simplify-on = Antwoorden vereenvoudigen (aan)
 composer-tools-goal = Doel
 composer-tools-goal-about = Maakt van je volgende bericht het doel
 

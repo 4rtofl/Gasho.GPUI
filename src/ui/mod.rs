@@ -117,6 +117,8 @@ mod sheet;
 #[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
+#[cfg(feature = "canary")]
+mod simplify;
 mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
@@ -781,11 +783,13 @@ pub struct Picks {
     ultracode: Option<bool>,
     /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
-    /// These three Gasho Canary alone offers ([`trial::agent_tools`]).
+    /// These four Gasho Canary alone offers ([`trial::agent_tools`]).
     plan: Option<bool>,
     /// Of the next message alone: gone as it is sent.
     goal: Option<bool>,
     orchestration: Option<bool>,
+    /// 「回答を簡略化」.
+    simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -815,6 +819,9 @@ impl Picks {
         }
         if self.orchestration == Some(session.orchestration) {
             self.orchestration = None;
+        }
+        if self.simplify == Some(session.simplify) {
+            self.simplify = None;
         }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
@@ -3901,10 +3908,11 @@ impl Root {
         let tools = trial::agent_tools(machine, session, picks);
         let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
         let fast = fast.or(switched(tools.fast));
-        let (plan, goal, orchestration) = (
+        let (plan, goal, orchestration, simplify) = (
             switched(tools.plan),
             switched(tools.goal),
             switched(tools.orchestration),
+            switched(tools.simplify),
         );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
@@ -3929,6 +3937,7 @@ impl Root {
             plan,
             goal,
             orchestration,
+            simplify,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -4086,6 +4095,10 @@ impl Root {
             }
         });
         if !text.is_empty() {
+            let empty = {
+                let input = self.message_box(cx).read(cx);
+                input.text().is_empty() && !input.is_composing()
+            };
             let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
@@ -4095,7 +4108,8 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
-            if let Some(detail) = self.detail_mut() {
+            if empty && let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal (matches `handle_input_result`).
                 detail.picks.goal = goal.or(detail.picks.goal);
             }
         }
@@ -8147,6 +8161,7 @@ impl Root {
                 pickers::Tool::Plan => &mut detail.picks.plan,
                 pickers::Tool::Goal => &mut detail.picks.goal,
                 pickers::Tool::Orchestration => &mut detail.picks.orchestration,
+                pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
         }

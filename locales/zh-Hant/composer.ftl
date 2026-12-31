@@ -19,6 +19,7 @@ composer-model-api-note = API 連線的模型（無法切換）
 
 composer-model-others = 其他模型
 composer-switches-on-send = 傳送時切換
+composer-switches-on-send-simplify = 傳送時切換（簡化回覆：開啟）
 composer-switches-on-send-to = 傳送時切換到 { $names }
 composer-effort-low = 速度優先
 composer-effort-medium = 標準
@@ -28,6 +29,8 @@ composer-effort-max = 盡可能仔細地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
+composer-tools-simplify = 簡化回覆
+composer-tools-simplify-on = 簡化回覆（開啟）
 composer-tools-goal = 目標
 composer-tools-goal-about = 將下一則訊息設為目標
 
