@@ -58,11 +58,8 @@ impl Service {
         future::try_zip(answered, asking).await.unwrap()
     }
 
-    async fn tell(&self, signal: &str, said: &(impl serde::Serialize + DynamicType)) {
-        self.connection
-            .emit_signal(None::<&str>, PATH, SERVICE, signal, said)
-            .await
-            .unwrap();
+    fn tell(&self, signal: &str, said: &(impl serde::Serialize + DynamicType)) {
+        zbus::block_on(self.connection.emit_signal(None::<&str>, PATH, SERVICE, signal, said)).unwrap();
     }
 }
 
@@ -75,7 +72,8 @@ fn notice() -> Notice {
     }
 }
 
-/// The app, as the thread of its [`Desktop`] has it.
+/// The app, as the thread of its [`Desktop`] has it. What waits for a signal is not within a `block_on`, whose thread
+/// would have to read it.
 struct App {
     on_screen: OnScreen,
     events: mpsc::Receiver<Event>,
@@ -84,12 +82,12 @@ struct App {
 }
 
 impl App {
-    async fn start() -> (Service, Self) {
-        let (service, connection) = Service::start().await;
+    fn start() -> (Service, Self) {
+        let (service, connection) = zbus::block_on(Service::start());
         let (queue, events) = mpsc::channel();
         let queue = Arc::new(queue);
         let app = Self {
-            on_screen: OnScreen::by(connection, Arc::downgrade(&queue)).await.unwrap(),
+            on_screen: zbus::block_on(OnScreen::by(connection, Arc::downgrade(&queue))).unwrap(),
             events,
             _queue: queue,
             clicked: mpsc::channel(),
@@ -98,10 +96,10 @@ impl App {
     }
 
     /// Shows a notice of the one session, which `service` gives the id `id`: what it was asked.
-    async fn show(&mut self, service: &mut Service, id: u32) -> Asked {
+    fn show(&mut self, service: &mut Service, id: u32) -> Asked {
         let clicked = self.clicked.0.clone();
         let clicked = Box::new(move |press| clicked.send(press).unwrap());
-        service.answer(id, self.on_screen.show(notice(), clicked)).await.0
+        zbus::block_on(service.answer(id, self.on_screen.show(notice(), clicked))).0
     }
 
     /// Takes in the next `count` signals: the press they made, if any.
@@ -117,9 +115,9 @@ impl App {
 }
 
 /// A service that shows a notice by the id 7, and the app.
-async fn shown() -> (Service, App) {
-    let (mut service, mut app) = App::start().await;
-    app.show(&mut service, 7).await;
+fn shown() -> (Service, App) {
+    let (mut service, mut app) = App::start();
+    app.show(&mut service, 7);
     (service, app)
 }
 
@@ -131,93 +129,81 @@ fn press(token: &str) -> Press {
 
 #[test]
 fn a_notification_has_the_app_s_name_its_icon_s_file_and_its_desktop_entry() {
-    zbus::block_on(async {
-        let (mut service, mut app) = App::start().await;
-        let asked = app.show(&mut service, 7).await;
-        // The one that takes its place has them, too.
-        let next = app.show(&mut service, 7).await;
-        for (asked, place) in [(asked, 0), (next, 7)] {
-            let (name, replaces, icon, title, body, actions, hints, timeout) = asked;
-            assert_eq!((name.as_str(), replaces, timeout), (edition::NAME, place, -1));
-            assert_eq!((title.as_str(), body.as_str()), ("設計", "応答が終わりました"));
-            assert_eq!(actions, ["default", "開く"]);
-            // By its file: mako looks for a name under /usr/share alone, and the app's icon is under the user's folder.
-            let data = app_icon::data_dir(|name| std::env::var_os(name)).unwrap();
-            let icon = Url::parse(&icon).unwrap().to_file_path().unwrap();
-            assert_eq!(icon, app_icon::icon_path(&data));
-            assert_eq!(<&str>::try_from(&*hints["desktop-entry"]).unwrap(), app_icon::APP_ID);
-        }
-    });
+    let (mut service, mut app) = App::start();
+    let asked = app.show(&mut service, 7);
+    // The one that takes its place has them, too.
+    let next = app.show(&mut service, 7);
+    for (asked, place) in [(asked, 0), (next, 7)] {
+        let (name, replaces, icon, title, body, actions, hints, timeout) = asked;
+        assert_eq!((name.as_str(), replaces, timeout), (edition::NAME, place, -1));
+        assert_eq!((title.as_str(), body.as_str()), ("設計", "応答が終わりました"));
+        assert_eq!(actions, ["default", "開く"]);
+        // By its file: mako looks for a name under /usr/share alone, and the app's icon is under the user's folder.
+        let data = app_icon::data_dir(|name| std::env::var_os(name)).unwrap();
+        let icon = Url::parse(&icon).unwrap().to_file_path().unwrap();
+        assert_eq!(icon, app_icon::icon_path(&data));
+        assert_eq!(<&str>::try_from(&*hints["desktop-entry"]).unwrap(), app_icon::APP_ID);
+    }
 }
 
 #[test]
 fn a_press_comes_with_the_token_told_right_before_it() {
-    zbus::block_on(async {
-        let (service, mut app) = shown().await;
-        service.tell("ActivationToken", &(7u32, "token")).await;
-        // Those of another notification are told to all, too.
-        service.tell("ActivationToken", &(8u32, "another's")).await;
-        service.tell("ActionInvoked", &(8u32, "default")).await;
-        assert_eq!(app.hear(3), None);
-        service.tell("ActionInvoked", &(7u32, "default")).await;
-        assert_eq!(app.hear(1), Some(press("token")));
-    });
+    let (service, mut app) = shown();
+    service.tell("ActivationToken", &(7u32, "token"));
+    // Those of another notification are told to all, too.
+    service.tell("ActivationToken", &(8u32, "another's"));
+    service.tell("ActionInvoked", &(8u32, "default"));
+    assert_eq!(app.hear(3), None);
+    service.tell("ActionInvoked", &(7u32, "default"));
+    assert_eq!(app.hear(1), Some(press("token")));
 }
 
 #[test]
 fn what_was_told_of_a_notification_is_not_of_the_one_that_took_its_place() {
-    zbus::block_on(async {
-        let (mut service, mut app) = shown().await;
-        // It closes as its next one is asked for, which dunst shows by the same id all the same.
-        service.tell("ActivationToken", &(7u32, "of the last one")).await;
-        service.tell("NotificationClosed", &(7u32, 1u32)).await;
-        assert_eq!(app.show(&mut service, 7).await.1, 7);
-        service.tell("ActionInvoked", &(7u32, "default")).await;
-        assert_eq!(app.hear(3), Some(Press::default()));
+    let (mut service, mut app) = shown();
+    // It closes as its next one is asked for, which dunst shows by the same id all the same.
+    service.tell("ActivationToken", &(7u32, "of the last one"));
+    service.tell("NotificationClosed", &(7u32, 1u32));
+    assert_eq!(app.show(&mut service, 7).1, 7);
+    service.tell("ActionInvoked", &(7u32, "default"));
+    assert_eq!(app.hear(3), Some(Press::default()));
 
-        // mako gives it a new one.
-        app.show(&mut service, 7).await;
-        assert_eq!(app.show(&mut service, 8).await.1, 7);
-        service.tell("NotificationClosed", &(7u32, 3u32)).await;
-        service.tell("ActivationToken", &(8u32, "token")).await;
-        service.tell("ActionInvoked", &(8u32, "default")).await;
-        assert_eq!(app.hear(3), Some(press("token")));
-    });
+    // mako gives it a new one.
+    app.show(&mut service, 7);
+    assert_eq!(app.show(&mut service, 8).1, 7);
+    service.tell("NotificationClosed", &(7u32, 3u32));
+    service.tell("ActivationToken", &(8u32, "token"));
+    service.tell("ActionInvoked", &(8u32, "default"));
+    assert_eq!(app.hear(3), Some(press("token")));
 }
 
 #[test]
 fn one_refused_the_place_of_the_last_is_shown_as_a_new_one() {
-    zbus::block_on(async {
-        let (mut service, mut app) = shown().await;
-        // As GNOME Shell does.
-        let refused = async {
-            let call = service.calls.next().await.expect("the service is asked")?;
-            let error = "org.freedesktop.DBus.Error.InvalidArgs";
-            let why = "Invalid notification ID";
-            service.connection.reply_error(&call.header(), error, &why).await?;
-            let call = service.calls.next().await.expect("the service is asked again")?;
-            service.connection.reply(&call.header(), &8u32).await?;
-            call.body().deserialize::<Asked>()
-        };
-        let clicked = app.clicked.0.clone();
-        let clicked = Box::new(move |press| clicked.send(press).unwrap());
-        let (asked, ()) = future::try_zip(refused, app.on_screen.show(notice(), clicked))
-            .await
-            .unwrap();
-        assert_eq!(asked.1, 0);
-        service.tell("ActionInvoked", &(8u32, "default")).await;
-        assert_eq!(app.hear(1), Some(Press::default()));
-    });
+    let (mut service, mut app) = shown();
+    // As GNOME Shell does.
+    let refused = async {
+        let call = service.calls.next().await.expect("the service is asked")?;
+        let error = "org.freedesktop.DBus.Error.InvalidArgs";
+        let why = "Invalid notification ID";
+        service.connection.reply_error(&call.header(), error, &why).await?;
+        let call = service.calls.next().await.expect("the service is asked again")?;
+        service.connection.reply(&call.header(), &8u32).await?;
+        call.body().deserialize::<Asked>()
+    };
+    let clicked = app.clicked.0.clone();
+    let clicked = Box::new(move |press| clicked.send(press).unwrap());
+    let (asked, ()) = zbus::block_on(future::try_zip(refused, app.on_screen.show(notice(), clicked))).unwrap();
+    assert_eq!(asked.1, 0);
+    service.tell("ActionInvoked", &(8u32, "default"));
+    assert_eq!(app.hear(1), Some(Press::default()));
 }
 
 #[test]
 fn one_closed_was_not_pressed() {
-    zbus::block_on(async {
-        let (mut service, mut app) = shown().await;
-        service.tell("NotificationClosed", &(7u32, 1u32)).await;
-        // By now of another app's.
-        service.tell("ActionInvoked", &(7u32, "default")).await;
-        assert_eq!(app.hear(2), None);
-        assert_eq!(app.show(&mut service, 9).await.1, 0);
-    });
+    let (mut service, mut app) = shown();
+    service.tell("NotificationClosed", &(7u32, 1u32));
+    // By now of another app's.
+    service.tell("ActionInvoked", &(7u32, "default"));
+    assert_eq!(app.hear(2), None);
+    assert_eq!(app.show(&mut service, 9).1, 0);
 }

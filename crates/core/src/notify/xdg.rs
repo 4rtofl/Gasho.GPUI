@@ -128,8 +128,8 @@ impl OnScreen {
     async fn show(&mut self, notice: Notice, clicked: Clicked) -> zbus::Result<()> {
         let last = self.shown.get(&notice.tag).map_or(0, |last| last.id);
         let mut asked = notify(&self.connection, &notice, last).await;
-        if last != 0 && matches!(asked, Err(Error::MethodError(..))) {
-            // The service may refuse an id that is gone by now.
+        if last != 0 && asked.is_err() {
+            // The service may refuse an id that is gone by now, as GNOME Shell does one of another connection's.
             asked = notify(&self.connection, &notice, 0).await;
         }
         let (id, since) = asked?;
