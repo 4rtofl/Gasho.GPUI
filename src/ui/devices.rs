@@ -28,6 +28,7 @@ use super::{
     clock::Clock,
     dialogs::{
         Answer, Asked, Control, Dialog, DialogFocus, error_text, field_label, pressable_button, primary, secondary,
+        sent_field,
     },
     icons::icon,
     input::{InputEvent, TextInput},
@@ -860,11 +861,7 @@ pub(super) fn render_rename(
             div()
                 .debug_selector(|| "device-rename-field".into())
                 .mt_4()
-                // `disabled:opacity-60`, while the name sent waits.
-                .child(
-                    field_label(i18n::text("common-name"))
-                        .child(div().when(d.busy, |b| b.opacity(0.6)).child(name.clone())),
-                ),
+                .child(field_label(i18n::text("common-name")).child(sent_field(name, d.busy))),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(

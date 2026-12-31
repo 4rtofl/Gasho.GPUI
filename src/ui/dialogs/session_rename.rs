@@ -19,7 +19,7 @@ use super::super::info_tip::info_tip_at;
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Root, Screen, error_text, field_label, lost, pressable_button, primary, rename_label,
-    secondary, session_actions_unavailable,
+    secondary, sent_field, session_actions_unavailable,
 };
 use crate::ui::SESSION_NAME;
 
@@ -127,11 +127,7 @@ pub(super) fn render(
         .child(
             div()
                 .mt_4()
-                // `disabled:opacity-60`, while the name sent waits.
-                .child(
-                    field_label(i18n::text("common-name"))
-                        .child(div().when(busy, |b| b.opacity(0.6)).child(inputs[SESSION_NAME].clone())),
-                ),
+                .child(field_label(i18n::text("common-name")).child(sent_field(&inputs[SESSION_NAME], busy))),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(

@@ -48,6 +48,7 @@ use super::anim::{
 };
 use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{BoxView, COLUMN, FADE, RISE, SlashView, offline_over_box, render_markdown};
+use super::dialogs::sent_field;
 use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -1516,7 +1517,7 @@ fn render_question(
                     .focus_ring(Some(&focus))
                     .ring_color(overlay(0x4d)),
             )
-            .child(div().flex_1().min_w_0().max_h(px(160.)).child(field))
+            .child(sent_field(&field, held).flex_1().min_w_0().max_h(px(160.)))
     });
     // `preview`: of the option chosen of a question that takes one.
     let preview = (!multi).then(|| draft.picked(q)).and_then(|picked| match picked {
@@ -1719,7 +1720,7 @@ fn render_screen(
             .px_3()
             .pt(px(10.))
             .pb(px(10.))
-            .children(field)
+            .children(field.map(|field| sent_field(&field, held)))
             .child(
                 div()
                     .flex()
@@ -1876,7 +1877,7 @@ fn render_plan(
                         .px_3()
                         .pt(px(10.))
                         .pb(px(10.))
-                        .children(feedback)
+                        .children(feedback.map(|field| sent_field(&field, held)))
                         .child(
                             div()
                                 .flex()
