@@ -939,8 +939,8 @@ impl Root {
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     // A PDF that is all text, or an eml, can be opened on what was written of it before.
                     && this.panel_file_input(cx).is_none()
-                    // The usage details only show, and close as it opens.
-                    && this.popover.is_none_or(|popover| popover == Popover::Usage)
+                    // Footer details only show, and close as it opens.
+                    && this.popover.is_none_or(Popover::is_footer)
                     && !(this.modal_open(cx) || trial::plugin_dialog_open(this) || this.keys_beside_popover(cx))
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
