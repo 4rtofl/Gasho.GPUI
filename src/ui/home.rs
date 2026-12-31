@@ -146,6 +146,8 @@ struct Buttons {
     before: HashMap<String, ScrollFocus>,
     /// In the order Tab reaches them, by the tile they are in ([`HEADER`] for those above the tiles).
     order: HashMap<&'static str, Vec<ScrollFocus>>,
+    /// Tiles in [`FOCUSED_TILES`] whose interactive card focus handle was mounted in the last draw.
+    cards: HashSet<&'static str>,
 }
 
 /// Where the buttons above the tiles are kept in [`Buttons::order`].
@@ -156,6 +158,15 @@ impl Buttons {
     fn redraw(&mut self) {
         self.before = std::mem::take(&mut self.focus);
         self.order.clear();
+        self.cards.clear();
+    }
+
+    fn mark_card(&mut self, tile: &'static str) {
+        self.cards.insert(tile);
+    }
+
+    fn has_card(&self, tile: &str) -> bool {
+        self.cards.contains(tile)
     }
 
     /// The focus of the button `key` in `tile`, which Tab reaches after the ones drawn before it in `tile`.
@@ -229,12 +240,13 @@ impl TileOrder {
 
     /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
     pub(super) fn focused(&self, window: &Window) -> bool {
+        let buttons = self.buttons.borrow();
         self.reset.handle.is_focused(window)
             || self
                 .focus
                 .values()
-                .chain(self.cards.values())
-                .chain(self.buttons.borrow().focus.values())
+                .chain(self.cards.iter().filter(|(id, _)| buttons.has_card(id)).map(|(_, f)| f))
+                .chain(buttons.focus.values())
                 .any(|focus| focus.handle.is_focused(window))
     }
 }
@@ -480,6 +492,7 @@ fn render_home(
     let reduced = anim::motion_reduced(cx);
     let keyed = kept.keyed(window, cx);
     let trend_card = |id: &'static str, label: &str, icon, format, trend: TrendTile| {
+        buttons.borrow_mut().mark_card(id);
         stat_card(
             StatCard {
                 id,
@@ -593,6 +606,7 @@ fn render_home(
         tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
             .debug_selector(|| format!("home-titled-{}", i18n::text(HEATMAP_TITLE)))
             .child(render_heatmap(state.heatmap, |days, end| {
+                buttons.borrow_mut().mark_card(HEATMAP);
                 activity_heatmap(days, end, kept.cards[HEATMAP].clone(), reduced)
             }))
             .into_any_element(),
@@ -1170,7 +1184,7 @@ impl Root {
                 buttons
                     .of(id)
                     .iter()
-                    .chain(tiles.cards.get(id))
+                    .chain(tiles.cards.get(id).filter(|_| buttons.has_card(id)))
                     .chain([&tiles.focus[id]])
             }))
             .cloned()

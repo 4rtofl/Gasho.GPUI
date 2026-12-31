@@ -669,7 +669,7 @@ mod not_shown_tests {
         cx.run_until_parked();
         let mut visits = 0;
         let mut was_on_banner = false;
-        for _ in 0..80 {
+        for _ in 0..120 {
             cx.simulate_keystrokes("tab");
             cx.run_until_parked();
             let on_banner = cx.update(|window, cx| root.read(cx).banner_focused(window));
