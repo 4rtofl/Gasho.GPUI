@@ -22,8 +22,8 @@ use super::dock_panel::panel_button;
 use super::focus_ring::watch_pointer;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay};
-use super::{Root, Screen, enter, icons::icon, media::ImageState, tooltip, window_controls};
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay, rgb};
+use super::{Root, Screen, enter, icons::icon, media::ImageState, tooltip, trial, window_controls};
 
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
@@ -35,6 +35,8 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
     pub(super) in_file: bool,
 }
@@ -48,6 +50,7 @@ impl AttachedViewer {
             view: None,
             stage: None,
             drag: None,
+            playback: Default::default(),
         }
     }
 }
@@ -245,6 +248,12 @@ pub(super) fn render(
             .absolute()
             .size_full(),
         );
+    let controls = image.as_ref().and_then(|image| {
+        let stop = |id: &'static str| stops.stop(id, cx);
+        // The ring of the button that closes it.
+        let ring = rgba(0xffffff99);
+        trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, viewer.in_file, stop, cx)
+    });
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
             let dragging = viewer.drag.is_some();
@@ -261,15 +270,17 @@ pub(super) fn render(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
-                        img(image)
+                    .child(trial::played(
+                        &viewer.playback,
+                        &image,
+                        img(image.clone())
                             .absolute()
                             .left(px(view.x))
                             .top(px(view.y))
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_attached_image(event, cx);
@@ -416,7 +427,15 @@ pub(super) fn render(
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(div().flex().flex_col().gap_2().child(stage).children(info))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(stage)
+                        .children(controls)
+                        .children(info),
+                )
                 .scrollbars(),
         );
     // By the names of the file's, what it takes the place of goes on: it does not fade in anew, the conversation seen

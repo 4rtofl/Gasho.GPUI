@@ -2352,6 +2352,10 @@ viewer-excel-broken 66a3ccd7 08e6008d
 viewer-excel-locked 9607d69e 2d286186
 viewer-excel-too-wide d90de475 9ab6abaa
 viewer-folder-not-made 20e6e520 6e2b1fb3
+viewer-frame-next eb9433f1 dbd7061b
+viewer-frame-previous 5d50c2aa aca58b8a
+viewer-frames-play d25e1490 f16dd415
+viewer-frames-stop ca4d973c 39ff8478
 viewer-given-up d0883ab6 1933a9f6
 viewer-image-broken 20013446 a7ddc5c0
 viewer-image-too-large 55c7e7a2 6c4a91c2

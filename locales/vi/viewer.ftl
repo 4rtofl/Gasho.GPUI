@@ -27,6 +27,12 @@ viewer-not-text = Không thể hiển thị nội dung vì không đọc đượ
 viewer-reader-stopped = Không thể mở tệp. Tiến trình đọc nội dung đã dừng giữa chừng.
 viewer-timed-out = Không thể mở tệp. Sau 30 giây vẫn chưa đọc xong nội dung nên đã dừng đọc.
 viewer-given-up = Đã dừng đọc tệp.
+
+viewer-frames-play = Phát
+viewer-frames-stop = Dừng
+viewer-frame-previous = Khung hình trước
+viewer-frame-next = Khung hình tiếp theo
+
 viewer-play = Phát
 viewer-pause = Tạm dừng
 viewer-sound-not-played = Không thể phát âm thanh. { $why }
