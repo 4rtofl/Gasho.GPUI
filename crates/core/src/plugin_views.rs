@@ -23,6 +23,7 @@ use crate::plugin::{
     Contribution, DaemonStateText as _, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind, When,
 };
 use crate::plugin_host::{Ran, relays};
+use crate::plugin_tree;
 use crate::state::{MachineInfo, SessionInfo};
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -756,6 +757,8 @@ pub struct AddedTab {
     pub params: BTreeMap<String, String>,
     pub label: String,
     pub icon: Option<String>,
+    /// What the icon says by its color.
+    pub tone: plugin_tree::Tone,
     /// A count or a short word: what is new there.
     pub badge: Option<String>,
     pub tooltip: Option<String>,
@@ -776,6 +779,7 @@ pub fn added_tabs(tree: &Value) -> Vec<AddedTab> {
                 .collect(),
             label: text(&val["label"])?,
             icon: text(&val["icon"]["name"]),
+            tone: plugin_tree::Tone::default(),
             badge: text(&val["badge"]),
             tooltip: text(&val["tooltip"]),
         })
