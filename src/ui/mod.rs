@@ -1184,6 +1184,9 @@ struct Detail {
     awaiting: bool,
     /// What became of the last input or answer.
     notice: Option<SharedString>,
+    /// The request of the last input whose switches were not all made, and why, as `notice` says it: that stays as this
+    /// input is delivered and worked on, which comes at once after it was told.
+    unswitched: Option<(String, SharedString)>,
     error: Option<SharedString>,
     /// The connection was lost before the result of a chat's input came.
     sent_unknown: bool,
@@ -1377,6 +1380,7 @@ impl Detail {
             interrupting: None,
             awaiting,
             notice: None,
+            unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
             scrolled: 0,
@@ -4103,7 +4107,10 @@ impl Root {
         let seen = (machine.connected, session.status);
         let states = [false, true].map(|paged| State::of(machine, session, paged));
         if let Some(detail) = &mut live.detail {
-            if detail.seen_state.replace(seen).is_some_and(|before| before != seen) {
+            let unswitched = detail.unswitched.as_ref().map(|(_, why)| why);
+            if detail.seen_state.replace(seen).is_some_and(|before| before != seen)
+                && detail.notice.as_ref() != unswitched
+            {
                 detail.notice = None;
             }
             detail.closed_state.take_if(|closed| !states.contains(&Some(*closed)));
@@ -4169,7 +4176,8 @@ impl Root {
                 }
             }
         });
-        if !delivered.is_empty() {
+        let unswitched = detail.unswitched.as_ref().map(|(request, _)| request);
+        if delivered.iter().any(|request| Some(request) != unswitched) {
             detail.notice = None;
         }
     }
@@ -4245,6 +4253,9 @@ impl Root {
                 self.settle_open_pending(cx);
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
+                    detail.unswitched = (result.warning.clone())
+                        .filter(|_| gasho_gpui::trial::PROMPT_TOOLS && !result.unapplied.is_empty())
+                        .map(|why| (request_id.to_owned(), why.into()));
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
