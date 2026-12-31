@@ -1866,7 +1866,7 @@ settings-defaults-claude-description 949e87ff c5db9865
 settings-defaults-model-missing ac33faa1 f6cc1ab9
 settings-defaults-models d1d3c140 1536b497
 settings-defaults-pick-model 190ab87d aad74523
-settings-defaults-price f0262e1a e4255ffb
+settings-defaults-price f0262e1a 027d8e66
 settings-defaults-words afd8b351 4acf5d32
 settings-display 17efc665 72dffeae
 settings-display-value ef3b5ecd 760d4262
@@ -2067,7 +2067,7 @@ tabs-branch-on-github 46b613e5 272cdb18
 tabs-branch-tip 38001b0d fda41d74
 tabs-branches 4db70aa2 487a9ef6
 tabs-branches-tip e31e4880 fcc4e92b
-tabs-cost f3cf6212 ac0cb035
+tabs-cost f3cf6212 dd8df72a
 tabs-delete-asks a270f3c8 97052f18
 tabs-files 2b39ec3d 8e11fd23
 tabs-files-tip fc51a1af 1e3f6326

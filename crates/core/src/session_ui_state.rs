@@ -149,8 +149,7 @@ impl<'a> HeaderMeta<'a> {
             last_activity: session
                 .last_activity_at
                 .map(|at| i18n::text_with("tabs-last-active", [("ago", relative_time_in(at, now, offset).into())])),
-            cost: (session.cost_usd)
-                .map(|cost| i18n::text_with("tabs-cost", [("cost", i18n::decimal(&format!("{cost:.2}")).into())])),
+            cost: session.cost_usd.map(i18n::cost_label),
         }
     }
 }

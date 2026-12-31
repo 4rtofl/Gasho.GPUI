@@ -360,6 +360,19 @@ export function check(root: string, { locked = false, stillFits = [] }: Options 
     );
   }
 
+  // A space between a currency sign `$` and a placeholder must be a no-break space (U+00A0).
+  const PLAIN_SPACE_BY_DOLLAR =
+    /\{\s*\$[a-zA-Z0-9_-]+\s*\}(?: +|\{\s*" +"\s*\})\$(?![0-9{])|\$(?: +|\{\s*" +"\s*\})\{\s*\$[a-zA-Z0-9_-]+\s*\}/;
+  for (const [, own] of languages) {
+    for (const [id, text] of own) {
+      if (PLAIN_SPACE_BY_DOLLAR.test(text.source)) {
+        problems.push(
+          `${id} has a plain space between a number placeholder and "$" in ${at(text)}: use a no-break space (U+00A0) instead`,
+        );
+      }
+    }
+  }
+
   // No Japanese is in the source.
   for (const [file, app] of sources) {
     for (const { value, line } of japanese(app)) {
