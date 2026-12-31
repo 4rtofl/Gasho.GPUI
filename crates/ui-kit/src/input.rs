@@ -763,6 +763,11 @@ struct Layout {
 }
 
 impl Layout {
+    /// The widest line, unwrapped.
+    fn width(&self) -> Pixels {
+        self.lines.iter().map(LayoutLine::width).max().unwrap_or_default()
+    }
+
     fn height(&self, line: &LayoutLine) -> Pixels {
         line.height(self.line_height)
     }
@@ -1492,6 +1497,45 @@ impl TextInput {
     /// nor in a file's editor that does not.
     fn wraps(&self) -> bool {
         self.editor_wrap.unwrap_or(self.wrapped || self.buffer.is_multiline())
+    }
+
+    /// Whether it is a field of one line whose text, laid out as `layout`, is longer than its `room`.
+    fn goes_sideways(&self, layout: &Layout, room: Pixels) -> bool {
+        !self.wraps() && self.editor_wrap.is_none() && layout.width() + CURSOR > room
+    }
+
+    /// How far its text, laid out as `layout`, goes sideways in the field's `room` from where it was last painted
+    /// ([`sent_across`]): as it is painted, and as the IME is told of it before that.
+    fn across(&self, layout: &Layout, room: Pixels, focused: bool) -> Pixels {
+        // From its start away from the field, as in a browser, and while the place pressed is yet to be found in it.
+        if !focused || self.pressed.is_some() || !self.goes_sideways(layout, room) {
+            return px(0.);
+        }
+        let width = layout.width();
+        let was = self.last_paint.as_ref().map_or(px(0.), |metrics| metrics.across);
+        // What is being written shows too where there is room: its other end is past the cursor where it reads the
+        // other way than the text, as a word of English at the end of Arabic does.
+        let written = layout.position(self.being_written().start).x;
+        let was = sent_across(was, written, width, room);
+        let cursor = layout.position_with_row(self.buffer.cursor(), self.visual_line).0;
+        sent_across(was, cursor.x, width, room)
+    }
+
+    /// `bounds` of a part of the text of a field of one line, for the IME to show its candidates by: where they will
+    /// be painted, which may not be where [`Self::layout`] has them yet, and what is seen of them in the field. A part
+    /// out of view is at the end of the field it is past.
+    fn seen_by_ime(&self, bounds: Bounds<Pixels>, focused: bool) -> Bounds<Pixels> {
+        let (Some(layout), Some(metrics)) = (&self.layout, &self.last_paint) else {
+            return bounds;
+        };
+        if self.wraps() || self.editor_wrap.is_some() {
+            return bounds;
+        }
+        let sent = self.across(layout, metrics.width, focused) - metrics.across;
+        let (start, end) = (metrics.origin.x, metrics.origin.x + metrics.width);
+        let left = (bounds.left() - sent).min(end - px(2.)).max(start);
+        let right = (bounds.right() - sent).min(end).max(left + px(2.));
+        Bounds::from_corners(point(left, bounds.top()), point(right, bounds.bottom()))
     }
 
     /// What is being written at the cursor: the text being composed, or the word at the text's end.
@@ -2476,7 +2520,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         self.ensure_layout(window);
-        self.bounds_for_utf16_range(range_utf16)
+        let bounds = self.bounds_for_utf16_range(range_utf16)?;
+        Some(self.seen_by_ime(bounds, self.focus.is_focused(window)))
     }
 
     fn character_index_for_point(
@@ -2749,19 +2794,8 @@ impl Element for TextElement {
         };
         let at = layout.position_with_row(input.buffer.cursor(), input.visual_line).0;
         let room = bounds.size.width;
-        let sideways = !input.buffer.is_multiline() && !input.wrapped && shaped.width + CURSOR > room;
-        // From its start away from the field, as in a browser, and while the place pressed is yet to be found in it.
-        let across = if sideways && input.pressed.is_none() && input.focus.is_focused(window) {
-            let was = input.last_paint.as_ref().map_or(px(0.), |metrics| metrics.across);
-            // What is being written shows too where there is room: its other end is past the cursor where it reads the
-            // other way than the text, as a word of English at the end of Arabic does.
-            let written = layout.position(input.being_written().start).x;
-            let was = sent_across(was, written, shaped.width, room);
-            sent_across(was, at.x, shaped.width, room)
-        } else {
-            px(0.)
-        };
-        let cut = sideways.then(|| {
+        let across = input.across(&layout, room, input.focus.is_focused(window));
+        let cut = input.goes_sideways(&layout, room).then(|| {
             let mut mask = window.content_mask();
             mask.bounds.origin.x = bounds.left();
             mask.bounds.size.width = room;

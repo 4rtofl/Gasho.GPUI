@@ -133,9 +133,8 @@ fn ends_in_view(field: &Entity<TextInput>, cx: &mut VisualTestContext, of: &str)
     is_shown(field, cx, end, of);
     let room = room(field, cx).size.width;
     let (across, width) = field.read_with(cx, |field, _| {
-        let lines = &field.layout.as_ref().expect("the field is drawn").lines;
-        let width = lines.iter().map(LayoutLine::width).max().unwrap_or_default();
-        (field.last_paint.as_ref().unwrap().across, width)
+        let layout = field.layout.as_ref().expect("the field is drawn");
+        (field.last_paint.as_ref().unwrap().across, layout.width())
     });
     let furthest = (width + CURSOR - room).max(px(0.));
     assert!(
