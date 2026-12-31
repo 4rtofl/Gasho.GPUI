@@ -28,6 +28,23 @@ viewer-reader-stopped = 无法打开文件。读取内容的进程中途停止�
 viewer-timed-out = 无法打开文件。30 秒后仍未读完内容，因此已停止读取。
 viewer-given-up = 已停止读取文件。
 
+viewer-book-broken = 无法打开文件。文件已损坏，或不是 EPUB 文件。
+viewer-book-drm = 此电子书受 DRM（防止复制的技术）保护，因此无法打开。
+viewer-book-no-chapter = 无法读取本章的文件，因此无法显示正文。
+viewer-book-empty-chapter = 本章没有可显示的正文。
+viewer-book-broken-chapter = 本章的文件已损坏，因此只显示能读取的部分。
+viewer-book-long-chapter = 本章较长，因此只显示前面的部分。
+viewer-book-many-pictures = 本章图片较多或绘制时间过长，因此部分图片未显示。
+viewer-book-no-picture = 无法显示的图片
+viewer-book-no-picture-named = 无法显示的图片：{ $name }
+viewer-book-chapter = 第 { $number } 章
+viewer-book-contents = 目录
+viewer-book-text = 正文
+viewer-book-previous = 上一章
+viewer-book-next = 下一章
+viewer-book-smaller = 缩小文字
+viewer-book-larger = 放大文字
+
 viewer-json-search = 搜索名称和值
 viewer-json-not-found = 未找到
 viewer-json-previous = 上一个

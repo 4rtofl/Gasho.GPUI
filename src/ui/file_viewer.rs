@@ -17,9 +17,11 @@
 mod archive;
 mod archive_pane;
 mod audio;
+mod book;
 mod csv;
 mod database;
 mod doc;
+mod epub;
 mod excel;
 mod formats;
 mod grid;
@@ -68,6 +70,7 @@ use gpui::{
 };
 
 use self::archive_pane::ArchivePane;
+use self::book::BookPane;
 use self::database::DatabasePane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_text_name, kind};
 use self::grid::{Keys, TablePane};
@@ -101,6 +104,8 @@ type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
+/// How wide a window has room for wider margins (gasho-web's `sm:`), and a book's contents beside its chapter.
+const WIDE: f32 = 640.;
 /// The ids of what is said of a larger one, and of one no format reads.
 const TOO_LARGE: &str = "viewer-too-large";
 const NOT_SHOWN: &str = "viewer-not-shown";
@@ -209,6 +214,7 @@ enum Stage {
     Text(Box<TextPane>),
     /// A text shown only as one, and why.
     OnlyText(SharedString, Box<TextPane>),
+    Book(Box<BookPane>),
     Archive(Box<ArchivePane>),
     Mail(Box<MailPane>),
     Sound(Box<SoundPane>),
@@ -406,6 +412,7 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
     let source = files.source;
     match &detail.file_viewing.open {
         Some(viewer) => match &viewer.stage {
+            Stage::Book(pane) => pane.is_focused(window),
             Stage::Pages(pane) => pane.is_focused(window),
             Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
             stage => stage.text(source).is_some_and(|pane| pane.is_focused(window)),
@@ -604,6 +611,7 @@ impl Root {
         read: Result<ReadFile, String>,
         cx: &mut Context<Self>,
     ) {
+        let text_size = self.chat_text_size;
         let keys = Keys {
             stops: self
                 .detail_ref()
@@ -621,6 +629,9 @@ impl Root {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
             Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Book(book), bytes)) => {
+                Stage::Book(Box::new(BookPane::new(format, bytes, book, text_size, cx)))
+            }
             Ok(ReadFile::Whole(Contents::Sound { rate, frames, peaks }, bytes)) => {
                 Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks)))
             }
@@ -1061,8 +1072,7 @@ fn dim() -> Rgba {
 pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Context<Root>) -> Option<AnyElement> {
     let detail = root.detail_ref()?;
     let viewer = detail.file_viewing.open.as_ref()?;
-    // gasho-web's `sm:`, from 640px on: wider margins.
-    let wide = window.width >= px(640.);
+    let wide = window.width >= px(WIDE);
     let close = div()
         .id("file-viewer-close")
         .debug_selector(|| "file-viewer-close".into())
@@ -1197,6 +1207,11 @@ fn render_stage(
             // Each page is drawn in parts, put where they are from its left.
             let pages = reading::left_to_right(pane.render(cx));
             return stage.bg(SURFACE()).p(px(4.)).child(pages);
+        }
+        Stage::Book(pane) => {
+            return stage
+                .bg(SURFACE())
+                .child(pane.render(window.width >= px(WIDE), detail, cx));
         }
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Database(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
