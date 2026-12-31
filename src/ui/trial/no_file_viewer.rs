@@ -4,8 +4,10 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size, Window,
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size,
+    Window,
 };
 
 use super::super::input::TextInput;
@@ -46,6 +48,45 @@ pub(in crate::ui) fn picked_of_viewed_file(_: &Root, _: &App) -> Option<String> 
 pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
+
+pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn takes_full_screen(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn video_has_window() -> bool {
+    false
+}
+
+/// …a video Claude sent is listed with the other files…
+pub(in crate::ui) fn read_covers(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn forget_failed_covers(_: &mut Detail) {}
+
+pub(in crate::ui) fn read_videos<'a>(_: &'a Detail, _: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn forget_cover(_: &mut Detail, _path: &str) {}
+
+pub(in crate::ui) fn sent_video(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _height: Option<f32>,
+    _scale: f32,
+    _named: impl FnOnce() -> AnyElement,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn hold_under_videos(_: &Detail, _: Option<String>, _: &ScrollHandle) -> Option<Canvas<()>> {
+    None
+}
 
 pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
     false

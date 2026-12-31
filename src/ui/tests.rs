@@ -420,6 +420,7 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         panel_edge: resize_edge::Edge::default(),
         edge_focus: resize_edge::EdgeFocus::new(cx),
         auth_stops: tab_stops::Stops::default(),
+        banner_stops: tab_stops::Stops::default(),
         replace_moves: false,
         launch,
         home: {

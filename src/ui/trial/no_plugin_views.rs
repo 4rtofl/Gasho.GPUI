@@ -110,6 +110,14 @@ pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool
     false
 }
 
+pub(in crate::ui) fn plugin_notice_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn has_plugin_notices(_: &Root) -> bool {
+    false
+}
+
 pub(in crate::ui) fn plugin_views_typed_in(_: &Root, _: &Window, _: &App) -> bool {
     false
 }

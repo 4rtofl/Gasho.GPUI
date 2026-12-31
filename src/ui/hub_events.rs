@@ -396,7 +396,7 @@ impl Root {
                     }
                     _ => None,
                 };
-                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let resent = message.as_ref().map(|m| live.resent_files(m)).unwrap_or_default();
                 let taken = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
                         Some(request_id.clone())
@@ -494,6 +494,7 @@ impl Root {
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
                             detail.media.forget(&path);
+                            trial::forget_cover(detail, &path);
                         }
                     }
                 }

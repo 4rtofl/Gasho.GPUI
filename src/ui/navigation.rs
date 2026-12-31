@@ -1027,6 +1027,17 @@ impl Root {
         }
     }
 
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
+    pub(super) fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
+        }
+    }
+
     /// The top of the conversation's column is the window's top right, where the window's buttons are.
     pub(super) fn controls_room(&self) -> bool {
         window_controls::shown() && !self.sidebar.narrow

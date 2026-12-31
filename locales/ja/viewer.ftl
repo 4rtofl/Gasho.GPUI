@@ -44,6 +44,39 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name }（{ $english }）
+viewer-font-no-name = 名前の記載なし
+viewer-font-weight = 太さ
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }〜{ $max }（見本は { $shown }）
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style }（{ $weight }）
+viewer-font-maker = 作った人
+viewer-font-makers = { $designer }・{ $manufacturer }
+viewer-font-license = ライセンス
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = 記載なし
+# In the empty field of the text it is shown with.
+viewer-font-field = 見本にする文を入力
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = { $kinds }は、このフォントに入っていません。
+viewer-font-separator = ・
+# Of the alphabet, from A to Z.
+viewer-font-letters = 英字
+viewer-font-digits = 数字
+viewer-font-hiragana = ひらがな
+viewer-font-kanji = 漢字
+viewer-font-missing = □ は、このフォントに無い文字です。
+viewer-font-colored = 色や画像で描く字は、正しく表示できません。
+viewer-font-broken = ファイルを開けませんでした。壊れているか、フォントのファイルではありません。
+viewer-font-only-images = 字の形が画像で入っているフォントは、表示できません。
+viewer-font-too-detailed = 字の形が細かすぎるので、表示できません。
+# Of the text typed in the field.
+viewer-font-text-too-long = 字の形が細かいので、この長さの文は表示できません。文を短くすると表示できます。
+
 ## Of an electronic book
 
 viewer-book-broken = ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。
@@ -159,6 +192,44 @@ viewer-image-too-large = 画像が大きすぎるので、表示しません。
 # Why it was not saved.
 viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
 viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name }（押すと再生）
+viewer-full-screen = 全画面
+viewer-full-screen-leave = 全画面をやめる
+viewer-video-broken = この動画は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-video-no-picture = このファイルには、映像がありません。
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = この動画は再生できません。{ $what } の映像には対応していません。
+viewer-video-codec-in-webm = この動画は再生できません。webm の中の { $what } の映像には対応していません。
+# On Linux.
+viewer-video-h264-not-here = この動画は再生できません。この OS では、H.264 の映像を再生できません。別のアプリでは、開けることがあります。
+viewer-video-h264-no-media-foundation = この動画は再生できません。この Windows には、H.264 の映像を再生する機能（Media Foundation）がありません。
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = この動画は再生できません。macOS が、この H.264 の映像を再生できません（{ $what }）。
+viewer-video-timed-out = 30 秒たっても動画を読み終わらないので、止めました。
+viewer-video-reader-stopped = 動画を読み取る処理が、途中で止まりました。
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = 音を出せません。{ $why }
+viewer-video-sound-codec = 音は出ません。{ $what } の音には対応していません。
+viewer-video-sound-unknown = 音は出ません。この形式の音には対応していません。
+viewer-video-sound-aac = 音は出ません。この種類の AAC の音には対応していません。
+viewer-video-sound-aac-channels = 音は出ません。3 チャンネル以上の AAC の音には対応していません。
+viewer-video-sound-not-aac = 音は出ません。AAC でない音には対応していません。
+viewer-video-sound-opus = 音は出ません。この Opus の音には対応していません。
+viewer-video-sound-opus-channels = 音は出ません。3 チャンネル以上の Opus の音には対応していません。
+viewer-video-sound-vorbis = 音は出ません。この Vorbis の音には対応していません。
+viewer-video-sound-in-webm = 音は出ません。Opus でも Vorbis でもない音には対応していません。
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = Gasho サーバーが、ファイルを途中から読ませませんでした
+viewer-part-changed = ファイルが、読んでいる間に変わりました
 
 ## The pages of a PDF, and why they are not shown
 

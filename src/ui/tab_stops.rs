@@ -6,12 +6,12 @@
 //! the next in the order they are drawn, round from the last to the first, and Enter (and Space, for a button) presses
 //! the one they are at, which is ringed while the keys brought them there.
 
-use gpui::{App, Context, FocusHandle, Keystroke, Window};
+use gpui::{App, Context, FocusHandle, Focusable, Keystroke, Window};
 
 pub(super) use gasho_gpui_ui_kit::tab_stops::*;
 
 use super::dialogs::Dialog;
-use super::{History, Popover, Root, Route, Screen, trial};
+use super::{Detail, History, Popover, Root, Route, Screen, trial};
 
 /// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
 pub(super) const CHAT_ACTIONS: &str = "chat-actions";
@@ -102,7 +102,7 @@ impl Root {
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
         let held = round_until(back, window, cx, |window, cx| match (viewed, &detail, history) {
-            (Some(viewed), ..) => viewed.viewer_stops.focused(window),
+            (Some(viewed), ..) => viewed.viewer_stops.focused(window) || self.file_field_focused(window, cx),
             (None, Some(detail), _) => detail.contains_focused(window, cx),
             (None, None, Some(history)) => history.control_focused(window, cx),
             (None, None, None) => self.accounts_page(cx).has_focus(window, cx),
@@ -121,6 +121,44 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         true
+    }
+
+    /// Whether a control of a currently visible top warning banner holds focus.
+    pub(super) fn banner_focused(&self, window: &Window) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(id) = self.banner_stops.focused_id(window) else {
+            return false;
+        };
+        match id.as_str() {
+            "protocol-action" => match live.protocol {
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooOld(_)) => live.route != Route::Devices,
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooNew(_)) => true,
+                None => false,
+            },
+            "list-unread-action" => live.list_unread && live.protocol.is_none(),
+            "notice-action" => self.notice.as_deref() == Some(super::devices::device_gone().as_ref()),
+            "notice-close" => self.notice.is_some(),
+            "chat-stopped-action" => super::just_chat::stopped(live).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether a control of the plugin removal `UndoToast` currently holds focus.
+    pub(super) fn undo_toast_focused(&self, window: &Window, cx: &App) -> bool {
+        self.plugins_page(cx)
+            .grid
+            .removal
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.read(cx).focused(window, cx))
+    }
+
+    /// Whether the keys are in the field of the file open in the Viewer.
+    pub(super) fn file_field_focused(&self, window: &Window, cx: &App) -> bool {
+        self.detail_ref().is_some_and(Detail::viewing)
+            && trial::file_field(self, cx).is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Whether the focus is on a control of the sidebar, the accounts' list, the past conversations', a plugin's detail,
@@ -142,6 +180,7 @@ impl Root {
             })
         };
         (self.accounts_page(cx).open && self.accounts_page(cx).has_focus(window, cx))
+            || self.banner_focused(window)
             || (!self.sidebar.narrow && self.sidebar_view.read(cx).stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -329,8 +368,6 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
     pub(super) fn focus_described(&self, window: &Window, cx: &App) -> String {
-        use gpui::Focusable;
-
         let Some(focused) = window.focused(cx) else {
             return "none".into();
         };
@@ -384,6 +421,9 @@ impl Root {
                 if let Some(id) = stops.focused_id(window) {
                     return format!("{name}:{id}");
                 }
+            }
+            if self.file_field_focused(window, cx) {
+                return "viewer:field".into();
             }
             // What to change in a plan, or why a screen is refused, being written.
             let written = (detail.forms.iter().filter(|form| form.question.is_none()))
