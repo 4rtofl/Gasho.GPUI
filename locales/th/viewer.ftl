@@ -28,6 +28,23 @@ viewer-reader-stopped = เปิดไฟล์ไม่ได้ โปรเ�
 viewer-timed-out = เปิดไฟล์ไม่ได้ ผ่านไป 30 วินาทีแล้วยังอ่านเนื้อหาไม่เสร็จ จึงหยุดอ่าน
 viewer-given-up = หยุดอ่านไฟล์แล้ว
 
+viewer-book-broken = เปิดไฟล์ไม่ได้ ไฟล์เสียหาย หรือไม่ใช่ไฟล์ EPUB
+viewer-book-drm = เปิดอีบุ๊กนี้ไม่ได้ เพราะถูกป้องกันด้วย DRM ซึ่งป้องกันการคัดลอก
+viewer-book-no-chapter = แสดงเนื้อหาไม่ได้ เพราะอ่านไฟล์ของบทนี้ไม่ได้
+viewer-book-empty-chapter = บทนี้ไม่มีเนื้อหาให้แสดง
+viewer-book-broken-chapter = ไฟล์ของบทนี้เสียหาย จึงแสดงเฉพาะส่วนที่อ่านได้
+viewer-book-long-chapter = บทนี้ยาว จึงแสดงเฉพาะส่วนแรก
+viewer-book-many-pictures = ไม่ได้แสดงรูปภาพบางรูป เพราะบทนี้มีรูปภาพมากหรือใช้เวลาวาดนานเกินไป
+viewer-book-no-picture = แสดงรูปภาพไม่ได้
+viewer-book-no-picture-named = แสดงรูปภาพไม่ได้: { $name }
+viewer-book-chapter = บทที่ { $number }
+viewer-book-contents = สารบัญ
+viewer-book-text = เนื้อหา
+viewer-book-previous = บทก่อนหน้า
+viewer-book-next = บทถัดไป
+viewer-book-smaller = ลดขนาดตัวอักษร
+viewer-book-larger = เพิ่มขนาดตัวอักษร
+
 viewer-json-search = ค้นหาชื่อและค่า
 viewer-json-not-found = ไม่พบ
 viewer-json-previous = ก่อนหน้า

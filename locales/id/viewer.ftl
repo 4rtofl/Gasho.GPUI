@@ -28,6 +28,23 @@ viewer-reader-stopped = Gagal membuka file. Proses yang membaca isinya berhenti 
 viewer-timed-out = Gagal membuka file. Isinya belum selesai dibaca setelah 30 detik, jadi pembacaan dihentikan.
 viewer-given-up = Pembacaan file dihentikan.
 
+viewer-book-broken = Gagal membuka file. File rusak, atau bukan file EPUB.
+viewer-book-drm = E-book ini tidak dapat dibuka karena dilindungi DRM, yang mencegah penyalinan.
+viewer-book-no-chapter = Teks tidak dapat ditampilkan karena file bab ini tidak dapat dibaca.
+viewer-book-empty-chapter = Tidak ada teks yang dapat ditampilkan di bab ini.
+viewer-book-broken-chapter = File bab ini rusak, jadi hanya bagian yang dapat dibaca yang ditampilkan.
+viewer-book-long-chapter = Bab ini panjang, jadi hanya bagian awalnya yang ditampilkan.
+viewer-book-many-pictures = Beberapa gambar tidak ditampilkan karena bab ini berisi banyak gambar atau terlalu lama digambar.
+viewer-book-no-picture = Gambar tidak dapat ditampilkan
+viewer-book-no-picture-named = Gambar tidak dapat ditampilkan: { $name }
+viewer-book-chapter = Bab { $number }
+viewer-book-contents = Daftar isi
+viewer-book-text = Teks
+viewer-book-previous = Bab sebelumnya
+viewer-book-next = Bab berikutnya
+viewer-book-smaller = Perkecil teks
+viewer-book-larger = Perbesar teks
+
 viewer-json-search = Cari nama dan nilai
 viewer-json-not-found = Tidak ditemukan
 viewer-json-previous = Sebelumnya

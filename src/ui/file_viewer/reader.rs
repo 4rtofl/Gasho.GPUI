@@ -155,17 +155,36 @@ pub(super) enum Untaken {
     Failed(Failure),
 }
 
+/// How long to wait for stdout/stderr draining once the child process has exited.
+pub(super) fn drain_timeout(deadline: Instant, now: Instant, grace: Duration) -> Duration {
+    deadline.saturating_duration_since(now).max(grace)
+}
+
+/// Minimum grace period to finish draining stdout/stderr after the child process has already exited.
+const DRAIN_GRACE: Duration = Duration::from_secs(5);
+
 /// What `keep` makes of the file that `command` ([`take_command`]) takes out of `bytes`. `keep` is given the file as it
 /// comes, and may leave the rest of it: the process then ends. Given `within` to do it, and ended once `stop` is set.
 pub(super) fn take<T: Send + 'static>(
-    mut command: Command,
+    command: Command,
     bytes: Arc<Vec<u8>>,
     keep: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
     within: Duration,
     stop: &AtomicBool,
 ) -> Result<T, Untaken> {
+    take_with_grace(command, bytes, keep, within, DRAIN_GRACE, stop)
+}
+
+pub(super) fn take_with_grace<T: Send + 'static>(
+    mut command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
+    within: Duration,
+    grace: Duration,
+    stop: &AtomicBool,
+) -> Result<T, Untaken> {
     command.stderr(Stdio::piped());
-    let ended = run(command, bytes, keep, within, stop).map_err(Untaken::Failed)?;
+    let ended = run_with_grace(command, bytes, keep, within, grace, stop).map_err(Untaken::Failed)?;
     match (ended.output, ended.status.code()) {
         (Some(Err(why)), _) => Err(Untaken::Refused(why)),
         (_, Some(REFUSED)) => Err(Untaken::Refused(i18n::text(&ended.reason).into_owned())),
@@ -185,10 +204,21 @@ struct Ended<T> {
 
 /// Has `command` read `bytes`, and `keep` make something of what it writes.
 fn run<T: Send + 'static>(
+    command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> T + Send + 'static,
+    within: Duration,
+    stop: &AtomicBool,
+) -> Result<Ended<T>, Failure> {
+    run_with_grace(command, bytes, keep, within, DRAIN_GRACE, stop)
+}
+
+fn run_with_grace<T: Send + 'static>(
     mut command: Command,
     bytes: Arc<Vec<u8>>,
     keep: impl FnOnce(ChildStdout) -> T + Send + 'static,
     within: Duration,
+    grace: Duration,
     stop: &AtomicBool,
 ) -> Result<Ended<T>, Failure> {
     let mut process = command
@@ -217,9 +247,7 @@ fn run<T: Send + 'static>(
         match process.try_wait() {
             Ok(Some(status)) => {
                 // The process is gone, and what it wrote is all there to take. A slow disk may still be writing it.
-                let rest = deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_secs(5));
+                let rest = drain_timeout(deadline, Instant::now(), grace);
                 return Ok(Ended {
                     status,
                     output: output.and_then(|output| output.recv_timeout(rest).ok()),
